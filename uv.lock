@@ -2228,7 +2228,6 @@ tracing = [
 [package.dev-dependencies]
 dev = [
     { name = "authlib" },
-    { name = "cyclonedx-bom" },
     { name = "exchange-calendars" },
     { name = "fastapi" },
     { name = "httpx", extra = ["socks"] },
@@ -2237,7 +2236,7 @@ dev = [
     { name = "mypy" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
-    { name = "pip-audit" },
+    { name = "pip" },
     { name = "pypdf" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -2249,6 +2248,10 @@ dev = [
     { name = "types-pyyaml" },
     { name = "uvicorn" },
     { name = "yfinance" },
+]
+security = [
+    { name = "cyclonedx-bom" },
+    { name = "pip-audit" },
 ]
 
 [package.metadata]
@@ -2297,7 +2300,6 @@ provides-extras = ["accounts-moomoo", "accounts-schwab", "all", "chart", "compan
 [package.metadata.requires-dev]
 dev = [
     { name = "authlib", specifier = ">=1.9.1,<2" },
-    { name = "cyclonedx-bom", specifier = ">=6.0,<8" },
     { name = "exchange-calendars", specifier = ">=4.5,<5" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.1" },
@@ -2306,7 +2308,7 @@ dev = [
     { name = "mypy", specifier = ">=1.13" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.30,<2" },
-    { name = "pip-audit", specifier = ">=2.9,<3" },
+    { name = "pip" },
     { name = "pypdf", specifier = ">=6.21.4,<7" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
@@ -2318,6 +2320,10 @@ dev = [
     { name = "types-pyyaml", specifier = ">=6.0" },
     { name = "uvicorn", specifier = ">=0.32,<1" },
     { name = "yfinance", specifier = ">=1.4.1,<2" },
+]
+security = [
+    { name = "cyclonedx-bom", specifier = ">=6.0,<8" },
+    { name = "pip-audit", specifier = ">=2.9,<3" },
 ]
 
 [[package]]

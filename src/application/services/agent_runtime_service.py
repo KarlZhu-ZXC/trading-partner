@@ -354,6 +354,9 @@ class AgentRuntimeService:
     ) -> tuple[str, ...] | None:
         """Return configured effort choices, or ``None`` for legacy test adapters."""
 
+        configured = getattr(model_provider, "configured_reasoning_efforts", None)
+        if configured is not None:
+            return tuple(configured)
         config = getattr(model_provider, "config", None)
         if config is None:
             return None

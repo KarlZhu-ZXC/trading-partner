@@ -1,5 +1,7 @@
 "use client";
 
+import { parseSourceRef, sourceKey, type SourceReadRef } from "../lib/research-source-reader";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionGroup,
   ActionButton,
@@ -29,15 +31,8 @@ import { useResearchDraftGuard } from "../lib/research-draft-guard";
 
 type Dict = Record<string, unknown>;
 
-export type EvidenceSourceRef = {
-  kind: "EVIDENCE" | "OBSERVATION" | "MONITOR" | string;
-  source_id: string;
-  monitor_id?: string | null;
-  rule_code?: string | null;
-};
-
 export type EvidenceSource = {
-  source: EvidenceSourceRef;
+  source: SourceReadRef;
   title: string;
   source_name?: string | null;
   source_url?: string | null;
@@ -55,7 +50,7 @@ export type EvidenceImpact = {
   thesis_id: string;
   thesis_revision_id: string;
   assumption_id: string;
-  source: EvidenceSourceRef;
+  source: SourceReadRef;
   stance: "supports" | "contradicts" | "uncertain" | string;
   rationale: string;
   state: "ACTIVE" | "RETRACTED" | string;
@@ -85,7 +80,7 @@ export type EvidenceLinks = {
   sources: EvidenceSource[];
   sources_has_more: boolean;
   impacts: EvidenceImpact[];
-  impact_history: { impact_id: string; version: number; stance: string; state: string; rationale: string; confirmed_at: string | null; confirmed_by: string; thesis_revision_id: string; assumption_id: string; source: EvidenceSourceRef; source_locator?: unknown; source_reviewed_as_of?: unknown }[];
+  impact_history: { impact_id: string; version: number; stance: string; state: string; rationale: string; confirmed_at: string | null; confirmed_by: string; thesis_revision_id: string; assumption_id: string; source: SourceReadRef; source_locator?: unknown; source_reviewed_as_of?: unknown }[];
   impacts_has_more: boolean;
   targets: EvidenceTarget[];
   decisions: Decision[];
@@ -127,23 +122,6 @@ function attemptKey(prefix: string, subjectId: string): string {
   return `console-${prefix}-${subjectId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function sourceKey(ref: EvidenceSourceRef): string {
-  return [ref.kind, ref.source_id, ref.monitor_id ?? "", ref.rule_code ?? ""].join(":");
-}
-
-function sourceRef(value: unknown): EvidenceSourceRef | null {
-  const item = asObject(value);
-  const kind = text(item.kind, "");
-  const sourceId = text(item.source_id, "");
-  if (!kind || !sourceId) return null;
-  return {
-    kind,
-    source_id: sourceId,
-    ...(item.monitor_id ? { monitor_id: text(item.monitor_id) } : {}),
-    ...(item.rule_code ? { rule_code: text(item.rule_code) } : {}),
-  };
-}
-
 function emptyDraft(subjectId: string): ImpactDraft {
   return {
     mode: "create",
@@ -178,7 +156,7 @@ export function normalizeSnapshot(value: unknown, subjectId: string): EvidenceLi
       const sourceItem = asObject(item);
       const rawSourceUrl = typeof sourceItem.source_url === "string" ? sourceItem.source_url.trim() : "";
       return {
-        source: sourceRef(sourceItem.source) ?? { kind: "EVIDENCE", source_id: "" },
+        source: parseSourceRef(sourceItem.source) ?? { kind: "EVIDENCE", source_id: "" },
         title: text(sourceItem.title, "Untitled source"),
         source_name: typeof sourceItem.source_name === "string" ? sourceItem.source_name : null,
         source_url: safeHttpUrl(rawSourceUrl),
@@ -199,7 +177,7 @@ export function normalizeSnapshot(value: unknown, subjectId: string): EvidenceLi
         thesis_id: text(impact.thesis_id, ""),
         thesis_revision_id: text(impact.thesis_revision_id, ""),
         assumption_id: text(impact.assumption_id, ""),
-        source: sourceRef(impact.source) ?? { kind: "EVIDENCE", source_id: "" },
+        source: parseSourceRef(impact.source) ?? { kind: "EVIDENCE", source_id: "" },
         stance: typeof impact.stance === "string" && impact.stance.trim() ? impact.stance : "UNKNOWN",
         rationale: text(impact.rationale, ""),
         state: typeof impact.state === "string" && impact.state.trim() ? impact.state : "UNKNOWN",
@@ -213,7 +191,7 @@ export function normalizeSnapshot(value: unknown, subjectId: string): EvidenceLi
     }).filter((item) => item.impact_id) : [],
     impact_history: Array.isArray(data.impact_history) ? data.impact_history.map((value) => {
       const row = asObject(value);
-      return { impact_id: text(row.impact_id, ""), version: typeof row.version === "number" ? row.version : 1, stance: text(row.stance), state: text(row.state), rationale: text(row.rationale), confirmed_at: typeof row.confirmed_at === "string" ? row.confirmed_at : null, confirmed_by: text(row.confirmed_by), thesis_revision_id: text(row.thesis_revision_id), assumption_id: text(row.assumption_id), source: sourceRef(row.source) ?? { kind: "EVIDENCE", source_id: "" }, source_locator: row.source_locator, source_reviewed_as_of: row.source_reviewed_as_of };
+      return { impact_id: text(row.impact_id, ""), version: typeof row.version === "number" ? row.version : 1, stance: text(row.stance), state: text(row.state), rationale: text(row.rationale), confirmed_at: typeof row.confirmed_at === "string" ? row.confirmed_at : null, confirmed_by: text(row.confirmed_by), thesis_revision_id: text(row.thesis_revision_id), assumption_id: text(row.assumption_id), source: parseSourceRef(row.source) ?? { kind: "EVIDENCE", source_id: "" }, source_locator: row.source_locator, source_reviewed_as_of: row.source_reviewed_as_of };
     }) : [],
     impacts_has_more: data.impacts_has_more === true,
     targets: Array.isArray(data.targets) ? data.targets.map((item) => {

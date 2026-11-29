@@ -139,10 +139,10 @@ def resolve_llm_endpoint_config(
     deepseek_model: str,
     opencode_zen_api_key: str | None,
     opencode_zen_base_url: str,
-    opencode_zen_model: str,
+    opencode_zen_model: str | None,
     opencode_go_api_key: str | None,
     opencode_go_base_url: str,
-    opencode_go_model: str,
+    opencode_go_model: str | None,
 ) -> LLMEndpointConfig:
     """Resolve generic settings, or exactly one legacy endpoint.
 
@@ -221,6 +221,8 @@ def resolve_llm_endpoint_config(
             raise ConfigurationError(
                 "OPENCODE_GO_API_KEY is required for the OpenCode Go endpoint"
             )
+        if not opencode_go_model:
+            raise ConfigurationError("OPENCODE_GO_MODEL is required for the OpenCode Go endpoint")
         return LLMEndpointConfig(
             api_style="chat_completions",
             base_url=opencode_go_base_url,
@@ -238,6 +240,8 @@ def resolve_llm_endpoint_config(
             raise ConfigurationError(
                 "OPENCODE_ZEN_API_KEY is required for the OpenCode Zen endpoint"
             )
+        if not opencode_zen_model:
+            raise ConfigurationError("OPENCODE_ZEN_MODEL is required for the OpenCode Zen endpoint")
         return LLMEndpointConfig(
             api_style="responses",
             base_url=opencode_zen_base_url,

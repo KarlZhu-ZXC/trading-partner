@@ -32,9 +32,6 @@ _INTERVAL_TO_TIMEFRAME: dict[USBarInterval, str] = {
     USBarInterval.SIXTY_MINUTES: "1hour",
     USBarInterval.ONE_DAY: "1day",
 }
-_TIMEFRAME_TO_INTERVAL: dict[str, USBarInterval] = {
-    value: key for key, value in _INTERVAL_TO_TIMEFRAME.items()
-}
 
 # Seeded Trading Partner identities → Dukascopy instrument codes.
 _INSTRUMENT_TO_DUKA: dict[str, str] = {
@@ -107,20 +104,6 @@ def timeframe_for_interval(interval: USBarInterval) -> str:
                 "rule": "verified_timeframe_only",
                 "interval": interval.value if isinstance(interval, USBarInterval) else None,
                 "supported": sorted(i.value for i in _INTERVAL_TO_TIMEFRAME),
-            },
-        )
-    return mapped
-
-
-def interval_for_timeframe(timeframe: str) -> USBarInterval:
-    mapped = _TIMEFRAME_TO_INTERVAL.get(timeframe)
-    if mapped is None:
-        raise DataContractError(
-            "unknown Dukascopy timeFrame",
-            details={
-                "vendor": _VENDOR,
-                "field": "timeFrame",
-                "rule": "verified_timeframe_only",
             },
         )
     return mapped
@@ -895,7 +878,6 @@ __all__ = [
     "decode_jetta_candles",
     "dukascopy_jetta_instrument_code",
     "instrument_id_for_dukascopy_code",
-    "interval_for_timeframe",
     "loads_dukascopy_json",
     "require_offer_side",
     "supported_bar_intervals",

@@ -22,9 +22,11 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, is_dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, cast
 
 import httpx
 
+from application.ports.agent_model_provider import ModelReasoningEffort
 from application.services.external_note_interpretation_service import (
     ExternalNoteInterpretationService,
 )
@@ -33,11 +35,12 @@ from domain.common.errors import TradingPartnerError
 from domain.external_note.attribution import attributed_blocks
 from domain.external_note.enums import NoteCoverage
 from domain.external_note.models import ExternalNoteRevision
+from infrastructure.config.opencode import is_free_cli_model
 from infrastructure.providers.llm.note_evaluation_protocol import (
     EvaluationProtocolProvider,
     profile_for,
 )
-from infrastructure.providers.llm.opencode_cli import NOTE_CLI_MODELS, OpenCodeCliNoteProvider
+from infrastructure.providers.llm.opencode_cli import OpenCodeCliNoteProvider
 from infrastructure.providers.llm.opencode_go import (
     OpenCodeGoModelProvider,
     OpenCodeZenModelProvider,
@@ -153,15 +156,17 @@ def load_corpus(path: Path, *, authorized: bool = False) -> dict:
     return data
 
 
-def variant(value: str, *, allow_contributor: bool = False) -> tuple[str, str]:
+def variant(
+    value: str, *, allow_contributor: bool = False
+) -> tuple[str, ModelReasoningEffort | Literal["provider_default"]]:
     model, effort = value.rsplit(":", 1)
     if (
         not SAFE_ID.fullmatch(model)
         or effort not in EFFORTS
-        or ("contributor" in model and not allow_contributor)
+        or ("contributor" in model.casefold() and not allow_contributor)
     ):
         raise ValueError("Invalid/unsupported variant; Contributor models are excluded")
-    return model, effort
+    return model, cast("ModelReasoningEffort | Literal['provider_default']", effort)
 
 
 def mechanical_checks(payload: dict, case: dict) -> dict:
@@ -194,6 +199,7 @@ def code_fingerprint() -> str:
     files = [
         ROOT / "src/application/services/external_note_interpretation_service.py",
         ROOT / "src/domain/external_note/attribution.py",
+        ROOT / "src/infrastructure/config/opencode.py",
         Path(__file__),
     ]
     files += sorted((ROOT / "src/infrastructure/providers/llm").rglob("*.py"))
@@ -412,9 +418,8 @@ async def evaluate(args) -> None:
             raise ValueError(
                 "Selected-model protocol requires serial execution and no outer retries"
             )
-        for model, effort in variants:
-            if profile_for(provider_kind, model)["effort"] != effort:
-                raise ValueError("Requested effort must match the frozen documented profile")
+        if provider_kind == "opencode_cli":
+            raise ValueError("Documented HTTP protocols require OpenCode Go or Zen")
         if (
             args.live
             and provider_kind == "opencode_go"
@@ -422,9 +427,9 @@ async def evaluate(args) -> None:
         ):
             raise ValueError("Confirm Go extra usage is disabled before this selected-model run")
     if provider_kind == "opencode_cli":
-        if any(m not in NOTE_CLI_MODELS or e != "provider_default" for m, e in variants):
+        if any(not is_free_cli_model(m) or e != "provider_default" for m, e in variants):
             raise ValueError(
-                "CLI evaluation requires allowlisted models and provider_default effort"
+                "CLI evaluation requires free non-Contributor models and provider_default effort"
             )
         if getattr(args, "direct", False):
             raise ValueError("CLI evaluation uses the production proxy policy; --direct is Go-only")
@@ -475,11 +480,28 @@ async def evaluate(args) -> None:
     if not args.run_dir:
         raise ValueError("--run-dir is required for live evaluation")
     settings = load_settings()
+    if not settings.opencode_enabled:
+        raise ValueError("Live model evaluation requires OPENCODE_ENABLED=true")
+    model_profiles = settings.opencode_model_profiles
+    frozen_profiles = {
+        (model, effort): profile_for(provider_kind, model_profiles.get(model), effort)
+        for model, effort in variants
+    } if documented else {}
+    cli_profiles = {
+        model: settings.approved_opencode_cli_profile(model) for model, _ in variants
+    } if provider_kind == "opencode_cli" else {}
+    manifest["model_profiles"] = {
+        model: model_profiles[model].model_dump(mode="json")
+        for model, _ in variants
+        if model in model_profiles
+    }
     direct = getattr(args, "direct", False)
     proxy_url = None if direct else settings.provider_proxy_url
-    config = settings.resolved_external_note_analysis_config
-    if provider_kind == "opencode_zen":
-        config = settings.resolved_agent_llm_configs.get("opencode_zen")
+    config = None
+    if provider_kind == "opencode_go":
+        config = settings.resolved_external_note_analysis_config
+    if config is None and provider_kind != "opencode_cli":
+        config = settings.resolved_agent_llm_configs.get(provider_kind)
     if config is None and provider_kind != "opencode_cli":
         raise ValueError("Note provider is not configured")
     manifest["network"] = {
@@ -491,9 +513,7 @@ async def evaluate(args) -> None:
         manifest["cli_executable"] = str(
             Path(getattr(args, "cli_executable", None) or settings.external_note_cli_executable)
         )
-        manifest["cli_policy"] = (
-            "Production isolated CLI adapter; 32000 reasoning-model output budget"
-        )
+        manifest["cli_policy"] = "Production isolated CLI adapter with owner-approved free models"
     prepare_run(args.run_dir, manifest)
     # Private snapshots make each experiment independently reviewable even after
     # the source checkout or shared corpus changes. Never print these snapshots.
@@ -504,7 +524,9 @@ async def evaluate(args) -> None:
         for source in (
             Path(__file__),
             ROOT / "src/application/services/external_note_interpretation_service.py",
+            ROOT / "src/infrastructure/config/opencode.py",
             ROOT / "src/infrastructure/providers/llm/opencode_cli.py",
+            ROOT / "src/infrastructure/providers/llm/opencode_go.py",
             ROOT / "src/infrastructure/providers/llm/note_evaluation_protocol.py",
             ROOT / "src/infrastructure/providers/llm/note_output_compat.py",
             ROOT / "src/domain/external_note/attribution.py",
@@ -519,9 +541,13 @@ async def evaluate(args) -> None:
         provider_type = (
             OpenCodeZenModelProvider if provider_kind == "opencode_zen" else OpenCodeGoModelProvider
         )
-        directory_provider = provider_type(config, proxy_url=proxy_url, trust_env=not direct)
+        directory_provider = provider_type(
+            config, model_profiles=model_profiles, proxy_url=proxy_url, trust_env=not direct
+        )
         try:
-            catalog = await directory_provider.list_models(force_refresh=True)
+            catalog = await directory_provider.list_models(
+                force_refresh=True, include_evaluation_models=documented
+            )
         finally:
             await directory_provider.aclose()
         supported = {item.id: item.reasoning_efforts for item in catalog.models}
@@ -533,9 +559,9 @@ async def evaluate(args) -> None:
         {
             "checked_at": datetime.now(UTC).isoformat(),
             "selected": {m: supported[m] for m, _ in variants},
-            "frozen_profiles": {m: profile_for(provider_kind, m) for m, _ in variants}
-            if documented
-            else {},
+            "frozen_profiles": {
+                f"{model}:{effort}": profile for (model, effort), profile in frozen_profiles.items()
+            },
             "caveat": (
                 "CLI allowlist only; availability/version need separate public metadata evidence."
                 if provider_kind == "opencode_cli"
@@ -587,6 +613,7 @@ async def evaluate(args) -> None:
             if provider_kind == "opencode_cli":
                 provider = OpenCodeCliNoteProvider(
                     model=model,
+                    profile=cli_profiles[model],
                     executable=manifest["cli_executable"],
                     timeout_seconds=args.timeout,
                     proxy_url=proxy_url,
@@ -595,6 +622,7 @@ async def evaluate(args) -> None:
                 provider = EvaluationProtocolProvider(
                     provider=provider_kind,
                     model=model,
+                    profile=frozen_profiles[(model, effort)],
                     api_key=config.api_key,
                     client=shared_client,
                 )
@@ -608,6 +636,7 @@ async def evaluate(args) -> None:
                     replace(
                         config, model=model, timeout_seconds=args.timeout, reasoning_effort=effort
                     ),
+                    model_profiles=model_profiles,
                     proxy_url=proxy_url,
                     trust_env=not direct,
                 )

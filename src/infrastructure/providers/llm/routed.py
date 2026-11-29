@@ -222,7 +222,9 @@ class RoutedAgentModelProvider(AgentModelProvider):
         self._provider = provider
         self._vendor = vendor
         self._resilience = resilience
-        for field in ("config", "model", "reasoning_mode", "reasoning_effort"):
+        for field in (
+            "config", "model", "reasoning_mode", "reasoning_effort", "configured_reasoning_efforts"
+        ):
             if hasattr(provider, field):
                 setattr(self, field, getattr(provider, field))
 

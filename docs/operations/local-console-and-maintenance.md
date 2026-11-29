@@ -182,7 +182,7 @@ uv run python scripts/evaluate_copilot_research_live.py --live --reasoning-effor
 
 ```sh
 uv run python scripts/evaluate_copilot_research_live.py \
-  --workflow-holdout "$review_dir/capture" --expected-model opencode_go/deepseek-v4.1-flash \
+  --workflow-holdout "$review_dir/capture" --expected-model "$approved_provider_model" \
   --reasoning-effort max --run-id "$run_id"
 ```
 
@@ -190,144 +190,52 @@ uv run python scripts/evaluate_copilot_research_live.py \
 
 ### OpenCode Zen / Go Provider（可选）
 
-OpenCode Zen 与 Go 在 Console 中是两个独立 Provider，拥有不同的模型目录、Base URL
-和计费/entitlement 路径，但默认共用同一把 OpenCode 账户 API key。按
-[OpenCode Zen](https://opencode.ai/docs/zen/) 或 [OpenCode Go](https://opencode.ai/docs/go/)
-的控制台连接流程复制 API key，再写入项目私有 `.env`：
+OpenCode 默认停用。旧设置中的 Key、模型、CLI 和 Monitor 备用项由
+`OPENCODE_ENABLED` 控制。若原 Monitor 主模型选的是 OpenCode，停用后复合模型判断暂停，
+确定性规则继续运行。Agent 菜单仍可使用已配置的其他提供商，Trade Retro 保留确定性摘要。
+
+重新接入时，先将 `OPENCODE_ENABLED` 设为 `true`，再填写每个需要接入的端点的模型
+ID（`OPENCODE_GO_MODEL` 或 `OPENCODE_ZEN_MODEL`）和账户 `OPENCODE_API_KEY`。
+也可用 `OPENCODE_GO_API_KEY` 或 `OPENCODE_ZEN_API_KEY` 单独覆盖密钥。
+Go 和 Zen 使用独立的端点与模型目录。只有已配置密钥和模型的端点才会出现于 Agent 菜单。
+设定 `LLM_PROVIDER=opencode_go` 或 `opencode_zen` 可将相应端点用作共享模型。
+[OpenCode Go 接入](https://opencode.ai/docs/go/) · [OpenCode Zen 接入](https://opencode.ai/docs/zen/)
+
+模型目录由服务端读取。未配置协议的模型走 Chat Completions。使用 Responses、Messages
+或需要特殊推理档位时，以实际模型 ID 为键在 `OPENCODE_MODEL_PROFILES` 填写 JSON。
+以下占位符应换成已核对的模型 ID：
 
 ```dotenv
-OPENCODE_API_KEY=
-OPENCODE_GO_BASE_URL=https://opencode.ai/zen/go/v1
-OPENCODE_GO_MODEL=deepseek-v4.1-flash
-EXTERNAL_NOTE_ANALYSIS_MODEL=deepseek-v4.1-flash
-EXTERNAL_NOTE_ANALYSIS_TIMEOUT_SECONDS=300
-OPENCODE_ZEN_BASE_URL=https://opencode.ai/zen/v1
-OPENCODE_ZEN_MODEL=gpt-5.6-luna
+OPENCODE_MODEL_PROFILES='{"YOUR_MODEL_ID":{"protocol":"responses","reasoning_mode":"effort","reasoning_efforts":["high","xhigh"]}}'
 ```
 
-Go 当前默认使用目录中的 `deepseek-v4.1-flash`，与[官方模型清单](https://dev.opencode.ai/docs/console/go/#endpoints)一致。旧的 `deepseek-flash` 名称在本次最小请求中返回 HTTP 400，而确切的 V4.1 名称返回成功。升级源码不会覆盖显式保存的模型选择；遇到同类问题时，先核对目录及最小合成请求，再由所有者决定更新相应模型字段，避免把服务拒绝请求误判为笔记或研究答案质量问题。
+`protocol` 支持 `chat`、`responses` 和 `messages`，`reasoning_mode` 可选
+`none`、`effort` 或 `thinking`。`none` 省略推理字段。目录可读仍需单独核对模型
+使用权限。Go 请求使用稳定工作流身份的散列值作为 `x-opencode-session`，
+包括流式、目录、重试与结构修复。Zen 使用其端点的标准认证头。Go Chat Completions 和 Responses
+由上游决定输出预算，Messages 保留必填预算，Zen 保留本地输出上限。
+接入使用 Trading Partner 私有配置，浏览器只收到模型信息。
 
-配置公共 key 后，Console Agent 下拉框同时显示 `opencode_go` 与 `opencode_zen`，并从
-各自服务端短时缓存 `/models` 目录。`OPENCODE_GO_API_KEY` 与
-`OPENCODE_ZEN_API_KEY` 仅作为可选的 Provider 专用覆盖。目录可读不等于某个付费模型已有
-推理 entitlement；401/403 仍作为 typed Provider error 返回。若要让 Monitor 以其中一个
-作为主判断层，另设：
+首页 **Your Notes** 的 **Sync Moomoo Notes** 只捕获笔记。Journal 的 **Refresh Sources**
+可在所有者明确授权私人正文处理后请求首次解读。首次解读和升级复核分别要求明确配置
+`EXTERNAL_NOTE_ANALYSIS_MODEL` 和 `EXTERNAL_NOTE_REVIEW_MODEL`，两者沿用显式接入的
+OpenCode Go 密钥。推理档分别通过对应的 `*_REASONING_EFFORT` 配置；单次超时上限为 300 秒。
+若选用 Contributor 模型，还需所有者明确接受提示及补全用于训练，并配置
+`EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true`。草稿的结构、来源归属与复核要求继续适用。
 
-```dotenv
-LLM_PROVIDER=opencode_go
-MONITOR_JUDGMENT_ENABLED=true
-```
+首次解读可另行启用 `EXTERNAL_NOTE_CLI_FALLBACK_ENABLED`。需要 OpenCode 1.18.0 或更新版本，
+并设置 `EXTERNAL_NOTE_CLI_FALLBACK_MODEL`；第二个备用可用
+`EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL` 设置。所有者须核实模型免费、数据不会用于训练，
+且账户与实际使用地区符合条款，然后在对应模型的 `OPENCODE_MODEL_PROFILES` 中设
+`cli_output_tokens` 明确批准。仅限非 Contributor 的免费模型 ID。
+如需已知的引用序号表示兼容，可在该模型条目中设 `normalize_note_ordinals=true`。
 
-Go 的 `muse-spark-1.2-contributor`、`muse-spark-1.3-contributor` 以及 Grok 4.5/4.6
-使用 Responses API。Contributor 模型允许使用提示词和补全训练未来模型，并受 Meta 地域
-政策限制；只有所有者明确接受该条款并配置
-`EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true` 后，才允许任一 Contributor 模型接收
-私密研究内容。订阅限额、模型
-entitlement、地域限制与上游故障会保留为 typed Provider error，
-不会静默切换成行情事实或安静规则。该适配不会读取 `~/.local/share/opencode/auth.json`，
-不会把任一 API key 发给浏览器，也不发布原生 Web Search。
-
-所有 OpenCode Go HTTP 请求（Chat Completions、Responses、Messages、流式响应与模型
-目录）都会携带 `x-opencode-session`。Agent 对话使用 Conversation ID，笔记解释/升级复核
-使用 Note ID，Monitor 判断使用 Monitor ID，Trade Retro 使用幂等键作为稳定工作流身份；
-适配器发送前统一做不可逆散列，所以这些内部 ID 不会原样离开进程。同一工具循环、重试或
-结构修复复用同一值，不同工作流不会有意共用会话。该要求仅适用于 Go，Zen 请求不附加此头。
-
-日常入口是首页 **Your Notes**：先在 Moomoo 写笔记，再按 **Sync Moomoo Notes**
-同步。该入口只捕获笔记，不解释正文、不刷新券商；无需先创建研究档案。随后可在 Codex
-明确请求读取并讨论指定笔记，需要留存时再请求记录本次结论。升级后请重连 MCP。
-
-Journal 的 `Refresh Sources` 是另行授权的解释流程：扫描本机 Moomoo 缓存并快速返回；
-在已有私人正文处理授权下，新 revision 的正文会在
-后台发送给单独配置的 OpenCode Go 模型，默认 `deepseek-v4.1-flash / max`，使用
-300 秒单次超时；首次解读模型和推理档可按下文独立配置。该授权只覆盖笔记结构化草稿，关闭 Web Search，且不能确认 Research 状态、
-创建 Monitor 或授权订单。未署名段落确定性视为本人观点，明确姓名前缀保留为外部观点。
-
-默认主调用使用 `deepseek-v4.1-flash / max`。设置 `LLM_PROVIDER=opencode_go` 后，Monitor、
-事件解释、复盘与 Agent 复用 `OPENCODE_GO_MODEL`；笔记的两个模型字段独立配置。
-复合 Monitor 持续记录 `PROVIDER_REQUEST_REJECTED` 时，可先用完全合成的请求核对当前模型
-标识。旧的 `deepseek-flash` 在本机 Go 端点返回 400，改用 `deepseek-v4.1-flash` 后
-同一端点可返回有效判断。改动共享配置后重启 Console API，再查看下一次 Monitor 定时运行的回执。
-[OpenCode Go 模型目录](https://opencode.ai/docs/console/go/)
-
-首次笔记解读另有 `EXTERNAL_NOTE_ANALYSIS_REASONING_EFFORT`，留空沿用 `max`；
-该值同时用于实际请求和结果回执。例如显式配置 GPT6 Luna high 与 Beam 免费备用：
-
-```dotenv
-EXTERNAL_NOTE_ANALYSIS_MODEL=gpt-6-luna
-EXTERNAL_NOTE_ANALYSIS_REASONING_EFFORT=high
-```
-
-笔记首次意图解读可显式启用官方 OpenCode CLI 备用路径，Beam 示例：
-
-```dotenv
-EXTERNAL_NOTE_CLI_FALLBACK_ENABLED=true
-EXTERNAL_NOTE_CLI_FALLBACK_MODEL=beam-free
-EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL=deepseek-v4.1-flash-free
-EXTERNAL_NOTE_CLI_EXECUTABLE=/opt/homebrew/bin/opencode
-```
-
-需要本机安装 OpenCode 1.18.0 或更新版本；升级 Homebrew 安装可运行
-`brew upgrade opencode`。模型仅允许 Space Bunny、Cat Jam、LongCat 2.5 Preview、
-Step 5 Preview、DeepSeek V4.1 Flash（`deepseek-v4.1-flash-free`）、
-GLM-5.3-Flash（`glm-5.3-flash-free`）、MiniMax M3.1 Flash Free
-（`minimax-m3.1-flash-free`）、Beam Free（`beam-free`）的免费 ID，
-默认 Space Bunny。Beam 不用于训练、保留 30 天，使用前需核对账户及实际使用地区是否受支持。
-主模型限流、超时、服务不可用、额度或
-本地排队失败，以及一次格式修复后仍未通过校验，才进入备用路径；鉴权、配置、
-授权失败和取消不触发切换。升级复核草稿与 Monitor 使用各自已有配置。
-`EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL` 留空不启用第三级；上面的配置按
-Luna → Beam CLI → DeepSeek Flash Free CLI 顺序切换。每一级使用同一份原始笔记、
-上一版解释和澄清上下文，各自保留最多一次结构修复；不会把失败输出传给下一级。
-任一级成功即停止，鉴权/配置错误或取消也立即停止；两级 CLI 都受总开关控制。
-
-CLI 通过标准输入接收文本，使用所有者临时目录隔离配置、会话、缓存和日志，结束或
-取消后清理；不会复用个人 OpenCode 会话。官方客户端保留工具声明，所有操作均要求
-审批，非交互运行自动拒绝审批且不传 `--auto`。出现工具事件的结果直接拒绝。
-文本 JSON 转为笔记提取参数后仍通过原 schema、作者归属校验及最多一次结构修复。
-结果记录实际 `opencode_cli` 来源、模型 ID 和 `provider_default` 推理档；不将客户端
-默认推理冒充为 `max`。主调用失败码只写入无正文诊断。免费额度和模型可用性由上游决定。
-CLI 同样使用 `PROVIDER_PROXY_URL`：显式代理覆盖桌面继承的代理和通配绕过设置，
-仅保留 localhost 回环通信直连。未配置时沿用进程代理。代理凭据只进入子进程环境，
-不进入命令行或诊断。保留 TLS 证书校验，允许继承 `SSL_CERT_FILE`、`SSL_CERT_DIR`
-及 `NODE_EXTRA_CA_CERTS`，不继承关闭证书校验的开关。
-失败诊断区分 TLS 校验、上游 HTTP 错误、工具操作拒绝、子进程退出、输出超限和响应未完成，
-只记录封闭类别、HTTP 状态及是否已有部分输出；不保存错误正文、请求头或代理地址。
-证书校验失败、截断或未知结局不通过自动重试隐藏；先检查代理路由和本机信任配置。
-Cat Jam、DeepSeek、GLM-5.3-Flash、LongCat、MiniMax 与 Beam 免费 CLI 模型的推理与最终 JSON 共用输出预算；
-为它们预留 32,000 token，
-其他 CLI 模型仍为 8,000。原有单次超时、正文大小、schema、作者归属和一次格式修复
-上限保持有效。客户端因 `length` 结束时记录 `token_limit` 并拒绝未完成结果，
-不再与连接失败混为一类。
-Go 的 Chat Completions 与 Responses 请求不发送客户端输出 token 上限，包括服务内原有的
-384/5000/8000 预算；普通调用、流式和重试策略一致。平台自身限制、超时与输出结构校验保留。
-Messages 协议仍保留其必需的 `max_tokens`；Zen 和其他 Provider 的预算不变。
-Console 会保留浏览器中主动选择的 Provider/模型；默认值更新不覆盖已有选择，需在模型菜单
-选择 `opencode_go` → `deepseek-v4.1-flash` 才会改变该浏览器的既有选择。
-
-升级复核默认配置：
-
-```dotenv
-EXTERNAL_NOTE_REVIEW_MODEL=deepseek-v4.1-flash
-EXTERNAL_NOTE_REVIEW_REASONING_EFFORT=max
-```
-
-Contributor 是可选替代模型。所有者明确接受训练条款时，才可使用：
-
-```dotenv
-EXTERNAL_NOTE_REVIEW_MODEL=muse-spark-1.3-contributor
-EXTERNAL_NOTE_REVIEW_REASONING_EFFORT=high
-EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true
-```
-
-示例使用 `high`；Muse 1.3 的模型菜单也提供 `xhigh`，选定档位原样发送到
-Responses API。当前 Go 路由拒绝 `reasoning.effort=max`（HTTP 400），因此菜单不发布
-该档位，也不把它静默映射成 `xhigh`；待上游支持后再更新能力目录。
-OpenCode Go 的 `omen-alpha` 从实时模型目录发现，显式使用 Chat Completions 路由，
-可在 Agent 模型菜单选择，也可作为独立配置的 review model；接入本身不会切换生产模型。
-关闭 opt-in 或将其遗漏会在配置阶段 fail closed，不会静默把私人正文发送给 Contributor。
-升级复核的结构错误最多修复一次；忠实度守卫拒绝的时间、数字或行动条件立即失败，
-保留精确错误码，不进入结构修复重发。失败草稿不被采纳；复核任务数不等于模型请求数。
+CLI 在超时、服务不可用、限流或用尽结构修复后使用同一份原文及上下文；
+鉴权、配置、授权失败或取消会停止。重复配置的备用 ID 只使用一次。CLI 通过标准输入接收正文，
+使用所有者临时目录隔离配置、会话、缓存和日志，结束后清理。工具操作被拒绝。
+`PROVIDER_PROXY_URL` 覆盖继承的代理，保留回环通信和证书校验。结果保留实际模型与
+`provider_default` 档位，并重新经过 schema 和作者归属校验。超出输出预算会记录
+`token_limit`。这些备用项仅用于首次解读。
 
 该入口现已扩展为 provider-neutral `Refresh Sources`。可用
 `uv run trading-partner-observation-sync` 同步全部配置来源，或通过 `--source MOOMOO_NOTE`
@@ -379,22 +287,21 @@ endpoint URL、响应正文、异常文本、请求体、headers 或 API key。
 通知固定显示在会话滚动区上方，关闭后会在本机保留最近 50 个 turn 的展示偏好；关闭
 通知不会删除失败 turn、错误码或 Provider 审计，新失败仍会自动出现。
 
-曾配置的 Ox Alpha Free 使用模型 ID `x-preview-f-free`。11 月 15 日复核时该 ID 已不在
-Zen 公开目录中。选择备用模型前，先核对当前目录并用合成请求验证可用性和输出结构。
-[Zen 模型目录](https://opencode.ai/zen/v1/models)
-
 ### 复合 Monitor 模型
 
-Composite Monitor 与 Agent 的默认模型分开配置。Monitor 默认使用：
+启用复合判断后，Monitor 默认与 Agent 共用 DeepSeek 官方端点。填写 `DEEPSEEK_API_KEY` 即可使用
+`DEEPSEEK_MODEL`（默认 `deepseek-v4-flash`），新安装未配置备用模型。若要使用百炼的独立 Monitor
+主模型和备用模型，请提供有效的 `BAILIAN_API_KEY` 并显式配置：
 
 ```dotenv
+LLM_PROVIDER=bailian
 MONITOR_JUDGMENT_MODEL=deepseek-v4-flash-0731
 MONITOR_JUDGMENT_FALLBACK_PROVIDER=bailian
 MONITOR_JUDGMENT_FALLBACK_MODEL=qwen3.8-max
 MONITOR_JUDGMENT_FALLBACK_REASONING_EFFORT=high
 ```
 
-主模型走百炼 Chat Completions 并携带 `response_format=json_object`。若首次内容不是完整
+此例中的主模型走百炼 Chat Completions 并携带 `response_format=json_object`。若首次内容不是完整
 合约 JSON，只允许一次 structure-only 重试；重试不得改变 feature snapshot、确认状态或
 事实判断。备用 Qwen 继续走百炼 Responses。
 
@@ -412,8 +319,7 @@ Monitor 将该失败作为本轮结果。
 
 ### 笔记解析的模型选择与忠实度
 
-Go 模型目录是可选模型清单，不代表每个模型都适合笔记解析或支持相同请求协议。
-Grok 4.7 与 GPT 6 Luna 使用官方指定的 Responses 路径；目录发现本身不切换现用模型。
+模型目录提供可选 ID；所用模型与协议由所有者明确配置。
 模型更贵或输出更长不能作为升级依据。比较应使用同一输入、作者归属、网络配置、超时
 与结构校验，并分别记录内容忠实度、请求兼容性和服务可用性；连接失败属于明确失能，
 不归类为理解错误，但必须留在端到端通过率的分母。

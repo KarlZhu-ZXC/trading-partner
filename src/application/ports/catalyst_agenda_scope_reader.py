@@ -7,7 +7,6 @@ from typing import Protocol
 
 from domain.catalyst_agenda.enums import AgendaScopeReason
 from domain.common.enums import ResearchSubjectType
-from domain.instruments.models import Instrument
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,5 +29,3 @@ class CatalystAgendaScopeReader(Protocol):
     def subject_exists(self, subject_id: str) -> bool: ...
 
     def instrument_exists(self, instrument_id: str) -> bool: ...
-
-    def get_instrument(self, instrument_id: str) -> Instrument | None: ...

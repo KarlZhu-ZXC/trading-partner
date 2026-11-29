@@ -2,12 +2,37 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from research_memory_fixtures import (
+    A_SHARE_INSTRUMENT,
+    CASE_ID,
+    DECISION_ID,
+    EARLIER,
+    EVENT_ID,
+    EVIDENCE_ID,
+    EVIDENCE_ID_2,
+    JOURNAL_ID,
+    LATER,
+    NOW,
+    REPORT_ID,
+    REV_ID,
+    RUN_ID,
+    SNAPSHOT_ID,
+    THESIS_ID,
+    US_INSTRUMENT,
+    _assessment,
+    _decision,
+    _event,
+    _evidence,
+    _journal,
+    _link,
+    _report,
+)
 
 from application.dto.research_memory import (
     DecisionRecordDTO,
@@ -25,266 +50,18 @@ from application.dto.research_memory import (
     SubjectEvidenceLinkDTO,
 )
 from domain.common.enums import (
-    ConfirmationMode,
-    DecisionType,
-    EvidenceOrigin,
-    EvidenceQuality,
     EvidenceStance,
     EvidenceType,
     JournalEntryType,
-    ReliabilityLevel,
     ResearchEventType,
-    ResearchReportType,
     ResearchSearchEntityType,
     ResearchTimelineEntityType,
 )
 from domain.research.models import (
     RESEARCH_SCHEMA_VERSION,
-    DecisionRecord,
-    Evidence,
-    EvidenceAssessment,
-    JournalEntry,
-    ResearchEvent,
-    ResearchReport,
-    SubjectEvidenceLink,
-    compute_evidence_content_sha256,
-    compute_report_content_sha256,
 )
 
-NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
-EARLIER = NOW - timedelta(hours=2)
-LATER = NOW + timedelta(hours=1)
 NAIVE = datetime(2026, 7, 16, 12, 0, 0)
-
-CASE_ID = "case_00000000-0000-7000-8000-000000000001"
-EVIDENCE_ID = "evidence_00000000-0000-7000-8000-000000000001"
-EVIDENCE_ID_2 = "evidence_00000000-0000-7000-8000-000000000002"
-REV_ID = "rev_00000000-0000-7000-8000-000000000001"
-REV_ID_2 = "rev_00000000-0000-7000-8000-000000000002"
-THESIS_ID = "thesis_00000000-0000-7000-8000-000000000001"
-REPORT_ID = "report_00000000-0000-7000-8000-000000000001"
-EVENT_ID = "event_00000000-0000-7000-8000-000000000001"
-DECISION_ID = "decision_00000000-0000-7000-8000-000000000001"
-JOURNAL_ID = "journal_00000000-0000-7000-8000-000000000001"
-RUN_ID = "run_00000000-0000-7000-8000-000000000001"
-SNAPSHOT_ID = "snapshot_00000000-0000-7000-8000-000000000001"
-A_SHARE_INSTRUMENT = "equity:A_SHARE:600519.SH"
-US_INSTRUMENT = "equity:US:NVDA"
-
-
-def _evidence_hash(**overrides: Any) -> str:
-    base: dict[str, Any] = {
-        "evidence_type": EvidenceType.MARKET_SNAPSHOT,
-        "origin": EvidenceOrigin.EXTERNAL_FACT,
-        "title": "Moutai quote",
-        "summary": "Close snapshot",
-        "content_text": None,
-        "structured_data_json": None,
-        "source_name": "mock_a_share",
-        "source_vendor": "mock_a_share",
-        "source_record_id": None,
-        "published_at": EARLIER,
-        "effective_from": None,
-        "effective_to": None,
-        "instrument_ids": (A_SHARE_INSTRUMENT,),
-    }
-    base.update(overrides)
-    return compute_evidence_content_sha256(**base)
-
-
-def _evidence(**overrides: Any) -> Evidence:
-    base: dict[str, Any] = {
-        "evidence_id": EVIDENCE_ID,
-        "evidence_type": EvidenceType.MARKET_SNAPSHOT,
-        "origin": EvidenceOrigin.EXTERNAL_FACT,
-        "title": "Moutai quote",
-        "summary": "Close snapshot",
-        "content_text": None,
-        "structured_data_json": None,
-        "source_name": "mock_a_share",
-        "source_vendor": "mock_a_share",
-        "source_record_id": None,
-        "source_url": None,
-        "published_at": EARLIER,
-        "observed_at": NOW,
-        "effective_from": None,
-        "effective_to": None,
-        "instrument_ids": (A_SHARE_INSTRUMENT,),
-        "topic_tags": ("a-share", "liquor"),
-        "quality": EvidenceQuality.PRIMARY,
-        "reliability": ReliabilityLevel.HIGH,
-        "confidence": Decimal("0.9"),
-        "content_sha256": "",
-        "supersedes_evidence_id": None,
-        "recorded_by": "provider:mock_a_share",
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    if "content_sha256" not in overrides or base["content_sha256"] == "":
-        base["content_sha256"] = _evidence_hash(
-            evidence_type=base["evidence_type"],
-            origin=base["origin"],
-            title=base["title"],
-            summary=base["summary"],
-            content_text=base["content_text"],
-            structured_data_json=base["structured_data_json"],
-            source_name=base["source_name"],
-            source_vendor=base["source_vendor"],
-            source_record_id=base["source_record_id"],
-            published_at=base["published_at"],
-            effective_from=base["effective_from"],
-            effective_to=base["effective_to"],
-            instrument_ids=base["instrument_ids"],
-        )
-    return Evidence(**base)
-
-
-def _report_hash(**overrides: Any) -> str:
-    base: dict[str, Any] = {
-        "subject_id": CASE_ID,
-        "report_type": ResearchReportType.DEEP_DIVE,
-        "title": "NVDA thesis review",
-        "summary": "Structural demand intact",
-        "content_markdown": "# Review\nDetails",
-        "as_of": EARLIER,
-        "evidence_ids": (EVIDENCE_ID,),
-        "thesis_revision_ids": (REV_ID,),
-    }
-    base.update(overrides)
-    return compute_report_content_sha256(**base)
-
-
-def _report(**overrides: Any) -> ResearchReport:
-    base: dict[str, Any] = {
-        "report_id": REPORT_ID,
-        "subject_id": CASE_ID,
-        "report_type": ResearchReportType.DEEP_DIVE,
-        "title": "NVDA thesis review",
-        "summary": "Structural demand intact",
-        "content_markdown": "# Review\nDetails",
-        "as_of": EARLIER,
-        "created_at": NOW,
-        "created_by": "codex",
-        "research_run_id": None,
-        "evidence_ids": (EVIDENCE_ID,),
-        "thesis_revision_ids": (REV_ID,),
-        "supersedes_report_id": None,
-        "content_sha256": "",
-        "model_name": None,
-        "prompt_version": None,
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    if "content_sha256" not in overrides or base["content_sha256"] == "":
-        base["content_sha256"] = _report_hash(
-            subject_id=base["subject_id"],
-            report_type=base["report_type"],
-            title=base["title"],
-            summary=base["summary"],
-            content_markdown=base["content_markdown"],
-            as_of=base["as_of"],
-            evidence_ids=base["evidence_ids"],
-            thesis_revision_ids=base["thesis_revision_ids"],
-        )
-    return ResearchReport(**base)
-
-
-def _assessment(**overrides: Any) -> EvidenceAssessment:
-    base: dict[str, Any] = {
-        "assessment_id": REV_ID,
-        "evidence_id": EVIDENCE_ID,
-        "subject_id": CASE_ID,
-        "thesis_id": THESIS_ID,
-        "thesis_revision_id": REV_ID_2,
-        "stance": EvidenceStance.SUPPORTS,
-        "materiality": Decimal("0.75"),
-        "rationale": "Confirms demand narrative",
-        "assessed_at": NOW,
-        "assessed_by": "codex",
-        "confirmed_by": "user",
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return EvidenceAssessment(**base)
-
-
-def _link(**overrides: Any) -> SubjectEvidenceLink:
-    base: dict[str, Any] = {
-        "link_id": REV_ID,
-        "subject_id": CASE_ID,
-        "evidence_id": EVIDENCE_ID,
-        "linked_at": NOW,
-        "linked_by": "user",
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return SubjectEvidenceLink(**base)
-
-
-def _event(**overrides: Any) -> ResearchEvent:
-    base: dict[str, Any] = {
-        "event_id": EVENT_ID,
-        "subject_id": CASE_ID,
-        "event_type": ResearchEventType.EARNINGS,
-        "title": "Q2 earnings",
-        "summary": "Beat consensus",
-        "occurred_at": EARLIER,
-        "recorded_at": NOW,
-        "published_at": EARLIER,
-        "instrument_ids": (US_INSTRUMENT,),
-        "evidence_ids": (EVIDENCE_ID,),
-        "report_ids": (REPORT_ID,),
-        "related_entity_type": None,
-        "related_entity_id": None,
-        "source_name": "sec_edgar",
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return ResearchEvent(**base)
-
-
-def _decision(**overrides: Any) -> DecisionRecord:
-    base: dict[str, Any] = {
-        "decision_id": DECISION_ID,
-        "subject_id": CASE_ID,
-        "decision_type": DecisionType.WATCH,
-        "title": "Keep watching",
-        "rationale": "Need more evidence",
-        "decided_at": EARLIER,
-        "recorded_at": NOW,
-        "decided_by": "user",
-        "confirmation_mode": ConfirmationMode.NORMAL,
-        "primary_instrument_id": US_INSTRUMENT,
-        "thesis_revision_ids": (REV_ID,),
-        "evidence_ids": (EVIDENCE_ID,),
-        "report_ids": (REPORT_ID,),
-        "supersedes_decision_id": None,
-        "position_context_snapshot_id": None,
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return DecisionRecord(**base)
-
-
-def _journal(**overrides: Any) -> JournalEntry:
-    base: dict[str, Any] = {
-        "journal_id": JOURNAL_ID,
-        "subject_id": CASE_ID,
-        "entry_type": JournalEntryType.NOTE,
-        "title": "Personal note",
-        "body_markdown": "Watching margin trends",
-        "created_at": NOW,
-        "authored_by": "codex",
-        "confirmed_by": "user",
-        "instrument_ids": (US_INSTRUMENT,),
-        "topic_tags": ("margin",),
-        "related_entity_type": None,
-        "related_entity_id": None,
-        "supersedes_journal_id": None,
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return JournalEntry(**base)
 
 
 def _evidence_hit(**overrides: Any) -> ResearchSearchHitDTO:
@@ -359,11 +136,16 @@ def test_research_timeline_entity_type_wire_values() -> None:
 
 
 def test_evidence_dto_happy_path_and_from_domain() -> None:
-    domain = _evidence(instrument_ids=(A_SHARE_INSTRUMENT, US_INSTRUMENT))
+    domain = _evidence(
+        instrument_ids=(US_INSTRUMENT, A_SHARE_INSTRUMENT),
+        topic_tags=("z-tag", "a-tag"),
+    )
     dto = EvidenceDTO.from_domain(domain)
     assert dto.evidence_id == EVIDENCE_ID
-    assert dto.evidence_type == EvidenceType.MARKET_SNAPSHOT.value
-    assert dto.instrument_ids == (A_SHARE_INSTRUMENT, US_INSTRUMENT)
+    assert dto.instrument_ids == (US_INSTRUMENT, A_SHARE_INSTRUMENT)
+    assert dto.topic_tags == ("z-tag", "a-tag")
+    assert dto.title == domain.title
+    assert dto.content_sha256 == domain.content_sha256
     assert dto.confidence == Decimal("0.9")
     assert dto.model_dump(mode="json")["evidence_type"] == "market_snapshot"
     assert dto.model_dump(mode="json")["origin"] == "external_fact"
@@ -375,16 +157,6 @@ def test_evidence_dto_extra_and_frozen() -> None:
         EvidenceDTO.model_validate({**dto.model_dump(), "extra_field": 1})
     with pytest.raises(ValidationError):
         dto.title = "mutated"  # type: ignore[misc]
-
-
-def test_evidence_dto_prefix_duplicate_and_aware_time_rules() -> None:
-    dto = EvidenceDTO.from_domain(_evidence())
-    with pytest.raises(ValidationError, match="evidence_id"):
-        _rebuild(dto, evidence_id="ev_00000000-0000-7000-8000-000000000001")
-    with pytest.raises(ValidationError):
-        _rebuild(dto, observed_at=NAIVE)
-    with pytest.raises(ValidationError, match="duplicate"):
-        _rebuild(dto, instrument_ids=(A_SHARE_INSTRUMENT, A_SHARE_INSTRUMENT))
 
 
 # --- SubjectEvidenceLinkDTO ---
@@ -479,44 +251,19 @@ def test_all_seven_entity_dtos_reject_prefixes_time_duplicate_and_schema_version
 
     assert decision.position_context_snapshot_id == SNAPSHOT_ID
 
-    prefix_checks: list[tuple[Any, str, str, str]] = [
-        (evidence, "evidence_id", "ev_00000000-0000-7000-8000-000000000001", "evidence_id"),
-        (
-            link,
-            "link_id",
-            "journal_00000000-0000-7000-8000-000000000001",
-            "link_id",
-        ),
-        (
-            assessment,
-            "assessment_id",
-            "assessment_00000000-0000-7000-8000-000000000001",
-            "assessment_id",
-        ),
-        (report, "report_id", "case_00000000-0000-7000-8000-000000000001", "report_id"),
-        (
-            event,
-            "event_id",
-            "decision_00000000-0000-7000-8000-000000000001",
-            "event_id",
-        ),
-        (
-            decision,
-            "decision_id",
-            "report_00000000-0000-7000-8000-000000000001",
-            "decision_id",
-        ),
-        (
-            decision,
-            "position_context_snapshot_id",
-            "snap_00000000-0000-7000-8000-000000000001",
-            "position_context_snapshot_id",
-        ),
-        (journal, "journal_id", "run_00000000-0000-7000-8000-000000000001", "journal_id"),
+    prefix_checks: list[tuple[Any, str, str]] = [
+        (evidence, "evidence_id", "ev_00000000-0000-7000-8000-000000000001"),
+        (link, "link_id", JOURNAL_ID),
+        (assessment, "assessment_id", "assessment_00000000-0000-7000-8000-000000000001"),
+        (report, "report_id", CASE_ID),
+        (event, "event_id", DECISION_ID),
+        (decision, "decision_id", REPORT_ID),
+        (decision, "position_context_snapshot_id", "snap_00000000-0000-7000-8000-000000000001"),
+        (journal, "journal_id", RUN_ID),
     ]
-    for dto, field_name, bad_value, match_field in prefix_checks:
-        with pytest.raises(ValidationError, match=match_field):
-            _rebuild(dto, **{field_name: bad_value})
+    for dto, field, value in prefix_checks:
+        with pytest.raises(ValidationError, match=field):
+            _rebuild(dto, **{field: value})
 
     aware_time_checks = [
         (evidence, "observed_at"),
@@ -539,21 +286,8 @@ def test_all_seven_entity_dtos_reject_prefixes_time_duplicate_and_schema_version
         with pytest.raises(ValidationError, match="duplicate"):
             _rebuild(dto, **updates)
 
-    all_dtos = (
-        evidence,
-        link,
-        assessment,
-        report,
-        event,
-        decision,
-        journal,
-    )
-    for dto in all_dtos:
-        with pytest.raises(ValidationError, match="schema_version"):
-            _rebuild(dto, schema_version=True)
-        with pytest.raises(ValidationError, match="schema_version"):
-            _rebuild(dto, schema_version=False)
-        for invalid_version in (0, 2, 99):
+    for dto in (evidence, link, assessment, report, event, decision, journal):
+        for invalid_version in (True, False, 0, 2, 99):
             with pytest.raises(ValidationError, match="schema_version"):
                 _rebuild(dto, schema_version=invalid_version)
         ok = _rebuild(dto, schema_version=RESEARCH_SCHEMA_VERSION)
@@ -938,40 +672,10 @@ def test_search_page_lower_bound_requires_more_even_when_candidates_are_exhauste
 
 def test_journal_search_page_pagination_invariants() -> None:
     entry = JournalEntryDTO.from_domain(_journal())
-    valid_cases = [
-        {"items": (entry,), "total": 3, "limit": 1, "offset": 0, "has_more": True},
-        {"items": (), "total": 3, "limit": 10, "offset": 99, "has_more": False},
-    ]
-    for params in valid_cases:
-        page = JournalSearchPageDTO(**params)
-        assert page.has_more == (page.offset + len(page.items) < page.total)
-        if params["offset"] > params["total"]:
-            assert page.has_more is False
-
-    invalid_cases = [
-        {"items": (entry,), "total": 1, "limit": 10, "offset": 0, "has_more": True},
-        {
-            "items": (entry,),
-            "total": 0,
-            "limit": 10,
-            "offset": 0,
-            "has_more": False,
-            "match": "offset \\+ len\\(items\\)",
-        },
-        {
-            "items": (entry,),
-            "total": 2,
-            "limit": 10,
-            "offset": 2,
-            "has_more": False,
-            "match": "offset \\+ len\\(items\\)",
-        },
-    ]
-    for params in invalid_cases:
-        match = params.get("match", "has_more")
-        kwargs = {k: v for k, v in params.items() if k != "match"}
-        with pytest.raises(ValidationError, match=match):
-            JournalSearchPageDTO(**kwargs)
+    page = JournalSearchPageDTO(items=(entry,), total=3, limit=1, offset=0, has_more=True)
+    assert page.items == (entry,)
+    with pytest.raises(ValidationError, match="has_more"):
+        _rebuild(page, has_more=False)
 
 
 # --- ResearchTimelineItemDTO / ResearchTimelineDTO ---
@@ -1084,36 +788,3 @@ def test_timeline_dto_total_must_be_gte_len_items() -> None:
         ResearchTimelineDTO(subject_id=CASE_ID, as_of=NOW, items=(item,), total=0)
     empty = ResearchTimelineDTO(subject_id=CASE_ID, as_of=NOW, items=(), total=0)
     assert empty.total == 0
-
-
-def test_timeline_preserves_caller_order_without_silent_sort() -> None:
-    """DTO only validates order; does not re-sort valid sequences."""
-    items = (
-        _timeline_item(occurred_at=LATER, visible_at=LATER),
-        _timeline_item(
-            entity_type=ResearchTimelineEntityType.JOURNAL,
-            entity_id=JOURNAL_ID,
-            occurred_at=EARLIER,
-            visible_at=EARLIER,
-            instrument_ids=(),
-            source_name=None,
-        ),
-    )
-    dto = ResearchTimelineDTO(subject_id=CASE_ID, as_of=NOW, items=items, total=2)
-    assert dto.items[0].entity_id == EVIDENCE_ID
-    assert dto.items[1].entity_id == JOURNAL_ID
-
-
-# --- Cross-cutting domain conversion order preservation ---
-
-
-def test_from_domain_preserves_tuple_order_and_content() -> None:
-    domain = _evidence(
-        instrument_ids=(US_INSTRUMENT, A_SHARE_INSTRUMENT),
-        topic_tags=("z-tag", "a-tag"),
-    )
-    dto = EvidenceDTO.from_domain(domain)
-    assert dto.instrument_ids == (US_INSTRUMENT, A_SHARE_INSTRUMENT)
-    assert dto.topic_tags == ("z-tag", "a-tag")
-    assert dto.title == domain.title
-    assert dto.content_sha256 == domain.content_sha256

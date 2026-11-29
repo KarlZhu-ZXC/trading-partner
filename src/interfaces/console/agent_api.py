@@ -502,12 +502,8 @@ def build_agent_runtime_state(
                         "api_style": getattr(config, "api_style", None),
                         "reasoning_mode": getattr(config, "reasoning_mode", None),
                         "reasoning_effort": getattr(config, "reasoning_effort", None),
-                        "reasoning_efforts": (
-                            ["high", "max"]
-                            if getattr(config, "reasoning_mode", "none") == "thinking"
-                            else ["low", "medium", "high", "max"]
-                            if getattr(config, "reasoning_mode", "none") == "effort"
-                            else []
+                        "reasoning_efforts": list(
+                            _configured_reasoning_efforts(model_providers[model_id], config)
                         ),
                         "native_web_search": getattr(config, "native_web_search", None),
                         "web_search_available": (
@@ -529,12 +525,8 @@ def build_agent_runtime_state(
                         "api_style": getattr(endpoint, "api_style", None),
                         "reasoning_mode": getattr(endpoint, "reasoning_mode", None),
                         "reasoning_effort": getattr(endpoint, "reasoning_effort", None),
-                        "reasoning_efforts": (
-                            ["high", "max"]
-                            if getattr(endpoint, "reasoning_mode", "none") == "thinking"
-                            else ["low", "medium", "high", "max"]
-                            if getattr(endpoint, "reasoning_mode", "none") == "effort"
-                            else []
+                        "reasoning_efforts": list(
+                            _configured_reasoning_efforts(model_provider, endpoint)
                         ),
                         "native_web_search": getattr(endpoint, "native_web_search", None),
                         "web_search_available": (
@@ -1134,6 +1126,13 @@ def _reasoning_efforts_for_mode(mode: object) -> tuple[str, ...]:
     return ()
 
 
+def _configured_reasoning_efforts(provider: object, config: object) -> tuple[str, ...]:
+    configured = getattr(provider, "configured_reasoning_efforts", None)
+    if configured is not None:
+        return tuple(configured)
+    return _reasoning_efforts_for_mode(getattr(config, "reasoning_mode", "none"))
+
+
 @router.get("/providers/{provider_id}/models")
 async def list_agent_provider_models(
     provider_id: str,
@@ -1179,7 +1178,7 @@ async def list_agent_provider_models(
             },
         ) from None
 
-    fallback_efforts = _reasoning_efforts_for_mode(getattr(config, "reasoning_mode", "none"))
+    fallback_efforts = _configured_reasoning_efforts(provider, config)
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     candidates = tuple(raw_items) or ((configured_model,) if configured_model else ())

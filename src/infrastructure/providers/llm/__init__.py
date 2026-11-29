@@ -21,6 +21,7 @@ from infrastructure.providers.llm.opencode_go import (
     OpenCodeGoTradeRetroNarrativeProvider,
     OpenCodeZenModelProvider,
     OpenCodeZenMonitorJudgmentProvider,
+    OpenCodeZenTradeRetroNarrativeProvider,
 )
 from infrastructure.providers.llm.responses_codec import ResponsesCodec
 from infrastructure.providers.llm.tavily_agent_web_search import (
@@ -40,6 +41,7 @@ __all__ = [
     "OpenCodeGoTradeRetroNarrativeProvider",
     "OpenCodeZenModelProvider",
     "OpenCodeZenMonitorJudgmentProvider",
+    "OpenCodeZenTradeRetroNarrativeProvider",
     "ResponsesCodec",
     "TavilyAgentWebSearchProvider",
 ]

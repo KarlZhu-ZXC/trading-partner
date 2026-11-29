@@ -39,24 +39,24 @@
 默认只验证语料并展示任务数，不调用模型：
 
 ```sh
-uv run python scripts/evaluate_note_models.py --variant deepseek-v4.1-flash:high
+uv run python scripts/evaluate_note_models.py --variant "$approved_model:high"
 ```
 
-运行合成测试并把结果保存在仓库外：
+实时评测要求在私有配置中显式设置 `OPENCODE_ENABLED=true`。替换下例中的模型并把结果保存在仓库外。
 
 ```sh
 uv run python scripts/evaluate_note_models.py \
-  --variant deepseek-v4.1-flash:high --variant deepseek-v4.1-flash:max \
-  --variant gpt-6-luna:high --variant gpt-6-luna:max \
+  --provider opencode_go --variant "$approved_model:high" --variant "$approved_model:max" \
   --run-dir "$HOME/.local/share/trading-partner/note-evaluations/runs/synthetic-v1" --live
 ```
 
 授权的真实语料可另加 `--corpus /absolute/private/corpus.json --authorize-private`。
 官方免费 CLI 使用 `--provider opencode_cli` 和
-`--variant deepseek-v4.1-flash-free:provider_default`；可用
+`--variant "$approved_free_model:provider_default"`。可用
 `--cli-executable /absolute/path/to/opencode` 指定程序。CLI 复用正式隔离适配器，
-只允许其免费模型白名单，不把服务默认档伪称为 `max`；不支持 `--direct`。
-该模式的 `catalog.json` 仅证明本地白名单，实时可用性、免费政策与上游版本须另行核实。
+要求在 `OPENCODE_MODEL_PROFILES` 中为来源和隐私政策已经核实的非 Contributor 免费模型设置
+`cli_output_tokens`。只记录 `provider_default` 推理档，`--direct` 不适用于 CLI。
+该模式的 `catalog.json` 记录本地批准的模型，实时可用性、免费政策与上游版本须另行核实。
 `--cases id_a,id_b` 选择用例；`--repeats 2` 重复；`--concurrency 4` 限制并发；
 `--timeout 300` 是每次模型调用上限。原服务允许一次格式修复，因此单轮解析可能超过这个时间。
 `--max-retries 3`（默认）表示首次失败后最多再执行三轮解析，共四轮；0 关闭自动重试。
@@ -77,8 +77,9 @@ uv run python scripts/evaluate_note_models.py \
 
 ### 所选 Go / Zen 模型的原生接口
 
-`--documented-protocols` 使用独立评测适配器，按所选模型的官方接口发送请求：
-Chat Completions、Responses、Messages 或 Google 原生函数调用。该适配器不接入正式
+`--documented-protocols` 使用独立评测适配器，要求每个所选模型在
+`OPENCODE_MODEL_PROFILES` 中明确指定协议。可用 Chat Completions、Responses、Messages 或
+仅用于评测的 Google 原生函数调用。该适配器不接入正式
 fallback，不更改应用校验器。协议与档位保存在 `catalog.json` 的 `frozen_profiles`，
 实际请求正文另存 `wire_request_snapshots`；不保存请求头和凭据。
 支持指定强度的模型记录实际请求档位，其余记录 `provider_default`，不能宣称内部推理相同。
@@ -98,8 +99,9 @@ User-Agent 和稳定的不透明 session ID。免费层限制、地区限制及�
 原因码，不将所有 403 都解释成 key 错误，也不伪装官方客户端或更换出口绕过限制。
 官方 CLI 路线使用隔离的 CLI 运行环境，另开实验目录，不能把 CLI 成功合并成原生入口成功。
 
-MiniMax 的 `source_block_ordinals` 若使用 XML 风格的 `{"item": [...]}` 或单元素
-`{"item": "0"}`，只转换这一已知表示形状及其中的整数文本，不补编号、不猜作者，
+已设置 `normalize_note_ordinals=true` 的模型若返回 XML 风格的 `source_block_ordinals`
+（`{"item": [...]}` 或单元素
+`{"item": "0"}`），只转换这一已知表示形状及其中的整数文本，不补编号、不猜作者，
 不删除额外字段；转换后仍经过原 schema 与作者归属校验。真实测试记录另外保留
 `output_adaptations` 中的转换前后参数。其余结构错误仍最多让模型修复一次，不能靠
 填默认值制造成功。结构转换不代表内容正确，必须继续直接对照原文审阅。

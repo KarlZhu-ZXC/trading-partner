@@ -24,9 +24,12 @@ from domain.common.errors import (
 )
 from domain.external_note.enums import NoteCoverage
 from domain.external_note.models import ExternalNoteRevision
+from infrastructure.config.opencode import OpenCodeModelProfile
 from infrastructure.providers.llm.opencode_cli import OpenCodeCliNoteProvider
 from infrastructure.system.clock import SystemClock
 from infrastructure.system.id_generator import Uuid7IdGenerator
+
+_APPROVED_CLI = OpenCodeModelProfile(cli_output_tokens=8000)
 
 
 def _request() -> ModelRequest:
@@ -56,7 +59,7 @@ async def test_cli_isolates_storage_credentials_and_sends_private_text_only_on_s
     monkeypatch.setenv("OPENCODE_API_KEY", "secret-test-key")
     monkeypatch.setenv("OPENCODE_SERVER_PASSWORD", "secret-test-password")
     monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", "unsafe inherited config")
-    provider = OpenCodeCliNoteProvider(model="space-bunny-free")
+    provider = OpenCodeCliNoteProvider(model="space-bunny-free", profile=_APPROVED_CLI)
     roots = []
 
     async def run(args, payload, root, env, timeout):
@@ -90,7 +93,7 @@ async def test_cli_isolates_storage_credentials_and_sends_private_text_only_on_s
 
 @pytest.mark.asyncio
 async def test_old_cli_never_receives_note_content(monkeypatch):
-    provider = OpenCodeCliNoteProvider(model="space-bunny-free")
+    provider = OpenCodeCliNoteProvider(model="space-bunny-free", profile=_APPROVED_CLI)
     calls = []
 
     async def run(args, payload, *rest):
@@ -108,7 +111,7 @@ async def test_old_cli_never_receives_note_content(monkeypatch):
 )
 def test_cli_rejects_models_outside_private_note_allowlist(model):
     with pytest.raises(DataContractError):
-        OpenCodeCliNoteProvider(model=model)
+        OpenCodeCliNoteProvider(model=model, profile=_APPROVED_CLI)
 
 
 @pytest.mark.parametrize(
@@ -129,7 +132,7 @@ def test_cli_rejects_models_outside_private_note_allowlist(model):
     ],
 )
 def test_cli_diagnostics_do_not_copy_provider_content(event, error):
-    provider = OpenCodeCliNoteProvider(model="space-bunny-free")
+    provider = OpenCodeCliNoteProvider(model="space-bunny-free", profile=_APPROVED_CLI)
     with pytest.raises(error) as caught:
         provider._response(json.dumps(event).encode())
     assert "private text" not in str(caught.value)
@@ -150,7 +153,7 @@ def test_cli_diagnostics_do_not_copy_provider_content(event, error):
 def test_cli_rejects_partial_output_and_tool_operations():
     from domain.common.errors import ProviderRequestRejectedError
 
-    provider = OpenCodeCliNoteProvider(model="space-bunny-free")
+    provider = OpenCodeCliNoteProvider(model="space-bunny-free", profile=_APPROVED_CLI)
     with pytest.raises(ProviderUnavailableError):
         provider._response(_events(stop=False))
     with pytest.raises(ProviderRequestRejectedError) as caught:
@@ -165,7 +168,7 @@ def test_cli_rejects_partial_output_and_tool_operations():
 
 
 def test_free_client_policy_error_keeps_reason_without_misreporting_credentials():
-    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free")
+    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free", profile=_APPROVED_CLI)
     event = {
         "type": "error",
         "error": {
@@ -191,7 +194,9 @@ def test_free_client_policy_error_keeps_reason_without_misreporting_credentials(
 async def test_cli_timeout_and_cancellation_reap_the_child(tmp_path, cancel):
     import sys
 
-    provider = OpenCodeCliNoteProvider(model="space-bunny-free", executable=sys.executable)
+    provider = OpenCodeCliNoteProvider(
+        model="space-bunny-free", profile=_APPROVED_CLI, executable=sys.executable
+    )
     pid_file = tmp_path / "child.pid"
     code = f'import os,time;open({str(pid_file)!r},"w").write(str(os.getpid()));time.sleep(30)'
     task = asyncio.create_task(
@@ -356,65 +361,59 @@ async def test_primary_success_auth_failure_and_cancellation_do_not_fallback():
 
 
 @pytest.mark.parametrize(
-    "model",
+    "enabled, secondary, expected_chain",
     [
-        "space-bunny-free",
-        "deepseek-v4.1-flash-free",
-        "glm-5.3-flash-free",
-        "minimax-m3.1-flash-free",
-        "beam-free",
+        (False, "second-free", ()),
+        (True, None, ("first-free",)),
+        (True, "first-free", ("first-free",)),
+        (True, "second-free", ("first-free", "second-free")),
     ],
 )
-@pytest.mark.parametrize("secondary", [None, "deepseek-v4.1-flash-free"])
-def test_composition_enables_only_explicit_note_fallback(model, secondary):
+def test_composition_enables_only_explicit_note_fallback(enabled, secondary, expected_chain):
     from composition_root.external_notes import build_external_note_services
     from domain.common.enums import AppEnvironment, LogLevel
     from infrastructure.config.settings import AppSettings
 
-    for enabled in (False, True):
-        settings = AppSettings(
-            _env_file=None,
-            app_name="tp",
-            app_env=AppEnvironment.TEST,
-            log_level=LogLevel.INFO,
-            mcp_server_name="tp",
-            default_timezone="UTC",
-            provider_timeout_seconds=1,
-            database_url="sqlite:///:memory:",
-            opencode_go_api_key="test-key",
-            moomoo_notes_remote_enabled=False,
-            external_note_cli_fallback_enabled=enabled,
-            external_note_cli_fallback_model=model,
-            external_note_cli_secondary_fallback_model=secondary,
-            provider_proxy_url="http://proxy.invalid:3128",
-        )
-        bundle = build_external_note_services(
-            settings=settings,
-            repository=Mock(),
-            review_repository=Mock(),
-            research_uow_factory=Mock(),
-            instruments=Mock(),
-            account_snapshots=Mock(),
-            monitors=Mock(),
-            clock=SystemClock(),
-            id_generator=Uuid7IdGenerator(),
-            resilience=Mock(),
-        )
-        assert (bundle.service._interpretation._fallback is not None) == enabled
-        if enabled:
-            fallback = bundle.service._interpretation._fallback
-            assert fallback._provider.model == model
-            assert fallback._provider._proxy_url == "http://proxy.invalid:3128"
-            assert (fallback._fallback is not None) == (
-                secondary is not None and secondary != model
-            )
-            if fallback._fallback is not None:
-                assert fallback._fallback._model == secondary
-                assert fallback._fallback._fallback is None
-    with pytest.raises(ValueError):
-        AppSettings(
-            _env_file=None, external_note_cli_fallback_model="muse-spark-1.3-contributor-free"
-        )
+    settings = AppSettings(
+        _env_file=None,
+        app_name="tp",
+        app_env=AppEnvironment.TEST,
+        log_level=LogLevel.INFO,
+        mcp_server_name="tp",
+        default_timezone="UTC",
+        provider_timeout_seconds=1,
+        database_url="sqlite:///:memory:",
+        opencode_enabled=True,
+        opencode_go_api_key="test-key",
+        opencode_model_profiles={
+            candidate: _APPROVED_CLI for candidate in ("first-free", secondary) if candidate
+        },
+        external_note_analysis_model="configured-note-model",
+        moomoo_notes_remote_enabled=False,
+        external_note_cli_fallback_enabled=enabled,
+        external_note_cli_fallback_model="first-free",
+        external_note_cli_secondary_fallback_model=secondary,
+        provider_proxy_url="http://proxy.invalid:3128",
+    )
+    bundle = build_external_note_services(
+        settings=settings,
+        repository=Mock(),
+        review_repository=Mock(),
+        research_uow_factory=Mock(),
+        instruments=Mock(),
+        account_snapshots=Mock(),
+        monitors=Mock(),
+        clock=SystemClock(),
+        id_generator=Uuid7IdGenerator(),
+        resilience=Mock(),
+    )
+    fallback = bundle.service._interpretation._fallback
+    for expected_model in expected_chain:
+        assert fallback is not None
+        assert fallback._provider.model == expected_model
+        assert fallback._provider._proxy_url == "http://proxy.invalid:3128"
+        fallback = fallback._fallback
+    assert fallback is None
 
 
 @pytest.mark.asyncio
@@ -463,7 +462,12 @@ async def test_composed_chain_automatically_selects_last_successful_stage(
         default_timezone="UTC",
         provider_timeout_seconds=1,
         database_url="sqlite:///:memory:",
+        opencode_enabled=True,
         opencode_go_api_key="test-key",
+        opencode_model_profiles={
+            "beam-free": _APPROVED_CLI,
+            "deepseek-v4.1-flash-free": _APPROVED_CLI,
+        },
         external_note_analysis_model="gpt-6-luna",
         external_note_analysis_reasoning_effort="high",
         external_note_review_model="gpt-6-luna",
@@ -547,7 +551,7 @@ async def test_composed_note_effort_reaches_luna_wire_request(monkeypatch, effor
         monkeypatch.setattr(
             external_notes,
             "OpenCodeGoModelProvider",
-            lambda config, **_kwargs: OpenCodeGoModelProvider(config, client=client),
+            lambda config, **kwargs: OpenCodeGoModelProvider(config, client=client, **kwargs),
         )
         bundle = external_notes.build_external_note_services(
             settings=AppSettings(
@@ -559,7 +563,12 @@ async def test_composed_note_effort_reaches_luna_wire_request(monkeypatch, effor
                 default_timezone="UTC",
                 provider_timeout_seconds=1,
                 database_url="sqlite:///:memory:",
+                opencode_enabled=True,
                 opencode_go_api_key="test-key",
+                opencode_model_profiles={
+                    "gpt-6-luna": OpenCodeModelProfile(protocol="responses"),
+                    "beam-free": _APPROVED_CLI,
+                },
                 external_note_analysis_model="gpt-6-luna",
                 external_note_analysis_reasoning_effort=effort,
                 external_note_cli_fallback_enabled=True,
@@ -597,7 +606,9 @@ async def test_composed_note_effort_reaches_luna_wire_request(monkeypatch, effor
 async def test_cli_rejects_failed_processes_and_bounded_output(tmp_path, code):
     import sys
 
-    provider = OpenCodeCliNoteProvider(model="space-bunny-free", executable=sys.executable)
+    provider = OpenCodeCliNoteProvider(
+        model="space-bunny-free", profile=_APPROVED_CLI, executable=sys.executable
+    )
     with pytest.raises(ProviderUnavailableError):
         await provider._run(("-c", code), b"", tmp_path, dict(os.environ), 5)
 
@@ -609,7 +620,9 @@ def test_cli_uses_configured_provider_proxy_and_preserves_explicit_ca(monkeypatc
     monkeypatch.setenv("no_proxy", "opencode.ai")
     monkeypatch.setenv("NODE_EXTRA_CA_CERTS", "/owner/custom-ca.pem")
     monkeypatch.setenv("NODE_TLS_REJECT_UNAUTHORIZED", "0")
-    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free", proxy_url=proxy)
+    provider = OpenCodeCliNoteProvider(
+        model="deepseek-v4.1-flash-free", profile=_APPROVED_CLI, proxy_url=proxy
+    )
     env = provider._environment()
     for key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
         assert env[key] == proxy
@@ -622,7 +635,7 @@ def test_cli_uses_configured_provider_proxy_and_preserves_explicit_ca(monkeypatc
 def test_cli_keeps_ambient_proxy_when_no_provider_override(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://ambient.invalid:7890")
     monkeypatch.setenv("NO_PROXY", "localhost")
-    env = OpenCodeCliNoteProvider(model="cat-jam-free")._environment()
+    env = OpenCodeCliNoteProvider(model="cat-jam-free", profile=_APPROVED_CLI)._environment()
     assert env["HTTPS_PROXY"] == "http://ambient.invalid:7890"
     assert env["NO_PROXY"] == "localhost"
 
@@ -630,12 +643,12 @@ def test_cli_keeps_ambient_proxy_when_no_provider_override(monkeypatch):
 @pytest.mark.parametrize("proxy", ["socks5://proxy.invalid:1234", "not-a-url"])
 def test_cli_rejects_invalid_proxy_without_echoing_it(proxy):
     with pytest.raises(DataContractError) as caught:
-        OpenCodeCliNoteProvider(model="cat-jam-free", proxy_url=proxy)
+        OpenCodeCliNoteProvider(model="cat-jam-free", profile=_APPROVED_CLI, proxy_url=proxy)
     assert proxy not in str(caught.value)
 
 
 def test_cli_marks_tls_failures_without_blind_retries_or_raw_error_content(caplog):
-    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free")
+    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free", profile=_APPROVED_CLI)
     event = {
         "type": "error",
         "error": {
@@ -671,7 +684,7 @@ def test_cli_marks_tls_failures_without_blind_retries_or_raw_error_content(caplo
     ],
 )
 def test_cli_preserves_safe_http_status_and_rejection_type(status, error):
-    provider = OpenCodeCliNoteProvider(model="cat-jam-free")
+    provider = OpenCodeCliNoteProvider(model="cat-jam-free", profile=_APPROVED_CLI)
     event = {"type": "error", "error": {"name": "APIError", "data": {"statusCode": status}}}
     with pytest.raises(error) as caught:
         provider._response(json.dumps(event).encode())
@@ -680,7 +693,7 @@ def test_cli_preserves_safe_http_status_and_rejection_type(status, error):
 
 
 def test_cli_distinguishes_incomplete_output_from_upstream_errors():
-    provider = OpenCodeCliNoteProvider(model="cat-jam-free")
+    provider = OpenCodeCliNoteProvider(model="cat-jam-free", profile=_APPROVED_CLI)
     with pytest.raises(ProviderUnavailableError) as caught:
         provider._response(_events(stop=False))
     assert caught.value.details == {
@@ -692,21 +705,12 @@ def test_cli_distinguishes_incomplete_output_from_upstream_errors():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "model,budget",
-    [
-        ("deepseek-v4.1-flash-free", 32000),
-        ("glm-5.3-flash-free", 32000),
-        ("longcat-2.5-preview-free", 32000),
-        ("cat-jam-free", 32000),
-        ("space-bunny-free", 8000),
-        ("step-5-preview-free", 8000),
-    ],
-)
-async def test_cli_reserves_room_for_reasoning_without_changing_other_models(
-    monkeypatch, model, budget
-):
-    provider = OpenCodeCliNoteProvider(model=model)
+@pytest.mark.parametrize("budget", [8000, 32000])
+async def test_cli_uses_configured_output_budget(monkeypatch, budget):
+    model = "configured-free"
+    provider = OpenCodeCliNoteProvider(
+        model=model, profile=OpenCodeModelProfile(cli_output_tokens=budget)
+    )
 
     async def run(args, payload, root, env, timeout):
         config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
@@ -719,7 +723,7 @@ async def test_cli_reserves_room_for_reasoning_without_changing_other_models(
 
 
 def test_cli_records_token_exhaustion_without_accepting_partial_json():
-    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free")
+    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free", profile=_APPROVED_CLI)
     events = [
         {"type": "text", "part": {"text": '{"change_relation":'}},
         {"type": "step_finish", "part": {"reason": "length"}},

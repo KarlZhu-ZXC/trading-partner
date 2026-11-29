@@ -37,6 +37,7 @@ current specification, agent instructions, or an operator guide.
 | Document | Scope |
 |---|---|
 | [releases/unreleased.md](releases/unreleased.md) | Current unreleased changes |
+| [releases/v0.10.1.md](releases/v0.10.1.md) | DeepSeek default, opt-in OpenCode, and project cleanup |
 | [releases/v0.10.0.md](releases/v0.10.0.md) | Note-led decisions, portfolio review, and WTI data |
 | [releases/v0.9.0.md](releases/v0.9.0.md) | Moomoo notes, Codex conversations and background research archives |
 | [releases/v0.8.0.md](releases/v0.8.0.md) | Reviewed evidence, recoverable workflows and market-data correctness |

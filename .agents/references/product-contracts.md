@@ -271,64 +271,39 @@ inherit that speaker until the next date, explicit line-leading marker, or expli
 USER label. Every other bare `heading:` prefix—including 财报看法、整体观点、风险、结论—
 inherits the current speaker and must never create a person. Mid-sentence `@` mentions
 do not change attribution.
-With the user's explicit private-content authorization, new
-revisions may be interpreted in the background by OpenCode Go
-(`deepseek-v4.1-flash` at `max` by default) under a strict schema and
-300-second timeout. `EXTERNAL_NOTE_ANALYSIS_MODEL` and
-`EXTERNAL_NOTE_ANALYSIS_REASONING_EFFORT` independently select the first-pass
-model and effort; an empty effort retains `max`. The configured effort must reach
-both the provider request and interpretation receipt. GPT6 Luna uses
-`gpt-6-luna` with explicit `high` through the Responses router.
-An explicitly enabled `EXTERNAL_NOTE_CLI_FALLBACK_ENABLED`
-uses the official OpenCode >=1.18.0 CLI for first-pass failures (transient errors,
-quota/admission failure, or exhausted output repair), never authentication/configuration
-failure or cancellation. The allowlisted default is `space-bunny-free`; training-enabled
-models are excluded. DeepSeek V4.1 Flash Free (`deepseek-v4.1-flash-free`) is also
-allowlisted without changing the configured default. GLM-5.3-Flash Free
-(`glm-5.3-flash-free`) is allowlisted under the same no-training privacy boundary.
-MiniMax M3.1 Flash Free and Beam Free are also allowlisted; Beam retains inputs
-for 30 days and requires prior verification of supported account and actual-use
-regions. These additions do not change the configured fallback model.
-An optional `EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL=deepseek-v4.1-flash-free`
-adds a third stage after the first CLI fallback, under the same failure policy
-and original-content authorization. Empty disables it; disabling CLI fallback
-disables both CLI stages, and repeated model IDs are used only once.
-Every stage retains the same note, prior interpretation and clarification/context;
-failed model output must not become input for the next model. The final receipt
-reports the stage that actually returned the draft. Authentication/configuration
-errors and cancellation stop the chain at every stage.
-Cat Jam, DeepSeek, GLM and LongCat receive a CLI output budget of 32,000 tokens shared by
-reasoning and final JSON; other CLI models retain 8,000.
-MiniMax and Beam also receive 32,000. MiniMax's known XML-style citation-array
-representation may be losslessly unwrapped, preserving exact ordinal values;
-the original schema and attribution checks remain mandatory after conversion.
-Existing timeouts, schema/attribution validation and output-size bounds still apply;
-`length` termination is a closed `token_limit` diagnostic, never an accepted draft.
-CLI inherits the explicit
-`PROVIDER_PROXY_URL`, overriding ambient proxy/bypass values except for local
-loopback SDK traffic. Proxy credentials remain environment-only; preserve TLS
-verification and explicitly supplied CA paths. Never bypass certificate validation
-or hide TLS/partial-output failures with blind retries. Failure diagnostics retain
-only closed stage/category, HTTP status and partial-output flags, never raw errors,
-headers, note text or proxy URLs. Tool-operation rejection is a closed
-`tool_operation` response diagnostic and is not retryable.
-CLI input travels over stdin, not argv; per-call owner-only
-configuration, home, XDG storage, cache and logs are isolated and removed after
-completion/cancellation. Noninteractive CLI retains tools with `ask` permissions and
-rejects requests without `--auto`; tool events fail closed. Text JSON is converted to
-extraction arguments and still passes the original schema and attribution validator,
-including at most one repair. The resulting record reports `opencode_cli`, the actual
-model ID, and `provider_default` rather than claiming a configured `max` effort.
-Fallback does not expand private-content authorization or affect escalated reviews.
-Escalated review drafts also default to `deepseek-v4.1-flash` at
-`max`. Optional OpenCode Go `muse-spark-1.3-contributor` at `high` requires the owner to have explicitly
-accepted Contributor prompt/completion training through
-`EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true`. The configured protocol router must send Muse Spark 1.3 and Grok 4.6 through
-Responses rather than Chat Completions. Every OpenCode Go HTTP request carries an
-`x-opencode-session` derived as an opaque hash of one stable conversation or workflow
-identity. Tool rounds, retries, and schema repair must reuse it; raw Conversation,
-Note, Monitor, and idempotency IDs must never leave the process in that header. The
-model draft compares the prior successful revision and covers USER
+OpenCode is explicitly opt-in through `OPENCODE_ENABLED=true`. Saved keys, model
+IDs and fallback configuration are inactive while disabled. With the user's explicit
+private-content authorization, OpenCode Go can draft background interpretations and
+escalated reviews. Each uses an explicitly configured model ID, independent effort
+and at most a 300-second per-attempt timeout. Contributor models additionally require
+`EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true` recording the owner's consent.
+Send the configured protocol and effort and record the actual successful stage.
+
+`EXTERNAL_NOTE_CLI_FALLBACK_ENABLED` permits the isolated OpenCode >=1.18.0 CLI
+for first-pass transient, quota/admission, or exhausted structure failures. The first
+and optional secondary model are selected explicitly. Each model must have a private
+`OPENCODE_MODEL_PROFILES` token budget attesting that the owner verified free,
+no-training usage and applicable region coverage. Contributor IDs are excluded.
+Repeated model IDs are used once. Authentication/configuration errors and cancellation
+stop the chain. Every stage uses the original note, prior interpretation and
+clarification/context. Failed output is excluded from subsequent input.
+An explicitly configured ordinal representation conversion preserves exact citation
+values and remains subject to the original schema and attribution checks.
+CLI output limits and `length` termination remain fail-closed. The explicit
+`PROVIDER_PROXY_URL` overrides ambient proxy/bypass values except for loopback
+SDK traffic. Preserve TLS verification and explicitly supplied CA paths. Failure
+diagnostics retain only safe stage/category, HTTP status and partial-output flags.
+Tool-operation rejection is a closed non-retryable `tool_operation` diagnostic.
+CLI input travels over stdin. Per-call configuration, home, XDG storage, cache and
+logs are owner-only and removed after completion or cancellation. The noninteractive
+CLI rejects tool permission requests and omits `--auto`; tool events fail closed.
+Text JSON becomes extraction arguments subject to the original validator and one
+structure repair. A successful CLI result records its actual model and
+`provider_default`. Fallback retains the original private-content authorization and
+applies only to first-pass extraction.
+Go HTTP requests use an opaque hash of one stable workflow identity for
+`x-opencode-session`. Tool rounds, retries and structure repair reuse that hash.
+The model draft compares the prior successful revision and covers USER
 `UPSIDE`, `SIDEWAYS`, `PULLBACK`, and `INVALIDATION`. It cannot confirm a Thesis,
 Decision, Plan, Monitor, position, or order. Console `Review as Decision` only
 prefills the existing Decision confirmation dialog with the exact note revision.
@@ -1904,24 +1879,18 @@ runtime computes 1h/4h/1d/3d returns, rule state, provenance, and session alignm
 before a server-side LLM call. Hourly Monitor bars explicitly use the Provider's
 reported prices without applying an additional adjustment. A 1h or 4h return
 requires uninterrupted hourly timestamps over its entire window. Daily Monitor
-bars retain the instrument-specific adjustment default. The owner-configured
-primary Monitor, event analysis,
-Trade Retro, and Console Agent default use OpenCode Go `deepseek-v4.1-flash` at `max`.
-The independently configured Monitor failure fallback remains in place. Legacy
-Bailian configuration retains `deepseek-v4-flash-0731` through Chat Completions
-and its separately configured fallback; Agent model defaults remain separate.
-DeepSeek and OpenCode Go subscription endpoints can also be selected through
-`LLM_PROVIDER=deepseek|opencode_go`. OpenCode Go routes models through the documented
-Responses, Chat Completions, or Messages protocol and never reads OpenCode's local
-`auth.json`; its API key stays in the Trading Partner secret configuration. The Go
-adapter sends the required opaque stable `x-opencode-session` on model calls, streams,
-and directory requests; the independent Zen adapter does not inherit that Go-specific
-header. Go Chat Completions and Responses requests omit client output-token limits,
-including per-service budgets, so reasoning cannot exhaust a small local cap before
-producing tool arguments. This covers complete, stream, retry and structure repair.
-Provider limits, request timeouts and strict output/domain validation still apply.
-Messages retains that protocol's required max_tokens; Zen and other Providers retain
-their independent output budgets.
+bars retain the instrument-specific adjustment default. Bailian configuration retains its Chat Completions
+Monitor model and separately configured fallback. DeepSeek, OpenCode Go and
+OpenCode Zen can be selected through `LLM_PROVIDER`. OpenCode is off by default;
+a saved OpenCode primary leaves composite judgment unavailable and retains
+deterministic Monitor rule evaluation. A saved OpenCode fallback is inactive
+until explicitly enabled. OpenCode integration requires explicit model IDs.
+Local model profiles select Chat Completions, Responses or Messages; Chat is the
+fallback for an ID without a profile. API keys stay in the Trading Partner secret
+configuration. Go sends the stable opaque `x-opencode-session` on requests and
+directory reads. Zen uses its independent endpoint. Go Chat Completions and
+Responses omit local output-token limits. Messages retains its required
+`max_tokens`; Zen and other Providers retain their independent output budgets.
 Only the Bailian adapter may use bounded web search for current macro-event context; search usage and
 up to ten source URLs are persisted, while prices, positions, levels, returns, and
 quantity facts remain deterministic-only. Explanations are validated as Chinese.

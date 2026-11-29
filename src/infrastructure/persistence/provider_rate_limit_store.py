@@ -12,7 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from application.dto.provider_state import ProviderRateLimitSnapshot
+from application.dto.provider_state import ProviderRateLimitSnapshot, require_positive_int
 from domain.common.enums import DataCategory, VendorId
 from domain.common.errors import DataContractError, PersistenceError
 from domain.common.time import require_aware_datetime
@@ -40,20 +40,6 @@ def _persistence_error(operation: str, error_type: str) -> PersistenceError:
     )
 
 
-def _require_positive_int(value: int, *, field_name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise DataContractError(
-            f"{field_name} must be an int",
-            details={"field": field_name, "type": type(value).__name__},
-        )
-    if value <= 0:
-        raise DataContractError(
-            f"{field_name} must be positive",
-            details={"field": field_name},
-        )
-    return value
-
-
 class SqlAlchemyProviderRateLimitStore:
     """Engine-bound fixed-window rate-limit store."""
 
@@ -79,10 +65,10 @@ class SqlAlchemyProviderRateLimitStore:
         """
         require_aware_datetime(window_start, field_name="window_start")
         require_aware_datetime(at, field_name="at")
-        window_seconds = _require_positive_int(
+        window_seconds = require_positive_int(
             window_seconds, field_name="window_seconds"
         )
-        limit_count = _require_positive_int(limit_count, field_name="limit_count")
+        limit_count = require_positive_int(limit_count, field_name="limit_count")
 
         window_start_iso = dt_to_db(window_start)
         at_iso = dt_to_db(at)

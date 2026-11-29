@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -12,12 +10,11 @@ from application.ports.clock import Clock
 from application.ports.secret_redactor import SecretRedactor
 from domain.common.enums import DataCategory, Freshness, Market, VendorId
 from domain.common.errors import DataContractError, PersistenceError
-from domain.common.time import require_aware_datetime
 from domain.providers.cache_key import (
     parse_cache_key,
-    require_cache_key_matches_fields,
 )
 from infrastructure.persistence.orm import ProviderCacheRow
+from infrastructure.persistence.provider_state_rules import validated_cache_payload
 from infrastructure.persistence.repositories._mapping import dt_from_db, dt_to_db
 
 
@@ -79,43 +76,7 @@ class SqlAlchemyProviderCacheStore:
         return result
 
     def set(self, key: str, entry: CacheEntry) -> None:
-        # Key must be valid v1 and field-coherent with entry (no key echo).
-        require_cache_key_matches_fields(
-            key,
-            entry_key=entry.key,
-            market=entry.market,
-            category=entry.category,
-            instrument_id=entry.instrument_id,
-            as_of=entry.as_of,
-        )
-        # Re-validate aware timestamps at the persistence boundary.
-        require_aware_datetime(entry.as_of, field_name="as_of")
-        require_aware_datetime(entry.fetched_at, field_name="fetched_at")
-        require_aware_datetime(entry.expires_at, field_name="expires_at")
-
-        redact_error_type: str | None = None
-        redacted: str | None = None
-        try:
-            redacted = self._secret_redactor.redact_text(entry.payload_json)
-        except Exception as exc:  # noqa: BLE001 — safe typed wrap
-            redact_error_type = type(exc).__name__
-        if redact_error_type is not None:
-            raise DataContractError(
-                "payload_json redaction failed",
-                details={"field": "payload_json", "error_type": redact_error_type},
-            )
-        assert redacted is not None
-
-        json_error_type: str | None = None
-        try:
-            json.loads(redacted)
-        except json.JSONDecodeError as exc:
-            json_error_type = type(exc).__name__
-        if json_error_type is not None:
-            raise DataContractError(
-                "payload_json must remain valid JSON after redaction",
-                details={"field": "payload_json", "error_type": json_error_type},
-            )
+        redacted = validated_cache_payload(key, entry, self._secret_redactor)
 
         clock_error_type: str | None = None
         created_at: str | None = None

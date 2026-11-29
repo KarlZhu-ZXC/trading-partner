@@ -193,8 +193,10 @@ def test_legacy_monitor_notification_setting_names_remain_readable() -> None:
 @pytest.mark.parametrize("effort, expected", [(None, "max"), (" ", "max"), (" high ", "high")])
 def test_note_analysis_effort_is_independent(effort, expected) -> None:
     settings = _base_settings(
+        opencode_enabled=True,
         opencode_go_api_key="test-key",
         external_note_analysis_model="gpt-6-luna",
+        external_note_review_model="review-model",
         external_note_analysis_reasoning_effort=effort,
     )
     assert settings.resolved_external_note_analysis_config.reasoning_effort == expected
@@ -219,12 +221,21 @@ def test_secondary_note_fallback_is_optional_and_excludes_training_models() -> N
         == "deepseek-v4.1-flash-free"
     )
     with pytest.raises(ValidationError):
-        _base_settings(external_note_cli_secondary_fallback_model="muse-spark-1.3-contributor")
+        _base_settings(
+            opencode_enabled=True,
+            external_note_cli_fallback_enabled=True,
+            external_note_cli_fallback_model="free-test-model-free",
+            external_note_cli_secondary_fallback_model="test-contributor-free",
+            opencode_model_profiles={
+                "free-test-model-free": {"cli_output_tokens": 8000},
+                "test-contributor-free": {"cli_output_tokens": 8000},
+            },
+        )
 
 
-def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
+def test_monitor_judgment_defaults_to_deepseek_and_accepts_explicit_bailian() -> None:
     defaults = _base_settings()
-    assert defaults.llm_provider == "bailian"
+    assert defaults.llm_provider == "deepseek"
     assert defaults.bailian_model == "qwen3.8-max"
     assert defaults.llm_reasoning_effort == "max"
     assert defaults.bailian_web_search_enabled is True
@@ -232,21 +243,36 @@ def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
     assert defaults.tavily_search_depth == "basic"
     assert defaults.llm_output_language == "zh-CN"
     assert defaults.deepseek_model == "deepseek-v4-flash"
-    assert defaults.opencode_go_model == "deepseek-v4.1-flash"
-    assert defaults.external_note_analysis_model == "deepseek-v4.1-flash"
+    assert defaults.opencode_enabled is False
+    assert defaults.opencode_go_model is None
+    assert defaults.external_note_analysis_model is None
     assert defaults.external_note_analysis_reasoning_effort is None
-    assert defaults.external_note_review_model == "deepseek-v4.1-flash"
+    assert defaults.external_note_review_model is None
     assert defaults.observation_review_workflow_enabled is True
     assert defaults.external_note_review_reasoning_effort is None
     assert defaults.external_note_contributor_training_opt_in is False
     assert defaults.resolved_external_note_analysis_config is None
     assert defaults.resolved_external_note_review_config is None
-    assert defaults.opencode_zen_model == "gpt-5.6-luna"
+    assert defaults.opencode_zen_model is None
+
+    with pytest.raises(ValidationError, match="DEEPSEEK_API_KEY"):
+        _base_settings(monitor_judgment_enabled=True)
+    deepseek = _base_settings(
+        monitor_judgment_enabled=True,
+        deepseek_api_key="test-deepseek-secret",
+    )
+    config = deepseek.resolved_monitor_judgment_config
+    assert config is not None
+    assert config.base_url == "https://api.deepseek.com"
+    assert config.model == "deepseek-v4-flash"
+    assert deepseek.default_agent_llm_id == "deepseek"
+    assert deepseek.resolved_monitor_judgment_fallback_config is None
 
     with pytest.raises(ValidationError, match="BAILIAN_API_KEY"):
-        _base_settings(monitor_judgment_enabled=True)
+        _base_settings(monitor_judgment_enabled=True, llm_provider="bailian")
     enabled = _base_settings(
         monitor_judgment_enabled=True,
+        llm_provider="bailian",
         bailian_api_key="test-bailian-secret",
     )
     assert enabled.bailian_base_url.startswith("https://token-plan.")
@@ -255,58 +281,68 @@ def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
     assert enabled.resolved_monitor_judgment_config.api_style == "chat_completions"
     assert enabled.resolved_agent_llm_configs["bailian"].model == "qwen3.8-max"
 
-    with pytest.raises(ValidationError, match="DEEPSEEK_API_KEY"):
-        _base_settings(monitor_judgment_enabled=True, llm_provider="deepseek")
-    deepseek = _base_settings(
-        monitor_judgment_enabled=True,
-        llm_provider="deepseek",
-        deepseek_api_key="test-deepseek-secret",
-    )
-    assert deepseek.deepseek_base_url == "https://api.deepseek.com"
-    assert deepseek.deepseek_model == "deepseek-v4-flash"
 
+def test_open_code_model_selection_needs_explicit_endpoint_and_note_models() -> None:
+    with pytest.raises(ValidationError, match="OPENCODE_GO_MODEL"):
+        _base_settings(
+            opencode_enabled=True,
+            monitor_judgment_enabled=True,
+            llm_provider="opencode_go",
+            opencode_go_api_key="test-opencode-go-secret",
+        )
     with pytest.raises(ValidationError, match="OPENCODE_GO_API_KEY"):
-        _base_settings(monitor_judgment_enabled=True, llm_provider="opencode_go")
+        _base_settings(
+            opencode_enabled=True, monitor_judgment_enabled=True, llm_provider="opencode_go"
+        )
     opencode_go = _base_settings(
+        opencode_enabled=True,
         monitor_judgment_enabled=True,
         llm_provider="opencode_go",
         opencode_go_api_key="test-opencode-go-secret",
+        opencode_go_model="configured-go-model",
+        external_note_analysis_model="note-analysis-model",
+        external_note_review_model="note-review-model",
     )
     assert opencode_go.resolved_llm_provider_id == "opencode_go"
     assert opencode_go.resolved_llm_config is not None
     assert opencode_go.resolved_llm_config.base_url == "https://opencode.ai/zen/go/v1"
-    assert opencode_go.resolved_llm_config.model == "deepseek-v4.1-flash"
+    assert opencode_go.resolved_llm_config.model == "configured-go-model"
     assert opencode_go.default_agent_llm_id == "opencode_go"
-    assert opencode_go.resolved_agent_llm_configs["opencode_go"].model == "deepseek-v4.1-flash"
+    assert opencode_go.resolved_agent_llm_configs["opencode_go"].model == "configured-go-model"
     assert opencode_go.resolved_monitor_judgment_config is not None
-    assert opencode_go.resolved_monitor_judgment_config.model == "deepseek-v4.1-flash"
+    assert opencode_go.resolved_monitor_judgment_config.model == "configured-go-model"
     assert opencode_go.resolved_external_note_analysis_config is not None
-    assert opencode_go.resolved_external_note_analysis_config.model == "deepseek-v4.1-flash"
+    assert opencode_go.resolved_external_note_analysis_config.model == "note-analysis-model"
     assert opencode_go.resolved_external_note_analysis_config.reasoning_effort == "max"
     assert opencode_go.resolved_external_note_analysis_config.timeout_seconds == 300.0
     assert opencode_go.resolved_external_note_review_config is not None
-    assert opencode_go.resolved_external_note_review_config.model == "deepseek-v4.1-flash"
+    assert opencode_go.resolved_external_note_review_config.model == "note-review-model"
     assert opencode_go.resolved_external_note_review_config.reasoning_effort == "max"
     assert opencode_go.resolved_external_note_review_config.timeout_seconds == 300.0
     assert "test-opencode-go-secret" not in repr(opencode_go)
 
     with pytest.raises(ValidationError, match="CONTRIBUTOR_TRAINING_OPT_IN"):
         _base_settings(
+            opencode_enabled=True,
             opencode_go_api_key="test-opencode-go-secret",
             external_note_review_model="muse-spark-1.3-contributor",
         )
     contributor = _base_settings(
+        opencode_enabled=True,
         opencode_go_api_key="test-opencode-go-secret",
         external_note_review_model="muse-spark-1.3-contributor",
+        external_note_review_reasoning_effort="high",
         external_note_contributor_training_opt_in=True,
     )
     assert contributor.resolved_external_note_review_config is not None
     assert contributor.resolved_external_note_review_config.reasoning_effort == "high"
 
     opencode_zen = _base_settings(
+        opencode_enabled=True,
         monitor_judgment_enabled=True,
         llm_provider="opencode_zen",
         opencode_go_api_key="shared-opencode-secret",
+        opencode_zen_model="configured-zen-model",
     )
     assert opencode_zen.resolved_llm_provider_id == "opencode_zen"
     assert opencode_zen.resolved_llm_config is not None
@@ -315,10 +351,43 @@ def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
     assert "shared-opencode-secret" not in repr(opencode_zen)
 
 
+def test_shared_open_code_key_does_not_supply_unconfigured_models() -> None:
+    settings = _base_settings(
+        opencode_enabled=True,
+        opencode_api_key="old-shared-key",
+        opencode_go_model="one-go-model",
+    )
+    assert list(settings.resolved_agent_llm_configs) == ["opencode_go"]
+    assert settings.resolved_external_note_analysis_config is None
+    assert settings.resolved_external_note_review_config is None
+
+
+def test_open_code_profiles_load_from_environment(monkeypatch) -> None:
+    monkeypatch.setenv(
+        "OPENCODE_MODEL_PROFILES",
+        '{"configured-model":{"protocol":"responses","reasoning_efforts":["high","xhigh"]}}',
+    )
+    settings = _base_settings()
+    profile = settings.opencode_model_profiles["configured-model"]
+    assert profile.protocol == "responses"
+    assert profile.reasoning_efforts == ("high", "xhigh")
+
+
+def test_default_off_suppresses_an_explicit_generic_open_code_url() -> None:
+    settings = _base_settings(
+        monitor_judgment_enabled=True,
+        llm_base_url="https://opencode.ai/zen/v1",
+        llm_model="previous-model",
+        llm_api_key="generic-test-key",
+    )
+    assert settings.resolved_llm_config is None
+    assert settings.resolved_agent_llm_configs == {}
+
+
 def test_monitor_judgment_fallback_is_explicit_and_reuses_bailian_endpoint() -> None:
     disabled = _base_settings(
         monitor_judgment_enabled=True,
-        bailian_api_key="test-bailian-secret",
+        deepseek_api_key="test-deepseek-secret",
         monitor_judgment_fallback_provider="",
         monitor_judgment_fallback_model="   ",
     )
@@ -326,6 +395,7 @@ def test_monitor_judgment_fallback_is_explicit_and_reuses_bailian_endpoint() -> 
 
     settings = _base_settings(
         monitor_judgment_enabled=True,
+        llm_provider="bailian",
         bailian_api_key="test-bailian-secret",
         monitor_judgment_fallback_provider="bailian",
         monitor_judgment_fallback_model="qwen3.8-max",
@@ -347,6 +417,7 @@ def test_monitor_judgment_fallback_requires_a_complete_distinct_pair() -> None:
     with pytest.raises(ValidationError, match="must differ from the primary"):
         _base_settings(
             monitor_judgment_enabled=True,
+            llm_provider="bailian",
             bailian_api_key="test-bailian-secret",
             monitor_judgment_fallback_provider="bailian",
             monitor_judgment_fallback_model="deepseek-v4-flash-0731",
@@ -355,8 +426,9 @@ def test_monitor_judgment_fallback_requires_a_complete_distinct_pair() -> None:
 
 def test_monitor_judgment_accepts_opencode_go_fallback() -> None:
     settings = _base_settings(
+        opencode_enabled=True,
         monitor_judgment_enabled=True,
-        bailian_api_key="test-bailian-secret",
+        deepseek_api_key="test-deepseek-secret",
         opencode_go_api_key="test-opencode-go-secret",
         monitor_judgment_fallback_provider="opencode_go",
         monitor_judgment_fallback_model="qwen3.8-max",
@@ -368,6 +440,8 @@ def test_monitor_judgment_accepts_opencode_go_fallback() -> None:
     assert fallback.base_url == "https://opencode.ai/zen/go/v1"
     assert fallback.model == "qwen3.8-max"
     assert fallback.native_web_search == "disabled"
+    disabled = settings.model_copy(update={"opencode_enabled": False})
+    assert disabled.resolved_monitor_judgment_fallback_config is None
 
 
 def test_agent_generic_llm_config_wins_without_legacy_field_mixing() -> None:
@@ -419,7 +493,10 @@ def test_agent_model_catalog_exposes_each_configured_legacy_endpoint() -> None:
         llm_provider="bailian",
         bailian_api_key="bailian-secret",
         deepseek_api_key="deepseek-secret",
+        opencode_enabled=True,
         opencode_api_key="shared-opencode-secret",
+        opencode_go_model="configured-go-model",
+        opencode_zen_model="configured-zen-model",
     )
 
     configs = settings.resolved_agent_llm_configs
@@ -430,9 +507,9 @@ def test_agent_model_catalog_exposes_each_configured_legacy_endpoint() -> None:
     assert configs["bailian"].native_web_extractor == "disabled"
     assert configs["deepseek"].model == "deepseek-v4-flash"
     assert configs["deepseek"].native_web_search == "disabled"
-    assert configs["opencode_go"].model == "deepseek-v4.1-flash"
+    assert configs["opencode_go"].model == "configured-go-model"
     assert configs["opencode_go"].native_web_search == "disabled"
-    assert configs["opencode_zen"].model == "gpt-5.6-luna"
+    assert configs["opencode_zen"].model == "configured-zen-model"
     assert configs["opencode_zen"].api_key == configs["opencode_go"].api_key
     assert settings.default_agent_llm_id == "bailian"
 
@@ -440,6 +517,7 @@ def test_agent_model_catalog_exposes_each_configured_legacy_endpoint() -> None:
 def test_env_example_contains_required_keys() -> None:
     root = Path(__file__).resolve().parents[2]
     text = (root / ".env.example").read_text(encoding="utf-8")
+    lines = {line.partition(" #")[0].rstrip() for line in text.splitlines()}
     for line in (
         "HOLDINGS_SOURCES=[]",
         "WATCHLIST_SOURCE=MOOMOO",
@@ -452,8 +530,8 @@ def test_env_example_contains_required_keys() -> None:
         "PROVIDER_RETRY_MAX_ATTEMPTS=2",
         "PROVIDER_RETRY_BASE_DELAY_SECONDS=0.05",
         "PROVIDER_RETRY_MAX_DELAY_SECONDS=1.0",
-        "EXTERNAL_NOTE_ANALYSIS_MODEL=deepseek-v4.1-flash",
-        "EXTERNAL_NOTE_REVIEW_MODEL=deepseek-v4.1-flash",
+        "EXTERNAL_NOTE_ANALYSIS_MODEL=",
+        "EXTERNAL_NOTE_REVIEW_MODEL=",
         "EXTERNAL_NOTE_REVIEW_REASONING_EFFORT=",
         "EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=false",
         "OBSERVATION_REVIEW_WORKFLOW_ENABLED=true",
@@ -478,7 +556,7 @@ def test_env_example_contains_required_keys() -> None:
         "NOTIFICATION_MAX_ATTEMPTS=5",
         "NOTIFICATION_TTL_HOURS=24",
         "NOTIFICATION_BATCH_SIZE=20",
-        "LLM_PROVIDER=bailian",
+        "LLM_PROVIDER=deepseek",
         "BAILIAN_API_KEY=",
         "BAILIAN_MODEL=qwen3.8-max",
         "BAILIAN_WEB_SEARCH_ENABLED=true",
@@ -489,18 +567,22 @@ def test_env_example_contains_required_keys() -> None:
         "DEEPSEEK_API_KEY=",
         "DEEPSEEK_BASE_URL=https://api.deepseek.com",
         "DEEPSEEK_MODEL=deepseek-v4-flash",
+        "OPENCODE_ENABLED=false",
+        "OPENCODE_MODEL_PROFILES={}",
         "OPENCODE_GO_API_KEY=",
         "OPENCODE_GO_BASE_URL=https://opencode.ai/zen/go/v1",
-        "OPENCODE_GO_MODEL=deepseek-v4.1-flash",
+        "OPENCODE_GO_MODEL=",
+        "OPENCODE_ZEN_MODEL=",
+        "EXTERNAL_NOTE_CLI_FALLBACK_MODEL=",
         "LLM_REASONING_EFFORT=max",
         "LLM_OUTPUT_LANGUAGE=zh-CN",
         "MONITOR_JUDGMENT_MODEL=deepseek-v4-flash-0731",
-        "MONITOR_JUDGMENT_FALLBACK_PROVIDER=bailian",
-        "MONITOR_JUDGMENT_FALLBACK_MODEL=qwen3.8-max",
+        "MONITOR_JUDGMENT_FALLBACK_PROVIDER=",
+        "MONITOR_JUDGMENT_FALLBACK_MODEL=",
         "MONITOR_JUDGMENT_REASONING_EFFORT=",
         "MONITOR_JUDGMENT_FALLBACK_REASONING_EFFORT=",
     ):
-        assert line in text, f"missing .env.example key line: {line}"
+        assert line in lines, f"missing .env.example key line: {line}"
 
 
 def test_relative_sqlite_url_resolved_to_project_root() -> None:

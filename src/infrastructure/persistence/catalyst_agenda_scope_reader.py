@@ -14,8 +14,7 @@ from application.ports.catalyst_agenda_scope_reader import (
     CatalystAgendaScopeReader,
 )
 from domain.catalyst_agenda.enums import AgendaScopeReason
-from domain.common.enums import AssetType, Market, ResearchSubjectStatus, ResearchSubjectType
-from domain.instruments.models import Instrument
+from domain.common.enums import ResearchSubjectStatus, ResearchSubjectType
 from infrastructure.persistence.orm import (
     AccountPositionRow,
     AccountSnapshotRow,
@@ -23,10 +22,6 @@ from infrastructure.persistence.orm import (
     ResearchSubjectRow,
     WatchlistGroupRow,
     WatchlistMembershipRow,
-)
-from infrastructure.persistence.repositories._mapping import (
-    bool_from_db,
-    decimal_from_db,
 )
 
 
@@ -109,28 +104,3 @@ class SqlAlchemyCatalystAgendaScopeReader(CatalystAgendaScopeReader):
     def instrument_exists(self, instrument_id: str) -> bool:
         with Session(self._engine) as session:
             return session.get(InstrumentRow, instrument_id) is not None
-
-    def get_instrument(self, instrument_id: str) -> Instrument | None:
-        with Session(self._engine) as session:
-            row = session.get(InstrumentRow, instrument_id)
-            if row is None:
-                return None
-            return Instrument(
-                instrument_id=row.instrument_id,
-                symbol=row.symbol,
-                name=row.name,
-                market=Market(row.market),
-                exchange=row.exchange,
-                currency=row.currency,
-                timezone=row.timezone,
-                asset_type=AssetType(row.asset_type),
-                is_active=bool_from_db(row.is_active),
-                listing_status=row.listing_status,
-                country=row.country,
-                mic=row.mic,
-                underlying_instrument_id=row.underlying_instrument_id,
-                multiplier=decimal_from_db(row.multiplier),
-                tick_size=decimal_from_db(row.tick_size),
-                lot_size=decimal_from_db(row.lot_size),
-                metadata_version=row.metadata_version,
-            )

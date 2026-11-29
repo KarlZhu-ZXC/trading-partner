@@ -2,8 +2,7 @@
 
 Authority for product specs (via versioned seeds with official URLs), contract
 lifecycle from the public ProductCalendar endpoint, and EOD settlement/volume/OI
-from the public Settlements endpoint. Delayed quotes are reference-only with a
-disclosed ≥10 minute delay.
+from the public Settlements endpoint.
 
 Never fabricates expiries or statistics. Failures are typed
 ``ProviderUnavailableError`` / ``NoMarketData`` / ``DataContractError``.
@@ -60,12 +59,9 @@ from infrastructure.providers.cross_asset.cme_metal_product_seeds import (
     CME_GLOBEX_PRODUCT_IDS,
     SEED_SOURCE,
     all_seed_product_definitions,
-    get_metal_product_seed,
     seed_product_definition,
 )
 from infrastructure.providers.cross_asset.cme_public_codecs import (
-    CmeDelayedQuoteRow,
-    decode_delayed_quotes,
     decode_product_calendar,
     decode_settlements,
     loads_cme_json,
@@ -76,8 +72,7 @@ _NY = ZoneInfo("America/New_York")
 _HOST = "https://www.cmegroup.com"
 _CALENDAR_PATH = "/CmeWS/mvc/ProductCalendar/Future/{product_id}"
 _SETTLEMENTS_PATH = "/CmeWS/mvc/Settlements/Futures/Settlements/{product_id}/FUT"
-_QUOTES_PATH = "/CmeWS/mvc/Quotes/Future/{product_id}/G"
-# CME public delayed quotes are at least 10 minutes delayed.
+# Minimum disclosed delay for public CME reference data.
 _MIN_DELAY_SECONDS = 600
 _REFERENCE_WARNINGS = (
     "CME_PUBLIC_REFERENCE_ONLY",
@@ -701,50 +696,6 @@ class CmePublicAdapter:
                 session=TradingSession.CLOSED,
                 data_delay_seconds=_MIN_DELAY_SECONDS,
                 warnings=_REFERENCE_WARNINGS,
-            ),
-        )
-
-    async def list_delayed_quote_rows(
-        self,
-        product_key: str,
-        as_of: datetime,
-    ) -> ProviderSuccess[tuple[CmeDelayedQuoteRow, ...]]:
-        """Optional delayed quote chain (reference only, ≥10 min delay)."""
-        self._require_configured()
-        self._require_as_of(as_of)
-        _, root = _product_key_parts(product_key)
-        if get_metal_product_seed(product_key) is None:
-            raise NoMarketData(
-                "no CME metal product seed for product_key",
-                details={"product_key": product_key},
-            )
-        product_id_globex = CME_GLOBEX_PRODUCT_IDS[root]
-        path = _QUOTES_PATH.format(product_id=product_id_globex)
-        payload, fetched_at = await self._get_json(
-            path,
-            params={},
-            operation="delayed_quotes",
-        )
-        rows = decode_delayed_quotes(payload, root=root, as_of=as_of)
-        if not rows:
-            raise NoMarketData(
-                "CME delayed quotes returned no rows",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "product_key": product_key,
-                    "code": "NO_MARKET_DATA",
-                },
-            )
-        return ProviderSuccess(
-            value=rows,
-            meta=_meta(
-                category=DataCategory.FUTURES_REFERENCE,
-                as_of=as_of,
-                fetched_at=fetched_at,
-                freshness=Freshness.DELAYED,
-                session=TradingSession.UNKNOWN,
-                data_delay_seconds=_MIN_DELAY_SECONDS,
-                warnings=_REFERENCE_WARNINGS[:2] + ("BEST_EFFORT_PUBLIC_FEED_NO_SLA",),
             ),
         )
 

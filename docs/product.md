@@ -664,7 +664,9 @@ Optional model interpretation produces drafts only. Attribution and date orderin
 are computed deterministically first. A model cannot confirm a Thesis, Decision,
 Plan, Monitor, position, or order. Contributor models require the owner's explicit
 training opt-in.
-An explicitly enabled official OpenCode CLI fallback can recover first-pass note
+OpenCode Go, Zen, and CLI are disabled by default and ship without model IDs.
+An explicit opt-in and owner-selected models enable the relevant endpoints and
+note draft stages. An enabled official OpenCode CLI fallback can recover first-pass note
 extraction after transient or exhausted structured-output failures. It uses isolated,
 temporary sessions with automatically rejected tool permissions, preserves the same
 schema/attribution gates, and records the actual model source. Configuration and

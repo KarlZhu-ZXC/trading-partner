@@ -31,6 +31,7 @@ def test_initialize_creates_owner_only_config_and_upgrades_idempotently(
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
     env_text = env_file.read_text(encoding="utf-8")
     assert "API_KEY" not in env_text
+    assert "LLM_PROVIDER=deepseek" in env_text.splitlines()
     assert f"RUNTIME_ROOT={runtime_home.resolve()}" in env_text
     engine = create_engine(f"sqlite:///{database}")
     try:

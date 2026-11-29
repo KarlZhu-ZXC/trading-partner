@@ -21,26 +21,14 @@ from domain.common.enums import (
 from domain.common.errors import DataContractError, PersistenceError
 from domain.common.time import require_aware_datetime
 from infrastructure.persistence.orm import ProviderHealthRow
+from infrastructure.persistence.provider_state_rules import (
+    initial_health_snapshot,
+    project_health_state,
+)
 from infrastructure.persistence.repositories._mapping import (
     dt_opt_from_db,
     dt_to_db,
 )
-
-
-def _virtual_snapshot(
-    vendor: VendorId, category: DataCategory
-) -> ProviderHealthSnapshot:
-    return ProviderHealthSnapshot(
-        vendor=vendor,
-        category=category,
-        state=HealthState.OK,
-        success_count=0,
-        failure_count=0,
-        last_success_at=None,
-        last_failure_at=None,
-        last_error_code=None,
-        circuit_state=CircuitState.CLOSED,
-    )
 
 
 def _row_to_snapshot(row: ProviderHealthRow) -> ProviderHealthSnapshot:
@@ -80,7 +68,7 @@ class SqlAlchemyProviderHealthStore:
                     ProviderHealthRow, (vendor.value, category.value)
                 )
                 if row is None:
-                    result = _virtual_snapshot(vendor, category)
+                    result = initial_health_snapshot(vendor, category)
                 else:
                     result = _row_to_snapshot(row)
         except DataContractError:
@@ -215,7 +203,7 @@ class SqlAlchemyProviderHealthStore:
                     )
                     at_iso = dt_to_db(at)
                     if row is None:
-                        health_state = _circuit_health_for_new_row(state)
+                        health_state = project_health_state(current=HealthState.OK, circuit=state)
                         session.add(
                             ProviderHealthRow(
                                 vendor=vendor.value,
@@ -232,7 +220,7 @@ class SqlAlchemyProviderHealthStore:
                         )
                     else:
                         row.circuit_state = state.value
-                        row.state = _project_health_state(
+                        row.state = project_health_state(
                             current=HealthState(row.state),
                             circuit=state,
                         ).value
@@ -250,31 +238,3 @@ class SqlAlchemyProviderHealthStore:
             error_type = type(exc).__name__
         if error_type is not None:
             raise _persistence_error("set_circuit_state", error_type)
-
-
-def _circuit_health_for_new_row(circuit: CircuitState) -> HealthState:
-    """Health state when creating a zero-count row via set_circuit_state."""
-    if circuit is CircuitState.OPEN:
-        return HealthState.ERROR
-    if circuit is CircuitState.HALF_OPEN:
-        return HealthState.DEGRADED
-    return HealthState.OK
-
-
-def _project_health_state(
-    *, current: HealthState, circuit: CircuitState
-) -> HealthState:
-    """Apply circuit observation projection rules without wiping call history.
-
-    - OPEN → health state at least ERROR
-    - HALF_OPEN → if not ERROR then DEGRADED
-    - CLOSED → leave call-result health state unchanged
-    """
-    if circuit is CircuitState.OPEN:
-        return HealthState.ERROR
-    if circuit is CircuitState.HALF_OPEN:
-        if current is HealthState.ERROR:
-            return HealthState.ERROR
-        return HealthState.DEGRADED
-    # CLOSED: do not automatically erase recent success/failure projection.
-    return current

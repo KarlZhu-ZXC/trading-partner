@@ -927,10 +927,6 @@ class OpenQuestionDTO(_BaseResearchDTO):
         return tuple(cls.from_domain(i) for i in items)
 
 
-class OpenQuestionListDTO(_BaseResearchDTO):
-    items: tuple[OpenQuestionDTO, ...]
-
-
 class WatchlistItemDTO(_BaseResearchDTO):
     item_id: str
     market: Market

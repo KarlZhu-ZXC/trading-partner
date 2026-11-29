@@ -31,6 +31,7 @@ from infrastructure.providers.llm import (
     OpenCodeGoTradeRetroNarrativeProvider,
     OpenCodeZenModelProvider,
     OpenCodeZenMonitorJudgmentProvider,
+    OpenCodeZenTradeRetroNarrativeProvider,
 )
 from infrastructure.providers.llm.routed import (
     LLMResilienceController,
@@ -54,7 +55,8 @@ def build_monitor_judgment_provider(
     if not settings.monitor_judgment_enabled:
         return None
     config = settings.resolved_monitor_judgment_config
-    assert config is not None
+    if config is None:
+        return None
     if settings.resolved_llm_provider_id in {"opencode_zen", "opencode_go"}:
         provider_type = (
             OpenCodeZenMonitorJudgmentProvider
@@ -73,6 +75,7 @@ def build_monitor_judgment_provider(
                 config.max_output_tokens,
                 settings.monitor_judgment_max_output_tokens,
             ),
+            model_profiles=settings.opencode_model_profiles,
             proxy_url=settings.provider_proxy_url,
         )
     if config.api_style == "responses":
@@ -139,11 +142,13 @@ def build_monitor_event_analysis_provider(
     if provider_id == "opencode_go":
         provider: AgentModelProvider = OpenCodeGoModelProvider(
             config,
+            model_profiles=settings.opencode_model_profiles,
             proxy_url=settings.provider_proxy_url,
         )
     elif provider_id == "opencode_zen":
         provider = OpenCodeZenModelProvider(
             config,
+            model_profiles=settings.opencode_model_profiles,
             proxy_url=settings.provider_proxy_url,
         )
     else:
@@ -167,7 +172,7 @@ def build_monitor_judgment_fallback_provider(
     settings: AppSettings,
 ) -> MonitorJudgmentProvider | None:
     """Build the explicitly configured transient-error fallback."""
-    if not settings.monitor_judgment_enabled:
+    if not settings.monitor_judgment_enabled or settings.resolved_monitor_judgment_config is None:
         return None
     config = settings.resolved_monitor_judgment_fallback_config
     if config is None:
@@ -188,6 +193,7 @@ def build_monitor_judgment_fallback_provider(
                 config.max_output_tokens,
                 settings.monitor_judgment_max_output_tokens,
             ),
+            model_profiles=settings.opencode_model_profiles,
             proxy_url=settings.provider_proxy_url,
         )
     if config.api_style == "responses":
@@ -227,13 +233,20 @@ def build_trade_retro_narrative_provider(
     config = settings.resolved_llm_config
     if config is None:
         return None
-    if settings.resolved_llm_provider_id == "opencode_go":
-        return OpenCodeGoTradeRetroNarrativeProvider(
+    provider_id = settings.resolved_llm_provider_id
+    if provider_id in {"opencode_zen", "opencode_go"}:
+        provider_type = (
+            OpenCodeZenTradeRetroNarrativeProvider
+            if provider_id == "opencode_zen"
+            else OpenCodeGoTradeRetroNarrativeProvider
+        )
+        return provider_type(
             config,
             max_output_tokens=min(
                 config.max_output_tokens,
                 settings.monitor_judgment_max_output_tokens,
             ),
+            model_profiles=settings.opencode_model_profiles,
             proxy_url=settings.provider_proxy_url,
         )
     if config.api_style != "responses":
@@ -265,9 +278,17 @@ def build_agent_model_provider(settings: AppSettings) -> AgentModelProvider | No
         # fails closed in ``resolved_llm_config`` without legacy-field mixing.
         return None
     if settings.resolved_llm_provider_id == "opencode_go":
-        return OpenCodeGoModelProvider(config, proxy_url=settings.provider_proxy_url)
+        return OpenCodeGoModelProvider(
+            config,
+            model_profiles=settings.opencode_model_profiles,
+            proxy_url=settings.provider_proxy_url,
+        )
     if settings.resolved_llm_provider_id == "opencode_zen":
-        return OpenCodeZenModelProvider(config, proxy_url=settings.provider_proxy_url)
+        return OpenCodeZenModelProvider(
+            config,
+            model_profiles=settings.opencode_model_profiles,
+            proxy_url=settings.provider_proxy_url,
+        )
     return OpenAICompatibleModelProvider(config, proxy_url=settings.provider_proxy_url)
 
 
@@ -284,10 +305,16 @@ def build_agent_model_providers(
     for model_id, config in settings.resolved_agent_llm_configs.items():
         if model_id == "opencode_go":
             provider: AgentModelProvider = OpenCodeGoModelProvider(
-                config, proxy_url=settings.provider_proxy_url
+                config,
+                model_profiles=settings.opencode_model_profiles,
+                proxy_url=settings.provider_proxy_url,
             )
         elif model_id == "opencode_zen":
-            provider = OpenCodeZenModelProvider(config, proxy_url=settings.provider_proxy_url)
+            provider = OpenCodeZenModelProvider(
+                config,
+                model_profiles=settings.opencode_model_profiles,
+                proxy_url=settings.provider_proxy_url,
+            )
         else:
             provider = OpenAICompatibleModelProvider(config, proxy_url=settings.provider_proxy_url)
         if resilience is not None:

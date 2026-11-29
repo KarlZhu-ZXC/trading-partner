@@ -73,8 +73,9 @@ def build_external_note_services(
     interpretation: ExternalNoteInterpretationService | None = None
     if config is not None:
         fallback: ExternalNoteInterpretationService | None = None
-        if settings.external_note_cli_fallback_enabled:
-            cli_models = [settings.external_note_cli_fallback_model]
+        first_cli_model = settings.external_note_cli_fallback_model
+        if settings.external_note_cli_fallback_enabled and first_cli_model is not None:
+            cli_models = [first_cli_model]
             secondary_model = settings.external_note_cli_secondary_fallback_model
             if secondary_model is not None and secondary_model not in cli_models:
                 cli_models.append(secondary_model)
@@ -82,6 +83,7 @@ def build_external_note_services(
                 fallback = ExternalNoteInterpretationService(
                     OpenCodeCliNoteProvider(
                         model=model,
+                        profile=settings.approved_opencode_cli_profile(model),
                         executable=settings.external_note_cli_executable,
                         timeout_seconds=config.timeout_seconds,
                         proxy_url=settings.provider_proxy_url,
@@ -95,7 +97,11 @@ def build_external_note_services(
                     fallback=fallback,
                 )
         provider = RoutedAgentModelProvider(
-            OpenCodeGoModelProvider(config, proxy_url=settings.provider_proxy_url),
+            OpenCodeGoModelProvider(
+                config,
+                model_profiles=settings.opencode_model_profiles,
+                proxy_url=settings.provider_proxy_url,
+            ),
             vendor=VendorId.OPENCODE_GO,
             resilience=resilience,
         )
@@ -103,7 +109,11 @@ def build_external_note_services(
             provider,
             provider_name="opencode_go",
             model=config.model,
-            reasoning_effort=settings.external_note_analysis_reasoning_effort or "max",
+            reasoning_effort=(
+                (settings.external_note_analysis_reasoning_effort or "max")
+                if config.reasoning_mode != "none"
+                else "provider_default"
+            ),
             clock=clock,
             id_generator=id_generator,
             timeout_seconds=config.timeout_seconds,
@@ -113,6 +123,7 @@ def build_external_note_services(
         review_provider = RoutedAgentModelProvider(
             OpenCodeGoModelProvider(
                 review_config,
+                model_profiles=settings.opencode_model_profiles,
                 proxy_url=settings.provider_proxy_url,
             ),
             vendor=VendorId.OPENCODE_GO,
@@ -159,7 +170,7 @@ def build_external_note_services(
         model=(
             review_config.model
             if review_config is not None
-            else settings.external_note_review_model
+            else settings.external_note_review_model or ""
         ),
         reviews=review_repository,
         notes=repository,
@@ -169,9 +180,9 @@ def build_external_note_services(
         timeout_seconds=(review_config.timeout_seconds if review_config is not None else 300),
         max_output_tokens=(review_config.max_output_tokens if review_config is not None else 5000),
         reasoning_effort=(
-            review_config.reasoning_effort
-            if review_config is not None and review_config.reasoning_effort is not None
-            else "max"
+            (review_config.reasoning_effort or "provider_default")
+            if review_config is not None
+            else "provider_default"
         ),
     )
     return ExternalNotesBundle(

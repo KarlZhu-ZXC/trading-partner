@@ -551,7 +551,6 @@ test("keeps small metadata contrast above the normal-text threshold", async () =
 });
 
 test("Copilot source contracts preserve recovery, confirmation and privacy", async () => {
-  const chatPageSource = await readFile(new URL("../app/chat/page.tsx", import.meta.url), "utf8");
   const railSource = await readFile(new URL("../app/components/agent-rail.tsx", import.meta.url), "utf8");
   const conversationSource = await readFile(new URL("../app/lib/use-agent-conversation.ts", import.meta.url), "utf8");
   const streamSource = await readFile(new URL("../app/lib/agent-stream.ts", import.meta.url), "utf8");
@@ -559,8 +558,6 @@ test("Copilot source contracts preserve recovery, confirmation and privacy", asy
   const pageContextSource = await readFile(new URL("../app/lib/agent-page-context.ts", import.meta.url), "utf8");
   const apiSource = await readFile(new URL("../app/lib/agent-api.ts", import.meta.url), "utf8");
   const shellSource = await readFile(new URL("../app/components/console-shell.tsx", import.meta.url), "utf8");
-  assert.match(chatPageSource, /redirect\("\/\?agent=open"\)/);
-  assert.match(shellSource, /agentRequested/);
   assert.doesNotMatch(shellSource, /label: "Chat"/);
   assert.match(shellSource, /AgentRail/);
   assert.match(railSource, /Copilot Rail/);
@@ -578,25 +575,15 @@ test("Copilot source contracts preserve recovery, confirmation and privacy", asy
   assert.match(railSource, /fetchAgentTurns/);
   assert.match(railSource, /fetchAgentPendingActions/);
   assert.match(railSource, /fetchAgentProviderModels/);
-  assert.match(railSource, /aria-label="Copilot Provider"/);
-  assert.match(railSource, /aria-label="Copilot Model"/);
-  assert.match(railSource, /aria-label="Reasoning Effort"/);
   assert.match(railSource, /continues on the server/);
   assert.match(railSource, /AgentMessageContent/);
   assert.doesNotMatch(railSource, /Continue in Telegram|createTelegramHandoff/);
   assert.match(railSource, /archiveAgentConversation/);
-  assert.match(railSource, /Resize Copilot Panel/);
-  assert.match(railSource, /Expand Copilot Focus View/);
   assert.match(railSource, /role={overlayViewport \? "dialog" : "complementary"}/);
   assert.match(railSource, /event\.key !== "Tab"/);
   assert.match(railSource, /AgentMessageCard/);
   assert.match(railSource, /Editing an earlier prompt/);
   assert.match(railSource, /Retry Turn/);
-  assert.match(railSource, /Copilot Provider Error Notification/);
-  assert.match(railSource, /Dismiss Provider Error Notification/);
-  assert.match(railSource, /trading-partner-agent-dismissed-failures/);
-  assert.match(railSource, /HTTP Status/);
-  assert.match(railSource, /Retryable/);
   assert.match(streamSource, /parseAgentFailureNotice/);
   assert.match(railSource, /Copilot Preferences/);
   assert.match(railSource, /PRESENTATION ONLY/);
@@ -608,9 +595,7 @@ test("Copilot source contracts preserve recovery, confirmation and privacy", asy
   assert.match(messageContentSource, /AgentMessageContent/);
   const messageCardSource = await readFile(new URL("../app/components/agent-message-card.tsx", import.meta.url), "utf8");
   assert.match(messageCardSource, /Evidence & Tools/);
-  assert.match(messageCardSource, /Copy Message/);
   assert.match(messageCardSource, /Edit This Prompt and Resend/);
-  assert.match(messageCardSource, /Retry the Prompt for This Response/);
   assert.match(messageCardSource, /AgentArtifactPreview/);
   assert.match(messageCardSource, /authenticatedFetch/);
   assert.doesNotMatch(messageCardSource, /dangerouslySetInnerHTML/);

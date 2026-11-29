@@ -6,8 +6,6 @@ import re
 from typing import Any
 
 from application.dto.research import (
-    OpenQuestionDTO,
-    OpenQuestionListDTO,
     ResearchStateDTO,
     ResearchSubjectDTO,
     SubjectUpdateCandidatePayload,
@@ -214,26 +212,6 @@ class ResearchStateQueryService:
                     include_archived_theses=include_archived_theses,
                     include_watchlist=include_watchlist,
                 )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=data,
-                )
-        except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
-
-    def list_open_questions(self, subject_id: str) -> ToolEnvelope[OpenQuestionListDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
-        try:
-            with self._uow_factory() as uow:
-                uow.subjects.get(subject_id)
-                items = uow.questions.list_by_subject(subject_id)
-                data = OpenQuestionListDTO(items=OpenQuestionDTO.from_domain_list(items))
                 return envelope_success(
                     request_id=request_id,
                     clock=self._clock,

@@ -1,5 +1,7 @@
 "use client";
 
+import { parseSourceRef, sourceKey, type SourceReadRef } from "../lib/research-source-reader";
+
 import { useEffect, useMemo, useState } from "react";
 import { ActionGroup,
   ActionButton,
@@ -25,12 +27,11 @@ import { historicalTime } from "../lib/historical-trade-plan";
 import { offerQuestionResearch, type PreparedQuestionResearch } from "../lib/question-research";
 import { asObject, textDash as text } from "../lib/coerce";
 import { applyResearchQuestionTemplate, forecastReminder, getResearchQuestionTemplate, hasProbabilityTerms, probabilityAnswer, RESEARCH_QUESTION_TEMPLATES } from "../lib/research-question-templates";
-import type { EvidenceSourceRef } from "./evidence-impact-panel";
 
 type Dict = Record<string, unknown>;
 
 type EvidenceSource = {
-  source: EvidenceSourceRef;
+  source: SourceReadRef;
   title: string;
   fact_at: string | null;
   recorded_at: string | null;
@@ -68,7 +69,7 @@ type Question = {
   evidence_requirements: string[];
   due_at: string | null;
   progress_note: string | null;
-  source_refs: EvidenceSourceRef[];
+  source_refs: SourceReadRef[];
   decision_ids: string[];
   answer_summary?: string | null;
   answered_at?: string | null;
@@ -115,23 +116,6 @@ function attemptKey(prefix: string, subjectId: string): string {
   return `console-${prefix}-${subjectId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function sourceKey(ref: EvidenceSourceRef): string {
-  return [ref.kind, ref.source_id, ref.monitor_id ?? "", ref.rule_code ?? ""].join(":");
-}
-
-function sourceRef(value: unknown): EvidenceSourceRef | null {
-  const item = asObject(value);
-  const kind = text(item.kind, "");
-  const sourceId = text(item.source_id, "");
-  if (!kind || !sourceId) return null;
-  return {
-    kind,
-    source_id: sourceId,
-    ...(item.monitor_id ? { monitor_id: text(item.monitor_id) } : {}),
-    ...(item.rule_code ? { rule_code: text(item.rule_code) } : {}),
-  };
-}
-
 function questionFrom(value: Dict, subjectId: string): Question {
   return {
     question_id: text(value.question_id, ""),
@@ -142,7 +126,7 @@ function questionFrom(value: Dict, subjectId: string): Question {
     evidence_requirements: Array.isArray(value.evidence_requirements) ? value.evidence_requirements.filter((item): item is string => typeof item === "string") : [],
     due_at: typeof value.due_at === "string" ? value.due_at : null,
     progress_note: typeof value.progress_note === "string" ? value.progress_note : null,
-    source_refs: Array.isArray(value.source_refs) ? value.source_refs.map(sourceRef).filter((item): item is EvidenceSourceRef => item !== null) : [],
+    source_refs: Array.isArray(value.source_refs) ? value.source_refs.map(parseSourceRef).filter((item): item is SourceReadRef => item !== null) : [],
     decision_ids: Array.isArray(value.decision_ids) ? value.decision_ids.filter((item): item is string => typeof item === "string") : [],
     answer_summary: typeof value.answer_summary === "string" ? value.answer_summary : null,
     answered_at: typeof value.answered_at === "string" ? value.answered_at : null,
@@ -158,7 +142,7 @@ function normalizeSnapshot(value: unknown): EvidenceLinks {
     sources: Array.isArray(data.sources) ? data.sources.map((item) => {
       const sourceItem = asObject(item);
       return {
-        source: sourceRef(sourceItem.source) ?? { kind: "EVIDENCE", source_id: "" },
+        source: parseSourceRef(sourceItem.source) ?? { kind: "EVIDENCE", source_id: "" },
         title: text(sourceItem.title, "Untitled source"),
         fact_at: typeof sourceItem.fact_at === "string" ? sourceItem.fact_at : null,
         recorded_at: typeof sourceItem.recorded_at === "string" ? sourceItem.recorded_at : null,
@@ -187,7 +171,7 @@ function normalizeSnapshot(value: unknown): EvidenceLinks {
   };
 }
 
-function historicalSource(ref: EvidenceSourceRef): EvidenceSource {
+function historicalSource(ref: SourceReadRef): EvidenceSource {
   return { source: ref, title: "Historical source linked to this question", fact_at: null, recorded_at: null, origin: "Historical immutable reference", warning_codes: ["SOURCE_UNAVAILABLE"] };
 }
 
@@ -208,7 +192,7 @@ function emptyDraft(subjectId: string): QuestionDraft {
 }
 
 function historyReferences(payload: Dict): string {
-  const refs = Array.isArray(payload.source_refs) ? payload.source_refs.map(sourceRef).filter((item): item is EvidenceSourceRef => item !== null).map((item) => `${item.kind}:${item.source_id}`) : [];
+  const refs = Array.isArray(payload.source_refs) ? payload.source_refs.map(parseSourceRef).filter((item): item is SourceReadRef => item !== null).map((item) => `${item.kind}:${item.source_id}`) : [];
   const decisions = Array.isArray(payload.decision_ids) ? payload.decision_ids.filter((item): item is string => typeof item === "string") : [];
   return [...(refs.length > 0 ? [`Sources · ${refs.join(" · ")}`] : []), ...(decisions.length > 0 ? [`Decisions · ${decisions.join(" · ")}`] : [])].join(" · ");
 }
@@ -223,7 +207,7 @@ function HistoricalQuestion({ subjectId, questionId, version }: {
   const details = asObject(row?.details);
   const sourcesAsOf = typeof row?.sources_as_of === "string" ? row.sources_as_of : "";
   const sourceTime = historicalTime(sourcesAsOf), versionTime = historicalTime(row?.confirmed_at);
-  const references = Array.isArray(row?.source_refs) ? row.source_refs.map(sourceRef) : [];
+  const references = Array.isArray(row?.source_refs) ? row.source_refs.map(parseSourceRef) : [];
   const verified = row?.subject_id === subjectId && row.question_id === questionId && row.version === version
     && versionTime !== null && Array.isArray(details.evidence_requirements);
   return <Disclosure title={`Read Saved Question v${version}`} variant="compact" onToggle={setOpen}>
@@ -401,7 +385,7 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
     return sourceOptions.filter((source) => draft?.sourceKeys.includes(sourceKey(source.source)));
   }
 
-  function selectedRefs(): EvidenceSourceRef[] {
+  function selectedRefs(): SourceReadRef[] {
     return selectedSources().map((source) => source.source).sort((a, b) => sourceKey(a).localeCompare(sourceKey(b)));
   }
 

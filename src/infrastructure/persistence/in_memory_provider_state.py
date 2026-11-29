@@ -7,14 +7,15 @@ for cache key/entry coherence, health projection, and atomic rate reservation.
 
 from __future__ import annotations
 
-import json
 import threading
+from dataclasses import replace
 from datetime import datetime
 
 from application.dto.provider_state import (
     CacheEntry,
     ProviderHealthSnapshot,
     ProviderRateLimitSnapshot,
+    require_positive_int,
     require_provider_error_code,
 )
 from application.ports.secret_redactor import SecretRedactor
@@ -28,59 +29,12 @@ from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.providers.cache_key import (
     parse_cache_key,
-    require_cache_key_matches_fields,
 )
-
-
-def _require_positive_int(value: int, *, field_name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise DataContractError(
-            f"{field_name} must be an int",
-            details={"field": field_name, "type": type(value).__name__},
-        )
-    if value <= 0:
-        raise DataContractError(
-            f"{field_name} must be positive",
-            details={"field": field_name},
-        )
-    return value
-
-
-def _virtual_health_snapshot(
-    vendor: VendorId, category: DataCategory
-) -> ProviderHealthSnapshot:
-    return ProviderHealthSnapshot(
-        vendor=vendor,
-        category=category,
-        state=HealthState.OK,
-        success_count=0,
-        failure_count=0,
-        last_success_at=None,
-        last_failure_at=None,
-        last_error_code=None,
-        circuit_state=CircuitState.CLOSED,
-    )
-
-
-def _circuit_health_for_new_row(circuit: CircuitState) -> HealthState:
-    if circuit is CircuitState.OPEN:
-        return HealthState.ERROR
-    if circuit is CircuitState.HALF_OPEN:
-        return HealthState.DEGRADED
-    return HealthState.OK
-
-
-def _project_health_state(
-    *, current: HealthState, circuit: CircuitState
-) -> HealthState:
-    """Same projection rules as SqlAlchemyProviderHealthStore."""
-    if circuit is CircuitState.OPEN:
-        return HealthState.ERROR
-    if circuit is CircuitState.HALF_OPEN:
-        if current is HealthState.ERROR:
-            return HealthState.ERROR
-        return HealthState.DEGRADED
-    return current
+from infrastructure.persistence.provider_state_rules import (
+    initial_health_snapshot,
+    project_health_state,
+    validated_cache_payload,
+)
 
 
 class _HealthRow:
@@ -135,54 +89,8 @@ class InMemoryProviderCacheStore:
             return self._entries.get(key)
 
     def set(self, key: str, entry: CacheEntry) -> None:
-        require_cache_key_matches_fields(
-            key,
-            entry_key=entry.key,
-            market=entry.market,
-            category=entry.category,
-            instrument_id=entry.instrument_id,
-            as_of=entry.as_of,
-        )
-        require_aware_datetime(entry.as_of, field_name="as_of")
-        require_aware_datetime(entry.fetched_at, field_name="fetched_at")
-        require_aware_datetime(entry.expires_at, field_name="expires_at")
-
-        redact_error_type: str | None = None
-        redacted: str | None = None
-        try:
-            redacted = self._secret_redactor.redact_text(entry.payload_json)
-        except Exception as exc:  # noqa: BLE001 — safe typed wrap
-            redact_error_type = type(exc).__name__
-        if redact_error_type is not None:
-            raise DataContractError(
-                "payload_json redaction failed",
-                details={"field": "payload_json", "error_type": redact_error_type},
-            )
-        assert redacted is not None
-
-        json_error_type: str | None = None
-        try:
-            json.loads(redacted)
-        except json.JSONDecodeError as exc:
-            json_error_type = type(exc).__name__
-        if json_error_type is not None:
-            raise DataContractError(
-                "payload_json must remain valid JSON after redaction",
-                details={"field": "payload_json", "error_type": json_error_type},
-            )
-
-        stored = CacheEntry(
-            key=entry.key,
-            category=entry.category,
-            market=entry.market,
-            instrument_id=entry.instrument_id,
-            vendor=entry.vendor,
-            payload_json=redacted,
-            as_of=entry.as_of,
-            fetched_at=entry.fetched_at,
-            expires_at=entry.expires_at,
-            freshness=entry.freshness,
-        )
+        redacted = validated_cache_payload(key, entry, self._secret_redactor)
+        stored = replace(entry, payload_json=redacted)
         with self._lock:
             self._entries[key] = stored
 
@@ -203,7 +111,7 @@ class InMemoryProviderHealthStore:
         with self._lock:
             row = self._rows.get((vendor, category))
             if row is None:
-                return _virtual_health_snapshot(vendor, category)
+                return initial_health_snapshot(vendor, category)
             return row.to_snapshot(vendor, category)
 
     def record_success(
@@ -258,12 +166,9 @@ class InMemoryProviderHealthStore:
             row = self._rows.get((vendor, category))
             if row is None:
                 row = _HealthRow()
-                row.state = _circuit_health_for_new_row(state)
-                row.circuit_state = state
                 self._rows[(vendor, category)] = row
-            else:
-                row.circuit_state = state
-                row.state = _project_health_state(current=row.state, circuit=state)
+            row.circuit_state = state
+            row.state = project_health_state(current=row.state, circuit=state)
 
 
 class InMemoryProviderRateLimitStore:
@@ -289,10 +194,10 @@ class InMemoryProviderRateLimitStore:
     ) -> ProviderRateLimitSnapshot | None:
         require_aware_datetime(window_start, field_name="window_start")
         require_aware_datetime(at, field_name="at")
-        window_seconds = _require_positive_int(
+        window_seconds = require_positive_int(
             window_seconds, field_name="window_seconds"
         )
-        limit_count = _require_positive_int(limit_count, field_name="limit_count")
+        limit_count = require_positive_int(limit_count, field_name="limit_count")
 
         key = (vendor, category, window_start)
         with self._lock:

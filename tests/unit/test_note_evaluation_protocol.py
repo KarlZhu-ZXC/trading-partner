@@ -9,6 +9,7 @@ import pytest
 
 from application.ports.agent_model_provider import ModelRequest
 from domain.common.errors import ProviderAuthenticationError, ProviderRateLimitError
+from infrastructure.config.opencode import OpenCodeModelProfile
 from infrastructure.providers.llm.note_evaluation_protocol import (
     EvaluationProtocolProvider,
     profile_for,
@@ -17,16 +18,16 @@ from infrastructure.providers.llm.note_evaluation_protocol import (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("provider", "model", "suffix", "budget"),
+    ("provider", "protocol", "suffix", "budget"),
     [
-        ("opencode_go", "deepseek-v4.1-flash", "/go/openai/v1/chat/completions", None),
-        ("opencode_go", "gpt-6-luna", "/go/openai/v1/responses", None),
-        ("opencode_go", "qwen3.8-flash", "/go/anthropic/v1/messages", 32000),
-        ("opencode_zen", "deepseek-v4.1-flash-free", "/openai/v1/chat/completions", 32000),
+        ("opencode_go", "chat", "/go/openai/v1/chat/completions", None),
+        ("opencode_go", "responses", "/go/openai/v1/responses", None),
+        ("opencode_go", "messages", "/go/anthropic/v1/messages", 32000),
+        ("opencode_zen", "chat", "/openai/v1/chat/completions", 32000),
     ],
 )
 async def test_selected_model_uses_native_protocol_and_declared_budget(
-    provider, model, suffix, budget
+    provider, protocol, suffix, budget
 ):
     calls = []
 
@@ -52,7 +53,13 @@ async def test_selected_model_uses_native_protocol_and_declared_budget(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = EvaluationProtocolProvider(
-            provider=provider, model=model, api_key="secret", client=client
+            provider=provider,
+            model="selected-evaluation-model",
+            profile=profile_for(
+                provider, OpenCodeModelProfile(protocol=protocol), "provider_default"
+            ),
+            api_key="secret",
+            client=client,
         )
         response = await adapter.complete(
             ModelRequest(
@@ -82,7 +89,11 @@ async def test_authentication_and_quota_fail_once_without_retry(status, error):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = EvaluationProtocolProvider(
-            provider="opencode_go", model="gpt-6-luna", api_key="secret", client=client
+            provider="opencode_go",
+            model="test-model",
+            profile=profile_for("opencode_go", OpenCodeModelProfile(protocol="responses"), "high"),
+            api_key="secret",
+            client=client,
         )
         with pytest.raises(error) as captured:
             await adapter.complete(ModelRequest(session_id="session"))
@@ -100,7 +111,7 @@ async def test_google_tool_round_preserves_schema_and_thought_signature():
         payload = json.loads(request.content)
         payloads.append(payload)
         assert request.url.path.endswith(
-            "/go/google/v1beta/models/gemini-4-argon-contributor:generateContent"
+            "/go/google/v1beta/models/configured-google-model:generateContent"
         )
         assert payload["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"] == schema
         assert payload["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "high"
@@ -137,7 +148,8 @@ async def test_google_tool_round_preserves_schema_and_thought_signature():
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = EvaluationProtocolProvider(
             provider="opencode_go",
-            model="gemini-4-argon-contributor",
+            model="configured-google-model",
+            profile=profile_for("opencode_go", OpenCodeModelProfile(protocol="google"), "high"),
             api_key="secret",
             client=client,
         )
@@ -172,10 +184,18 @@ async def test_google_tool_round_preserves_schema_and_thought_signature():
 
 
 def test_profiles_do_not_claim_effort_for_models_using_provider_defaults():
-    assert profile_for("opencode_go", "mimo-v2.6-flash")["effort"] == "provider_default"
-    assert profile_for("opencode_zen", "glm-5.3-flash-free")["reasoning_mode"] == "effort"
+    assert (
+        profile_for("opencode_go", OpenCodeModelProfile(), "provider_default")["effort"]
+        == "provider_default"
+    )
+    assert (
+        profile_for("opencode_zen", OpenCodeModelProfile(reasoning_mode="effort"), "high")[
+            "reasoning_mode"
+        ]
+        == "effort"
+    )
     with pytest.raises(ValueError):
-        profile_for("opencode_zen", "big-pickle")
+        profile_for("opencode_zen", None, "provider_default")
 
 
 @pytest.mark.asyncio
@@ -187,7 +207,11 @@ async def test_free_policy_rejection_is_not_reported_as_bad_credentials():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = EvaluationProtocolProvider(
-            provider="opencode_zen", model="glm-5.3-flash-free", api_key="secret", client=client
+            provider="opencode_zen",
+            model="configured-free-model",
+            profile=profile_for("opencode_zen", OpenCodeModelProfile(), "provider_default"),
+            api_key="secret",
+            client=client,
         )
         with pytest.raises(ProviderRequestRejectedError) as captured:
             await adapter.complete(ModelRequest(session_id="session"))
@@ -227,7 +251,15 @@ async def test_minimax_array_compatibility_retains_original_and_forces_extractio
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = EvaluationProtocolProvider(
-            provider="opencode_go", model="minimax-m3.1-flash-free", api_key="secret", client=client
+            provider="opencode_go",
+            model="configured-xml-array-model",
+            profile=profile_for(
+                "opencode_go",
+                OpenCodeModelProfile(normalize_note_ordinals=True),
+                "provider_default",
+            ),
+            api_key="secret",
+            client=client,
         )
         result = await adapter.complete(
             ModelRequest(

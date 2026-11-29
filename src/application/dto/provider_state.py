@@ -49,7 +49,7 @@ def _require_nonnegative_int(value: int, *, field_name: str) -> None:
         )
 
 
-def _require_positive_int(value: int, *, field_name: str) -> None:
+def require_positive_int(value: int, *, field_name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise DataContractError(
             f"{field_name} must be an int",
@@ -60,6 +60,7 @@ def _require_positive_int(value: int, *, field_name: str) -> None:
             f"{field_name} must be positive",
             details={"field": field_name},
         )
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +140,6 @@ class ProviderRateLimitSnapshot:
     def __post_init__(self) -> None:
         require_aware_datetime(self.window_start, field_name="window_start")
         require_aware_datetime(self.updated_at, field_name="updated_at")
-        _require_positive_int(self.window_seconds, field_name="window_seconds")
-        _require_positive_int(self.limit_count, field_name="limit_count")
+        require_positive_int(self.window_seconds, field_name="window_seconds")
+        require_positive_int(self.limit_count, field_name="limit_count")
         _require_nonnegative_int(self.request_count, field_name="request_count")

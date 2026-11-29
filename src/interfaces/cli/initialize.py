@@ -59,6 +59,7 @@ def _initial_env(database_path: Path) -> str:
             "MCP_SERVER_NAME=trading-partner",
             "DEFAULT_TIMEZONE=UTC",
             "PROVIDER_TIMEOUT_SECONDS=30.0",
+            "LLM_PROVIDER=deepseek",
             f"RUNTIME_ROOT={runtime_root}",
             "",
         )

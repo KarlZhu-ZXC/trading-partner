@@ -28,65 +28,44 @@ from domain.common.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from infrastructure.config.llm import LLMReasoningMode
+from infrastructure.config.opencode import OpenCodeModelProfile, OpenCodeProtocol
 from infrastructure.providers.llm.anthropic_messages_codec import AnthropicMessagesCodec
 from infrastructure.providers.llm.chat_completions_codec import ChatCompletionsCodec
 from infrastructure.providers.llm.note_output_compat import normalize_note_ordinals
 from infrastructure.providers.llm.openai_compatible import opaque_model_session_id
 from infrastructure.providers.llm.responses_codec import ResponsesCodec
 
-GO_MODELS = frozenset(
-    {
-        "deepseek-v4.1-flash",
-        "glm-5.3-flash",
-        "gpt-6-luna",
-        "grok-4.7",
-        "hy4-preview",
-        "mimo-v2.6-flash",
-        "mimo-v2.6-pro",
-        "qwen3.8-flash",
-        "kimi-k3",
-        "beam-free",
-        "longcat-2.5-preview-free",
-        "minimax-m3.1-flash-free",
-        "gemini-4-argon-contributor",
-        "muse-spark-1.3-contributor",
-    }
-)
-ZEN_MODELS = frozenset(
-    {
-        "deepseek-v4.1-flash-free",
-        "glm-5.3-flash-free",
-        "longcat-2.5-preview-free",
-        "minimax-m3.1-flash-free",
-    }
-)
-
 
 class EvaluationProfile(TypedDict):
-    family: Literal["chat", "responses", "google", "messages"]
+    family: OpenCodeProtocol
     effort: ModelReasoningEffort | Literal["provider_default"]
-    reasoning_mode: Literal["none", "effort", "thinking"]
+    reasoning_mode: LLMReasoningMode
     output_budget: int | None
     http_attempts_per_completion: int
+    normalize_note_ordinals: bool
 
 
-def profile_for(provider: str, model: str) -> EvaluationProfile:
-    allowed = GO_MODELS if provider == "opencode_go" else ZEN_MODELS
-    if provider not in {"opencode_go", "opencode_zen"} or model not in allowed:
-        raise ValueError("Model is not in the selected evaluation allowlist")
-    family: Literal["chat", "responses", "google", "messages"] = "chat"
-    effort: ModelReasoningEffort | Literal["provider_default"] = "provider_default"
-    mode: Literal["none", "effort", "thinking"] = "none"
-    if model in {"gpt-6-luna", "grok-4.7", "muse-spark-1.3-contributor"}:
-        family, effort, mode = "responses", "high", "effort"
-    elif model == "gemini-4-argon-contributor":
-        family, effort, mode = "google", "high", "thinking"
-    elif model == "qwen3.8-flash":
-        family = "messages"
-    elif model.startswith("deepseek-"):
-        effort, mode = "high", "thinking"
-    elif model.startswith("glm-5.3-flash"):
-        effort, mode = "high", "effort"
+def profile_for(
+    provider: str,
+    model_profile: OpenCodeModelProfile | None,
+    effort: ModelReasoningEffort | Literal["provider_default"],
+) -> EvaluationProfile:
+    if provider not in {"opencode_go", "opencode_zen"} or model_profile is None:
+        raise ValueError("Selected model requires an explicit OpenCode protocol profile")
+    family = model_profile.protocol
+    mode = model_profile.reasoning_mode
+    if mode is None:
+        mode = (
+            "none"
+            if effort == "provider_default"
+            else "effort" if family == "responses" else "thinking"
+        )
+    allowed_efforts = model_profile.reasoning_efforts
+    if effort != "provider_default" and (
+        mode == "none" or (allowed_efforts is not None and effort not in allowed_efforts)
+    ):
+        raise ValueError("Selected effort is unavailable for the configured model profile")
     return {
         "family": family,
         "effort": effort,
@@ -95,15 +74,22 @@ def profile_for(provider: str, model: str) -> EvaluationProfile:
         if provider == "opencode_zen" or family in {"messages", "google"}
         else None,
         "http_attempts_per_completion": 1,
+        "normalize_note_ordinals": model_profile.normalize_note_ordinals,
     }
 
 
 class EvaluationProtocolProvider:
     def __init__(
-        self, *, provider: str, model: str, api_key: str, client: httpx.AsyncClient
+        self,
+        *,
+        provider: str,
+        model: str,
+        profile: EvaluationProfile,
+        api_key: str,
+        client: httpx.AsyncClient,
     ) -> None:
         self.provider, self.model, self.api_key, self.client = provider, model, api_key, client
-        self.profile = profile_for(provider, model)
+        self.profile = profile
         self.google_parts: dict[str, dict[str, Any]] = {}
         self.wire_request_snapshots: list[dict[str, Any]] = []
         self.output_adaptations: list[dict[str, Any]] = []
@@ -231,7 +217,7 @@ class EvaluationProtocolProvider:
                 details={"failure_kind": "token_limit", "attempts": 1},
                 retryable=False,
             )
-        if self.model == "minimax-m3.1-flash-free":
+        if profile["normalize_note_ordinals"]:
             result, receipts = normalize_note_ordinals(result)
             self.output_adaptations.extend(receipts)
         return replace(

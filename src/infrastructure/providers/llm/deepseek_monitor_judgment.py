@@ -1,4 +1,4 @@
-"""DeepSeek V4 Flash structured adapter retained as a selectable fallback."""
+"""Structured Monitor judgments through DeepSeek Chat Completions."""
 
 from __future__ import annotations
 

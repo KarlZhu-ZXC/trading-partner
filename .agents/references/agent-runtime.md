@@ -58,19 +58,13 @@ server-owned credentials; the browser receives only bounded text-model IDs and c
 metadata, never an API key or full endpoint. Catalog failure falls back visibly to the configured
 default model. The runtime revalidates the selected Provider, catalog model, and reasoning effort
 before persisting the user message, so a modified browser request cannot inject an arbitrary
-model name. An enabled `opencode_go` Agent Provider fetches the bounded Go `/models`
-directory and exposes safe model IDs from that directory. Known Responses and Messages
-models retain their explicit protocol routes; newly discovered models default to the
-OpenAI-compatible Chat Completions route because Go's directory currently publishes IDs
-without protocol metadata. A future non-Chat model still requires an explicit route hint.
-The Console Agent message path supports bounded private PNG/JPEG attachments.
-Image capability is separate from model discovery and
-does not authorize a model to access any file outside the exact attachment in the turn.
-OpenCode Zen `x-preview-f-free` is Ox Alpha Free. It is a reasoning model with
-selectable `low`, `high`, and `max` effort; omitting the field means Provider default,
-not disabled thinking. Do not group it with Zen free chat models that reject reasoning
-parameters.
-
+model name. OpenCode providers require an explicit opt-in, key, and configured
+Zen or Go model ID before appearing in the Agent menu. The endpoint's bounded
+`/models` directory supplies discoverable IDs. Owner-configured model profiles
+set protocol and reasoning support; an ID without protocol metadata uses Chat
+Completions. The Console Agent message path supports bounded private PNG/JPEG
+attachments. Image capability is separate from model discovery and does not
+authorize access beyond the exact attachment in the turn.
 
 The application-only `AgentModelExecution` collaborator owns stream assembly and
 completion fallback through explicit event/cancellation callbacks. It must not

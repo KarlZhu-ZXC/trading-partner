@@ -46,14 +46,14 @@ jobs:
           enable-cache: true
 
       - name: Sync dependencies
-        run: uv sync --group dev
+        run: uv sync --group dev --group security
 
       - name: Python dependency vulnerability audit
-        run: uv run pip-audit
+        run: uv run --group security pip-audit
 
       - name: Python CycloneDX SBOM
         run: >-
-          uv run cyclonedx-py environment .venv/bin/python
+          uv run --group security cyclonedx-py environment .venv/bin/python
           --pyproject pyproject.toml
           --output-reproducible
           --output-format JSON

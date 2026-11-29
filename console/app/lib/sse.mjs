@@ -109,22 +109,5 @@ export function createSseParser({ onEvent } = {}) {
     dispatch();
   };
 
-  return { push, feed: push, end };
-}
-
-export function parseSseEvents(text) {
-  const events = [];
-  const errors = [];
-  // The parser reports failures by throwing from push/end; there is no
-  // separate onError channel on createSseParser.
-  const parser = createSseParser({
-    onEvent: (event) => events.push(event),
-  });
-  try {
-    parser.push(text);
-    parser.end();
-  } catch (error) {
-    errors.push(error);
-  }
-  return { events, errors };
+  return { push, end };
 }

@@ -10,12 +10,17 @@ from application.ports.monitor_judgment_provider import MonitorJudgmentRequest
 from application.ports.trade_retro_narrative_provider import TradeRetroNarrativeRequest
 from domain.common.errors import DataContractError
 from infrastructure.config.llm import LLMEndpointConfig
+from infrastructure.config.opencode import OpenCodeModelProfile
 from infrastructure.providers.llm.opencode_go import (
     OpenCodeGoModelProvider,
     OpenCodeGoMonitorJudgmentProvider,
     OpenCodeGoTradeRetroNarrativeProvider,
     OpenCodeZenModelProvider,
 )
+
+_RESPONSES = OpenCodeModelProfile(protocol="responses")
+_MESSAGES = OpenCodeModelProfile(protocol="messages")
+_PLAIN_CHAT = OpenCodeModelProfile(reasoning_mode="none")
 
 
 def _config(model: str = "deepseek-v4-flash") -> LLMEndpointConfig:
@@ -30,101 +35,51 @@ def _config(model: str = "deepseek-v4-flash") -> LLMEndpointConfig:
 
 
 @pytest.mark.asyncio
-async def test_opencode_go_routes_models_to_each_documented_protocol() -> None:
-    paths: list[str] = []
+async def test_opencode_go_routes_configured_models_and_preserves_session() -> None:
+    calls: list[tuple[str, str]] = []
     session_headers: list[str] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        paths.append(request.url.path)
+        model = json.loads(request.content)["model"]
+        calls.append((model, request.url.path))
         session_headers.append(request.headers["x-opencode-session"])
-        payload = json.loads(request.content)
         if request.url.path.endswith("/responses"):
-            return httpx.Response(
-                200,
-                json={
-                    "id": "resp_1",
-                    "model": payload["model"],
-                    "status": "completed",
-                    "output_text": "luna",
-                },
-            )
+            return httpx.Response(200, json={"model": model, "output_text": "responses"})
         if request.url.path.endswith("/messages"):
             assert request.headers["x-api-key"] == "test-go-key"
             return httpx.Response(
-                200,
-                json={
-                    "id": "msg_1",
-                    "model": payload["model"],
-                    "stop_reason": "end_turn",
-                    "content": [{"type": "text", "text": "qwen"}],
-                },
+                200, json={"model": model, "content": [{"type": "text", "text": "messages"}]}
             )
         return httpx.Response(
-            200,
-            json={
-                "model": payload["model"],
-                "choices": [
-                    {
-                        "message": {"role": "assistant", "content": "deepseek"},
-                        "finish_reason": "stop",
-                    }
-                ],
-            },
+            200, json={"model": model, "choices": [{"message": {"content": "chat"}}]}
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = OpenCodeGoModelProvider(_config(), client=client)
-    base = (ModelMessage(role="user", content="hello"),)
+    messages = (ModelMessage(role="user", content="hello"),)
     session_id = "agent_conversation_private_123"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenCodeGoModelProvider(
+            _config("custom-chat"),
+            model_profiles={"custom-responses": _RESPONSES, "custom-messages": _MESSAGES},
+            client=client,
+        )
+        for model, expected in (
+            (None, "chat"),
+            ("custom-responses", "responses"),
+            ("custom-messages", "messages"),
+        ):
+            response = await provider.complete(
+                ModelRequest(messages=messages, model=model, session_id=session_id)
+            )
+            assert response.text == expected
 
-    assert (
-        await provider.complete(ModelRequest(messages=base, session_id=session_id))
-    ).text == "deepseek"
-    assert (
-        await provider.complete(
-            ModelRequest(messages=base, model="gpt-5.6-luna", session_id=session_id)
-        )
-    ).text == "luna"
-    assert (
-        await provider.complete(
-            ModelRequest(
-                messages=base,
-                model="muse-spark-1.2-contributor",
-                session_id=session_id,
-            )
-        )
-    ).text == "luna"
-    assert (
-        await provider.complete(
-            ModelRequest(
-                messages=base,
-                model="muse-spark-1.3-contributor",
-                session_id=session_id,
-            )
-        )
-    ).text == "luna"
-    assert (
-        await provider.complete(
-            ModelRequest(messages=base, model="grok-4.6", session_id=session_id)
-        )
-    ).text == "luna"
-    assert (
-        await provider.complete(
-            ModelRequest(messages=base, model="qwen3.8-max", session_id=session_id)
-        )
-    ).text == "qwen"
-    assert paths == [
-        "/zen/go/v1/chat/completions",
-        "/zen/go/v1/responses",
-        "/zen/go/v1/responses",
-        "/zen/go/v1/responses",
-        "/zen/go/v1/responses",
-        "/zen/go/v1/messages",
+    assert calls == [
+        ("custom-chat", "/zen/go/v1/chat/completions"),
+        ("custom-responses", "/zen/go/v1/responses"),
+        ("custom-messages", "/zen/go/v1/messages"),
     ]
     assert len(set(session_headers)) == 1
     assert session_headers[0].startswith("tp-")
-    assert session_headers[0] != session_id
-    await client.aclose()
+    assert session_id not in session_headers[0]
 
 
 @pytest.mark.asyncio
@@ -174,46 +129,34 @@ async def test_opencode_go_stream_sends_the_stable_opaque_session_header() -> No
 
 @pytest.mark.asyncio
 async def test_opencode_go_catalog_exposes_directory_models_and_assigns_efforts() -> None:
+    model_ids = ("custom-responses", "custom-efforts", "custom-messages", "unknown-chat")
+
     async def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/models")
         assert request.headers["x-opencode-session"].startswith("tp-")
-        return httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": "gpt-5.6-luna"},
-                    {"id": "grok-4.6"},
-                    {"id": "muse-spark-1.3-contributor"},
-                    {"id": "muse-spark-1.2-contributor"},
-                    {"id": "qwen3.8-max"},
-                    {"id": "deepseek-v4-flash-vision-exp"},
-                    {"id": "future-chat-model"},
-                ]
+        return httpx.Response(200, json={"data": [{"id": model} for model in model_ids]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenCodeGoModelProvider(
+            _config("custom-responses"),
+            model_profiles={
+                "custom-responses": _RESPONSES,
+                "custom-efforts": OpenCodeModelProfile(
+                    protocol="responses", reasoning_efforts=("low", "medium", "high", "xhigh")
+                ),
+                "custom-messages": _MESSAGES,
             },
+            client=client,
         )
+        catalog = await provider.list_models()
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = OpenCodeGoModelProvider(_config("gpt-5.6-luna"), client=client)
-
-    catalog = await provider.list_models()
-
-    assert tuple(item.id for item in catalog.models) == (
-        "gpt-5.6-luna",
-        "grok-4.6",
-        "muse-spark-1.3-contributor",
-        "muse-spark-1.2-contributor",
-        "qwen3.8-max",
-        "deepseek-v4-flash-vision-exp",
-        "future-chat-model",
-    )
-    assert catalog.models[0].reasoning_efforts == ("low", "medium", "high", "max")
-    assert catalog.models[1].reasoning_efforts == ("low", "medium", "high", "max")
-    assert catalog.models[2].reasoning_efforts == ("low", "medium", "high", "xhigh")
-    assert catalog.models[3].reasoning_efforts == ("low", "medium", "high", "max")
-    assert catalog.models[4].reasoning_efforts == ("high", "max")
-    assert catalog.models[5].reasoning_efforts == ("high", "max")
-    assert catalog.models[6].reasoning_efforts == ("high", "max")
-    await client.aclose()
+    assert tuple(item.id for item in catalog.models) == model_ids
+    assert [item.reasoning_efforts for item in catalog.models] == [
+        ("low", "medium", "high", "max"),
+        ("low", "medium", "high", "xhigh"),
+        ("high", "max"),
+        ("high", "max"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -238,7 +181,10 @@ async def test_go_new_models_preserve_effort_on_correct_protocol(
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        provider = OpenCodeGoModelProvider(_config(model), client=client)
+        provider = OpenCodeGoModelProvider(
+            _config(model), model_profiles={model: _RESPONSES} if path == "/responses" else {},
+            client=client,
+        )
         result = await provider.complete(
             ModelRequest(
                 messages=(ModelMessage(role="user", content="synthetic"),),
@@ -487,6 +433,7 @@ async def test_opencode_zen_uses_its_own_provider_identity_and_base_path() -> No
             reasoning_mode="effort",
             reasoning_effort="high",
         ),
+        model_profiles={"gpt-5.6-luna": _RESPONSES},
         client=client,
     )
 
@@ -523,6 +470,7 @@ async def test_opencode_zen_free_chat_strips_unsupported_reasoning() -> None:
             reasoning_mode="effort",
             reasoning_effort="max",
         ),
+        model_profiles={"hy3-free": _PLAIN_CHAT},
         client=client,
     )
 
@@ -558,6 +506,10 @@ async def test_opencode_zen_catalog_marks_free_chat_reasoning_unsupported() -> N
             reasoning_mode="effort",
             reasoning_effort="max",
         ),
+        model_profiles={
+            "hy3-free": _PLAIN_CHAT,
+            "x-preview-f-free": OpenCodeModelProfile(reasoning_efforts=("low", "high", "max")),
+        },
         client=client,
     )
 
@@ -861,6 +813,7 @@ async def test_opencode_go_monitor_supports_messages_models() -> None:
         reasoning_effort="max",
         timeout_seconds=10,
         max_output_tokens=3000,
+        model_profiles={"qwen3.8-max": _MESSAGES},
         client=client,
     )
 
@@ -883,10 +836,10 @@ async def test_opencode_go_monitor_supports_messages_models() -> None:
 @pytest.mark.parametrize(
     ("provider_type", "model", "bounded"),
     [
-        (OpenCodeGoModelProvider, "deepseek-flash", False),
-        (OpenCodeGoModelProvider, "grok-4.6", False),
-        (OpenCodeZenModelProvider, "deepseek-flash", True),
-        (OpenCodeZenModelProvider, "gpt-5.6-sol", True),
+        (OpenCodeGoModelProvider, "custom-chat", False),
+        (OpenCodeGoModelProvider, "custom-responses", False),
+        (OpenCodeZenModelProvider, "custom-chat", True),
+        (OpenCodeZenModelProvider, "custom-responses", True),
     ],
 )
 async def test_go_omits_service_output_budgets_but_zen_retains_them(
@@ -911,7 +864,8 @@ async def test_go_omits_service_output_budgets_but_zen_retains_them(
         )
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        provider = provider_type(_config(model), client=client)
+        profile = _RESPONSES if model == "custom-responses" else OpenCodeModelProfile()
+        provider = provider_type(_config(model), model_profiles={model: profile}, client=client)
         response = await provider.complete(
             ModelRequest(
                 messages=(ModelMessage(role="user", content="合成测试"),),
@@ -958,26 +912,6 @@ async def test_go_stream_omits_output_budget() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["grok-4.7", "gpt-6-luna"])
-async def test_new_go_responses_models_use_documented_endpoint(model: str) -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/responses")
-        assert json.loads(request.content)["model"] == model
-        assert request.headers["x-opencode-session"].startswith("tp-")
-        return httpx.Response(200, json={"model": model, "output_text": "完成"})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        provider = OpenCodeGoModelProvider(_config(model), client=client)
-        response = await provider.complete(
-            ModelRequest(
-                messages=(ModelMessage(role="user", content="合成测试"),),
-                session_id="synthetic-new-model-route",
-            )
-        )
-    assert response.text == "完成"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("mode", ["none", "thinking"])
 async def test_go_glm_flash_uses_effort_without_native_thinking(streaming, mode):
@@ -1000,7 +934,11 @@ async def test_go_glm_flash_uses_effort_without_native_thinking(streaming, mode)
         return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        provider = OpenCodeGoModelProvider(_config("glm-5.3-flash"), client=client)
+        provider = OpenCodeGoModelProvider(
+            _config("glm-5.3-flash"),
+            model_profiles={"glm-5.3-flash": OpenCodeModelProfile(reasoning_mode="effort")},
+            client=client,
+        )
         request = ModelRequest(
             messages=(ModelMessage(role="user", content="synthetic"),),
             reasoning_mode=mode,

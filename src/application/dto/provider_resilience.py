@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
-from application.dto.provider_state import _require_nonnegative_int, _require_positive_int
+from application.dto.provider_state import _require_nonnegative_int, require_positive_int
 from domain.common.enums import DataCategory, VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
@@ -43,9 +43,9 @@ class CircuitCallPermit:
                     "type": type(self.category).__name__,
                 },
             )
-        _require_positive_int(self.call_id, field_name="call_id")
+        require_positive_int(self.call_id, field_name="call_id")
         if self.half_open_generation is not None:
-            _require_positive_int(
+            require_positive_int(
                 self.half_open_generation, field_name="half_open_generation"
             )
 
@@ -58,8 +58,8 @@ class RateLimitPolicy:
     limit_count: int
 
     def __post_init__(self) -> None:
-        _require_positive_int(self.window_seconds, field_name="window_seconds")
-        _require_positive_int(self.limit_count, field_name="limit_count")
+        require_positive_int(self.window_seconds, field_name="window_seconds")
+        require_positive_int(self.limit_count, field_name="limit_count")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +89,7 @@ class RateLimitDecision:
         if self.remaining is not None:
             _require_nonnegative_int(self.remaining, field_name="remaining")
         if self.limit_per_window is not None:
-            _require_positive_int(self.limit_per_window, field_name="limit_per_window")
+            require_positive_int(self.limit_per_window, field_name="limit_per_window")
         if self.reset_at is not None:
             require_aware_datetime(self.reset_at, field_name="reset_at")
         if self.scheduled_at is not None:

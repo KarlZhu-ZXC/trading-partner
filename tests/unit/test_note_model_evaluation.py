@@ -11,6 +11,7 @@ import pytest
 
 from application.ports.agent_model_provider import ModelRequest
 from domain.common.errors import ProviderUnavailableError
+from infrastructure.config.opencode import OpenCodeModelProfile
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts/evaluate_note_models.py"
 _SPEC = importlib.util.spec_from_file_location("note_model_evaluation", _SCRIPT)
@@ -47,6 +48,29 @@ async def test_selected_go_cost_gate_runs_before_settings_or_network(monkeypatch
     )
     with pytest.raises(ValueError, match="extra usage"):
         await evaluation.evaluate(args)
+
+
+@pytest.mark.asyncio
+async def test_disabled_open_code_rejects_live_evaluation(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        evaluation, "load_settings", lambda: SimpleNamespace(opencode_enabled=False)
+    )
+    args = SimpleNamespace(
+        corpus=evaluation.DEFAULT_CORPUS,
+        authorize_private=False,
+        provider="opencode_go",
+        variant=["selected-model:high"],
+        concurrency=1,
+        max_retries=0,
+        cases="entry_question",
+        repeats=1,
+        timeout=120,
+        live=True,
+        run_dir=tmp_path / "run",
+    )
+    with pytest.raises(ValueError, match="OPENCODE_ENABLED"):
+        await evaluation.evaluate(args)
+    assert not args.run_dir.exists()
 
 
 @pytest.mark.asyncio
@@ -91,6 +115,10 @@ async def test_selected_zen_uses_zen_config_and_preserves_model_access_stop(tmp_
         evaluation,
         "load_settings",
         lambda: SimpleNamespace(
+            opencode_enabled=True,
+            opencode_model_profiles={
+                "deepseek-v4.1-flash-free": OpenCodeModelProfile(reasoning_mode="thinking")
+            },
             resolved_external_note_analysis_config=None,
             resolved_agent_llm_configs={"opencode_zen": zen_config},
             provider_proxy_url=None,
@@ -176,7 +204,7 @@ async def test_observer_retains_reviewable_requests_and_responses_separately_fro
     ("provider", "selected", "direct", "message"),
     [
         ("opencode_cli", "deepseek-v4.1-flash-free:high", False, "provider_default"),
-        ("opencode_cli", "unapproved:provider_default", False, "allowlisted"),
+        ("opencode_cli", "unapproved:provider_default", False, "free non-Contributor"),
         ("opencode_go", "deepseek-flash:provider_default", False, "explicit"),
         ("opencode_cli", "deepseek-v4.1-flash-free:provider_default", True, "Go-only"),
     ],
@@ -452,6 +480,8 @@ async def test_bounded_retry_keeps_attempts_and_resume_cannot_reset_budget(
         evaluation,
         "load_settings",
         lambda: SimpleNamespace(
+            opencode_enabled=True,
+            opencode_model_profiles={},
             resolved_external_note_analysis_config=Config(),
             provider_proxy_url="http://proxy.invalid",
         ),

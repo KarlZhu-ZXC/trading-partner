@@ -14,6 +14,11 @@ from pydantic_settings import BaseSettings, DotEnvSettingsSource, NoDecode, Sett
 from domain.common.enums import AppEnvironment, DataCategory, LogLevel
 from domain.common.errors import ConfigurationError
 from infrastructure.config.llm import LLMEndpointConfig, resolve_llm_endpoint_config
+from infrastructure.config.opencode import (
+    OpenCodeModelId,
+    OpenCodeModelProfile,
+    is_free_cli_model,
+)
 from infrastructure.config.runtime_paths import RuntimePaths
 
 # settings.py → config → infrastructure → src → PROJECT_ROOT
@@ -361,7 +366,7 @@ class AppSettings(BaseSettings):
     tavily_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
 
     monitor_judgment_enabled: bool = False
-    llm_provider: Literal["bailian", "deepseek", "opencode_zen", "opencode_go"] = "bailian"
+    llm_provider: Literal["bailian", "deepseek", "opencode_zen", "opencode_go"] = "deepseek"
     bailian_api_key: str | None = None
     bailian_base_url: str = Field(
         default="https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
@@ -406,6 +411,10 @@ class AppSettings(BaseSettings):
     )
     # One OpenCode account key authenticates both Zen and Go. Provider-specific
     # keys remain optional rotation/least-privilege overrides.
+    opencode_enabled: bool = False
+    opencode_model_profiles: dict[OpenCodeModelId, OpenCodeModelProfile] = Field(
+        default_factory=dict
+    )
     opencode_api_key: str | None = None
     opencode_zen_api_key: str | None = None
     opencode_zen_base_url: str = Field(
@@ -415,13 +424,7 @@ class AppSettings(BaseSettings):
             "OPENCODE_ZEN_BASE_URL",
         ),
     )
-    opencode_zen_model: str = Field(
-        default="gpt-5.6-luna",
-        validation_alias=AliasChoices(
-            "opencode_zen_model",
-            "OPENCODE_ZEN_MODEL",
-        ),
-    )
+    opencode_zen_model: OpenCodeModelId | None = None
     opencode_go_api_key: str | None = None
     opencode_go_base_url: str = Field(
         default="https://opencode.ai/zen/go/v1",
@@ -430,46 +433,19 @@ class AppSettings(BaseSettings):
             "OPENCODE_GO_BASE_URL",
         ),
     )
-    opencode_go_model: str = Field(
-        default="deepseek-v4.1-flash",
-        validation_alias=AliasChoices(
-            "opencode_go_model",
-            "OPENCODE_GO_MODEL",
-        ),
-    )
+    opencode_go_model: OpenCodeModelId | None = None
     external_note_analysis_enabled: bool = True
-    external_note_analysis_model: str = Field(
-        default="deepseek-v4.1-flash",
-        validation_alias=AliasChoices(
-            "external_note_analysis_model",
-            "EXTERNAL_NOTE_ANALYSIS_MODEL",
-        ),
-    )
+    external_note_analysis_model: OpenCodeModelId | None = None
     external_note_analysis_reasoning_effort: (
         Literal["low", "medium", "high", "xhigh", "max"] | None
     ) = None
     external_note_analysis_timeout_seconds: float = Field(default=300.0, gt=0, le=300)
     external_note_analysis_max_output_tokens: int = Field(default=5000, ge=512, le=8000)
     external_note_cli_fallback_enabled: bool = False
-    external_note_cli_fallback_model: Literal[
-        "space-bunny-free",
-        "cat-jam-free",
-        "longcat-2.5-preview-free",
-        "step-5-preview-free",
-        "deepseek-v4.1-flash-free",
-        "glm-5.3-flash-free",
-        "minimax-m3.1-flash-free",
-        "beam-free",
-    ] = "space-bunny-free"
-    external_note_cli_secondary_fallback_model: Literal["deepseek-v4.1-flash-free"] | None = None
+    external_note_cli_fallback_model: OpenCodeModelId | None = None
+    external_note_cli_secondary_fallback_model: OpenCodeModelId | None = None
     external_note_cli_executable: str = Field(default="opencode", min_length=1)
-    external_note_review_model: str = Field(
-        default="deepseek-v4.1-flash",
-        validation_alias=AliasChoices(
-            "external_note_review_model",
-            "EXTERNAL_NOTE_REVIEW_MODEL",
-        ),
-    )
+    external_note_review_model: OpenCodeModelId | None = None
     external_note_review_reasoning_effort: (
         Literal["minimal", "low", "medium", "high", "xhigh", "max"] | None
     ) = None
@@ -596,10 +572,18 @@ class AppSettings(BaseSettings):
         return value
 
     @field_validator(
-        "llm_base_url", "llm_model", "external_note_cli_secondary_fallback_model", mode="before"
+        "llm_base_url",
+        "llm_model",
+        "opencode_go_model",
+        "opencode_zen_model",
+        "external_note_analysis_model",
+        "external_note_review_model",
+        "external_note_cli_fallback_model",
+        "external_note_cli_secondary_fallback_model",
+        mode="before",
     )
     @classmethod
-    def _empty_generic_llm_value_to_none(cls, value: object) -> object:
+    def _empty_optional_llm_value_to_none(cls, value: object) -> object:
         if value is None:
             return None
         if isinstance(value, str):
@@ -835,7 +819,7 @@ class AppSettings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_monitor_judgment_configuration(self) -> Self:
-        if self.monitor_judgment_enabled:
+        if self.monitor_judgment_enabled and not self._opencode_primary_disabled:
             try:
                 config = self.resolved_monitor_judgment_config
             except ConfigurationError as exc:
@@ -913,6 +897,15 @@ class AppSettings(BaseSettings):
         )
 
     @property
+    def _opencode_primary_disabled(self) -> bool:
+        if self.opencode_enabled:
+            return False
+        if not self._generic_llm_explicit:
+            return self.llm_provider in {"opencode_go", "opencode_zen"}
+        host = (urlsplit(self.llm_base_url or "").hostname or "").rstrip(".")
+        return host == "opencode.ai" or host.endswith(".opencode.ai")
+
+    @property
     def resolved_llm_config(self) -> LLMEndpointConfig | None:
         """Return the one endpoint shape shared by Agent, Monitor and Retro.
 
@@ -922,13 +915,13 @@ class AppSettings(BaseSettings):
         rather than borrowing fields from Bailian/DeepSeek.
         """
 
+        if self._opencode_primary_disabled:
+            return None
         if (
             not self._generic_llm_explicit
+            and self.llm_provider in {"bailian", "deepseek"}
             and self.bailian_api_key is None
             and self.deepseek_api_key is None
-            and self.opencode_api_key is None
-            and self.opencode_zen_api_key is None
-            and self.opencode_go_api_key is None
         ):
             return None
         return resolve_llm_endpoint_config(
@@ -1007,7 +1000,7 @@ class AppSettings(BaseSettings):
                 max_output_tokens=self.llm_max_output_tokens,
             )
         go_api_key = self.opencode_go_api_key or self.opencode_api_key
-        if go_api_key is not None:
+        if self.opencode_enabled and go_api_key is not None and self.opencode_go_model:
             configs["opencode_go"] = LLMEndpointConfig(
                 api_style="chat_completions",
                 base_url=self.opencode_go_base_url,
@@ -1021,7 +1014,7 @@ class AppSettings(BaseSettings):
                 max_output_tokens=self.llm_max_output_tokens,
             )
         zen_api_key = self.opencode_zen_api_key or self.opencode_api_key or self.opencode_go_api_key
-        if zen_api_key is not None:
+        if self.opencode_enabled and zen_api_key is not None and self.opencode_zen_model:
             configs["opencode_zen"] = LLMEndpointConfig(
                 api_style="responses",
                 base_url=self.opencode_zen_base_url,
@@ -1040,20 +1033,39 @@ class AppSettings(BaseSettings):
     def resolved_external_note_analysis_config(self) -> LLMEndpointConfig | None:
         """Resolve the private-note draft extractor independently from Monitor/Agent."""
 
+        return self._external_note_open_code_config(
+            model=self.external_note_analysis_model,
+            reasoning_effort=self.external_note_analysis_reasoning_effort,
+            timeout_seconds=self.external_note_analysis_timeout_seconds,
+            max_output_tokens=self.external_note_analysis_max_output_tokens,
+        )
+
+    def _external_note_open_code_config(
+        self,
+        *,
+        model: str | None,
+        reasoning_effort: str | None,
+        timeout_seconds: float,
+        max_output_tokens: int,
+    ) -> LLMEndpointConfig | None:
         api_key = self.opencode_go_api_key or self.opencode_api_key
-        if not self.external_note_analysis_enabled or api_key is None:
+        if not self.opencode_enabled or not self.external_note_analysis_enabled:
             return None
+        if api_key is None or model is None:
+            return None
+        profile = self.opencode_model_profiles.get(model)
+        mode = (profile.reasoning_mode if profile is not None else None) or "thinking"
         return LLMEndpointConfig(
             api_style="chat_completions",
             base_url=self.opencode_go_base_url,
             api_key=api_key,
-            model=self.external_note_analysis_model,
-            reasoning_mode="thinking",
-            reasoning_effort=self.external_note_analysis_reasoning_effort or "max",
+            model=model,
+            reasoning_mode=mode,
+            reasoning_effort=(reasoning_effort or "max") if mode != "none" else None,
             native_web_search="disabled",
             native_web_extractor="disabled",
-            timeout_seconds=self.external_note_analysis_timeout_seconds,
-            max_output_tokens=self.external_note_analysis_max_output_tokens,
+            timeout_seconds=timeout_seconds,
+            max_output_tokens=max_output_tokens,
         )
 
     @model_validator(mode="after")
@@ -1066,9 +1078,10 @@ class AppSettings(BaseSettings):
             self.external_note_review_model,
         )
         if (
-            self.external_note_analysis_enabled
+            self.opencode_enabled
+            and self.external_note_analysis_enabled
             and api_key is not None
-            and any("-contributor" in model for model in configured_models)
+            and any(model and "-contributor" in model.casefold() for model in configured_models)
             and not self.external_note_contributor_training_opt_in
         ):
             raise ValueError(
@@ -1077,29 +1090,36 @@ class AppSettings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _require_approved_cli_fallback_models(self) -> Self:
+        if not self.opencode_enabled or not self.external_note_cli_fallback_enabled:
+            return self
+        if self.external_note_cli_fallback_model is None:
+            raise ValueError("EXTERNAL_NOTE_CLI_FALLBACK_MODEL is required for CLI fallback")
+        for model in (
+            self.external_note_cli_fallback_model,
+            self.external_note_cli_secondary_fallback_model,
+        ):
+            if model is not None:
+                self.approved_opencode_cli_profile(model)
+        return self
+
+    def approved_opencode_cli_profile(self, model: str) -> OpenCodeModelProfile:
+        profile = self.opencode_model_profiles.get(model)
+        if not is_free_cli_model(model) or profile is None or profile.cli_output_tokens is None:
+            raise ValueError(
+                "CLI model must be an owner-approved free non-Contributor model with an "
+                "explicit cli_output_tokens value in OPENCODE_MODEL_PROFILES"
+            )
+        return profile
+
     @property
     def resolved_external_note_review_config(self) -> LLMEndpointConfig | None:
         """Resolve the escalated private-note reviewer independently from first pass."""
 
-        api_key = self.opencode_go_api_key or self.opencode_api_key
-        if not self.external_note_analysis_enabled or api_key is None:
-            return None
-        return LLMEndpointConfig(
-            api_style="chat_completions",
-            base_url=self.opencode_go_base_url,
-            api_key=api_key,
+        return self._external_note_open_code_config(
             model=self.external_note_review_model,
-            reasoning_mode="thinking",
-            reasoning_effort=(
-                self.external_note_review_reasoning_effort
-                or (
-                    "high"
-                    if self.external_note_review_model == "muse-spark-1.3-contributor"
-                    else "max"
-                )
-            ),
-            native_web_search="disabled",
-            native_web_extractor="disabled",
+            reasoning_effort=self.external_note_review_reasoning_effort,
             timeout_seconds=self.external_note_review_timeout_seconds,
             max_output_tokens=self.external_note_review_max_output_tokens,
         )
@@ -1156,6 +1176,8 @@ class AppSettings(BaseSettings):
         provider = self.monitor_judgment_fallback_provider
         model = self.monitor_judgment_fallback_model
         if provider is None or model is None:
+            return None
+        if provider in {"opencode_zen", "opencode_go"} and not self.opencode_enabled:
             return None
 
         primary = self.resolved_monitor_judgment_config

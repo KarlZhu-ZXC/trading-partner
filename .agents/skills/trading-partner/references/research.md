@@ -40,12 +40,10 @@
   oldest-first, mixed, or unknown; the model must not assume one global order.
   Summary fallback may recover only a proven prefix/suffix around the prior FULL
   editor body, never a middle rewrite.
-  First-pass and escalated review default to OpenCode Go `deepseek-flash` at
-  `max`; the first pass uses a 300-second per-attempt timeout. Model selection is
-  configuration-owned; do not infer the active model from historical comparisons.
-  Optional `muse-spark-1.3-contributor` at `high` requires
-  `EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true` recording the owner's explicit
-  acceptance of prompt/completion training. Muse 1.3 and Grok 4.6 use Responses.
+  Optional first-pass and escalated drafts require explicit enablement and
+  separately configured model IDs. The first pass uses a 300-second per-attempt
+  timeout. Contributor models require explicit owner consent to prompt/completion
+  training. Verify the current setup rather than inferring a model from history.
   Both interpretations are
   drafts only, and `Review as Decision` still requires the
   user to review and save through the existing Decision contract. A saved Decision

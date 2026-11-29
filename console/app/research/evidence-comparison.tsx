@@ -1,5 +1,7 @@
 "use client";
 
+import { sourceKey, type SourceReadRef } from "../lib/research-source-reader";
+
 import { useMemo, useState } from "react";
 import {
   Badge,
@@ -16,7 +18,6 @@ import type {
   EvidenceImpact,
   EvidenceLinks,
   EvidenceSource,
-  EvidenceSourceRef,
   EvidenceTarget,
   SharedEvidenceLinksRead,
 } from "./evidence-impact-panel";
@@ -41,11 +42,7 @@ function exactTargetKey(target: Pick<EvidenceTarget, "thesis_revision_id" | "ass
   return `${target.thesis_revision_id}:${target.assumption_id}`;
 }
 
-function sourceKey(ref: EvidenceSourceRef): string {
-  return [ref.kind, ref.source_id, ref.monitor_id ?? "", ref.rule_code ?? ""].join(":");
-}
-
-function sourceReference(ref: EvidenceSourceRef): string {
+function sourceReference(ref: SourceReadRef): string {
   const parts = [`${ref.kind} · ${ref.source_id}`];
   if (ref.kind === "MONITOR" || ref.monitor_id || ref.rule_code) {
     parts.push(`monitor_id=${ref.monitor_id ?? "unavailable"}`);

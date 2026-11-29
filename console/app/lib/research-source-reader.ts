@@ -1,7 +1,25 @@
-import { asRecord } from "./coerce.ts";
+import { asObject, asRecord, textDash } from "./coerce.ts";
 import { historicalTime } from "./historical-trade-plan.ts";
 
 export type SourceReadRef = { kind: string; source_id: string; monitor_id?: string | null; rule_code?: string | null };
+
+export function sourceKey(ref: SourceReadRef): string {
+  return [ref.kind, ref.source_id, ref.monitor_id ?? "", ref.rule_code ?? ""].join(":");
+}
+
+export function parseSourceRef(value: unknown): SourceReadRef | null {
+  const item = asObject(value);
+  const kind = textDash(item.kind, "");
+  const sourceId = textDash(item.source_id, "");
+  if (!kind || !sourceId) return null;
+  return {
+    kind,
+    source_id: sourceId,
+    ...(item.monitor_id ? { monitor_id: textDash(item.monitor_id) } : {}),
+    ...(item.rule_code ? { rule_code: textDash(item.rule_code) } : {}),
+  };
+}
+
 export type SourceReadScope = { subjectId: string; source: SourceReadRef; asOf: string };
 export type SourcePagePosition = { block: number; offset: number };
 export type SourceReadPage = {

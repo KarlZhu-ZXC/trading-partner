@@ -109,7 +109,7 @@ per-user runtime:
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.10.0"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.10.1"
 trading-partner-init
 ```
 
@@ -281,8 +281,8 @@ uv run ruff check .
 uv run mypy src
 uv run pytest
 uv run python scripts/smoke_isolated_wheel.py
-uv run pip-audit
-uv run cyclonedx-py environment .venv/bin/python --pyproject pyproject.toml -o /tmp/trading-partner.cdx.json
+uv run --group security pip-audit
+uv run --group security cyclonedx-py environment .venv/bin/python --pyproject pyproject.toml -o /tmp/trading-partner.cdx.json
 cd console && npm ci && npm audit && npm run lint && npm test
 gitleaks git --redact --no-banner --log-opts=HEAD
 ```

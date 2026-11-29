@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import json
-import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from time import perf_counter
 from typing import Any
@@ -16,6 +15,7 @@ from application.ports.agent_model_provider import (
     AgentModelProvider,
     ModelCatalog,
     ModelCatalogItem,
+    ModelReasoningEffort,
     ModelRequest,
     ModelResponse,
     ModelStreamChunk,
@@ -36,7 +36,12 @@ from domain.common.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
-from infrastructure.config.llm import LLMEndpointConfig
+from infrastructure.config.llm import LLMEndpointConfig, LLMReasoningMode
+from infrastructure.config.opencode import (
+    OPENCODE_MODEL_ID,
+    OpenCodeModelProfile,
+    OpenCodeProtocol,
+)
 from infrastructure.providers.llm.anthropic_messages_codec import AnthropicMessagesCodec
 from infrastructure.providers.llm.bailian_trade_retro import (
     _SYSTEM_PROMPT as _TRADE_RETRO_SYSTEM_PROMPT,
@@ -55,53 +60,6 @@ from infrastructure.providers.llm.openai_compatible import (
 )
 from infrastructure.providers.llm.structured_output import strip_json_fence
 
-_GO_RESPONSES_MODELS = frozenset(
-    {
-        "grok-4.5",
-        "grok-4.6",
-        "grok-4.7",
-        "gpt-5.6-luna",
-        "gpt-6-luna",
-        "muse-spark-1.2-contributor",
-        "muse-spark-1.3-contributor",
-    }
-)
-_GO_XHIGH_REASONING_MODELS = frozenset({"muse-spark-1.3-contributor"})
-_GO_CHAT_MODELS = frozenset({"omen-alpha"})
-_ZEN_RESPONSES_MODELS = frozenset(
-    {
-        "gpt-5.6-sol",
-        "gpt-5.6-terra",
-        "gpt-5.6-luna",
-        "muse-spark-1.2",
-        "muse-spark-1.2-contributor-free",
-    }
-)
-_ZEN_FREE_CHAT_MODELS = frozenset(
-    {
-        "big-pickle",
-        "x-preview-f-free",
-        "mimo-v2.5-free",
-        "hy3-free",
-        "nemotron-3-ultra-free",
-        "nemotron-3.5-lightning-free",
-    }
-)
-_ZEN_REASONING_FREE_CHAT_MODELS = frozenset({"x-preview-f-free"})
-_ZEN_PLAIN_FREE_CHAT_MODELS = _ZEN_FREE_CHAT_MODELS - _ZEN_REASONING_FREE_CHAT_MODELS
-_MESSAGES_MODELS = frozenset(
-    {
-        "minimax-m3",
-        "minimax-m2.7",
-        "minimax-m2.5",
-        "qwen3.8-max",
-        "qwen3.7-max",
-        "qwen3.7-plus",
-        "qwen3.6-plus",
-        "qwen3.5-plus",
-    }
-)
-_SAFE_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
 _TRADE_RETRO_STRUCTURE_REPAIR_PROMPT = (
     "上一响应未通过结构校验。仅重新输出一个 JSON object，且只能包含 "
     "summary_markdown 字段；不得输出代码围栏、解释或额外字段。事实与结论仍只能来自前一条用户 JSON。"
@@ -114,26 +72,27 @@ _MONITOR_TOOL_INSTRUCTION = (
 
 
 class OpenCodeGoModelProvider(AgentModelProvider):
-    """Route each Go model to its documented wire protocol."""
+    """Route selected models using local protocol metadata and the Go directory."""
 
     provider_name = "opencode_go"
     display_name = "OpenCode Go"
-    responses_models = _GO_RESPONSES_MODELS
 
     def __init__(
         self,
         config: LLMEndpointConfig,
         *,
+        model_profiles: Mapping[str, OpenCodeModelProfile] | None = None,
         proxy_url: str | None = None,
         client: httpx.AsyncClient | None = None,
         trust_env: bool = True,
     ) -> None:
-        if _SAFE_MODEL_ID.fullmatch(config.model) is None:
+        if OPENCODE_MODEL_ID.fullmatch(config.model) is None:
             raise DataContractError(f"Configured {self.display_name} model identifier is invalid")
         self.config = config
         self.model = config.model
         self.reasoning_mode = config.reasoning_mode
         self.reasoning_effort = config.reasoning_effort
+        self._profiles = dict(model_profiles or {})
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             timeout=config.timeout_seconds,
@@ -149,33 +108,23 @@ class OpenCodeGoModelProvider(AgentModelProvider):
         # DeepSeek's reasoning before any text or tool arguments are emitted.
         # Zen retains its independent, explicitly bounded request policy.
         send_output_token_limit = self.provider_name != "opencode_go"
-        self._chat = OpenAICompatibleModelProvider(
-            replace(config, api_style="chat_completions"),
-            client=self._client,
-            session_header_name=self._session_header_name,
-            default_session_id=self._default_session_id,
-            send_output_token_limit=send_output_token_limit,
+        wire_config = replace(
+            config,
+            api_style="chat_completions",
+            reasoning_mode="none",
+            reasoning_effort=None,
+            native_web_search="disabled",
+            native_web_extractor="disabled",
         )
-        self._plain_chat = OpenAICompatibleModelProvider(
-            replace(
-                config,
-                api_style="chat_completions",
-                reasoning_mode="none",
-                reasoning_effort=None,
-            ),
+        self._chat = OpenAICompatibleModelProvider(
+            wire_config,
             client=self._client,
             session_header_name=self._session_header_name,
             default_session_id=self._default_session_id,
             send_output_token_limit=send_output_token_limit,
         )
         self._responses = OpenAICompatibleModelProvider(
-            replace(
-                config,
-                api_style="responses",
-                reasoning_mode="effort",
-                native_web_search="disabled",
-                native_web_extractor="disabled",
-            ),
+            replace(wire_config, api_style="responses"),
             client=self._client,
             session_header_name=self._session_header_name,
             default_session_id=self._default_session_id,
@@ -185,17 +134,18 @@ class OpenCodeGoModelProvider(AgentModelProvider):
     @staticmethod
     def _model(request: ModelRequest, fallback: str) -> str:
         model = request.model or fallback
-        if not isinstance(model, str) or _SAFE_MODEL_ID.fullmatch(model) is None:
+        if not isinstance(model, str) or OPENCODE_MODEL_ID.fullmatch(model) is None:
             raise DataContractError("OpenCode model selection is unavailable")
         return model
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
         model = self._model(request, self.model)
-        effective = self._effective_request(request, model=model)
+        protocol = self.protocol_for(model)
+        effective = self._effective_request(request, model=model, protocol=protocol)
         last_error: DataContractError | None = None
         for _attempt in range(2):
             try:
-                response = await self._complete_once(effective, model=model)
+                response = await self._complete_once(effective, model=model, protocol=protocol)
             except ProviderRequestRejectedError:
                 raise
             except DataContractError as error:
@@ -209,15 +159,34 @@ class OpenCodeGoModelProvider(AgentModelProvider):
         assert last_error is not None
         raise last_error
 
-    def _effective_request(self, request: ModelRequest, *, model: str) -> ModelRequest:
-        # Go's Flash route accepts reasoning_effort but rejects the extra native
-        # thinking object. Keep the requested effort; do not disable reasoning.
-        effort_only = self.provider_name == "opencode_go" and model == "glm-5.3-flash"
+    def protocol_for(self, model: str) -> OpenCodeProtocol:
+        profile = self._profiles.get(model)
+        # The upstream directory can return IDs without protocol metadata.
+        return profile.protocol if profile is not None else "chat"
+
+    def _reasoning_mode(self, model: str, fallback: LLMReasoningMode) -> LLMReasoningMode:
+        profile = self._profiles.get(model)
+        if profile is not None and profile.reasoning_mode is not None:
+            return profile.reasoning_mode
+        return "effort" if self.protocol_for(model) == "responses" else fallback
+
+    def _effective_request(
+        self, request: ModelRequest, *, model: str, protocol: OpenCodeProtocol
+    ) -> ModelRequest:
+        if protocol == "google":
+            raise DataContractError("The Google route is available only for note evaluation")
+        fallback = request.reasoning_mode
+        if fallback == "none":
+            fallback = self.reasoning_mode
+        mode = self._reasoning_mode(model, fallback)
         return replace(
             request,
             model=model,
             native_web_search=False,
-            reasoning_mode="effort" if effort_only else request.reasoning_mode,
+            reasoning_mode=mode,
+            reasoning_effort=(request.reasoning_effort or self.reasoning_effort)
+            if mode != "none"
+            else None,
         )
 
     async def _complete_once(
@@ -225,22 +194,11 @@ class OpenCodeGoModelProvider(AgentModelProvider):
         request: ModelRequest,
         *,
         model: str,
+        protocol: OpenCodeProtocol,
     ) -> ModelResponse:
-        if model in _ZEN_PLAIN_FREE_CHAT_MODELS:
-            request = replace(
-                request,
-                reasoning_mode="none",
-                reasoning_effort=None,
-            )
-        if model in self.responses_models:
+        if protocol == "responses":
             return await self._responses.complete(request)
-        if model in _GO_CHAT_MODELS:
-            return await self._chat.complete(request)
-        if model in _ZEN_PLAIN_FREE_CHAT_MODELS:
-            return await self._plain_chat.complete(request)
-        if model in _ZEN_REASONING_FREE_CHAT_MODELS:
-            return await self._chat.complete(request)
-        if model in _MESSAGES_MODELS:
+        if protocol == "messages":
             started = perf_counter()
             payload = AnthropicMessagesCodec.encode(
                 request,
@@ -254,21 +212,17 @@ class OpenCodeGoModelProvider(AgentModelProvider):
                 model=result.model or model,
                 latency_ms=max(0, round((perf_counter() - started) * 1000)),
             )
-        # OpenCode Go's directory is the source of truth for model identity,
-        # but it currently returns only IDs, not protocol metadata.  Treat an
-        # otherwise unknown model as Chat Completions, the documented default
-        # route for newly-added Go models.  Known Messages/Responses models
-        # remain explicitly routed above.
         return await self._chat.complete(request)
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamChunk]:
         model = self._model(request, self.model)
-        effective = self._effective_request(request, model=model)
-        if model in self.responses_models:
+        protocol = self.protocol_for(model)
+        effective = self._effective_request(request, model=model, protocol=protocol)
+        if protocol == "responses":
             async for chunk in self._responses.stream(effective):
                 yield chunk
             return
-        if model not in _MESSAGES_MODELS and model not in _ZEN_FREE_CHAT_MODELS:
+        if protocol == "chat":
             async for chunk in self._chat.stream(effective):
                 yield chunk
             return
@@ -283,29 +237,37 @@ class OpenCodeGoModelProvider(AgentModelProvider):
             done=True,
         )
 
-    async def list_models(self, *, force_refresh: bool = False) -> ModelCatalog:
+    async def list_models(
+        self, *, force_refresh: bool = False, include_evaluation_models: bool = False
+    ) -> ModelCatalog:
         raw = await self._chat.list_models(force_refresh=force_refresh)
         items = tuple(
-            ModelCatalogItem(
-                id=item.id,
-                reasoning_efforts=(
-                    ()
-                    if item.id in _ZEN_PLAIN_FREE_CHAT_MODELS
-                    else ("low", "high", "max")
-                    if item.id in _ZEN_REASONING_FREE_CHAT_MODELS
-                    else ("low", "medium", "high", "xhigh")
-                    if item.id in _GO_XHIGH_REASONING_MODELS
-                    else ("low", "medium", "high", "max")
-                    if item.id in self.responses_models
-                    else ("high", "max")
-                ),
-                reasoning_supported=item.id not in _ZEN_PLAIN_FREE_CHAT_MODELS,
-            )
+            self._catalog_item(item)
             for item in raw.models
+            if include_evaluation_models or self.protocol_for(item.id) != "google"
         )
         if not items:
             raise DataContractError(f"{self.display_name} model directory has no usable model IDs")
         return replace(raw, models=items)
+
+    def _catalog_item(self, item: ModelCatalogItem) -> ModelCatalogItem:
+        model = item.id
+        mode = self._reasoning_mode(model, self.reasoning_mode)
+        profile = self._profiles.get(model)
+        efforts: tuple[ModelReasoningEffort, ...]
+        if mode == "none":
+            efforts = ()
+        elif profile is not None and profile.reasoning_efforts is not None:
+            efforts = profile.reasoning_efforts
+        else:
+            efforts = item.reasoning_efforts or (
+                ("low", "medium", "high", "max") if mode == "effort" else ("high", "max")
+            )
+        return replace(item, reasoning_efforts=efforts, reasoning_supported=mode != "none")
+
+    @property
+    def configured_reasoning_efforts(self) -> tuple[ModelReasoningEffort, ...]:
+        return self._catalog_item(ModelCatalogItem(id=self.model)).reasoning_efforts
 
     async def _request_messages(
         self,
@@ -384,6 +346,7 @@ class OpenCodeGoMonitorJudgmentProvider:
         reasoning_effort: str,
         timeout_seconds: float,
         max_output_tokens: int,
+        model_profiles: Mapping[str, OpenCodeModelProfile] | None = None,
         proxy_url: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -402,6 +365,7 @@ class OpenCodeGoMonitorJudgmentProvider:
                 timeout_seconds=timeout_seconds,
                 max_output_tokens=max_output_tokens,
             ),
+            model_profiles=model_profiles,
             proxy_url=proxy_url,
             client=client,
         )
@@ -423,9 +387,7 @@ class OpenCodeGoMonitorJudgmentProvider:
             {"role": "user", "content": user_payload},
         )
         schema = StrictMonitorJudgmentOutput.model_json_schema()
-        use_tool_schema = (
-            self.model not in self._provider.responses_models and self.model not in _MESSAGES_MODELS
-        )
+        use_tool_schema = self._provider.protocol_for(self.model) == "chat"
         use_response_schema = not use_tool_schema
         json_output = False
         validation_error: Exception | None = None
@@ -506,7 +468,11 @@ class OpenCodeGoMonitorJudgmentProvider:
             raise DataContractError(f"{self.display_name} returned inverted quantity bounds")
         return MonitorJudgmentResponse(
             **result.model_dump(),
-            reasoning_effort_used=effective_effort,
+            reasoning_effort_used=(
+                effective_effort
+                if self._provider.configured_reasoning_efforts
+                else "provider_default"
+            ),
         )
 
     async def aclose(self) -> None:
@@ -539,23 +505,26 @@ def _validate_monitor_content(content: str) -> StrictMonitorJudgmentOutput:
 
 
 class OpenCodeGoTradeRetroNarrativeProvider:
-    """Use the OpenCode Go Chat Completions route for Trade Retro narration."""
+    """Narrate Trade Retro through the configured OpenCode model protocol."""
 
     provider_name = "opencode_go"
+    model_provider_type = OpenCodeGoModelProvider
 
     def __init__(
         self,
         config: LLMEndpointConfig,
         *,
         max_output_tokens: int,
+        model_profiles: Mapping[str, OpenCodeModelProfile] | None = None,
         proxy_url: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.model = config.model
         self._reasoning_effort = config.reasoning_effort or "max"
         self._max_output_tokens = max_output_tokens
-        self._provider = OpenCodeGoModelProvider(
+        self._provider = self.model_provider_type(
             config,
+            model_profiles=model_profiles,
             proxy_url=proxy_url,
             client=client,
         )
@@ -604,7 +573,7 @@ class OpenCodeGoTradeRetroNarrativeProvider:
                 model=self.model,
             )
         raise DataContractError(
-            "OpenCode Go returned an invalid Trade Retro narrative"
+            "OpenCode returned an invalid Trade Retro narrative"
         ) from validation_error
 
     async def aclose(self) -> None:
@@ -616,19 +585,16 @@ class OpenCodeZenModelProvider(OpenCodeGoModelProvider):
 
     provider_name = "opencode_zen"
     display_name = "OpenCode Zen"
-    responses_models = _ZEN_RESPONSES_MODELS
-
-    @staticmethod
-    def _model(request: ModelRequest, fallback: str) -> str:
-        model = request.model or fallback
-        if not isinstance(model, str) or _SAFE_MODEL_ID.fullmatch(model) is None:
-            raise DataContractError("OpenCode Zen model selection is unavailable")
-        return model
 
 
 class OpenCodeZenMonitorJudgmentProvider(OpenCodeGoMonitorJudgmentProvider):
     provider_name = "opencode_zen"
     display_name = "OpenCode Zen"
+    model_provider_type = OpenCodeZenModelProvider
+
+
+class OpenCodeZenTradeRetroNarrativeProvider(OpenCodeGoTradeRetroNarrativeProvider):
+    provider_name = "opencode_zen"
     model_provider_type = OpenCodeZenModelProvider
 
 
@@ -638,4 +604,5 @@ __all__ = [
     "OpenCodeGoTradeRetroNarrativeProvider",
     "OpenCodeZenModelProvider",
     "OpenCodeZenMonitorJudgmentProvider",
+    "OpenCodeZenTradeRetroNarrativeProvider",
 ]

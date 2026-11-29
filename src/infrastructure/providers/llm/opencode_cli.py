@@ -28,20 +28,9 @@ from domain.common.errors import (
     ProviderUnavailableError,
     TradingPartnerError,
 )
+from infrastructure.config.opencode import OpenCodeModelProfile, is_free_cli_model
 from infrastructure.providers.llm.note_output_compat import normalize_note_ordinals
 
-NOTE_CLI_MODELS = frozenset(
-    {
-        "space-bunny-free",
-        "cat-jam-free",
-        "longcat-2.5-preview-free",
-        "step-5-preview-free",
-        "deepseek-v4.1-flash-free",
-        "glm-5.3-flash-free",
-        "minimax-m3.1-flash-free",
-        "beam-free",
-    }
-)
 _LOGGER = logging.getLogger(__name__)
 _PROXY_ENV_KEYS = (
     "HTTPS_PROXY",
@@ -53,17 +42,6 @@ _PROXY_ENV_KEYS = (
 )
 _TOOL = "submit_note_interpretation"
 _OUTPUT_LIMIT = 2_000_000
-_REASONING_OUTPUT_BUDGET = 32_000
-_REASONING_MODELS = frozenset(
-    {
-        "cat-jam-free",
-        "deepseek-v4.1-flash-free",
-        "glm-5.3-flash-free",
-        "longcat-2.5-preview-free",
-        "minimax-m3.1-flash-free",
-        "beam-free",
-    }
-)
 _ENV_KEYS = frozenset(
     {
         "PATH",
@@ -91,13 +69,16 @@ class OpenCodeCliNoteProvider:
         self,
         *,
         model: str,
+        profile: OpenCodeModelProfile,
         executable: str = "opencode",
         timeout_seconds: float = 300,
         proxy_url: str | None = None,
     ) -> None:
-        if model not in NOTE_CLI_MODELS:
-            raise DataContractError("Unsupported note CLI model")
+        if not is_free_cli_model(model) or profile.cli_output_tokens is None:
+            raise DataContractError("Unsupported or unapproved note CLI model")
         self.model = model
+        self._output_tokens = profile.cli_output_tokens
+        self._normalize_ordinals = profile.normalize_note_ordinals
         self._executable = executable
         self._timeout = timeout_seconds
         if proxy_url is not None:
@@ -172,11 +153,7 @@ class OpenCodeCliNoteProvider:
                                             # against the same CLI output budget.
                                             "limit": {
                                                 "context": 128000,
-                                                "output": (
-                                                    _REASONING_OUTPUT_BUDGET
-                                                    if self.model in _REASONING_MODELS
-                                                    else 8000
-                                                ),
+                                                "output": self._output_tokens,
                                             },
                                         }
                                     }
@@ -426,7 +403,7 @@ class OpenCodeCliNoteProvider:
             model=self.model,
             finish_reason="stop",
         )
-        if self.model == "minimax-m3.1-flash-free":
+        if self._normalize_ordinals:
             response, receipts = normalize_note_ordinals(response)
             self.output_adaptations = (self.output_adaptations + receipts)[-2:]
         return response

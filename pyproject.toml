@@ -171,6 +171,9 @@ dev = [
     "pypdf>=6.21.4,<7",
     "fastapi>=0.115,<1",
     "uvicorn>=0.32,<1",
+    "pip",  # Wheel smoke can use pip when uv is unavailable.
+]
+security = [
     "pip-audit>=2.9,<3",
     "cyclonedx-bom>=6.0,<8",
 ]
