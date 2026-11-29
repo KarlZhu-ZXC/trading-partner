@@ -24,7 +24,7 @@
   "dependencies": {
     "klinecharts": "10.0.3",
     "lucide-react": "^0.468.0",
-    "next": "16.3.8",
+    "next": "16.4.6",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
@@ -34,11 +34,11 @@
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "eslint": "10.8.0",
+    "eslint": "10.16.0",
     "globals": "17.4.0",
     "json-schema-to-typescript": "^15.0.4",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.65.0"
+    "typescript-eslint": "8.74.0"
   },
   "overrides": {
     "brace-expansion": "5.0.12",

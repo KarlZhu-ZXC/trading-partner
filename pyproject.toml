@@ -21,7 +21,7 @@ dependencies = [
     "alembic>=1.13",
     "uuid6>=2024.7.10",
     "httpx>=0.28.1",
-    "opentelemetry-api>=1.30,<2",
+    "opentelemetry-api>=1.45.2,<2",
 ]
 
 [tool.hatch.version]
@@ -30,14 +30,14 @@ path = "src/application/__init__.py"
 [project.optional-dependencies]
 market-data = ["yfinance>=1.4.1,<2", "exchange-calendars>=4.5,<5"]
 accounts-moomoo = ["moomoo-api>=10.9,<11"]
-accounts-schwab = ["schwab-py>=1.5,<2", "httpx[socks]>=0.28.1"]
+accounts-schwab = ["schwab-py>=1.5,<2", "authlib>=1.9.1,<2", "httpx[socks]>=0.28.1"]
 technical = ["ta-lib>=0.6.8,<0.7"]
 tracing = [
     "opentelemetry-sdk>=1.30,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
 ]
 chart = ["matplotlib>=3.10,<4", "ta-lib>=0.6.8,<0.7"]
-company-pdf = ["pypdf>=6.20.0,<7"]
+company-pdf = ["pypdf>=6.21.4,<7"]
 semantic-search = ["fastembed>=0.7,<1"]
 console = [
     "fastapi>=0.115,<1",
@@ -51,9 +51,10 @@ all = [
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "moomoo-api>=10.9,<11",
     "schwab-py>=1.5,<2",
+    "authlib>=1.9.1,<2",
     "httpx[socks]>=0.28.1",
     "matplotlib>=3.10,<4",
-    "pypdf>=6.20.0,<7",
+    "pypdf>=6.21.4,<7",
     "fastapi>=0.115,<1",
     "uvicorn>=0.32,<1",
 ]
@@ -164,9 +165,10 @@ dev = [
     "types-defusedxml>=0.7.0",
     "moomoo-api>=10.9,<11",
     "schwab-py>=1.5,<2",
+    "authlib>=1.9.1,<2",
     "httpx[socks]>=0.28.1",
     "matplotlib>=3.10,<4",
-    "pypdf>=6.20.0,<7",
+    "pypdf>=6.21.4,<7",
     "fastapi>=0.115,<1",
     "uvicorn>=0.32,<1",
     "pip-audit>=2.9,<3",
