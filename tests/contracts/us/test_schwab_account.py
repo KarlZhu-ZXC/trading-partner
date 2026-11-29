@@ -150,6 +150,11 @@ def _adapter(
     )
 
 
+# The Schwab SDK still uses Authlib's supported legacy HTTPX client fallback.
+@pytest.mark.filterwarnings(
+    r"ignore:^The httpx module is deprecated; please use httpx2 instead\.$:"
+    "authlib.deprecate.AuthlibDeprecationWarning"
+)
 def test_schwab_runtime_never_starts_browser_oauth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
