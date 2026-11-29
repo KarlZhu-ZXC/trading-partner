@@ -19,6 +19,7 @@ from decimal import Decimal
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
 from application.ports.clock import Clock
 from application.ports.http_transport import HttpRequest, HttpTransport
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import (
     AdjustmentMethod,
     AssetType,
@@ -45,6 +46,7 @@ from domain.instruments.models import Instrument
 from domain.market.models import MarketBar
 from domain.us_market.enums import USBarInterval
 from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.response_values import content_type_matches
 from infrastructure.providers.cross_asset.dukascopy_codecs import (
     clamp_historical_count,
     decode_current_prices,
@@ -143,16 +145,6 @@ def _meta(
         data_delay_seconds=data_delay_seconds,
         warnings=warnings,
     )
-
-
-def _content_type_ok(headers: dict[str, str] | object) -> bool:
-    if not isinstance(headers, dict):
-        return False
-    raw = headers.get("content-type") or headers.get("Content-Type")
-    if not isinstance(raw, str) or not raw.strip():
-        return False
-    lowered = raw.split(";", 1)[0].strip().casefold()
-    return any(token in lowered for token in _JSON_CONTENT)
 
 
 def _warnings_for(instrument: Instrument) -> tuple[str, ...]:
@@ -343,7 +335,7 @@ class _LegacyDukascopySpotAdapter:
         fetched_at = self._clock.now()
         require_aware_datetime(fetched_at, field_name="fetched_at")
         self._raise_for_http_status(response.status_code, operation=operation)
-        if not _content_type_ok(dict(response.headers)):
+        if not content_type_matches(response.headers, _JSON_CONTENT):
             raise DataContractError(
                 "Dukascopy response Content-Type is not acceptable",
                 details={
@@ -749,11 +741,7 @@ class DukascopySpotAdapter:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         return now
 
     def _validate_instrument(self, instrument: Instrument) -> str:
@@ -841,6 +829,10 @@ class DukascopySpotAdapter:
         try:
             response = await self._transport.send(request)
         except ProviderUnavailableError as exc:
+            if exc.details.get("error_type") in {"waf_challenge", "waf_token_failed"}:
+                self._jetta_access_blocked_until = self._clock.now() + timedelta(
+                    seconds=_JETTA_ACCESS_COOLDOWN_SECONDS
+                )
             details: dict[str, object] = {
                 "vendor": self.vendor_id.value,
                 "operation": operation,
@@ -885,7 +877,7 @@ class DukascopySpotAdapter:
         if response.status_code in {204, 404}:
             return None, False
         self._raise_for_jetta_status(response.status_code, operation=operation)
-        if not _content_type_ok(dict(response.headers)):
+        if not content_type_matches(response.headers, _JSON_CONTENT):
             raise DataContractError(
                 "Dukascopy Jetta response Content-Type is not acceptable",
                 details={

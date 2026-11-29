@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from domain.common.errors import PersistenceError
 from domain.risk.enums import RiskConfirmer
@@ -136,19 +137,49 @@ class SqlAlchemyRiskPolicyRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def get_current(self) -> RiskPolicy | None:
+    def get_current(self, *, as_of: datetime | None = None) -> RiskPolicy | None:
         from sqlalchemy.orm import Session
 
-        with Session(self._engine) as session:
-            row = session.scalar(
-                select(RiskPolicyRow)
-                .order_by(RiskPolicyRow.version.desc())
-                .order_by(RiskPolicyRow.created_at.desc())
-                .limit(1)
-            )
-            if row is None:
-                return None
-            return _to_domain(row)
+        try:
+            with Session(self._engine) as session:
+                statement = (
+                    select(RiskPolicyRow)
+                    .order_by(RiskPolicyRow.version.desc())
+                    .order_by(RiskPolicyRow.created_at.desc())
+                )
+                try:
+                    if as_of is None:
+                        row = session.scalar(statement.limit(1))
+                    else:
+                        candidates = session.scalars(
+                            statement.where(
+                                func.julianday(RiskPolicyRow.created_at)
+                                <= func.julianday(dt_to_db(as_of))
+                            )
+                        )
+                        # SQLite rounds fractional seconds. Compare the exact stored instant.
+                        row = next(
+                            (
+                                item for item in candidates
+                                if dt_from_db(item.created_at, field_name="created_at") <= as_of
+                            ),
+                            None,
+                        )
+                    if row is None:
+                        return None
+                    return _to_domain(row)
+                except (ValueError, InvalidOperation, TypeError):
+                    # SQLite TEXT affinity can still contain malformed strings
+                    # or BLOBs. Decode failures are persisted-data failures;
+                    # unrelated programming errors must continue to propagate.
+                    raise PersistenceError(
+                        "Stored current risk policy could not be decoded",
+                        retryable=False,
+                    ) from None
+        except SQLAlchemyError:
+            # Read unavailability has no authority to erase a usable budget or
+            # expose database statements, account paths or bound parameters.
+            raise PersistenceError("Current risk policy could not be read") from None
 
     def get_by_idempotency_key(
         self,

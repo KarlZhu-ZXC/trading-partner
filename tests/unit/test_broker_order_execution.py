@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from application.dto.broker_execution import (
     BrokerOrderCancelInput,
@@ -17,7 +18,9 @@ from application.dto.broker_execution import (
     BrokerOrderSubmitInput,
 )
 from application.services.broker_order_service import BrokerOrderService
+from application.services.preview_fill_quote import read_fill_order_evidence
 from conftest import FixedClock, SequentialIdGenerator
+from domain.common.enums import VendorId
 from domain.common.errors import BrokerOrderSubmissionUncertain
 from domain.execution.models import (
     BrokerExecutionAccountState,
@@ -25,6 +28,9 @@ from domain.execution.models import (
     BrokerOrderSubmission,
     BrokerQuoteObservation,
 )
+from domain.portfolio.enums import AccountTransactionKind, AccountTransactionSide
+from domain.portfolio.models import AccountTransaction
+from infrastructure.persistence.audit_log_writer import SqlAlchemyAuditLogWriter
 from infrastructure.persistence.broker_order_repository import (
     SqlAlchemyBrokerOrderRepository,
 )
@@ -95,6 +101,7 @@ class _Provider:
         self.cancel_calls = 0
         self.payloads: list[Mapping[str, object]] = []
         self.order_status = "WORKING"
+        self.ack_at = NOW
 
     async def get_account_state(
         self, *, account_ref: str, observed_at: datetime
@@ -116,7 +123,7 @@ class _Provider:
         self.payloads.append(order_payload)
         if self.uncertain:
             raise BrokerOrderSubmissionUncertain("response unavailable")
-        return BrokerOrderSubmission("12345", NOW, 201)
+        return BrokerOrderSubmission("12345", self.ack_at, 201)
 
     async def get_order(
         self, *, account_ref: str, broker_order_id: str, observed_at: datetime
@@ -659,7 +666,6 @@ def _actual_side_quote_service(
     last: Decimal | None = Decimal("100"),
     age_seconds: int = 0,
 ):
-    from datetime import timedelta
     from pathlib import Path
 
     from infrastructure.providers.account.schwab import SchwabBrokerQuoteAdapter
@@ -684,6 +690,101 @@ def _actual_side_quote_service(
         client_factory=lambda: client,
     )
     return service, provider, client
+
+
+@pytest.mark.asyncio
+async def test_fill_compares_only_a_durably_audited_order_side_preview_quote(tmp_path):
+    service, provider, _ = _actual_side_quote_service(tmp_path, ask=Decimal("100"))
+    provider.ack_at = NOW + timedelta(seconds=3)
+    repository = service._repository
+    assert isinstance(repository, SqlAlchemyBrokerOrderRepository)
+    service._audit = SqlAlchemyAuditLogWriter(
+        repository._engine, FixedClock(NOW), SequentialIdGenerator(), DefaultSecretRedactor(),
+    )
+    preview = await service.preview(_preview_request())
+    assert preview.ok and preview.data is not None
+    submitted = await service.submit(BrokerOrderSubmitInput(
+        order_intent_id=preview.data.order_intent_id, idempotency_key="synthetic-submit",
+        confirmed_by="user", submitted_via="codex_chat", authorization_note="Synthetic order",
+    ))
+    assert submitted.ok and submitted.data is not None and submitted.data.broker_order_id
+    fill = AccountTransaction(
+        "fill", preview.data.account_ref, VendorId.SCHWAB, preview.data.instrument_id,
+        AccountTransactionKind.TRADE, AccountTransactionSide.BUY, Decimal(1), Decimal("100.25"),
+        None, "USD", NOW + timedelta(seconds=2),
+        provider_order_id=submitted.data.broker_order_id,
+    )
+    old = replace(fill, provider_transaction_id="later", occurred_at=NOW + timedelta(seconds=61))
+    other = replace(fill, account_ref="another-account")
+    visible_at = NOW + timedelta(seconds=62)
+    results = read_fill_order_evidence(repository, (fill, old, other), visible_at=visible_at)
+    evidence = results[fill.transaction_key]
+    result = evidence.quote
+    assert evidence.gap is None and result is not None
+    assert evidence.receipt is not None
+    assert evidence.receipt.acknowledged_at > fill.occurred_at
+    assert evidence.receipt.preview_created_at <= fill.occurred_at
+    assert result.quote_at == NOW and result.quote_side == "ask"
+    assert result.adverse_price_difference == Decimal("0.25")
+    assert result.adverse_basis_points == Decimal("25")
+    assert results[old.transaction_key].gap == "PREVIEW_QUOTE_TIME_UNVERIFIED"
+    assert results[old.transaction_key].quote is None
+    assert results[old.transaction_key].receipt == evidence.receipt
+    assert results[other.transaction_key].gap == "EXACT_ORDER_RECEIPT_UNAVAILABLE"
+    assert results[other.transaction_key].receipt is None
+    damaged_audit = service._audit.append("BROKER_ORDER_PREVIEWED", {"order_intent_id": "other"})
+    with repository._engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE system_audit_log SET payload_json = '{' WHERE audit_id = :audit_id"
+        ), {"audit_id": damaged_audit})
+    assert read_fill_order_evidence(
+        repository, (fill,), visible_at=visible_at,
+    )[fill.transaction_key] == evidence
+
+    assert result.audit_id != damaged_audit
+    with repository._engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE system_audit_log SET recorded_at = 'unreadable' WHERE audit_id = :audit_id"
+        ), {"audit_id": result.audit_id})
+    incomplete = read_fill_order_evidence(
+        repository, (fill,), visible_at=visible_at,
+    )[fill.transaction_key]
+    assert incomplete.receipt is not None and incomplete.receipt.reference_at == NOW
+    assert incomplete.quote is None and incomplete.gap == "PREVIEW_QUOTE_BASIS_UNAVAILABLE"
+    with repository._engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE system_audit_log SET recorded_at = :recorded_at, payload_json = json_remove("
+            "payload_json, '$.quote_evidence_intent_id') WHERE audit_id = :audit_id"
+        ), {"audit_id": result.audit_id, "recorded_at": NOW.isoformat()})
+    legacy = read_fill_order_evidence(
+        repository, (fill,), visible_at=visible_at,
+    )[fill.transaction_key]
+    assert legacy.gap == "PREVIEW_QUOTE_BASIS_UNAVAILABLE" and legacy.quote is None
+    assert legacy.receipt is not None and legacy.receipt.reference_price_basis is None
+    assert legacy.receipt.reference_at == NOW
+
+    unrelated_preview = await service.preview(_preview_request(
+        account_ref="another-account", idempotency_key="another-preview",
+    ))
+    assert unrelated_preview.ok and unrelated_preview.data is not None
+    with repository._engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE broker_order_intents SET broker_order_id = :broker_id,"
+            " order_payload_json = '{' WHERE order_intent_id = :intent_id"
+        ), {"broker_id": fill.provider_order_id,
+            "intent_id": unrelated_preview.data.order_intent_id})
+    isolated = read_fill_order_evidence(repository, (fill, other), visible_at=visible_at)
+    assert isolated[fill.transaction_key] == legacy
+    assert isolated[other.transaction_key].receipt is None
+
+    with repository._engine.begin() as connection:
+        connection.execute(text(
+            "UPDATE broker_order_intents SET account_ref = :account_ref"
+            " WHERE order_intent_id = :intent_id"
+        ), {"account_ref": fill.account_ref, "intent_id": unrelated_preview.data.order_intent_id})
+    duplicate = read_fill_order_evidence(repository, (fill,), visible_at=visible_at)
+    assert duplicate[fill.transaction_key].gap == "EXACT_ORDER_RECEIPT_UNAVAILABLE"
+    assert duplicate[fill.transaction_key].receipt is None
 
 
 @pytest.mark.asyncio
@@ -712,6 +813,12 @@ async def test_actual_schwab_preview_uses_order_side_without_changing_exact_pric
     assert result.ok and result.data is not None
     assert result.data.quote_price == Decimal(reference)
     assert result.data.estimated_notional == Decimal(estimated)
+    assert isinstance(service._audit, _Audit)
+    event_type, recorded = service._audit.events[-1]
+    assert event_type == "BROKER_ORDER_PREVIEWED"
+    assert recorded["order_intent_id"] == result.data.order_intent_id
+    assert recorded["quote_price_basis"] == ("ask" if instruction == "BUY" else "bid")
+    assert recorded["quote_time_basis"] == "provider_quote_time"
     assert result.warnings == ()
     assert result.data.exact_order_payload["orderType"] == order_type
     assert result.data.exact_order_payload["orderLegCollection"][0]["instruction"] == instruction
@@ -752,6 +859,8 @@ async def test_actual_schwab_preview_discloses_fallback_without_false_staleness(
         "preferred_side": "ask" if instruction == "BUY" else "bid",
         "reference_basis": basis,
     }
+    assert isinstance(service._audit, _Audit)
+    assert service._audit.events[-1][1]["quote_price_basis"] == basis
     assert result.degraded is True
     assert result.freshness == (Freshness.STALE if age_seconds > 60 else Freshness.FRESH)
     assert any(w.code == "BROKER_QUOTE_STALE_FOR_CONTEXT" for w in result.warnings) is (

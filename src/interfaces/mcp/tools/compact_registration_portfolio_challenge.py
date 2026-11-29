@@ -33,9 +33,8 @@ def _register_portfolio_get(
         variants=(
             _spec(
                 "positions",
-                portfolio.account_get,
+                portfolio.account_get_positions,
                 ("snapshot_id",),
-                adapter_operation="positions",
             ),
             _spec(
                 "transactions",
@@ -112,6 +111,11 @@ def _register_portfolio_get(
                 "retro_history",
                 portfolio.portfolio_get_retro_history,
                 _all_fields(portfolio.portfolio_get_retro_history),
+            ),
+            _spec(
+                "fill_cycle_review",
+                portfolio.portfolio_get_fill_cycle_review,
+                _all_fields(portfolio.portfolio_get_fill_cycle_review),
             ),
         ),
         policy=READ_DURABLE,

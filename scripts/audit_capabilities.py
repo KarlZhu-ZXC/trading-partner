@@ -19,7 +19,7 @@ import asyncio
 import inspect
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from datetime import UTC, date, datetime
@@ -29,7 +29,7 @@ from typing import Any, Final, NamedTuple
 from unittest.mock import MagicMock
 
 SYNTHETIC_NOW: Final[datetime] = datetime(2026, 1, 1, tzinfo=UTC)
-SCHEMA_VERSION: Final[str] = "capability-audit-v1"
+SCHEMA_VERSION: Final[str] = "capability-audit-v2"
 SOURCE_COVERAGE: Final[str] = "static_partial"
 OBSERVED: Final[str] = "OBSERVED"
 NOT_OBSERVED: Final[str] = "NOT_OBSERVED"
@@ -280,12 +280,15 @@ def _strip_js_comments(source: str) -> str:
 
 def _js_string_literals(source: str) -> Iterable[tuple[int, int, str]]:
     pattern = re.compile(r"(?P<quote>['\"`])(?P<body>(?:\\.|(?!\1).)*?)(?P=quote)")
+    # Only escapes that can occur in capability names or operation identifiers
+    # are relevant. Keep JavaScript regex escapes in template strings literal.
+    identifier_escape = re.compile(r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|\\)")
     for match in pattern.finditer(source):
         body = match.group("body")
-        try:
-            value = bytes(body, "utf-8").decode("unicode_escape")
-        except UnicodeDecodeError:
-            value = body
+        value = identifier_escape.sub(
+            lambda escape: chr(int(code, 16)) if (code := escape[1] or escape[2]) else "\\",
+            body,
+        )
         yield match.start(), match.end(), value
 
 
@@ -662,35 +665,40 @@ def _read_usage(
         "initialized": initialized,
         "rows": safe_rows,
     }
-    observed_days = sorted({row["day"] for row in safe_rows if "day" in row})
-    dated_rows = sum("day" in row for row in safe_rows)
-    result["window"] = {
-        "observed_from": observed_days[0] if observed_days else None,
-        "observed_to": observed_days[-1] if observed_days else None,
-        "observed_day_count": len(observed_days),
-        "calendar_span_days": (
-            (date.fromisoformat(observed_days[-1]) - date.fromisoformat(observed_days[0])).days + 1
-            if observed_days
-            else None
-        ),
-        "dated_row_count": dated_rows,
-        "undated_row_count": len(safe_rows) - dated_rows,
-        "sources": sorted({row["source"] for row in safe_rows}),
-        "basis": "accepted_dated_aggregate_rows",
-        "completeness": "best_effort",
+    result["window"] = _observation_window(safe_rows)
+    rows_by_source: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in safe_rows:
+        rows_by_source[row["source"]].append(row)
+    result["windows_by_source"] = {
+        source: _observation_window(rows_by_source[source]) for source in sorted(_USAGE_SOURCES)
     }
     if ignored:
         result["ignored_rows"] = ignored
     return result
 
 
-def _usage_index(usage: Mapping[str, Any]) -> set[OperationKey]:
+def _observation_window(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    observed_days = sorted({date.fromisoformat(row["day"]) for row in rows if "day" in row})
+    longest_run = run = 0
+    previous = None
+    for day in observed_days:
+        run = run + 1 if previous is not None and (day - previous).days == 1 else 1
+        longest_run = max(longest_run, run)
+        previous = day
+    dated_rows = sum("day" in row for row in rows)
     return {
-        OperationKey(row["capability"], row["operation"])
-        for row in usage.get("rows", [])
-        if isinstance(row, Mapping)
-        and isinstance(row.get("capability"), str)
-        and (isinstance(row.get("operation"), str) or row.get("operation") is None)
+        "observed_from": observed_days[0].isoformat() if observed_days else None,
+        "observed_to": observed_days[-1].isoformat() if observed_days else None,
+        "observed_day_count": len(observed_days),
+        "longest_consecutive_observed_days": longest_run,
+        "calendar_span_days": (
+            (observed_days[-1] - observed_days[0]).days + 1 if observed_days else None
+        ),
+        "dated_row_count": dated_rows,
+        "undated_row_count": len(rows) - dated_rows,
+        "sources": sorted({row["source"] for row in rows}),
+        "basis": "accepted_dated_aggregate_rows",
+        "completeness": "best_effort",
     }
 
 
@@ -716,35 +724,37 @@ def _build_report(project_root: Path, usage_path: Path | None = None) -> dict[st
     operation_keys = {OperationKey(item.capability, item.operation) for item in descriptors}
     static_refs = _scan_static_references(project_root, operation_keys)
     usage = _read_usage(usage_path, operation_keys)
-    observed_keys = _usage_index(usage)
+    usage_by_operation: dict[OperationKey, dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for row in usage["rows"]:
+        key = OperationKey(row["capability"], row["operation"])
+        usage_by_operation[key][row["source"]].append(row)
 
     async def list_tools() -> list[Any]:
         server = create_mcp_server(container)
         return list(await server.list_tools())
 
     tools = asyncio.run(list_tools())
-    surface = _tool_measurements(tools)
-    hypothetical_tools = [
-        tool
-        for tool in tools
-        if getattr(tool, "name", "") not in {"research_judgment_propose", "technical_render_chart"}
-    ]
-    hypothetical = _tool_measurements(hypothetical_tools)
-    hypothetical.update(
-        {
-            "dropped_entrypoints": [
-                "research_judgment_propose",
-                "technical_render_chart",
-            ],
-            "routing_quality_impact": "NOT_MEASURED",
-            "recommendation": "KEEP_CURRENT_SURFACE_PENDING_EVIDENCE",
-        }
-    )
-
     operations: list[dict[str, Any]] = []
     for descriptor in descriptors:
         key = OperationKey(descriptor.capability, descriptor.operation)
-        status = OBSERVED if key in observed_keys else NOT_OBSERVED
+        counts_by_source: dict[str, dict[str, int]] = {}
+        windows_by_source = {}
+        totals: Counter[str] = Counter()
+        for source, rows in sorted(usage_by_operation[key].items()):
+            counts: Counter[str] = Counter()
+            for row in rows:
+                counts[row["outcome"]] += row["calls"]
+            totals.update(counts)
+            counts_by_source[source] = dict(sorted(counts.items()))
+            windows_by_source[source] = {
+                "invocations": _observation_window(rows),
+                "normal_returns": _observation_window(
+                    [row for row in rows if row["outcome"] == "OK"]
+                ),
+            }
+        status = OBSERVED if counts_by_source else NOT_OBSERVED
         operations.append(
             {
                 "capability": descriptor.capability,
@@ -752,6 +762,9 @@ def _build_report(project_root: Path, usage_path: Path | None = None) -> dict[st
                 "category": _category_for(descriptor.capability),
                 "status": status,
                 "disposition": OBSERVED if status == OBSERVED else KEEP_REVIEW_REQUIRED,
+                "calls_by_outcome": dict(sorted(totals.items())),
+                "calls_by_source_and_outcome": counts_by_source,
+                "observation_windows_by_source": windows_by_source,
                 "source_evidence": {
                     "implementation_references": _implementation_references(
                         registry._operations[(descriptor.capability, descriptor.operation)].invoke,
@@ -801,7 +814,8 @@ def _build_report(project_root: Path, usage_path: Path | None = None) -> dict[st
                 "inside src, are not fully captured.",
                 "Registration and catalogue metadata literals are not invocation or "
                 "dependency proof.",
-                "Status is runtime usage evidence; static references do not imply invocation.",
+                "Status is runtime invocation evidence, including errors and denials; outcomes "
+                "are shown separately. Static references do not imply invocation.",
                 "Observed usage date span is not continuous coverage; undated aggregates "
                 "cannot establish an observation window. Missing days are not proof of no use.",
             ],
@@ -812,9 +826,8 @@ def _build_report(project_root: Path, usage_path: Path | None = None) -> dict[st
             "capabilities": capabilities,
             "operations": operations,
         },
-        "surface": surface,
+        "surface": _tool_measurements(tools),
         "discovery": discovery,
-        "hypothetical_7": hypothetical,
         "usage": usage,
     }
 

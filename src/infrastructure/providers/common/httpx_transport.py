@@ -36,6 +36,12 @@ from domain.common.errors import (
     TradingPartnerError,
 )
 
+# The joint Regency FY2025 10-K is 21.8 MB under both filer CIKs.
+_LARGE_SEC_ARCHIVE_PATHS: Final = frozenset(
+    f"/Archives/edgar/data/{cik}/000119312526051668/reg-20251231.htm"
+    for cik in ("910606", "1066247")
+)
+
 
 class _MatchMode(Enum):
     EXACT = "exact"
@@ -53,6 +59,18 @@ class _AllowEntry:
 # Phase 1E §20 — exact endpoints vs explicit wildcard prefix families.
 # Path matching uses the URL path only (query excluded). Hosts are lowercase.
 _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
+    _AllowEntry(
+        "publications.europa.eu", "/webapi/rdf/sparql", _MatchMode.EXACT, frozenset({"GET"})
+    ),
+    _AllowEntry(
+        "publications.europa.eu", "/resource/cellar/", _MatchMode.PREFIX, frozenset({"GET"})
+    ),
+    _AllowEntry(
+        "www.ecb.europa.eu",
+        "/stats/eurofxref/eurofxref-hist-90d.xml",
+        _MatchMode.EXACT,
+        frozenset({"GET"}),
+    ),
     # Tencent
     _AllowEntry("qt.gtimg.cn", "/q", _MatchMode.EXACT),
     _AllowEntry("smartbox.gtimg.cn", "/s3/", _MatchMode.EXACT),
@@ -124,6 +142,18 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
     ),
     # Cninfo
     _AllowEntry("www.cninfo.com.cn", "/new/hisannouncement/query", _MatchMode.EXACT),
+    _AllowEntry(
+        "www.cninfo.com.cn",
+        "/new/information/getSelectData",
+        _MatchMode.EXACT,
+        frozenset({"POST"}),
+    ),
+    _AllowEntry(
+        "www.cninfo.com.cn",
+        "/new/information/getPrbookInfo",
+        _MatchMode.EXACT,
+        frozenset({"POST"}),
+    ),
     _AllowEntry("irm.cninfo.com.cn", "/newircs/", _MatchMode.PREFIX),
     # Official CNINFO static finalpage PDF bodies (company operating metrics).
     _AllowEntry(
@@ -194,6 +224,9 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
         frozenset({"POST"}),
     ),
     # Phase 1F US market providers (fixed official endpoint families).
+    _AllowEntry(
+        "data.alpaca.markets", "/v2/stocks/quotes", _MatchMode.EXACT, frozenset({"GET"}),
+    ),
     _AllowEntry(
         "query1.finance.yahoo.com",
         "/v8/finance/chart/",
@@ -514,7 +547,16 @@ class HttpxTransport:
         # batching). Never pass a raw adapter query string or httpx params=.
         query = _encode_query_params(request.params)
         request_url = f"{url}?{query}" if query else url
-        headers = self._sanitize_headers(request.headers, host=host, path=path)
+        headers = self._sanitize_headers(
+            request.headers, host=host, path=path, scheme=urlsplit(url).scheme,
+        )
+        max_bytes = self._max_response_bytes
+        if (
+            max_bytes >= 20_000_000
+            and host == "www.sec.gov"
+            and path in _LARGE_SEC_ARCHIVE_PATHS
+        ):
+            max_bytes = max(max_bytes, 24_000_000)
 
         try:
             # Stream so we can enforce max_response_bytes without buffering
@@ -558,7 +600,7 @@ class HttpxTransport:
                         declared = int(cl_header.strip())
                     except ValueError:
                         declared = -1
-                    if declared > self._max_response_bytes:
+                    if declared > max_bytes:
                         raise _safe_transport_error(
                             ProviderUnavailableError,
                             "HTTP response body exceeds configured maximum",
@@ -566,7 +608,9 @@ class HttpxTransport:
                             status_code=status,
                         )
 
-                body = await self._read_body_bounded(response, status_code=status)
+                body = await self._read_body_bounded(
+                    response, status_code=status, max_bytes=max_bytes,
+                )
 
                 safe_headers: dict[str, str] = {}
                 for key, value in response.headers.multi_items():
@@ -605,9 +649,10 @@ class HttpxTransport:
                 error_type="transport_failure",
             ) from None
 
-    async def _read_body_bounded(self, response: httpx.Response, *, status_code: int) -> bytes:
+    async def _read_body_bounded(
+        self, response: httpx.Response, *, status_code: int, max_bytes: int,
+    ) -> bytes:
         """Stream response body with chunk-by-chunk max+1 cutoff."""
-        max_bytes = self._max_response_bytes
         chunks: list[bytes] = []
         total = 0
         # Read one byte past the limit so oversize is detected without needing
@@ -779,6 +824,7 @@ class HttpxTransport:
         *,
         host: str,
         path: str,
+        scheme: str,
     ) -> dict[str, str]:
         cleaned: dict[str, str] = {}
         for key, value in headers.items():
@@ -788,6 +834,12 @@ class HttpxTransport:
                     details={"field": "headers", "rule": "str_str"},
                 )
             lower = key.lower().strip()
+            if (
+                lower in {"apca-api-key-id", "apca-api-secret-key"}
+                and (scheme, host, path) == ("https", "data.alpaca.markets", "/v2/stocks/quotes")
+            ):
+                cleaned[key] = value
+                continue
             apify_auth_path = (
                 path == "/v2/acts/harshmaur~reddit-scraper/runs"
                 or path == "/v2/acts/apify~web-scraper/runs"

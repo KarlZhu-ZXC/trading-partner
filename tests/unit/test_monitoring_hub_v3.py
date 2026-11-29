@@ -24,8 +24,8 @@ from application.dto.us_market import USQuoteDTO
 from application.ports.market_session_calendar import MarketSession
 from application.services.monitor_dispatch_service import MonitorDispatchService
 from application.services.monitor_evaluation_service import MonitorEvaluationService
-from application.services.monitor_notification_service import MonitorNotificationService
 from application.services.monitor_schedule_service import MonitorScheduleService
+from application.services.notification_service import NotificationService
 from domain.common.diagnostics import ProviderFailureDiagnostic
 from domain.common.enums import Freshness, TradingSession
 from domain.monitoring.enums import (
@@ -223,7 +223,7 @@ async def test_hourly_dispatch_skips_until_due_and_keeps_full_observations(
         fixed_clock,
         id_generator,
     )
-    notifications = MonitorNotificationService(
+    notifications = NotificationService(
         repository,
         None,
         fixed_clock,
@@ -238,9 +238,9 @@ async def test_hourly_dispatch_skips_until_due_and_keeps_full_observations(
         fixed_clock,
     )
 
-    first = await dispatcher.run_due_intervals()
+    first = await dispatcher.run_due()
     fixed_clock.set(NOW + timedelta(hours=1))
-    skipped = await dispatcher.run_due_intervals()
+    skipped = await dispatcher.run_due()
 
     assert first.disposition is MonitorDispatchDisposition.EXECUTED
     assert first.due_monitor_ids == (MONITOR_ID,)
@@ -369,7 +369,7 @@ async def test_due_dispatch_uses_live_evaluation_time_after_provider_returns(
     dispatcher = MonitorDispatchService(
         repository,
         evaluator,
-        MonitorNotificationService(
+        NotificationService(
             repository,
             None,
             fixed_clock,
@@ -380,7 +380,7 @@ async def test_due_dispatch_uses_live_evaluation_time_after_provider_returns(
         fixed_clock,
     )
 
-    result = await dispatcher.run_due_intervals()
+    result = await dispatcher.run_due()
 
     assert result.run is not None
     assert result.run.status is MonitorRunStatus.SUCCEEDED
@@ -410,7 +410,7 @@ async def test_xauusd_interval_waits_for_dukascopy_weekend_reopen_without_provid
         fixed_clock,
         id_generator,
     )
-    notifications = MonitorNotificationService(
+    notifications = NotificationService(
         repository,
         None,
         fixed_clock,
@@ -426,7 +426,7 @@ async def test_xauusd_interval_waits_for_dukascopy_weekend_reopen_without_provid
         fixed_clock,
     )
 
-    result = await dispatcher.run_due_intervals()
+    result = await dispatcher.run_due()
     status = schedule.status(_xauusd_interval_monitor(), None, saturday)
 
     assert result.disposition is MonitorDispatchDisposition.NO_DUE_MONITORS
@@ -526,7 +526,7 @@ async def test_unified_hourly_dispatch_runs_us_post_market_once_per_session(
         fixed_clock,
         id_generator,
     )
-    notifications = MonitorNotificationService(
+    notifications = NotificationService(
         repository,
         None,
         fixed_clock,
@@ -739,7 +739,7 @@ async def test_xau_outage_preserves_alarm_and_hysteresis(
     assert recovered.events_created == expected_events
     latest = repository.get_rule_states(monitor.monitor_id)
     assert latest[0].state.value == expected_state
-    pending = repository.list_due_notifications(
+    pending = repository.list_due(
         MonitorNotificationChannel.TELEGRAM,
         fixed_clock.now(),
         20,

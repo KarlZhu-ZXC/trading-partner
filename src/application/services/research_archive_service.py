@@ -1,7 +1,7 @@
 """ResearchArchiveService — internal Report / Event archive writes (Phase 1C C4a).
 
-Not registered as public MCP tools. Phase 1L workflows and Provider adapters call
-this surface. Events are not content-hashed; each call is a new external record.
+Phase 1L workflows and Provider adapters call this internal write service.
+Events are not content-hashed; each call is a new external record.
 """
 
 from __future__ import annotations
@@ -58,29 +58,6 @@ class ResearchArchiveService:
         self._clock = clock
         self._id_generator = id_generator
         self._redactor = secret_redactor
-
-    def get_report(self, report_id: str) -> ToolEnvelope[ResearchReportDTO]:
-        """Read-only hydrate from ResearchReportRepository (Phase 1C C5 MCP surface).
-
-        Does not commit or write audit. Keeps Report body as business-table source
-        of truth rather than Search projection/snippets.
-        """
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
-        try:
-            with self._uow_factory() as uow:
-                report = uow.reports.get(report_id)
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchReportDTO.from_domain(report),
-                )
-        except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
 
     def archive_report(
         self,

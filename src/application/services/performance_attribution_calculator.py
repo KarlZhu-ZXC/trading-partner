@@ -7,7 +7,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
+from application.services.account_cash_flow_coverage import (
+    CASH_COVERAGE_WARNING,
+    UNCLASSIFIED_CASH_WARNING,
+    has_unverified_external_flow,
+    is_cash_transfer,
+    transfer_subtotal,
+)
 from domain.attribution.enums import AttributionStatus, CostBasisMethod, LotDirection
+from domain.attribution.lot_matching import consume_lots
 from domain.attribution.models import (
     AccountPerformance,
     InstrumentPerformance,
@@ -67,13 +75,18 @@ class PerformanceAttributionCalculator:
         opening_history_verified: bool,
         coverage_warning_codes: tuple[str, ...] = (),
     ) -> AccountPerformance:
-        relevant = tuple(
+        account_activity = tuple(
             item
             for item in transactions
-            if item.account_ref == account_ref
-            and item.currency == currency
+            if item.provider is provider and item.account_ref == account_ref
             and item.occurred_at <= end
         )
+        relevant = tuple(item for item in account_activity if item.currency == currency)
+        if any(
+            item.occurred_at >= start and has_unverified_external_flow(item)
+            for item in account_activity
+        ):
+            coverage_warning_codes += (UNCLASSIFIED_CASH_WARNING,)
         checkpoints = tuple(
             item
             for item in self._checkpoints
@@ -142,8 +155,8 @@ class PerformanceAttributionCalculator:
             for item in transactions
         ):
             account_warnings.add("CORPORATE_ACTION_LOT_EFFECT_UNSUPPORTED")
-        replaced_activity_ids = {
-            item.replaces_activity_id
+        replacement_checkpoints = {
+            (item.instrument_id, item.replaces_activity_id): item
             for item in checkpoints
             if item.replaces_activity_id is not None
         }
@@ -152,7 +165,11 @@ class PerformanceAttributionCalculator:
         ] = [
             (item.occurred_at, 0, item.provider_transaction_id, item)
             for item in transactions
-            if item.provider_transaction_id not in replaced_activity_ids
+            if item.instrument_id is None
+            or (replacement := replacement_checkpoints.get(
+                (item.instrument_id, item.provider_transaction_id)
+            )) is None
+            or not replacement.replaces_position_import(item)
         ]
         events.extend(
             (item.effective_at, 1, item.checkpoint_id, item) for item in checkpoints
@@ -213,29 +230,18 @@ class PerformanceAttributionCalculator:
                 if incoming_direction is LotDirection.LONG
                 else LotDirection.LONG
             )
-            remaining = activity.quantity
             queue = lots[activity.instrument_id]
-            while remaining > 0 and queue and queue[0].direction is opposing:
-                opening = queue[0]
-                matched = min(remaining, opening.quantity)
-                gross = (
-                    (opening.price - activity.price) * matched
-                    if opening.direction is LotDirection.SHORT
-                    else (activity.price - opening.price) * matched
-                )
+            matches, remaining = consume_lots(queue, activity.quantity, opposing)
+            for match in matches:
+                gross, net = match.pnl(activity.price, fee_per_unit)
+                assert gross is not None  # Both opening and closing prices were checked above.
                 if in_window:
                     accumulator.realized_gross += gross
-                    accumulator.matched_quantity += matched
-                    if opening.fee_per_unit is None or fee_per_unit is None:
+                    accumulator.matched_quantity += match.quantity
+                    if net is None:
                         accumulator.realized_net_complete = False
                     else:
-                        accumulator.realized_net += gross - (
-                            opening.fee_per_unit + fee_per_unit
-                        ) * matched
-                opening.quantity -= matched
-                remaining -= matched
-                if opening.quantity == 0:
-                    queue.popleft()
+                        accumulator.realized_net += net
             if remaining > 0:
                 queue.append(
                     _Lot(
@@ -536,14 +542,13 @@ class PerformanceAttributionCalculator:
             ),
             Decimal(0),
         )
-        external_cash = sum(
-            (
-                item.cash_amount or Decimal(0)
-                for item in window
-                if item.kind is AccountTransactionKind.TRANSFER
-            ),
-            Decimal(0),
-        )
+        external_cash = None
+        if not warning_codes.intersection({CASH_COVERAGE_WARNING, UNCLASSIFIED_CASH_WARNING}):
+            external_cash = transfer_subtotal(
+                tuple(item for item in window if is_cash_transfer(item)), currency,
+            )
+            if external_cash is None:
+                warning_codes.add("EXTERNAL_FLOW_VALUE_UNAVAILABLE")
         fee_activities = sum(
             (
                 abs(item.cash_amount or Decimal(0))

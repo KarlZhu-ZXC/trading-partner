@@ -199,10 +199,6 @@ _SEEDS: tuple[CmeMetalProductSeed, ...] = (
 )
 
 
-def list_metal_product_seeds() -> tuple[CmeMetalProductSeed, ...]:
-    return _SEEDS
-
-
 def get_metal_product_seed(product_key: str) -> CmeMetalProductSeed | None:
     for seed in _SEEDS:
         if seed.product_key == product_key:

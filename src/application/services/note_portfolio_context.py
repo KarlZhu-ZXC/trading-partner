@@ -18,7 +18,7 @@ from domain.common.enums import VendorId
 from domain.common.errors import DataContractError
 from domain.instruments.models import Instrument
 from domain.portfolio.models import AccountTransaction
-from domain.portfolio.note_instruments import option_symbol_context
+from domain.portfolio.note_instruments import option_symbol_context, recorded_option_series
 
 
 class NotePortfolioContext:
@@ -48,13 +48,10 @@ class NotePortfolioContext:
         if not accounts:
             result["warning_codes"] = ["ACTIVITY_COVERAGE_ACCOUNT_SCOPE_UNAVAILABLE"]
             return result
-        scoped = sorted(accounts, key=lambda value: (value[0].value, value[1]))[:200]
+        scoped = tuple(sorted(accounts)[:200])
         try:
             rows = self._transactions.list_coverage(
-                providers=tuple(
-                    sorted({provider for provider, _ in scoped}, key=lambda p: p.value)
-                ),
-                account_refs=tuple(sorted({ref for _, ref in scoped})),
+                account_keys=scoped,
                 limit=self.COVERAGE_SCAN_LIMIT + 1,
             )
             bounded = len(rows) > self.COVERAGE_SCAN_LIMIT or len(scoped) < len(accounts)
@@ -63,8 +60,8 @@ class NotePortfolioContext:
             if bounded:
                 warnings.add("ACTIVITY_COVERAGE_SCAN_LIMIT_REACHED")
             for row in rows[: self.COVERAGE_SCAN_LIMIT]:
-                if (row.provider, row.account_ref) not in accounts:
-                    continue  # Never conflate equal account references across providers.
+                if (row.provider, row.account_ref) not in scoped:
+                    continue
                 if any(
                     value is not None and value > now
                     for value in (
@@ -125,10 +122,18 @@ class NotePortfolioContext:
         warnings = {"DURABLE_SNAPSHOTS_NOT_LIVE", "TRANSACTION_WINDOW_COVERAGE_UNVERIFIED"}
         masters: dict[str, Instrument] = {}
         metadata_status = "UNAVAILABLE"
+        is_option_note = instrument_id.startswith("option:")
         if self._instrument_uow is not None:
             try:
                 with self._instrument_uow() as uow:
-                    candidates = uow.instruments.note_option_candidates(instrument_id, limit=501)
+                    candidates: tuple[Instrument, ...]
+                    if is_option_note:
+                        saved = uow.instruments.get_by_id(instrument_id)
+                        candidates = (saved,) if saved is not None else ()
+                    else:
+                        candidates = uow.instruments.note_option_candidates(
+                            instrument_id, limit=501
+                        )
                 metadata_status = "AVAILABLE" if len(candidates) <= 500 else "PARTIAL"
                 masters = {row.instrument_id: row for row in candidates[:500]}
             except Exception:  # noqa: BLE001 - source unavailable, retain explicitly unverified hints
@@ -141,27 +146,37 @@ class NotePortfolioContext:
         excluded_ids = tuple(
             key
             for key, row in masters.items()
-            if row.underlying_instrument_id not in (None, instrument_id)
+            if not is_option_note and row.underlying_instrument_id not in (None, instrument_id)
         )
 
         def option_context(identity: str) -> dict[str, object] | None:
-            if metadata_status == "PARTIAL" or identity in excluded_ids:
+            if (
+                (is_option_note and identity != instrument_id)
+                or metadata_status == "PARTIAL"
+                or identity in excluded_ids
+            ):
                 return None
-            hint = option_symbol_context(identity, instrument_id)
             master = masters.get(identity)
-            if master is None or master.underlying_instrument_id != instrument_id:
-                return hint
+            if not is_option_note and (
+                master is None or master.underlying_instrument_id != instrument_id
+            ):
+                return option_symbol_context(identity, instrument_id)
+            series = recorded_option_series(identity) or {}
+            multiplier = master.multiplier if master else None
             return {
-                "underlying_instrument_id": instrument_id,
-                "expiration_date": hint["expiration_date"] if hint else None,
-                "option_type": hint["option_type"] if hint else None,
-                "strike": hint["strike"] if hint else None,
-                "identity_basis": "DURABLE_INSTRUMENT_MASTER",
-                "metadata_version": master.metadata_version,
-                "multiplier": str(master.multiplier)
-                if master.multiplier is not None and master.multiplier > 0
+                "underlying_instrument_id": master.underlying_instrument_id if master else None,
+                "option_root": series.get("option_root"),
+                "expiration_date": series.get("expiration_date"),
+                "option_type": series.get("option_type"),
+                "strike": series.get("strike"),
+                "identity_basis": "EXACT_RECORDED_INSTRUMENT"
+                if is_option_note
+                else "DURABLE_INSTRUMENT_MASTER",
+                "metadata_version": master.metadata_version if master else None,
+                "multiplier": str(multiplier)
+                if multiplier is not None and multiplier > 0
                 else None,
-                "terms_basis": "SYMBOL_HINTS_ONLY" if hint else "UNAVAILABLE",
+                "terms_basis": "SYMBOL_HINTS_ONLY" if series else "UNAVAILABLE",
                 "delta": None,
                 "warning_codes": ["OPTION_CONTRACT_TERMS_NOT_FULLY_VERIFIED"],
             }
@@ -231,7 +246,7 @@ class NotePortfolioContext:
                 limit=self.HISTORY_LIMIT + 1,
                 related_instrument_ids=related_ids if metadata_status != "PARTIAL" else (),
                 excluded_instrument_ids=excluded_ids,
-                include_symbol_options=metadata_status != "PARTIAL",
+                include_symbol_options=not is_option_note and metadata_status != "PARTIAL",
             )
             if transaction_start:
                 transactions = tuple(

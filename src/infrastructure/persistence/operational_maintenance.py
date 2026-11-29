@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,6 +13,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection, Engine, make_url
 
 from application.dto.maintenance import (
+    BackupInventoryDTO,
     CachePruneReceiptDTO,
     DatabaseBackupReceiptDTO,
     MaintenanceStatusDTO,
@@ -29,7 +31,7 @@ _RETENTION_RULES = (
     RetentionRuleDTO(area="monitor_runs", policy="keep_forever"),
     RetentionRuleDTO(area="monitor_events", policy="keep_forever"),
     RetentionRuleDTO(area="research_memory", policy="keep_forever"),
-    RetentionRuleDTO(area="database_backups", policy="operator_managed"),
+    RetentionRuleDTO(area="database_backups", policy="operator_managed_or_opt_in_scheduled_gfs"),
 )
 
 
@@ -48,7 +50,7 @@ class SqliteOperationalMaintenance:
         self._backup_root = backup_root.resolve()
         self._clock = clock
 
-    def status(self) -> MaintenanceStatusDTO:
+    def status(self, *, include_backups: bool = True) -> MaintenanceStatusDTO:
         now = self._clock.now()
         tables = tuple(sorted(inspect(self._engine).get_table_names()))
         counts: list[TableCountDTO] = []
@@ -86,7 +88,7 @@ class SqliteOperationalMaintenance:
                 "provider_cache",
                 ("expires_at < :cutoff", {"cutoff": now.isoformat()}),
             )
-        backup_files, _, latest_backup = self._files(self._backup_root, "*.db")
+        inventory = self.backup_inventory() if include_backups else None
         scheduler_plist = (
             Path.home() / "Library" / "LaunchAgents" / "com.trading-partner.monitor-hourly.plist"
         )
@@ -100,8 +102,8 @@ class SqliteOperationalMaintenance:
             table_counts=tuple(counts),
             provider_cache_total=cache_total,
             provider_cache_expired=cache_expired,
-            backup_files=backup_files,
-            latest_backup_at=latest_backup,
+            backup_files=inventory.backup_files if inventory else None,
+            latest_backup_at=inventory.latest_backup_at if inventory else None,
             retention_rules=_RETENTION_RULES,
             monitor_scheduler_plist_present=scheduler_plist.is_file(),
             monitor_scheduler_loaded=scheduler_loaded,
@@ -120,7 +122,6 @@ class SqliteOperationalMaintenance:
         self._backup_root.mkdir(parents=True, exist_ok=True)
         destination = self._backup_root / now.strftime("trading-partner-%Y%m%dT%H%M%S%fZ.db")
         receipt = SQLiteBackupService().backup(self._database_url, destination)
-        destination.chmod(0o600)
         return DatabaseBackupReceiptDTO(
             created_at=now,
             filename=destination.name,
@@ -176,21 +177,24 @@ class SqliteOperationalMaintenance:
             raise DataContractError("maintenance requires a file-backed SQLite database")
         return Path(url.database).expanduser().resolve()
 
-    @staticmethod
-    def _files(root: Path, pattern: str) -> tuple[int, int, datetime | None]:
-        if not root.is_dir():
-            return 0, 0, None
+    def backup_inventory(self) -> BackupInventoryDTO:
         count = 0
-        size = 0
         latest: float | None = None
-        for path in root.rglob(pattern):
-            if not path.is_file() or path.is_symlink():
+        for path in self._backup_root.rglob("*"):
+            if path.suffix not in {".db", ".sqlite3"}:
                 continue
-            stat = path.stat()
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
             count += 1
-            size += stat.st_size
-            latest = stat.st_mtime if latest is None else max(latest, stat.st_mtime)
-        return count, size, datetime.fromtimestamp(latest, tz=UTC) if latest else None
+            latest = info.st_mtime if latest is None else max(latest, info.st_mtime)
+        return BackupInventoryDTO(
+            backup_files=count,
+            latest_backup_at=datetime.fromtimestamp(latest, tz=UTC) if latest is not None else None,
+        )
 
     @staticmethod
     def _scheduler_status() -> tuple[bool | None, int | None]:

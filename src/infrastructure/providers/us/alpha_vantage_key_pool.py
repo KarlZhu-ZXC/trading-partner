@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from threading import Lock
-from typing import Literal
+
+from domain.common.enums import VendorId
+from domain.common.errors import (
+    ProviderEntitlementError,
+    ProviderNotConfigured,
+    ProviderRateLimitError,
+    ProviderUnavailableError,
+    TradingPartnerError,
+)
 
 
 class AlphaVantageKeyPool:
@@ -47,19 +55,25 @@ class AlphaVantageKeyPool:
         return f"AlphaVantageKeyPool(size={self.size})"
 
 
-def classify_alpha_vantage_notice(
-    notice: str,
-) -> Literal["rate_limit", "api_key", "notice"]:
+def alpha_vantage_notice_error(notice: str, *, operation: str) -> TradingPartnerError:
     """Classify provider prose without returning or persisting the raw notice."""
     lowered = notice.casefold()
-    rate_limit_markers = (
-        "rate limit",
-        "requests per day",
-        "call frequency",
-        "premium",
-    )
+    details = {"vendor": VendorId.ALPHA_VANTAGE.value, "operation": operation}
+    rate_limit_markers = ("rate limit", "requests per day", "call frequency")
     if any(marker in lowered for marker in rate_limit_markers):
-        return "rate_limit"
+        return ProviderRateLimitError(
+            "Alpha Vantage rate limited", details={**details, "error_type": "rate_limit"}
+        )
+    if "premium endpoint" in lowered or "requires a premium subscription" in lowered:
+        return ProviderEntitlementError(
+            "Alpha Vantage requires access to this premium endpoint",
+            details={**details, "error_type": "entitlement"},
+        )
     if "api key" in lowered or "apikey" in lowered:
-        return "api_key"
-    return "notice"
+        return ProviderNotConfigured(
+            "Alpha Vantage API key invalid or missing", details={**details, "error_type": "api_key"}
+        )
+    return ProviderUnavailableError(
+        "Alpha Vantage returned an informational notice",
+        details={**details, "error_type": "notice"},
+    )

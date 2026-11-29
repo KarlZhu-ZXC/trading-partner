@@ -27,6 +27,7 @@ from domain.common.enums import CandidateStatus, ResearchTimelineEntityType
 from domain.common.errors import InputValidationError
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
+from domain.research.memory_models import evidence_occurred_at, stable_instrument_union
 from domain.research.models import (
     CandidateThesisRevision,
     DecisionRecord,
@@ -70,26 +71,6 @@ def _in_occurred_window(
     too_early = occurred_from is not None and occurred_at < occurred_from
     too_late = occurred_to is not None and occurred_at > occurred_to
     return not too_early and not too_late
-
-
-def _evidence_occurred_at(evidence: Evidence) -> datetime:
-    if evidence.published_at is not None:
-        return evidence.published_at
-    if evidence.effective_from is not None:
-        return evidence.effective_from
-    return evidence.observed_at
-
-
-def _stable_instrument_union(*groups: tuple[str, ...]) -> tuple[str, ...]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for group in groups:
-        for instrument_id in group:
-            if instrument_id in seen:
-                continue
-            seen.add(instrument_id)
-            out.append(instrument_id)
-    return tuple(out)
 
 
 def _candidate_title(candidate: CandidateThesisRevision) -> str:
@@ -398,7 +379,7 @@ class ResearchTimelineService:
         occurred_from: datetime | None,
         occurred_to: datetime | None,
     ) -> ResearchTimelineItemDTO | None:
-        occurred_at = _evidence_occurred_at(evidence)
+        occurred_at = evidence_occurred_at(evidence)
         if not _in_occurred_window(
             occurred_at, occurred_from=occurred_from, occurred_to=occurred_to
         ):
@@ -432,7 +413,7 @@ class ResearchTimelineService:
             # Missing cited Evidence is a consistency failure — do not skip.
             evidence = uow.evidence.get(evidence_id)
             instrument_groups.append(evidence.instrument_ids)
-        instruments = _stable_instrument_union(*instrument_groups)
+        instruments = stable_instrument_union(*instrument_groups)
         return self._item(
             entity_type=ResearchTimelineEntityType.REPORT,
             entity_id=report.report_id,

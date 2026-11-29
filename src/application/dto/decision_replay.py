@@ -1,8 +1,8 @@
 """Typed, source-safe DTOs for historical Decision replay.
 
 The replay projection deliberately has a smaller surface than the current
-research state.  In particular, a question exposes only its immutable
-existence fields and an assumption may have an unknown status when the only
+research state. Question changes come from explicitly confirmed records,
+and an assumption may have an unknown status when the only
 available row records a retirement after the replay cutoff.
 """
 
@@ -13,16 +13,26 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from application.dto.research_links import ResearchSourcePayload
+from application.dto.market import DecimalWire
+from application.dto.research_links import ResearchSourceLocatorPayload, ResearchSourcePayload
+from application.dto.trade_plan import TradePlanConditionDTO
 from domain.common.enums import (
     AssumptionStatus,
     ConfidenceBand,
     ConfirmationMode,
+    InvalidationSeverity,
     InvestmentRating,
 )
+from domain.trade_plan.enums import TradePlanStatus
 
 CoverageStatus = Literal["COMPLETE", "PARTIAL", "UNAVAILABLE", "NOT_APPLICABLE"]
 ReplayWarningCode = Literal[
+    "EXCLUDED_REFERENCES_TRUNCATED",
+    "TRADE_PLAN_REFERENCE_INVALID",
+    "TRADE_PLAN_UNAVAILABLE",
+    "TRADE_PLAN_REFERENCE_MISMATCH",
+    "TRADE_PLAN_SCOPE_INVALID",
+    "TRADE_PLAN_AFTER_CUTOFF",
     "REVISION_OUTPUT_CAP_REACHED",
     "REVISION_UNAVAILABLE",
     "REVISION_SCOPE_INVALID",
@@ -33,12 +43,16 @@ ReplayWarningCode = Literal[
     "ASSUMPTION_AFTER_CUTOFF",
     "ASSUMPTION_OUTPUT_CAP_REACHED",
     "ASSUMPTION_STATUS_UNAVAILABLE",
+    "INVALIDATIONS_UNAVAILABLE",
+    "INVALIDATION_SCOPE_INVALID",
+    "INVALIDATION_OUTPUT_CAP_REACHED",
     "IMPACTS_UNAVAILABLE",
     "IMPACT_SCOPE_INVALID",
     "IMPACT_UNAVAILABLE",
     "IMPACT_HISTORY_PARTIAL",
     "IMPACT_REVISION_UNAVAILABLE",
     "IMPACT_ASSUMPTION_UNAVAILABLE",
+    "IMPACT_SOURCE_UNAVAILABLE_AT_REVIEW",
     "SOURCE_OUTPUT_CAP_REACHED",
     "SOURCE_REFERENCE_INVALID",
     "SOURCES_UNAVAILABLE",
@@ -52,6 +66,7 @@ ReplayWarningCode = Literal[
     "QUESTION_AFTER_CUTOFF",
     "QUESTION_OUTPUT_CAP_REACHED",
     "QUESTION_STATE_HISTORY_UNAVAILABLE",
+    "QUESTION_CHANGE_HISTORY_PARTIAL",
 ]
 
 
@@ -92,8 +107,16 @@ class DecisionReplayAssumptionDTO(_DTO):
     retired_reason: str | None
 
 
+class DecisionReplayInvalidationDTO(_DTO):
+    invalidation_id: str
+    description: str
+    observable: str
+    severity: InvalidationSeverity
+    confirmed_at: AwareDatetime
+
+
 class DecisionReplayRevisionDTO(_DTO):
-    """Immutable ThesisRevision fields plus assumptions visible at cutoff."""
+    """Immutable ThesisRevision fields plus definitions visible at cutoff."""
 
     revision_id: str
     thesis_id: str
@@ -114,6 +137,7 @@ class DecisionReplayRevisionDTO(_DTO):
     invalidation_check_note: str
     schema_version: int
     assumptions: list[DecisionReplayAssumptionDTO] = Field(default_factory=list)
+    invalidations: list[DecisionReplayInvalidationDTO] = Field(default_factory=list)
 
 
 class DecisionReplayImpactDTO(_DTO):
@@ -134,6 +158,32 @@ class DecisionReplayImpactDTO(_DTO):
     candidate_id: str
     source_available: bool
     source_snapshot: DecisionReplaySourceDTO | None = None
+    source_locator: ResearchSourceLocatorPayload | None = None
+    source_reviewed_as_of: AwareDatetime | None = None
+
+
+class DecisionReplayQuestionChangeDTO(_DTO):
+    candidate_id: str
+    reviewed_at: AwareDatetime
+    action: Literal["create", "update_research", "answer", "mark_stale", "close", "link_decision"]
+    evidence_requirements: tuple[str, ...] = ()
+    due_at: AwareDatetime | None = None
+    progress_note: str | None = None
+    answer_summary: str | None = None
+    closed_reason: str | None = None
+    source_refs: tuple[ResearchSourcePayload, ...] = ()
+    decision_ids: tuple[str, ...] = ()
+    unavailable_decision_ids: tuple[str, ...] = ()
+    expected_version: int | None = None
+
+
+class DecisionReplayQuestionDetailsDTO(_DTO):
+    evidence_requirements: tuple[str, ...]
+    due_at: AwareDatetime | None
+    progress_note: str | None
+    answered_at: AwareDatetime | None
+    answer_summary: str | None
+    closed_reason: str | None
 
 
 class DecisionReplayQuestionDTO(_DTO):
@@ -142,12 +192,67 @@ class DecisionReplayQuestionDTO(_DTO):
     question_id: str
     text: str
     asked_at: AwareDatetime
-    history_availability: Literal["UNAVAILABLE"] = "UNAVAILABLE"
+    history_availability: Literal["COMPLETE", "UNAVAILABLE"] = "UNAVAILABLE"
+    confirmed_changes: tuple[DecisionReplayQuestionChangeDTO, ...] = ()
+    version_at_cutoff: int | None = None
+    status_at_cutoff: Literal["open", "answered", "stale", "closed_without_answer"] | None = None
+    details_at_cutoff: DecisionReplayQuestionDetailsDTO | None = None
+
+
+class LaterAssumptionChangeDTO(_DTO):
+    impact_id: str
+    version: int
+    thesis_revision_id: str
+    assumption_id: str
+    source: ResearchSourcePayload
+    source_snapshot: DecisionReplaySourceDTO | None
+    source_locator: ResearchSourceLocatorPayload | None = None
+    source_reviewed_as_of: AwareDatetime | None
+    stance: Literal["supports", "contradicts", "uncertain"]
+    state: Literal["ACTIVE", "RETRACTED"]
+    rationale: str
+    confirmed_by: str
+    confirmed_at: AwareDatetime
+
+
+class DecisionFollowupDTO(_DTO):
+    subject_id: str
+    decision_id: str
+    cutoff: AwareDatetime
+    as_of: AwareDatetime
+    coverage: CoverageStatus
+    changes: tuple[LaterAssumptionChangeDTO, ...]
 
 
 class DecisionReplayExcludedReferenceDTO(_DTO):
     reference_id: str
     reason: str
+
+
+class DecisionReplayTradePlanDTO(_DTO):
+    """Exact reviewed Plan intent, without write-recovery credentials or live facts."""
+
+    plan_id: str
+    version: int
+    subject_id: str
+    thesis_id: str
+    instrument_id: str
+    status: TradePlanStatus
+    valid_from: AwareDatetime
+    valid_until: AwareDatetime | None
+    currency: str
+    reference_price: DecimalWire
+    reference_price_at: AwareDatetime
+    target_position_percent: DecimalWire
+    max_position_percent: DecimalWire
+    risk_budget_percent: DecimalWire
+    stop_price: DecimalWire | None
+    conditions: tuple[TradePlanConditionDTO, ...]
+    notes: str
+    confirmed_by: str
+    created_at: AwareDatetime
+    schema_version: int
+    execution_effect: Literal[False] = False
 
 
 class DecisionReplayDTO(_DTO):
@@ -158,6 +263,10 @@ class DecisionReplayDTO(_DTO):
     title: str
     rationale: str
     generated_at: AwareDatetime
+    external_note_revision_id: str | None = None
+    trade_plan_id: str | None = None
+    trade_plan_version: int | None = None
+    trade_plan: DecisionReplayTradePlanDTO | None = None
     revisions: list[DecisionReplayRevisionDTO] = Field(default_factory=list)
     sources: list[DecisionReplaySourceDTO] = Field(default_factory=list)
     impacts: list[DecisionReplayImpactDTO] = Field(default_factory=list)
@@ -170,6 +279,7 @@ class DecisionReplayDTO(_DTO):
 __all__ = [
     "CoverageStatus",
     "ReplayWarningCode",
+    "DecisionFollowupDTO",
     "DecisionReplayAssumptionDTO",
     "DecisionReplayDTO",
     "DecisionReplayExcludedReferenceDTO",
@@ -177,4 +287,6 @@ __all__ = [
     "DecisionReplayQuestionDTO",
     "DecisionReplayRevisionDTO",
     "DecisionReplaySourceDTO",
+    "DecisionReplayTradePlanDTO",
+    "LaterAssumptionChangeDTO",
 ]

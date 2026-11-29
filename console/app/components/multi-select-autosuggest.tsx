@@ -20,6 +20,7 @@ export function MultiSelectAutosuggest({
   onChange,
   maxSuggestions = 10,
   closeOnSelect = false,
+  required = false,
 }: {
   label: string;
   placeholder: string;
@@ -28,6 +29,7 @@ export function MultiSelectAutosuggest({
   onChange: (value: string[]) => void;
   maxSuggestions?: number;
   closeOnSelect?: boolean;
+  required?: boolean;
 }) {
   const generatedId = useId().replaceAll(":", "");
   const listboxId = `autosuggest-${generatedId}`;
@@ -112,10 +114,10 @@ export function MultiSelectAutosuggest({
   }
 
   return <div className={`${multiStyles.root} multi-autosuggest`} ref={rootRef}>
-    <span className="multi-autosuggest-label">{label}</span>
+    <span className="multi-autosuggest-label">{required && <b className="required-mark" aria-hidden="true">*</b>} {label}</span>
     <div className={`multi-autosuggest-control${open ? " open" : ""}`} onClick={() => inputRef.current?.focus()}>
       {selected.map((option) => <FilterChip key={option.value} label={option.label} title={option.description} onRemove={() => remove(option.value)}>{option.label}</FilterChip>)}
-      <span className="multi-autosuggest-input-wrap"><Search aria-hidden="true" /><Input appearance="embedded" ref={inputRef} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open} aria-controls={listboxId} aria-activedescendant={open && suggestions[activeIndex] ? `${listboxId}-${activeIndex}` : undefined} autoComplete="off" value={query} placeholder={selected.length ? "Add…" : placeholder} onFocus={() => setOpen(true)} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setOpen(true); }} onKeyDown={handleKeyDown} /></span>
+      <span className="multi-autosuggest-input-wrap"><Search aria-hidden="true" /><Input appearance="embedded" ref={inputRef} role="combobox" aria-label={label} aria-required={required || undefined} aria-autocomplete="list" aria-expanded={open} aria-controls={listboxId} aria-activedescendant={open && suggestions[activeIndex] ? `${listboxId}-${activeIndex}` : undefined} autoComplete="off" value={query} placeholder={selected.length ? "Add…" : placeholder} onFocus={() => setOpen(true)} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setOpen(true); }} onKeyDown={handleKeyDown} /></span>
     </div>
     {open ? <div className="multi-autosuggest-menu" id={listboxId} role="listbox" aria-label={`${label} Suggestions`}>
       {suggestions.length ? suggestions.map((option, index) => <Button id={`${listboxId}-${index}`} type="button" role="option" aria-selected={false} className={index === activeIndex ? "active" : ""} key={option.value} onPointerDown={(event) => event.preventDefault()} onClick={() => select(option)}><span><strong>{option.label}</strong>{option.description ? <small>{option.description}</small> : null}</span><Plus aria-hidden="true" /></Button>) : <p>No matching suggestions.</p>}

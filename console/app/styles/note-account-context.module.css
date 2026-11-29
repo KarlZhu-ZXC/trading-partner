@@ -1,0 +1,12 @@
+.root { min-width:0; overflow-wrap:anywhere; container:note-accounts / inline-size; }
+.root p { color:var(--muted); font-size:var(--text-label); line-height:1.65; }
+.ledger { display:grid; margin:12px 0; border-top:1px solid var(--line); }
+.row { display:grid; grid-template-columns:minmax(130px,1fr) minmax(100px,.65fr) minmax(100px,.6fr) minmax(220px,1.6fr); gap:12px; align-items:center; padding:14px 4px; border-bottom:1px solid var(--line); }
+.identity, .account, .amount { display:grid; gap:3px; min-width:0; }
+.row strong { font-size:var(--text-body); font-weight:600; }
+.row span { color:var(--muted); font-size:var(--text-label); }
+.amount strong { font-family:var(--font-geist-mono); }
+.row > p:not(.facts) { grid-column:1/-1; }
+.review { grid-column:1/-1; min-width:0; }
+@container note-accounts (max-width:650px) { .row { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .facts { grid-column:1/-1; } }
+@container note-accounts (max-width:480px) { .amount { grid-column:1/-1; } }

@@ -74,6 +74,9 @@ import {
 } from "../lib/agent-api";
 import { authenticatedFetch } from "../lib/api";
 import { QUESTION_RESEARCH_EVENT, validQuestionContext, type PreparedQuestionResearch } from "../lib/question-research";
+import { ASSOCIATION_DRAFT_EVENT, associationNeedsContributorConsent, hasAssociationReceipt, parsePreparedAssociation, type AssociationDraftOffer, type PreparedAssociation } from "../lib/association-suggestions";
+import { PROCESS_PROMPT_PREFIX } from "../lib/process-materials";
+import { TECHNICAL_DRAFT_EVENT, TECHNICAL_PROMPT_PREFIX, type TechnicalDraftOffer } from "../lib/technical-explanation";
 import { CopilotResearchControls } from "./copilot-research-controls";
 import { CopilotResearchProgress, CopilotResearchProfiles } from "./copilot-research-progress";
 import researchStyles from "./copilot-research-progress.module.css";
@@ -83,7 +86,7 @@ import {
   AgentMessageCard,
   AgentReceiptCard,
 } from "./agent-message-card";
-import { Badge, ConfirmationDialog, Disclosure } from "./ui";
+import { FormActions, Badge, ConfirmationDialog, Disclosure, RequiredMark } from "./ui";
 import { Button, IconButton, Input, Select, SelectableRow, Textarea, TextLink } from "./ui/controls";
 import {
   AGENT_RAIL_DEFAULT_WIDTH,
@@ -300,6 +303,10 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [composer, setComposer] = useState("");
   const [questionPrepared, setQuestionPrepared] = useState<PreparedQuestionResearch | null>(null);
+  const reviewedDraftKind = useRef<"process" | "technical" | null>(null);
+  const [associationPrepared, setAssociationPrepared] = useState<PreparedAssociation | null>(null);
+  const [associationConsent, setAssociationConsent] = useState(false);
+  const [contributorConsent, setContributorConsent] = useState(false);
   const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
   const [composerComposing, setComposerComposing] = useState(false);
   const [selectedProviderId, setSelectedProviderId] = useState("");
@@ -698,8 +705,14 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   }
 
   async function editMessage(message: AgentMessage) {
+    if (associationPrepared || hasAssociationReceipt(message.model_receipt)) { setActionError("Prepare the exact field and assumptions again to start another association review. The saved prompt cannot be resent as ordinary chat."); return; }
     if (asRecord(asRecord(message.model_receipt).research).question_context) { setActionError("Reopen the saved question to prepare a version-bound prompt."); return; }
+    if (composer.trim() && (reviewedDraftKind.current === "process" || composer.trimStart().startsWith(PROCESS_PROMPT_PREFIX))) {
+      setActionError("Send or clear the prepared review draft before editing an earlier prompt.");
+      return;
+    }
     setQuestionPrepared(null);
+    reviewedDraftKind.current = null;
     setComposer(message.content);
     setComposerImages([]);
     setEditingMessageId(message.message_id);
@@ -720,6 +733,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   }
 
   async function addComposerImages(files: File[]) {
+    if (associationPrepared) { setActionError("Association review sends only the exact prepared material; attachments are unavailable."); return; }
     if (files.length === 0) return;
     setActionError(null);
     const remainingSlots = AGENT_IMAGE_MAX_COUNT - composerImages.length;
@@ -769,6 +783,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   }
 
   function handleComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (associationPrepared) { event.preventDefault(); return; }
     const imageFiles = Array.from(event.clipboardData.items)
       .filter((item) => item.kind === "file" && AGENT_IMAGE_MEDIA_TYPES.has(item.type))
       .map((item) => item.getAsFile())
@@ -781,29 +796,27 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   }
 
   async function retryMessage(message: AgentMessage) {
-    const responseIndex = selectedMessages.findIndex((item) => item.message_id === message.message_id);
-    if (responseIndex < 0) return;
-    for (let index = responseIndex - 1; index >= 0; index -= 1) {
-      const candidate = selectedMessages[index];
-      if (candidate.role === "USER") {
-        if (candidate.attachments.length === 0) {
-          if (asRecord(asRecord(candidate.model_receipt).research).question_context) { setActionError("Use the failed-turn retry or reopen the saved question to retain its exact context."); return; }
-          void sendMessage(candidate.content, undefined, researchConfigFromReceipt(candidate.model_receipt));
-          return;
-        }
-        try {
-          const attachments = await Promise.all(
-            candidate.attachments.map(restoreImageAttachment),
-          );
-          if (asRecord(asRecord(candidate.model_receipt).research).question_context) { setActionError("Use the failed-turn retry or reopen the saved question to retain its exact context."); return; }
-          void sendMessage(candidate.content, attachments, researchConfigFromReceipt(candidate.model_receipt));
-        } catch (error) {
-          setActionError(errorText(error, "Unable to reload the attached image."));
-        }
-        return;
-      }
+    if (actionBusy || selectedStreaming || durableTurnActive) return;
+    if (associationPrepared || hasAssociationReceipt(message.model_receipt)) { setActionError("Use the failed-turn retry to retain its exact authorization, or prepare new association material."); return; }
+    const turn = selectedTurns.find((item) => item.conversation_id === selectedId && item.assistant_message_id === message.message_id);
+    const original = selectedMessages.find((item) =>
+      item.message_id === turn?.user_message_id && item.role === "USER" && item.conversation_id === selectedId);
+    if (!original) {
+      setActionError("The original prompt for this response could not be verified.");
+      return;
     }
-    setActionError("The original prompt for this response is no longer loaded.");
+    if (hasAssociationReceipt(original.model_receipt)) { setActionError("Use the failed-turn retry to retain its exact authorization, or prepare new association material."); return; }
+    if (asRecord(asRecord(original.model_receipt).research).question_context) { setActionError("Use the failed-turn retry or reopen the saved question to retain its exact context."); return; }
+    setActionBusy("resend");
+    setActionError(null);
+    try {
+      const attachments = await Promise.all(original.attachments.map(restoreImageAttachment));
+      await sendMessage(original.content, attachments, researchConfigFromReceipt(original.model_receipt));
+    } catch (error) {
+      setActionError(errorText(error, "Unable to retry the original prompt."));
+    } finally {
+      setActionBusy(null);
+    }
   }
 
   async function retryFailedTurn() {
@@ -996,16 +1009,46 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   useEffect(() => {
     const receive = (event: Event) => {
       const value = (event as CustomEvent<PreparedQuestionResearch>).detail;
-      if (!value || !validQuestionContext(value.context) || typeof value.prompt !== "string" || value.prompt.length > 64000 || !value.question_context_token || composer.trim() || composerImages.length || selectedStreaming || durableTurnActive || actionBusy || editingMessageId) return;
+      if (associationPrepared || !value || !validQuestionContext(value.context) || typeof value.prompt !== "string" || value.prompt.length > 64000 || !value.question_context_token || composer.trim() || composerImages.length || selectedStreaming || durableTurnActive || actionBusy || editingMessageId) return;
       event.preventDefault();
       setQuestionPrepared(value); setComposer(value.prompt);
       setResearchConfig((current) => ({ ...current, research_mode: current.research_mode === "challenge" ? "challenge" : "research" }));
       onCollapsedChange(false);
     };
     window.addEventListener(QUESTION_RESEARCH_EVENT, receive);
-    window.dispatchEvent(new Event("tp:copilot-ready"));
-    return () => window.removeEventListener(QUESTION_RESEARCH_EVENT, receive);
-  }, [composer, composerImages.length, selectedStreaming, durableTurnActive, actionBusy, editingMessageId, onCollapsedChange]);
+    const receiveTechnical = (event: Event) => {
+      const value = (event as CustomEvent<TechnicalDraftOffer>).detail;
+      if (!value || typeof value.respond !== "function" || typeof value.prompt !== "string" || !value.prompt.trim() || value.prompt.length > 24000) return;
+      if (!status?.enabled || !status.configured || statusLoading || conversationsLoading || conversationsError || messagesLoading || messagesError || (selectedId && (!pendingActions[selectedId] || !turns[selectedId]))) { value.respond("unavailable"); return; }
+      if (composer.trim() || composerImages.length || questionPrepared || associationPrepared || selectedStreaming || durableTurnActive || actionBusy || editingMessageId || durablePendingAction) { value.respond("occupied"); return; }
+      if (value.kind === "process" && !value.prompt.startsWith(PROCESS_PROMPT_PREFIX)) { value.respond("unavailable"); return; }
+      reviewedDraftKind.current = value.kind ?? "technical";
+      setComposer(value.prompt); setHistoryOpen(false); setPreferencesOpen(false);
+      onCollapsedChange(false); value.respond("accepted");
+    };
+    window.addEventListener(TECHNICAL_DRAFT_EVENT, receiveTechnical);
+    const receiveAssociation = (event: Event) => {
+      const value = (event as CustomEvent<AssociationDraftOffer>).detail;
+      if (!value || typeof value.respond !== "function") return;
+      try { parsePreparedAssociation({ data: value.prepared }); } catch { value.respond("unavailable"); return; }
+      if (!status?.enabled || !status.configured || statusLoading || conversationsLoading || conversationsError || messagesLoading || messagesError || (selectedId && (!pendingActions[selectedId] || !turns[selectedId]))) { value.respond("unavailable"); return; }
+      if (composer.trim() || composerImages.length || questionPrepared || associationPrepared || selectedStreaming || durableTurnActive || actionBusy || editingMessageId || durablePendingAction) { value.respond("occupied"); return; }
+      setAssociationPrepared(value.prepared); setComposer(value.prepared.prompt); setAssociationConsent(false); setContributorConsent(false); reviewedDraftKind.current = null;
+      setResearchConfig(current => ({ ...current, research_mode: "research" })); setHistoryOpen(false); setPreferencesOpen(false);
+      onCollapsedChange(false); value.respond("accepted");
+    };
+    window.addEventListener(ASSOCIATION_DRAFT_EVENT, receiveAssociation);
+    // Lazy handoffs wait for diagnostics, so a first click cannot race runtime loading.
+    if (!statusLoading && !conversationsLoading && !messagesLoading && (!selectedId || (pendingActions[selectedId] && turns[selectedId]))) window.dispatchEvent(new Event("tp:copilot-ready"));
+    return () => { window.removeEventListener(QUESTION_RESEARCH_EVENT, receive); window.removeEventListener(TECHNICAL_DRAFT_EVENT, receiveTechnical); window.removeEventListener(ASSOCIATION_DRAFT_EVENT, receiveAssociation); };
+  }, [composer, composerImages.length, questionPrepared, associationPrepared, selectedStreaming, durableTurnActive, durablePendingAction, actionBusy, editingMessageId, onCollapsedChange, status, statusLoading, conversationsLoading, conversationsError, messagesLoading, messagesError, selectedId, pendingActions, turns]);
+
+  useEffect(() => { setAssociationConsent(false); setContributorConsent(false); }, [selectedProviderId, selectedModelName, selectedReasoningEffort]);
+  useEffect(() => {
+    if (!associationPrepared) return;
+    const timer = window.setTimeout(() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); setActionError("Prepared association material expired and was cleared. Return to the selected field and prepare it again."); }, Math.max(0, Date.parse(associationPrepared.expires_at) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [associationPrepared]);
 
   async function sendMessage(
     contentOverride?: string,
@@ -1015,7 +1058,8 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     if (contentOverride === undefined && questionPrepared && Date.now() >= Date.parse(questionPrepared.expires_at)) {
       setActionError("Prepared question expired. Clear it and prepare Research again."); return;
     }
-    const outgoingResearch = contentOverride !== undefined ? researchOverride : questionPrepared
+    if (associationPrepared && (contentOverride !== undefined || Date.now() >= Date.parse(associationPrepared.expires_at) || composer !== associationPrepared.prompt || !associationConsent || selectedProviderId === "auto" || !selectedProviderId || !selectedModelName || associationNeedsContributorConsent(selectedModelName) && !contributorConsent || composerImages.length || questionPrepared)) { setActionError("Review the exact prepared material, select a specific provider and model, and authorize private content before sending."); return; }
+    const outgoingResearch = associationPrepared ? { ...researchConfig, research_mode: "research" as const, association_context_token: associationPrepared.association_context_token, private_content_authorized: associationConsent, contributor_training_opt_in: contributorConsent } : contentOverride !== undefined ? researchOverride : questionPrepared
       ? { ...researchConfig, question_context_token: questionPrepared.question_context_token }
       : researchConfig;
     if (outgoingResearch && outgoingResearch.research_mode !== "standard" && (
@@ -1023,8 +1067,8 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       !Number.isInteger(outgoingResearch.research_max_model_calls) || outgoingResearch.research_max_model_calls < 1 || outgoingResearch.research_max_model_calls > 16 ||
       !Number.isInteger(outgoingResearch.research_max_tool_calls) || outgoingResearch.research_max_tool_calls < 1 || outgoingResearch.research_max_tool_calls > 48
     )) { setActionError("Research budget must use whole numbers: 30–600 seconds, 1–16 model calls, and 1–48 tool calls."); return; }
-    const content = (contentOverride ?? composer).trim();
-    const outgoingImages = attachmentsOverride ?? composerImages;
+    const content = associationPrepared ? associationPrepared.prompt : (contentOverride ?? composer).trim();
+    const outgoingImages = contentOverride === undefined ? composerImages : attachmentsOverride ?? [];
     if (
       (!content && outgoingImages.length === 0)
       || actionBusy
@@ -1032,8 +1076,12 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       || !selectedProviderId
       || (selectedProviderId !== "auto" && !selectedModelName)
     ) return;
-    const ephemeralContext = collectEphemeralContext();
-    let conversationId = selectedId;
+    // Manually selected process materials and resends must never add an incidental
+    // page selection, account filter in the URL, or another active research scope.
+    const processHandoff = reviewedDraftKind.current === "process" || content.startsWith(PROCESS_PROMPT_PREFIX);
+    const ephemeralContext = associationPrepared || processHandoff || contentOverride !== undefined ? undefined : collectEphemeralContext();
+    if (ephemeralContext && (reviewedDraftKind.current === "technical" || content.startsWith(TECHNICAL_PROMPT_PREFIX))) delete ephemeralContext.selection;
+    let conversationId = processHandoff && contentOverride === undefined ? null : selectedId;
     if (!conversationId) {
       setActionBusy("new");
       setActionError(null);
@@ -1053,9 +1101,10 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       }
     }
     if (!conversationId || isStreaming(conversationId)) return;
-    if (contentOverride === undefined && !questionPrepared) {
+    if (contentOverride === undefined && !questionPrepared && !associationPrepared) {
       setComposer("");
       setComposerImages([]);
+      reviewedDraftKind.current = null;
     }
     setEditingMessageId(null);
     setActionError(null);
@@ -1072,7 +1121,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       ...current,
       [conversationId]: [...(current[conversationId] ?? []), optimistic],
     }));
-    await streamMessage({
+    const completed = await streamMessage({
       conversationId,
       content,
       attachments: outgoingImages.map(({ data_url, name }) => ({
@@ -1085,6 +1134,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       reasoningEffort: selectedReasoningEffort || undefined,
       research: outgoingResearch,
     });
+    if (associationPrepared && completed) { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); }
     await reloadDurableConversation(conversationId);
     await loadConversations();
   }
@@ -1222,9 +1272,159 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     && !actionBusy
     && selectedProviderId
     && (selectedProviderId === "auto" || selectedModelName)
-    && (composer.trim() || composerImages.length > 0),
+    && (composer.trim() || composerImages.length > 0)
+    && (!associationPrepared || selectedProviderId !== "auto" && Boolean(selectedModelName) && associationConsent && (!associationNeedsContributorConsent(selectedModelName) || contributorConsent) && Date.now() < Date.parse(associationPrepared.expires_at)),
   );
   const statusTone = disabledReason ? "attention" : "ready";
+
+  function renderComposer() {
+    return (
+      <form className={`agent-rail-composer ${researchStyles.composer}`} onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
+        {!associationPrepared && <CopilotResearchControls config={researchConfig} disabled={Boolean(associationPrepared || selectedStreaming || durableTurnActive || actionBusy)} onChange={(value) => { if (questionPrepared && value.research_mode === "standard") { setActionError("Clear the prepared question before switching to Chat."); return; } setResearchConfig(value); }} />}
+        {associationPrepared && <section aria-label="Association Send Authorization"><p>Selected field and {associationPrepared.context.targets.length} assumptions · expires {displayDate(associationPrepared.expires_at)}. Only the exact read-only material below goes to the selected model; no tools, conversation history or attachments are included.</p><p>Choose a specific provider and model. Changing the selection clears consent.</p><label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={associationConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setAssociationConsent(event.target.checked)} />Allow this exact private material to be sent to {selectedProviderId && selectedProviderId !== "auto" ? selectedProviderId : "the selected provider"} / {selectedModelName || "select a model"}</label>{associationNeedsContributorConsent(selectedModelName) && <label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={contributorConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setContributorConsent(event.target.checked)} />I opt in to Contributor training for this send.</label>}<Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); }}>Clear Prepared Association</Button></section>}
+        {questionPrepared && <div role="status"><p>Prepared Question · v{questionPrepared.context.question_version} · cutoff {questionPrepared.context.evidence_cutoff}</p><p>The exact question is read-only here. Send starts Research; it will not answer or close the saved question.</p><Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setQuestionPrepared(null); setComposer(""); }}>Clear Prepared Question</Button></div>}
+        {editingMessageId && (
+          <div className="agent-composer-editing" role="status">
+            Editing an earlier prompt. Send creates a new durable turn.
+            <Button aria-label="Cancel Editing" onClick={() => { setEditingMessageId(null); setComposer(""); setComposerImages([]); }} size="sm" type="button">Cancel</Button>
+          </div>
+        )}
+        <div className="agent-rail-composer-frame">
+          {composerImages.length > 0 && (
+            <div className="agent-composer-images" aria-label="Attached Images">
+              {composerImages.map((image) => (
+                <div className="agent-composer-image" key={image.id}>
+                  <img alt={image.name || "Image to send"} src={image.data_url} />
+                  <IconButton
+                    aria-label={`Remove ${image.name || "attached image"}`}
+                    onClick={() => setComposerImages((current) => current.filter((item) => item.id !== image.id))}
+                    type="button"
+                  >
+                    <X aria-hidden="true" size={11} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          )}
+          <Textarea
+            appearance="embedded"
+            aria-label="Message Copilot"
+            readOnly={Boolean(questionPrepared || associationPrepared)}
+            disabled={Boolean(disabledReason) || selectedStreaming || durableTurnActive || actionBusy !== null}
+            onChange={(event) => { setComposer(event.target.value); if (!event.target.value.trim()) reviewedDraftKind.current = null; }}
+            onCompositionEnd={() => setComposerComposing(false)}
+            onCompositionStart={() => setComposerComposing(true)}
+            onKeyDown={handleComposerKeyDown}
+            onPaste={handleComposerPaste}
+            placeholder={disabledReason ?? (durableTurnActive ? "Current turn is still running…" : "Ask Copilot…")}
+            rows={3}
+            ref={composerRef}
+            value={composer}
+          />
+          {providerModelsError && (
+            <div className="agent-model-catalog-error" role="status">
+              {providerModelsError}{" "}
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={providerModelsLoading}
+                onClick={() => setModelCatalogRetry((current) => current + 1)}
+              >
+                Retry Model List
+              </Button>
+            </div>
+          )}
+          <div className="agent-rail-composer-footer">
+            <div className="agent-composer-options">
+              <Input
+                accept="image/png,image/jpeg"
+                aria-label="Choose Images"
+                className="agent-image-file-input"
+                multiple
+                onChange={handleImageInput}
+                ref={imageInputRef}
+                type="file"
+              />
+              <Button
+                aria-label="Attach Images"
+                className="agent-composer-attach"
+                disabled={Boolean(associationPrepared) || selectedStreaming || durableTurnActive || actionBusy !== null}
+                onClick={() => imageInputRef.current?.click()}
+                title="Attach PNG or JPEG images"
+                type="button"
+              >
+                <ImagePlus aria-hidden="true" size={13} />
+                <span>Image</span>
+              </Button>
+              <label className="agent-model-select agent-provider-select">
+                <span className="sr-only">Copilot Provider</span>
+                <Select
+                  aria-label="Copilot Provider"
+                  disabled={selectedStreaming || providerOptions.length < 2}
+                  onChange={(event) => selectProvider(event.target.value)}
+                  value={selectedProviderId}
+                >
+                  {providerOptions.map((option) => (
+                    <option key={option.id} value={option.id}>{option.provider}</option>
+                  ))}
+                </Select>
+                <ChevronDown aria-hidden="true" size={13} />
+              </label>
+              <label className="agent-model-select agent-model-name-select">
+                <span className="sr-only">Copilot Model</span>
+                <Select
+                  aria-label="Copilot Model"
+                  disabled={selectedProviderId === "auto" || selectedStreaming || providerModelsLoading || providerModelOptions.length < 2}
+                  onChange={(event) => selectModel(event.target.value)}
+                  value={selectedModelName}
+                >
+                  {selectedProviderId === "auto" && <option value="">Routed Automatically</option>}
+                  {selectedProviderId !== "auto" && providerModelsLoading && providerModelOptions.length === 0 && (
+                    <option value="">Loading models…</option>
+                  )}
+                  {providerModelOptions.map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </Select>
+                <ChevronDown aria-hidden="true" size={13} />
+              </label>
+              {selectedProviderId !== "auto" && reasoningOptions.length > 0 && (
+                <label className="agent-model-select agent-reasoning-select">
+                  <span className="sr-only">Reasoning Effort</span>
+                  <Select
+                    aria-label="Reasoning Effort"
+                    disabled={selectedStreaming}
+                    onChange={(event) => selectReasoningEffort(event.target.value)}
+                    value={selectedReasoningEffort}
+                  >
+                    <option value="">Auto</option>
+                    {reasoningOptions.map((effort) => (
+                      <option key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</option>
+                    ))}
+                  </Select>
+                  <ChevronDown aria-hidden="true" size={13} />
+                </label>
+              )}
+            </div>
+            {selectedStreaming || durableTurnActive ? (
+              <IconButton
+                aria-label="Cancel Current Copilot Turn"
+                className="agent-rail-stop"
+                disabled={actionBusy !== null}
+                onClick={() => void cancelCurrentTurn()}
+                title="Cancel the Durable Server Turn"
+                type="button"
+              >
+                <Square aria-hidden="true" size={12} />
+              </IconButton>
+            ) : (
+              <IconButton aria-label="Send Message" className="agent-rail-send" disabled={!canSend} type="submit"><ArrowUp aria-hidden="true" size={15} /></IconButton>
+            )}
+          </div>
+        </div>
+      </form>
+    );
+  }
 
   return (
     <>
@@ -1397,10 +1597,10 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                     <label className="toggle"><Input checked={preferenceDraft.default_chart} onChange={(event) => updatePreferenceDraft("default_chart", event.target.checked)} type="checkbox" /><span>Prefer a Chart When Useful</span></label>
                     <div className="agent-preference-default"><span>Web Search Background</span><strong>ON BY DEFAULT</strong></div>
                   </div>
-                  <div className="agent-preferences-actions">
+                  <FormActions className="agent-preferences-actions">
                     <Button size="sm" disabled={actionBusy !== null} onClick={() => void resetPreferences()} type="button"><RotateCcw aria-hidden="true" size={12} /> Reset</Button>
                     <Button className="primary" size="sm" disabled={actionBusy !== null} onClick={() => void savePreferences()} type="button"><Check aria-hidden="true" size={12} /> Save</Button>
-                  </div>
+                  </FormActions>
                 </section>
               ) : historyOpen ? (
                 <div className="agent-rail-history" aria-label="Copilot Session History">
@@ -1415,6 +1615,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                       selected={conversation.conversation_id === selectedId}
                       className={`agent-rail-history-row${conversation.conversation_id === selectedId ? " active" : ""}`}
                       key={conversation.conversation_id}
+                      disabled={actionBusy === "resend"}
                       onClick={() => { setSelectedId(conversation.conversation_id); setHistoryOpen(false); }}
                       type="button"
                     >
@@ -1534,149 +1735,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
               )}
             </div>
 
-            <form className={`agent-rail-composer ${researchStyles.composer}`} onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
-              <CopilotResearchControls config={researchConfig} disabled={Boolean(selectedStreaming || durableTurnActive || actionBusy)} onChange={(value) => { if (questionPrepared && value.research_mode === "standard") { setActionError("Clear the prepared question before switching to Chat."); return; } setResearchConfig(value); }} />
-              {questionPrepared && <div role="status"><p>Prepared Question · v{questionPrepared.context.question_version} · cutoff {questionPrepared.context.evidence_cutoff}</p><p>The exact question is read-only here. Send starts Research; it will not answer or close the saved question.</p><Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setQuestionPrepared(null); setComposer(""); }}>Clear Prepared Question</Button></div>}
-              {editingMessageId && (
-                <div className="agent-composer-editing" role="status">
-                  Editing an earlier prompt. Send creates a new durable turn.
-                  <Button aria-label="Cancel Editing" onClick={() => { setEditingMessageId(null); setComposer(""); setComposerImages([]); }} size="sm" type="button">Cancel</Button>
-                </div>
-              )}
-              <div className="agent-rail-composer-frame">
-                {composerImages.length > 0 && (
-                  <div className="agent-composer-images" aria-label="Attached Images">
-                    {composerImages.map((image) => (
-                      <div className="agent-composer-image" key={image.id}>
-                        <img alt={image.name || "Image to send"} src={image.data_url} />
-                        <IconButton
-                          aria-label={`Remove ${image.name || "attached image"}`}
-                          onClick={() => setComposerImages((current) => current.filter((item) => item.id !== image.id))}
-                          type="button"
-                        >
-                          <X aria-hidden="true" size={11} />
-                        </IconButton>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <Textarea
-                  appearance="embedded"
-                  aria-label="Message Copilot"
-                  readOnly={Boolean(questionPrepared)}
-                  disabled={Boolean(disabledReason) || selectedStreaming || durableTurnActive || actionBusy !== null}
-                  onChange={(event) => setComposer(event.target.value)}
-                  onCompositionEnd={() => setComposerComposing(false)}
-                  onCompositionStart={() => setComposerComposing(true)}
-                  onKeyDown={handleComposerKeyDown}
-                  onPaste={handleComposerPaste}
-                  placeholder={disabledReason ?? (durableTurnActive ? "Current turn is still running…" : "Ask Copilot…")}
-                  rows={3}
-                  ref={composerRef}
-                  value={composer}
-                />
-                {providerModelsError && (
-                  <div className="agent-model-catalog-error" role="status">
-                    {providerModelsError}{" "}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={providerModelsLoading}
-                      onClick={() => setModelCatalogRetry((current) => current + 1)}
-                    >
-                      Retry Model List
-                    </Button>
-                  </div>
-                )}
-                <div className="agent-rail-composer-footer">
-                  <div className="agent-composer-options">
-                    <Input
-                      accept="image/png,image/jpeg"
-                      aria-label="Choose Images"
-                      className="agent-image-file-input"
-                      multiple
-                      onChange={handleImageInput}
-                      ref={imageInputRef}
-                      type="file"
-                    />
-                    <Button
-                      aria-label="Attach Images"
-                      className="agent-composer-attach"
-                      disabled={selectedStreaming || durableTurnActive || actionBusy !== null}
-                      onClick={() => imageInputRef.current?.click()}
-                      title="Attach PNG or JPEG images"
-                      type="button"
-                    >
-                      <ImagePlus aria-hidden="true" size={13} />
-                      <span>Image</span>
-                    </Button>
-                    <label className="agent-model-select agent-provider-select">
-                      <span className="sr-only">Copilot Provider</span>
-                      <Select
-                        aria-label="Copilot Provider"
-                        disabled={selectedStreaming || providerOptions.length < 2}
-                        onChange={(event) => selectProvider(event.target.value)}
-                        value={selectedProviderId}
-                      >
-                        {providerOptions.map((option) => (
-                          <option key={option.id} value={option.id}>{option.provider}</option>
-                        ))}
-                      </Select>
-                      <ChevronDown aria-hidden="true" size={13} />
-                    </label>
-                    <label className="agent-model-select agent-model-name-select">
-                      <span className="sr-only">Copilot Model</span>
-                      <Select
-                        aria-label="Copilot Model"
-                        disabled={selectedProviderId === "auto" || selectedStreaming || providerModelsLoading || providerModelOptions.length < 2}
-                        onChange={(event) => selectModel(event.target.value)}
-                        value={selectedModelName}
-                      >
-                        {selectedProviderId === "auto" && <option value="">Routed Automatically</option>}
-                        {selectedProviderId !== "auto" && providerModelsLoading && providerModelOptions.length === 0 && (
-                          <option value="">Loading models…</option>
-                        )}
-                        {providerModelOptions.map((option) => (
-                          <option key={option.id} value={option.id}>{option.label}</option>
-                        ))}
-                      </Select>
-                      <ChevronDown aria-hidden="true" size={13} />
-                    </label>
-                    {selectedProviderId !== "auto" && reasoningOptions.length > 0 && (
-                      <label className="agent-model-select agent-reasoning-select">
-                        <span className="sr-only">Reasoning Effort</span>
-                        <Select
-                          aria-label="Reasoning Effort"
-                          disabled={selectedStreaming}
-                          onChange={(event) => selectReasoningEffort(event.target.value)}
-                          value={selectedReasoningEffort}
-                        >
-                          <option value="">Auto</option>
-                          {reasoningOptions.map((effort) => (
-                            <option key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</option>
-                          ))}
-                        </Select>
-                        <ChevronDown aria-hidden="true" size={13} />
-                      </label>
-                    )}
-                  </div>
-                  {selectedStreaming || durableTurnActive ? (
-                    <IconButton
-                      aria-label="Cancel Current Copilot Turn"
-                      className="agent-rail-stop"
-                      disabled={actionBusy !== null}
-                      onClick={() => void cancelCurrentTurn()}
-                      title="Cancel the Durable Server Turn"
-                      type="button"
-                    >
-                      <Square aria-hidden="true" size={12} />
-                    </IconButton>
-                  ) : (
-                    <IconButton aria-label="Send Message" className="agent-rail-send" disabled={!canSend} type="submit"><ArrowUp aria-hidden="true" size={15} /></IconButton>
-                  )}
-                </div>
-              </div>
-            </form>
+            {renderComposer()}
           </>
         )}
       </aside>

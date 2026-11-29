@@ -45,6 +45,11 @@ class DailyEquitySnapshotDTO(_DTO):
     cash_value: DecimalWire | None
     gross_position_value: DecimalWire | None
     net_external_cash_flow_since_previous: DecimalWire | None
+    recorded_external_cash_flow_since_previous: DecimalWire | None = None
+    cash_flow_basis: str = "UNVERIFIED"
+    previous_source_snapshot_id: str | None = None
+    external_flow_ids: tuple[str, ...] = ()
+    transfer_coverage_receipt_ids: tuple[str, ...] = ()
     valuation_basis: str
     source_snapshot_id: str
     source_snapshot_as_of: datetime
@@ -58,7 +63,13 @@ class DailyEquitySnapshotDTO(_DTO):
 
     @classmethod
     def from_domain(cls, value: DailyEquitySnapshot) -> DailyEquitySnapshotDTO:
-        return cls.model_validate(value)
+        recorded = value.net_external_cash_flow_since_previous
+        return cls.model_validate(value).model_copy(
+            update={
+                "recorded_external_cash_flow_since_previous": recorded,
+                "net_external_cash_flow_since_previous": None,
+            }
+        )
 
     @property
     def snapshot_id(self) -> str:

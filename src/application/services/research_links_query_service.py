@@ -2,20 +2,316 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 from application.dto.research import OpenQuestionCandidatePayload, parse_candidate_payload
 from application.ports.clock import Clock
+from application.ports.research_links import ResearchSourceLocation
+from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import UowFactory
+from application.services.note_desk_service import NoteDeskService
 from domain.common.enums import AssumptionStatus, CandidateKind, CandidateStatus
 from domain.common.errors import DataContractError
+from domain.common.time import require_aware_datetime
+from domain.research.evidence_impact import ResearchSourceRef
+from domain.research.source_locator import ResearchSourceLocator
 
 
 class ResearchLinksQueryService:
-    def __init__(self, uow_factory: UowFactory, clock: Clock) -> None:
+    def __init__(
+        self,
+        uow_factory: UowFactory,
+        clock: Clock,
+        *,
+        note_desk: NoteDeskService | None = None,
+        redactor: SecretRedactor | None = None,
+    ) -> None:
         self._uow = uow_factory
         self._clock = clock
+        self._note_desk = note_desk
+        self._redactor = redactor
+
+    def _location_display(self, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if self._redactor is None:
+            raise DataContractError("Source location reader is unavailable")
+        return re.sub(
+            r'https?://[^\s"<>]+',
+            "[REDACTED_URL]",
+            self._redactor.redact_text(value),
+            flags=re.IGNORECASE,
+        )
+
+    def _location_read_gate(
+        self,
+        as_of: datetime,
+        private_content_authorized: bool,
+    ) -> None:
+        require_aware_datetime(as_of, field_name="as_of")
+        if not private_content_authorized or as_of > self._clock.now() or self._redactor is None:
+            raise DataContractError("Explicit source reading requires a valid historical cutoff")
+
+    def _location_text(self, location: ResearchSourceLocation) -> str:
+        """Retain structured-key context when redacting an individual scalar."""
+        if self._redactor is None:
+            raise DataContractError("Source location reader is unavailable")
+        if any(
+            isinstance(part, str) and self._location_display(part) != part
+            for part in location.locator.path
+        ):
+            # A locator is durable raw identity: never publish a redacted key that
+            # would resolve a different field, or disclose a sensitive raw key.
+            raise DataContractError("Source field identity is unavailable")
+        display = location.text
+        if location.locator.kind == "EVIDENCE_FIELD":
+            nested: Any = display
+            for part in reversed(location.locator.path):
+                nested = {str(part): nested}
+            redacted: Any = self._redactor.redact_mapping(nested)
+            for part in location.locator.path:
+                if not isinstance(redacted, dict):
+                    break  # A sensitive ancestor hides its complete subtree.
+                redacted = redacted[str(part)]
+            if not isinstance(redacted, str):
+                raise DataContractError("Source field display is unavailable")
+            display = redacted
+        return self._location_display(display) or ""
+
+    @staticmethod
+    def _location_metadata(
+        uow: Any,
+        subject_id: str,
+        source: ResearchSourceRef,
+        as_of: datetime,
+    ) -> Any:
+        uow.subjects.get(subject_id)
+        metadata = uow.research_sources.get(subject_id, source, as_of=as_of)
+        if (
+            metadata is None
+            or metadata.source != source
+            or metadata.recorded_at > as_of
+            or (metadata.fact_at is not None and metadata.fact_at > as_of)
+        ):
+            raise DataContractError("The exact source is unavailable in this scope")
+        return metadata
+
+    def list_source_locations(
+        self,
+        subject_id: str,
+        source: ResearchSourceRef,
+        *,
+        as_of: datetime,
+        private_content_authorized: bool = False,
+        offset: int = 0,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        self._location_read_gate(as_of, private_content_authorized)
+        if (
+            type(offset) is not int
+            or not 0 <= offset <= 100_000
+            or type(limit) is not int
+            or not 1 <= limit <= 20
+        ):
+            raise DataContractError("Source location page is outside its bounds")
+        with self._uow() as uow:
+            metadata = self._location_metadata(uow, subject_id, source, as_of)
+            locations = uow.research_sources.list_locations(
+                subject_id,
+                source,
+                as_of=as_of,
+                offset=offset,
+                limit=limit,
+            )
+        if any(item.locator.source_kind != source.kind for item in locations):
+            raise DataContractError("Source location identity is unavailable")
+        return {
+            "subject_id": subject_id,
+            "source": asdict(source),
+            "as_of": as_of,
+            "offset": offset,
+            "has_more": len(locations) > limit,
+            "warning_codes": [*metadata.warning_codes, "SOURCE_LOCATION_CATALOG_BOUNDED"],
+            "items": [
+                {
+                    "locator": asdict(item.locator),
+                    "label": self._location_display(item.label),
+                    "preview": self._location_text(item)[:500],
+                    "author": self._location_display(item.author),
+                    "recorded_by": self._location_display(item.recorded_by),
+                    "warning_codes": list(item.warning_codes),
+                }
+                for item in locations[:limit]
+            ],
+        }
+
+    def read_source_location(
+        self,
+        subject_id: str,
+        source: ResearchSourceRef,
+        locator: ResearchSourceLocator,
+        *,
+        as_of: datetime,
+        private_content_authorized: bool = False,
+        text_offset: int = 0,
+    ) -> dict[str, Any]:
+        self._location_read_gate(as_of, private_content_authorized)
+        if type(text_offset) is not int or text_offset < 0:
+            raise DataContractError("Source text offset is outside its bounds")
+        with self._uow() as uow:
+            metadata = self._location_metadata(uow, subject_id, source, as_of)
+            location = uow.research_sources.read_location(
+                subject_id,
+                source,
+                locator,
+                as_of=as_of,
+            )
+        if location is None or location.locator != locator:
+            raise DataContractError("The exact source field or its fingerprint is unavailable")
+        display = self._location_text(location)
+        if text_offset > len(display):
+            raise DataContractError("Source text offset is outside this field")
+        end = min(len(display), text_offset + 6000)
+        metadata_wire = asdict(metadata)
+        for name in ("title", "source_name", "source_url"):
+            metadata_wire[name] = self._location_display(metadata_wire[name])
+        return {
+            "subject_id": subject_id,
+            "source": asdict(source),
+            "as_of": as_of,
+            "source_locator": asdict(locator),
+            "metadata": metadata_wire,
+            "author": self._location_display(location.author),
+            "recorded_by": self._location_display(location.recorded_by),
+            "block_count": 1,
+            "content": {
+                "label": self._location_display(location.label),
+                "block_index": 0,
+                "text": display[text_offset:end],
+                "text_offset": text_offset,
+                "next_text_offset": end if end < len(display) else None,
+                "next_block_index": None,
+                "offset_basis": "REDACTED_DISPLAY_TEXT",
+                "content_redacted": display != location.text,
+            },
+            "warning_codes": list(
+                dict.fromkeys(
+                    [
+                        *metadata.warning_codes,
+                        *location.warning_codes,
+                    ]
+                )
+            ),
+        }
+
+    def read_source(
+        self,
+        subject_id: str,
+        source: ResearchSourceRef,
+        *,
+        as_of: datetime,
+        private_content_authorized: bool = False,
+        block_index: int = 0,
+        text_offset: int = 0,
+    ) -> dict[str, Any]:
+        """Explicit, bounded source read at the association view's frozen cutoff."""
+        require_aware_datetime(as_of, field_name="as_of")
+        if not private_content_authorized or as_of > self._clock.now():
+            raise DataContractError(
+                "Source read requires explicit authorization and a valid cutoff"
+            )
+        if type(block_index) is not int or block_index < 0:
+            raise DataContractError("Source block is outside its bounds")
+        if type(text_offset) is not int or text_offset < 0:
+            raise DataContractError("Source text offset is outside its bounds")
+        with self._uow() as uow:
+            uow.subjects.get(subject_id)
+            metadata = uow.research_sources.get(subject_id, source, as_of=as_of)
+            if (
+                metadata is None
+                or metadata.source != source
+                or metadata.recorded_at > as_of
+                or (metadata.fact_at is not None and metadata.fact_at > as_of)
+            ):
+                raise DataContractError("The exact source is unavailable in this scope")
+            stored = (
+                uow.research_sources.read_content(subject_id, source, as_of=as_of)
+                if source.kind != "OBSERVATION"
+                else None
+            )
+        warnings = list(metadata.warning_codes)
+        if source.kind == "OBSERVATION":
+            if self._note_desk is None:
+                raise DataContractError("Source reader is unavailable")
+            note = self._note_desk.note(
+                source.source_id,
+                include_content=True,
+                private_content_authorized=True,
+                block_index=block_index,
+                text_offset=text_offset,
+                include_discussions=False,
+                include_portfolio=False,
+            )
+            observed_at = note.get("observed_at")
+            if (
+                note.get("note_revision_id") != source.source_id
+                or not isinstance(observed_at, datetime) or observed_at > as_of
+                or (note.get("source_timestamp") or observed_at) > as_of
+            ):
+                raise DataContractError("The exact Observation is unavailable at this cutoff")
+            content = note.get("content")
+            if not isinstance(content, dict):
+                raise DataContractError("Original source text is unavailable")
+            if content.get("content_basis") == "CACHED_LIST_TEXT":
+                warnings.append("OBSERVATION_CACHED_TEXT_UNVERIFIED")
+            content = {**content, "label": "Observation passage"}
+            author = content.get("speaker_kind")
+            recorded_by = None
+            block_count = note["block_count"]
+        else:
+            if stored is None or self._redactor is None:
+                raise DataContractError("Stored source content is unavailable")
+            if block_index >= len(stored.sections):
+                raise DataContractError("Source block is outside its bounds")
+            label, original = stored.sections[block_index]
+            display = re.sub(
+                r'https?://[^\s"<>]+',
+                "[REDACTED_URL]",
+                self._redactor.redact_text(original),
+                flags=re.IGNORECASE,
+            )
+            if text_offset > len(display):
+                raise DataContractError("Source text offset is outside this block")
+            end = min(len(display), text_offset + 6000)
+            content = {
+                "label": label,
+                "block_index": block_index,
+                "text": display[text_offset:end],
+                "text_offset": text_offset,
+                "next_text_offset": end if end < len(display) else None,
+                "next_block_index": block_index + 1
+                if end == len(display) and block_index + 1 < len(stored.sections)
+                else None,
+                "offset_basis": "REDACTED_DISPLAY_TEXT",
+                "content_redacted": display != original,
+            }
+            author, recorded_by = stored.author, stored.recorded_by
+            block_count = len(stored.sections)
+            warnings.extend(stored.warning_codes)
+        return {
+            "subject_id": subject_id,
+            "as_of": as_of,
+            "source": asdict(source),
+            "metadata": asdict(metadata),
+            "author": author,
+            "recorded_by": recorded_by,
+            "block_count": block_count,
+            "content": content,
+            "warning_codes": list(dict.fromkeys(warnings)),
+        }
 
     def get(self, subject_id: str) -> dict[str, Any]:
         now = self._clock.now()

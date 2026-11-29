@@ -1,6 +1,7 @@
 """Persistence port for immutable Trade Retro records."""
 
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Protocol
 
 from domain.retro.models import (
@@ -8,7 +9,19 @@ from domain.retro.models import (
     TradeRetroPlanSnapshot,
     TradeRetroReviewRevision,
     TradeRetroRun,
+    TradeRetroRunHeader,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedReviewActions:
+    run_id: str
+    review_id: str
+    version: int
+    period_start: datetime
+    period_end: datetime
+    created_at: datetime
+    action_count: int
 
 
 class TradeRetroRepository(Protocol):
@@ -34,9 +47,21 @@ class TradeRetroRepository(Protocol):
 
     def list_runs(self, limit: int, offset: int = 0) -> tuple[TradeRetroRun, ...]: ...
 
+    def list_run_headers(
+        self, limit: int, *, decisions: tuple[tuple[str, str], ...], as_of: datetime,
+    ) -> tuple[TradeRetroRunHeader, ...]: ...
+
+    def list_accepted_reviews_by_period(
+        self, start: date, end: date, *, cutoff: datetime,
+    ) -> tuple[AcceptedReviewActions, ...]: ...
+
     def append_review(self, value: TradeRetroReviewRevision) -> TradeRetroReviewRevision: ...
 
     def get_review_by_idempotency_key(self, key: str) -> TradeRetroReviewRevision | None: ...
+
+    def get_review_version(self, run_id: str, version: int) -> TradeRetroReviewRevision | None: ...
+
+    def get_review(self, review_id: str) -> TradeRetroReviewRevision | None: ...
 
     def latest_review(self, run_id: str) -> TradeRetroReviewRevision | None: ...
 
@@ -49,6 +74,7 @@ class TradeRetroRepository(Protocol):
         run_ids: tuple[str, ...],
         *,
         limit_per_run: int = 100,
+        as_of: datetime | None = None,
     ) -> dict[str, tuple[TradeRetroReviewRevision, ...]]: ...
 
     def append_export(self, value: TradeRetroExportReceipt) -> TradeRetroExportReceipt: ...

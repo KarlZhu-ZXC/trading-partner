@@ -14,8 +14,10 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from domain.common.enums import Market
 from domain.common.errors import DataContractError, InvalidResearchLink
 from domain.common.time import require_aware_datetime
+from domain.external_note.instrument_scope import resolve_moomoo_binding
 from infrastructure.persistence.orm import (
     ExternalNoteIdentityRow,
     ExternalNoteRevisionRow,
@@ -306,13 +308,14 @@ def require_external_note_revision_visible(
     subject_id: str,
     external_note_revision_id: str | None,
     visible_at: datetime,
+    decision_instrument_id: str | None,
 ) -> None:
     """Validate an optional exact observation revision reference.
 
     External observations do not carry a Research Subject foreign key: their
     durable identity is source/external-id plus an optional instrument.  A
-    Decision may therefore reference a revision only when the note identity
-    and the Research Subject expose the same primary instrument.  This is the
+    Decision may reference a revision only when the source revision and
+    the Research Subject resolve to the same instrument. This is the
     existing observation-to-Subject ownership boundary and deliberately fails
     closed for unscoped notes.  The revision must also have been visible by
     the Decision time, and FULL content is required. No interpretation row is
@@ -347,10 +350,16 @@ def require_external_note_revision_visible(
                 "subject_id": subject_id,
             },
         )
-    if (
-        identity.primary_instrument_id is None
-        or subject.primary_instrument_id is None
-        or identity.primary_instrument_id != subject.primary_instrument_id
+    instrument_id = identity.primary_instrument_id
+    if identity.source == "MOOMOO_NOTE":
+        def find_ids(market: Market, symbol: str) -> tuple[str, ...]:
+            return tuple(session.scalars(select(InstrumentRow.instrument_id).where(
+                InstrumentRow.market == market.value, InstrumentRow.symbol == symbol,
+            )))
+
+        instrument_id = resolve_moomoo_binding(instrument_id, revision.related_codes, find_ids)
+    if instrument_id is None or instrument_id != subject.primary_instrument_id or (
+        decision_instrument_id is not None and instrument_id != decision_instrument_id
     ):
         raise InvalidResearchLink(
             "external note revision does not belong to the same research subject",

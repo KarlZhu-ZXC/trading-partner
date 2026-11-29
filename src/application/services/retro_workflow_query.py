@@ -10,7 +10,7 @@ from application.ports.trade_retro_repository import TradeRetroRepository
 from application.services._research_support import UowFactory
 from application.services.retro_followup_progress import followup_progress
 from domain.common.errors import TradeRetroRunNotFound
-from domain.portfolio.enums import AccountTransactionKind
+from domain.portfolio.enums import AccountTransactionKind, AccountTransactionSide
 from domain.retro.models import trade_retro_finding_key
 
 
@@ -76,7 +76,7 @@ def retro_workflow(
                     matches += 1
                     expected = (
                         {"initiate_intent", "add_intent"}
-                        if trade.side and trade.side.value == "BUY"
+                        if trade.side is AccountTransactionSide.BUY
                         else {"reduce_intent", "exit_intent"}
                     )
                     decisions += any(

@@ -190,10 +190,12 @@ def test_summary_only_and_missing_analysis_are_closed_without_payload() -> None:
         escalated_review=_deep(_payload()),
     )
     assert summary_result["payload"] is None
+    assert summary_result["source"]["coverage"] == "SUMMARY_ONLY"
     assert "OBSERVATION_RESEARCH_DRAFT_SUMMARY_ONLY" in summary_result["warnings"]
 
     missing_result = project_observation_research_draft(_item())
     assert missing_result["payload"] is None
+    assert missing_result["source"]["coverage"] == "FULL"
     assert "OBSERVATION_RESEARCH_DRAFT_INTERPRETATION_NOT_READY" in missing_result["warnings"]
 
 
@@ -208,18 +210,26 @@ def test_mixed_speaker_attribution_is_fail_closed_without_body_leak() -> None:
 
 
 def test_exact_service_read_does_not_use_latest_or_provider_or_write() -> None:
+    from contextlib import nullcontext
+
+    from test_note_relative_strength import SUBJECT
+
     repository = MagicMock()
-    revision = _revision()
+    revision = replace(_revision(), related_provider_codes=(f"US.{SUBJECT.symbol}",))
     repository.revision_by_id.return_value = revision
     repository.get.return_value = _identity()
     repository.previous_revision.return_value = None
     repository.interpretation_for_revision.return_value = _interpretation(_payload())
     service = object.__new__(ExternalNoteSyncService)
     service._repository = repository
+    master = SimpleNamespace(find_by_symbol=lambda *_: (SUBJECT,))
+    service._instruments = lambda: nullcontext(SimpleNamespace(instruments=master))
 
     item = service.read_revision(REVISION_ID)
 
     assert item is not None
+    assert item.identity.title == revision.title
+    assert item.identity.primary_instrument_id == SUBJECT.instrument_id
     repository.revision_by_id.assert_called_once_with(REVISION_ID)
     repository.get.assert_called_once_with(NOTE_ID)
     repository.latest_revision.assert_not_called()
@@ -236,13 +246,14 @@ def test_exact_read_never_substitutes_an_older_full_revision() -> None:
     repository.previous_revision.return_value = previous
     service = object.__new__(ExternalNoteSyncService)
     service._repository = repository
+    service._instruments = None
 
     item = service.read_revision(REVISION_ID)
 
     assert item is not None
     assert item.revision == current
     assert item.interpretation is None
-    repository.interpretation_for_revision.assert_not_called()
+    repository.interpretation_for_revision.assert_called_once_with(REVISION_ID)
 
 
 def test_exact_read_keeps_proven_full_promotion_for_the_same_revision() -> None:
@@ -262,6 +273,7 @@ def test_exact_read_keeps_proven_full_promotion_for_the_same_revision() -> None:
     repository.interpretation_for_revision.return_value = _interpretation(_payload())
     service = object.__new__(ExternalNoteSyncService)
     service._repository = repository
+    service._instruments = None
 
     item = service.read_revision(REVISION_ID)
 

@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import create_engine, text
 from test_note_desk import NOTE, NOW, REV, revision
+from test_note_relative_strength import BENCHMARK, SUBJECT
 
 from application.services.journal_service import JournalService
 from application.services.note_desk_service import NoteDeskService
@@ -20,6 +22,49 @@ from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchU
 from infrastructure.system.redactor import DefaultSecretRedactor
 
 STOCK = "equity:US:SYNM"
+
+
+def test_rebound_note_keeps_its_original_symbol_and_finds_other_historical_matches(
+    migrated_sqlite_url,
+):
+    engine = create_engine(migrated_sqlite_url)
+    notes = SqlAlchemyExternalNoteRepository(engine)
+    old = replace(revision(), related_provider_codes=(f"US.{SUBJECT.symbol}",))
+    new = replace(
+        old, note_revision_id="new-binding", version=2, source_revision_key="new-binding",
+        related_provider_codes=(f"US.{BENCHMARK.symbol}",),
+    )
+    other = replace(old, note_id="other-note", note_revision_id="old-other-note")
+    try:
+        for note_id in (NOTE, other.note_id):
+            notes.append_identity(ExternalNoteIdentity(
+                note_id, "MOOMOO_NOTE", note_id, "Test", BENCHMARK.instrument_id, NOW, NOW,
+            ))
+        for value in (old, new, other):
+            notes.append_revision(value)
+        uow = MagicMock()
+        uow.__enter__.return_value = uow
+        uow.instruments.find_by_symbol.return_value = (SUBJECT,)
+        desk = NoteDeskService(
+            notes, lambda: uow, FixedClock(NOW), DefaultSecretRedactor(), instruments=lambda: uow,
+        )
+        assert desk.note(REV)["instrument_id"] == SUBJECT.instrument_id
+        assert desk.account_context(REV)["instrument_id"] == SUBJECT.instrument_id
+        assert desk.note(new.note_revision_id)["instrument_id"] == BENCHMARK.instrument_id
+        history = desk.history(REV)
+        assert history["instrument_id"] == SUBJECT.instrument_id
+        assert {row["event_id"]: row["instrument_id"] for row in history["items"]} == {
+            REV: SUBJECT.instrument_id,
+            other.note_revision_id: SUBJECT.instrument_id,
+            new.note_revision_id: BENCHMARK.instrument_id,
+        }
+        uow.instruments.find_by_symbol.return_value = (SUBJECT, replace(
+            SUBJECT, instrument_id=f"etf:US:{SUBJECT.symbol}", asset_type=BENCHMARK.asset_type,
+        ))
+        assert desk.note(REV)["instrument_id"] is None
+        assert desk.history(REV)["scope"] == "NOTE"
+    finally:
+        engine.dispose()
 
 
 def test_personal_record_and_cross_note_history_preserve_scope_privacy_and_recovery(
@@ -182,6 +227,10 @@ def test_history_metadata_keeps_unreadable_bodies_and_reports_bounded_and_failed
             note_id=NOTE, instrument_id=STOCK, observed_through=NOW, limit=1
         )
         assert len(rows) == 1 and more
+        # The investment process uses the same metadata projection for one
+        # exact revision; decoding its deliberately broken private body would fail.
+        assert notes.revision_metadata("older").coverage is NoteCoverage.SUMMARY_ONLY
+        assert notes.revision_metadata("missing") is None
 
         def unavailable(*args, **kwargs):
             raise RuntimeError("Synthetic private details")
@@ -193,7 +242,7 @@ def test_history_metadata_keeps_unreadable_bodies_and_reports_bounded_and_failed
             clock,
             redactor,
         )
-        result = desk.history(REV)
+        result = desk.history("older")
         assert result["journals_status"] == "UNAVAILABLE" and result["coverage"] == "PARTIAL"
         assert len(result["items"]) == 2 and "Synthetic private details" not in str(result)
     finally:

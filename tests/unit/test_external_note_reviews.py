@@ -54,7 +54,7 @@ def _revision(*, coverage: NoteCoverage = NoteCoverage.FULL) -> ExternalNoteRevi
         observed_at=NOW,
         visibility="PRIVATE",
         related_provider_stock_ids=(),
-        related_provider_codes=("NASDAQ:NVDA",),
+        related_provider_codes=("US.NVDA",),
         blocks=(),
     )
 
@@ -62,6 +62,9 @@ def _revision(*, coverage: NoteCoverage = NoteCoverage.FULL) -> ExternalNoteRevi
 class _Notes:
     def __init__(self, revision: ExternalNoteRevision, *, succeeded: bool = True) -> None:
         self.revision = revision
+        self.identity = ExternalNoteIdentity(
+            NOTE_ID, "MOOMOO_NOTE", "fixture", "NVDA", "equity:US:NVDA", NOW, NOW,
+        )
         self.interpretation = ExternalNoteInterpretation(
             interpretation_id="external_note_interpretation_test",
             note_revision_id=revision.note_revision_id,
@@ -74,6 +77,9 @@ class _Notes:
             error_code=None if succeeded else "TEST_FAILURE",
             created_at=NOW,
         )
+
+    def get(self, note_id: str) -> ExternalNoteIdentity | None:
+        return self.identity if note_id == self.identity.note_id else None
 
     def revision_by_id(self, note_revision_id: str) -> ExternalNoteRevision | None:
         return self.revision if note_revision_id == self.revision.note_revision_id else None
@@ -89,10 +95,7 @@ class _Reviews:
         self.values: list[ExternalNoteReview] = []
 
     def append(self, value: ExternalNoteReview, *, expected_version: int) -> ExternalNoteReview:
-        duplicate = next(
-            (item for item in self.values if item.idempotency_key == value.idempotency_key),
-            None,
-        )
+        duplicate = self.get_by_idempotency_key(value.idempotency_key)
         if duplicate is not None:
             return duplicate
         current = self.latest(value.review_id)
@@ -101,6 +104,9 @@ class _Reviews:
             raise ExternalNoteReviewVersionConflict("version mismatch")
         self.values.append(value)
         return value
+
+    def get_by_idempotency_key(self, idempotency_key: str) -> ExternalNoteReview | None:
+        return next((item for item in self.values if item.idempotency_key == idempotency_key), None)
 
     def latest(self, review_id: str) -> ExternalNoteReview | None:
         values = [item for item in self.values if item.review_id == review_id]
@@ -116,9 +122,13 @@ class _Reviews:
 
 
 class _Uow:
-    def __init__(self, *, decision_revision_id: str = REVISION_ID) -> None:
+    def __init__(
+        self, *, decision_revision_id: str = REVISION_ID, instrument_id: str = "equity:US:NVDA",
+    ) -> None:
         self.subjects = SimpleNamespace(
-            get=lambda subject_id: SimpleNamespace(subject_id=subject_id)
+            get=lambda subject_id: SimpleNamespace(
+                subject_id=subject_id, primary_instrument_id=instrument_id,
+            )
         )
         self.decisions = SimpleNamespace(
             get=lambda decision_id: SimpleNamespace(
@@ -235,18 +245,21 @@ def test_review_defers_then_adopts_exact_decision(fixed_clock, id_generator) -> 
             idempotency_key="defer-once",
         )
     )
-    adopted = service.transition(
-        ExternalNoteReviewTransitionInput(
-            review_id=pending.review_id,
-            status="ADOPTED",
-            expected_version=2,
-            subject_id=SUBJECT_ID,
-            decision_id=DECISION_ID,
-            actor="user",
-            authorization_note="Adopt the exact reviewed view.",
-            idempotency_key="adopt-once",
-        )
+    request = ExternalNoteReviewTransitionInput(
+        review_id=pending.review_id,
+        status="ADOPTED",
+        expected_version=2,
+        subject_id=SUBJECT_ID,
+        decision_id=DECISION_ID,
+        actor="user",
+        authorization_note="Adopt the exact reviewed view.",
+        idempotency_key="adopt-once",
     )
+    adopted = service.transition(request)
+    assert service.transition(request) == adopted
+    for changes in ({"expected_version": 1}, {"authorization_note": "Different confirmation."}):
+        with pytest.raises(IdempotencyConflict):
+            service.transition(request.model_copy(update=changes))
 
     assert deferred.status == "DEFERRED"
     assert adopted.status == "ADOPTED"
@@ -269,6 +282,26 @@ def test_review_defers_then_adopts_exact_decision(fixed_clock, id_generator) -> 
                 idempotency_key="terminal-rewrite",
             )
         )
+
+
+def test_pending_review_rejects_unrelated_subject_before_writing(fixed_clock, id_generator):
+    instrument = "equity:US:OTHER"
+    service, reviews = _service(
+        fixed_clock, id_generator, uow=lambda: _Uow(instrument_id=instrument),
+    )
+    with pytest.raises(InvalidResearchLink):
+        service.ensure_pending(note_revision_id=REVISION_ID, subject_id=SUBJECT_ID)
+    assert not reviews.values
+    instrument = "equity:US:NVDA"
+    pending = service.ensure_pending(note_revision_id=REVISION_ID, subject_id=SUBJECT_ID)
+    instrument = "equity:US:OTHER"
+    with pytest.raises(InvalidResearchLink):
+        service.transition(ExternalNoteReviewTransitionInput(
+            review_id=pending.review_id, expected_version=1, status="ADOPTED",
+            subject_id=SUBJECT_ID, decision_id=DECISION_ID, actor="user",
+            authorization_note="Fixture review", idempotency_key="fixture-wrong-subject",
+        ))
+    assert len(reviews.values) == 1
 
 
 def test_review_rejects_decision_for_another_revision(fixed_clock, id_generator) -> None:

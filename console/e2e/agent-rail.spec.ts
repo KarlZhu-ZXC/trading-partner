@@ -382,6 +382,57 @@ test("an incomplete send stream reconnects by durable turn id without resending"
   expect(api.reconnectCalls()).toBe(1);
 });
 
+test("retrying a response sends only its original prompt and image after the image is verified", async ({ page }) => {
+  await mockConsoleApi(page);
+  const originalId = "agent_message_original";
+  const responseId = "agent_message_response";
+  const attachmentUrl = `/api/agent/conversations/${CONVERSATION_ID}/attachments/test-image`;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XwXYAAAAASUVORK5CYII=", "base64");
+  const messages = [
+    { message_id: originalId, role: "USER", content: "Explain the attached chart.", attachments: [
+      { attachment_id: "test-image", original_name: "chart.png", media_type: "image/png", url: attachmentUrl },
+    ] },
+    { message_id: "agent_message_unanswered", role: "USER", content: "An unrelated unfinished prompt." },
+    { message_id: responseId, role: "ASSISTANT", content: "The saved chart response." },
+  ].map((message, index) => ({ ...message, conversation_id: CONVERSATION_ID, sequence: index + 1 }));
+  const requests: unknown[] = [];
+  let blocked = true;
+  await page.route("**/api/console/api/agent/conversations/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/messages")) return route.fulfill({ json: { items: messages } });
+    if (path.endsWith("/turns")) return route.fulfill({ json: { items: [{
+      turn_id: TURN_ID, conversation_id: CONVERSATION_ID, user_message_id: originalId,
+      assistant_message_id: responseId, status: "COMPLETED",
+    }] } });
+    if (path.endsWith(attachmentUrl)) return blocked
+      ? route.fulfill({ status: 404 })
+      : route.fulfill({ body: png, contentType: "image/png" });
+    if (path.endsWith("/messages/stream")) {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ contentType: "text/event-stream", body: sse([
+        ["completed", { conversation_id: CONVERSATION_ID, turn_id: TURN_ID }],
+      ]) });
+    }
+    return route.fallback();
+  });
+  await page.goto("/?agent=open");
+  const retry = page.getByRole("button", { name: "Retry the Prompt for This Response" });
+  await expect(retry).toBeEnabled();
+  await page.getByLabel("Message Copilot").fill("Keep my current draft.");
+  await retry.click();
+  await expect(page.getByText("Unable to reload the attached image.", { exact: true })).toBeVisible();
+  expect(requests).toEqual([]);
+  blocked = false;
+  await retry.click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({
+    content: "Explain the attached chart.",
+    attachments: [{ name: "chart.png", data_url: `data:image/png;base64,${png.toString("base64")}` }],
+  });
+  expect(requests[0]).not.toHaveProperty("ephemeral_context");
+  await expect(page.getByLabel("Message Copilot")).toHaveValue("Keep my current draft.");
+});
+
 test("Provider failures render a structured durable notification", async ({ page }) => {
   const api = await mockConsoleApi(page);
   api.failNext();

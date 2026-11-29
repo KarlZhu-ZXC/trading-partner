@@ -3,16 +3,30 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import create_engine
 
+from application.dto.account_transactions import AccountGetTransactionsInput
+from application.services.account_transaction_coordinator import AccountTransactionCoordinator
+from domain.common.enums import VendorId
 from domain.common.errors import DataContractError, ProviderUnavailableError
+from domain.portfolio.enums import AccountActivityCoverageStatus
+from infrastructure.persistence.account_snapshot_repository import (
+    SqlAlchemyAccountSnapshotRepository,
+)
+from infrastructure.persistence.account_transaction_repository import (
+    SqlAlchemyAccountTransactionRepository,
+)
+from infrastructure.persistence.metadata import Base
 from infrastructure.providers.account.manual_csv import ManualCsvAccountAdapter
 from infrastructure.providers.account.moomoo import MoomooAccountAdapter
 from infrastructure.providers.moomoo_rate_limiter import MoomooOpenDOperation
 from infrastructure.providers.watchlist.moomoo_security_corrections import (
     MoomooSecurityCorrections,
 )
+from infrastructure.system.redactor import DefaultSecretRedactor
 
 
 class _Ids:
@@ -184,6 +198,131 @@ async def test_moomoo_adapter_calls_only_read_surface_and_redacts_account_id() -
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("funds", "expected_currency", "cash", "power", "cash_marker", "unverified"),
+    [
+        (
+            {"currency": "HKD", "cash": 12, "hk_cash": 12, "us_cash": 87},
+            "HKD",
+            "12",
+            "200",
+            "MOOMOO_CASH_MATCHES_NATIVE_FIELD",
+            False,
+        ),
+        (
+            {"currency": "USD", "cash": 12, "us_cash": -3},
+            "USD",
+            "12",
+            "200",
+            "MOOMOO_DISPLAY_CASH_DIFFERS_FROM_NATIVE",
+            False,
+        ),
+        (
+            {"currency": "CNH", "cn_cash": -4},
+            "CNH",
+            "-4",
+            "200",
+            "MOOMOO_CASH_MATCHES_NATIVE_FIELD",
+            False,
+        ),
+        (
+            {"currency": "N/A", "cash": 12, "us_cash": 0},
+            "USD",
+            "0",
+            None,
+            "MOOMOO_CASH_MATCHES_NATIVE_FIELD",
+            True,
+        ),
+        ({"cash": 12, "cn_cash": 4}, "USD", None, None, None, True),
+        ({"currency": "CNY", "cash": 12, "cn_cash": 4}, "USD", None, None, None, True),
+        ({"currency": "NZD", "cash": 15, "us_cash": 0}, "NZD", "15", "200", None, False),
+    ],
+)
+async def test_moomoo_funding_requires_report_currency_or_named_native_cash(
+    funds, expected_currency, cash, power, cash_marker, unverified
+) -> None:
+    class FundsContext(_Context):
+        def accinfo_query(self, **kwargs: object) -> tuple[int, list[dict[str, object]]]:
+            assert kwargs["currency"] == "USD"
+            return 0, [
+                {
+                    "power": 200,
+                    "interest_charged_amount": 3,
+                    "total_assets": 350,
+                    "frozen_cash": 5,
+                    "hk_avl_withdrawal_cash": "0",
+                    "hkd_net_cash_power": "35.01",
+                    "pending_asset": 16,
+                    "available_funds": 100,
+                    **funds,
+                }
+            ]
+
+    adapter = MoomooAccountAdapter(
+        _Ids(),
+        enabled=True,
+        host="127.0.0.1",
+        port=11111,
+        clock=_Clock(),
+        context_factory=lambda _host, _port: FundsContext(),
+    )
+    result = await adapter.get_account_snapshots(as_of=datetime(2026, 7, 18, 12, tzinfo=UTC))
+    account = result.value[0]
+    assert account.base_currency == expected_currency
+    assert account.cash == (Decimal(cash) if cash is not None else None)
+    assert account.buying_power == (Decimal(power) if power is not None else None)
+    assert account.margin_used == (None if unverified else Decimal("3"))
+    assert account.net_assets == (None if unverified else Decimal("350"))
+    assert account.funds_details is not None
+    assert account.funds_details.cash_on_hold == (None if unverified else Decimal("5"))
+    native_cash = {row.currency: row for row in account.funds_details.native_cash}
+    assert native_cash["HKD"].withdrawable_cash == Decimal("0")
+    assert native_cash["HKD"].cash_buying_power == Decimal("35.01")
+    if "cn_cash" in funds:
+        assert native_cash["CNH"].cash == Decimal(funds["cn_cash"])
+    assert ("MOOMOO_FUNDS_REPORT_CURRENCY_UNVERIFIED" in account.warning_codes) is unverified
+    assert set(account.warning_codes) & {
+        "MOOMOO_DISPLAY_CASH_DIFFERS_FROM_NATIVE",
+        "MOOMOO_CASH_MATCHES_NATIVE_FIELD",
+    } == ({cash_marker} if cash_marker else set())
+
+
+@pytest.mark.asyncio
+async def test_moomoo_orders_distinguish_missing_and_reported_zero_fill() -> None:
+    class OrdersContext(_Context):
+        def order_list_query(self, **kwargs: object) -> tuple[int, list[dict[str, object]]]:
+            base = {"code": "US.SOXL", "trd_side": "BUY", "order_status": "FILLED_PART", "qty": 4,
+                    "order_type": "NORMAL", "currency": "USD", "price": "99.25", "dealt_qty": 1,
+                    "combo_legs": [], "amount": "N/A"}
+            return 0, [
+                {**base, "order_id": "example-a", "dealt_qty": "N/A"},
+                {**base, "order_id": "example-b", "dealt_qty": 0},
+                {**base, "order_id": "example-c"},
+                {**base, "order_id": "example-d", "order_type": "STOP_LIMIT"},
+                {**base, "order_id": "example-e", "currency": "N/A"},
+                {**base, "order_id": "example-f", "code": "US.NVDA"},
+                {**base, "order_id": "example-g", "combo_legs": ["synthetic-leg"]},
+                {**base, "order_id": "example-h", "amount": 500},
+            ]
+
+    adapter = MoomooAccountAdapter(
+        _Ids(),
+        enabled=True,
+        host="127.0.0.1",
+        port=11111,
+        clock=_Clock(),
+        context_factory=lambda _host, _port: OrdersContext(),
+        security_corrections=MoomooSecurityCorrections.load_default(),
+    )
+    result = await adapter.get_account_snapshots(as_of=datetime(2026, 7, 18, 12, tzinfo=UTC))
+    missing, reported, verified, *unverified = result.value[0].open_orders
+    assert missing.observed_filled_quantity is None
+    assert reported.observed_filled_quantity == Decimal("0")
+    assert verified.instrument_id == "etf:US:SOXL" and verified.single_limit_verified
+    assert all(not order.single_limit_verified for order in (missing, reported, *unverified))
+
+
+@pytest.mark.asyncio
 async def test_moomoo_initial_margin_is_never_mapped_as_financing_usage() -> None:
     class _NoDebtContext(_Context):
         def accinfo_query(self, **kwargs: object) -> tuple[int, list[dict[str, object]]]:
@@ -327,9 +466,11 @@ class _TransactionContext(_Context):
         self.fee_rows = fee_rows
         self.fee_error = fee_error
         self.fee_calls: list[dict[str, object]] = []
+        self.history_calls: list[dict[str, object]] = []
 
     def history_deal_list_query(self, **kwargs: object) -> tuple[int, list[dict[str, object]]]:
         self.calls.append("history")
+        self.history_calls.append(kwargs)
         return 0, self.rows
 
     def order_fee_query(self, **kwargs: object) -> tuple[int, list[dict[str, object]]]:
@@ -353,6 +494,63 @@ def _transaction_adapter(context: _TransactionContext) -> MoomooAccountAdapter:
 
 
 @pytest.mark.asyncio
+async def test_moomoo_stock_connect_uses_exchange_window_and_durable_coverage() -> None:
+    context = _TransactionContext(
+        [
+            dict(_history_deal("out", "out", code="SZ.000001"),
+                 create_time="2026-07-02 14:30:00", status="OK"),
+            dict(_history_deal("in", "in", code="SH.600519"),
+                 create_time="2026-07-02 09:35:00.123", status="OK"),
+        ],
+        [{"order_id": "in", "fee_amount": "2.00"}],
+    )
+    east = ZoneInfo("America/New_York")
+    start = datetime(2026, 7, 1, 21, 20, tzinfo=east)
+    end = datetime(2026, 7, 1, 23, 30, tzinfo=east)
+    request = AccountGetTransactionsInput(
+        providers=(VendorId.MOOMOO,), start=start, end=end, limit=1
+    )
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    try:
+        Base.metadata.create_all(engine)
+        ledger = SqlAlchemyAccountTransactionRepository(engine)
+        coordinator = AccountTransactionCoordinator(
+            {VendorId.MOOMOO: _transaction_adapter(context)}, ledger,
+            SqlAlchemyAccountSnapshotRepository(engine), _Clock(), _Ids(), DefaultSecretRedactor(),
+        )
+        first = await coordinator.get_transactions(request)
+        replay = await coordinator.get_transactions(request)
+        assert first.ok and replay.ok and first.data is not None and replay.data is not None
+        assert context.history_calls[0] == {
+            "trd_env": "REAL", "acc_id": 998877,
+            "start": "2026-07-01 21:20:00", "end": "2026-07-02 11:30:00",
+        }
+        assert not context.fee_calls
+        saved, = ledger.list(providers=(VendorId.MOOMOO,), start=None, end=None, limit=None)
+        assert saved.instrument_id == "equity:A_SHARE:600519.SH"
+        assert saved.occurred_at == datetime(2026, 7, 2, 1, 35, 0, 123000, tzinfo=UTC)
+        assert saved.currency == "CNY" and saved.fees is None
+        receipt, = first.data.coverage_receipts
+        assert (receipt.effective_start, receipt.effective_end) == (start, end)
+        assert receipt.status is AccountActivityCoverageStatus.INCOMPLETE
+        assert "TRANSACTION_FEES_UNAVAILABLE" in receipt.gap_codes
+        assert receipt.inserted_count == 1
+        assert replay.data.coverage_receipts[0].duplicate_count == 1
+
+        context.rows[1]["status"] = "CHANGED"
+        changed = await coordinator.get_transactions(request)
+        assert not changed.ok
+        assert ledger.list(providers=(VendorId.MOOMOO,), start=None, end=None, limit=None) == (
+            saved,
+        )
+        assert len(ledger.list_coverage(
+            providers=(VendorId.MOOMOO,), account_refs=(), start=start, end=end, limit=None,
+        )) == 2
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_moomoo_order_fee_query_enriches_one_deal() -> None:
     context = _TransactionContext(
         [_history_deal("order-1", "deal-1")],
@@ -365,6 +563,9 @@ async def test_moomoo_order_fee_query_enriches_one_deal() -> None:
 
     transaction = result.value.transactions[0]
     assert transaction.fees == Decimal("1.25")
+    from infrastructure.providers.account.moomoo import _provider_order_ref
+
+    assert transaction.provider_order_id == _provider_order_ref("order-1")
     assert context.fee_calls == [
         {"order_id_list": ["order-1"], "trd_env": "REAL", "acc_id": 998877}
     ]

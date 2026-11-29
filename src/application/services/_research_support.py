@@ -50,6 +50,7 @@ from domain.common.ids import EntityIdPrefix
 from domain.research.models import (
     Assumption,
     CandidateThesisRevision,
+    DecisionRecord,
     InvalidationCondition,
     ThesisRevision,
 )
@@ -60,6 +61,16 @@ CANDIDATE_TTL = timedelta(days=7)
 
 CONFIRM_REVIEWERS = frozenset({"user", "external_agent"})
 CODEX_ACTOR = "codex"
+
+
+def current_decisions(decisions: tuple[DecisionRecord, ...]) -> tuple[DecisionRecord, ...]:
+    """Keep independent Decisions until a record explicitly supersedes them."""
+    superseded = {
+        item.supersedes_decision_id
+        for item in decisions
+        if item.supersedes_decision_id is not None
+    }
+    return tuple(item for item in decisions if item.decision_id not in superseded)
 
 
 def normalize_idempotency_key(key: str) -> str:
@@ -98,19 +109,6 @@ def require_confirm_reviewer(
             },
         )
     return context
-
-
-def require_non_codex_confirmer(
-    confirmed_by: str,
-    *,
-    action: str,
-    actor_context: ActorContext | None = None,
-) -> ActorContext:
-    return require_confirm_reviewer(
-        confirmed_by,
-        action=action,
-        actor_context=actor_context,
-    )
 
 
 def actor_audit_fields(context: ActorContext) -> dict[str, str]:

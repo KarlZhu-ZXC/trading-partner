@@ -36,7 +36,7 @@ from application.dto.us_market import (
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import exception_envelope
+from application.services._router_envelope_support import exception_envelope, provider_sources
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.us_market_context_service import (
     USMarketContextResult,
@@ -779,16 +779,7 @@ def _sources_from_metas(
             best_meta[key] = meta
         elif meta.fetched_at > best_meta[key].fetched_at:
             best_meta[key] = meta
-    return tuple(
-        SourceReference(
-            name=vendor,
-            role=role,
-            url=None,
-            retrieved_at=best_meta[(vendor, role)].fetched_at,
-            data_delay_seconds=best_meta[(vendor, role)].data_delay_seconds,
-        )
-        for vendor, role in order
-    )
+    return provider_sources(*(best_meta[key] for key in order))
 
 
 def _worst_freshness(metas: tuple[ProviderResultMeta, ...]) -> Freshness:

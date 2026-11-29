@@ -87,6 +87,15 @@ class SqlAlchemyThesisRevisionRepository:
         )
         return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
 
+    def get_by_number(self, thesis_id: str, revision_no: int) -> ThesisRevision | None:
+        row = self._session.execute(
+            select(ThesisRevisionRow).where(
+                ThesisRevisionRow.thesis_id == thesis_id,
+                ThesisRevisionRow.revision_no == revision_no,
+            )
+        ).scalar_one_or_none()
+        return _to_domain(row) if row is not None else None
+
     def append(self, revision: ThesisRevision) -> None:
         expected = self.next_revision_no(revision.thesis_id)
         if revision.revision_no != expected:

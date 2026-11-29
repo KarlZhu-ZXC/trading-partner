@@ -75,6 +75,11 @@ class ProviderUnavailableError(TradingPartnerError):
     default_retryable = True
 
 
+class ProviderEntitlementError(ProviderUnavailableError):
+    default_code = "PROVIDER_ENTITLEMENT_REQUIRED"
+    default_retryable = False
+
+
 class NoMarketData(TradingPartnerError):
     default_code = "NO_MARKET_DATA"
     default_retryable = False

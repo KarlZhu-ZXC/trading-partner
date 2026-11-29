@@ -16,6 +16,7 @@ from application.dto.provider_routing import ProviderResultMeta
 from application.dto.tool_envelope import WarningInfo
 from application.ports.clock import Clock
 from application.ports.commodity_spot_provider import CommoditySpotProvider
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import AdjustmentMethod, AssetType, Market
 from domain.common.errors import DataContractError, NoMarketData, TradingPartnerError
 from domain.common.time import require_aware_datetime
@@ -269,11 +270,7 @@ class CommoditySpotService:
         require_aware_datetime(resolved, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if resolved > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(resolved, now)
         return resolved
 
     async def get_quote(

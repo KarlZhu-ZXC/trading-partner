@@ -31,6 +31,8 @@ from application.services._research_support import (
     normalize_idempotency_key,
     require_confirm_reviewer,
 )
+from application.services.decision_trade_plan import historical_plan_issue
+from application.services.playbook_versions import validate_playbook_decision
 from domain.common.enums import (
     ConfirmationMode,
     DecisionScenario,
@@ -56,6 +58,13 @@ class DecisionRecordService:
         self._clock = clock
         self._id_generator = id_generator
         self._redactor = secret_redactor
+
+    def recorded_request(self, key: str) -> DecisionRecordDTO | None:
+        with self._uow_factory() as uow:
+            value = uow.decisions.get_by_idempotency_key(key)
+            if value is None or value.decided_by != "user":
+                return None
+            return DecisionRecordDTO.from_domain(value)
 
     def list_review_due(
         self,
@@ -382,28 +391,25 @@ class DecisionRecordService:
 
                 if plan_id_n is not None and trade_plan_version is not None:
                     plan = uow.trade_plans.get_version(plan_id_n, trade_plan_version)
-                    if plan is None:
+                    issue = historical_plan_issue(
+                        plan, plan_id=plan_id_n, version=trade_plan_version,
+                        subject_id=subject_id_n, cutoff=decided,
+                    )
+                    if issue is not None:
                         raise InvalidResearchLink(
-                            "referenced Trade Plan version does not exist",
+                            "Plan version or reference price unavailable at decision time",
                             details={
                                 "entity_type": "trade_plan",
                                 "trade_plan_id": plan_id_n,
                                 "trade_plan_version": trade_plan_version,
                                 "subject_id": subject_id_n,
-                            },
-                        )
-                    if plan.subject_id != subject_id_n:
-                        raise InvalidResearchLink(
-                            "Trade Plan does not belong to the same Research Subject",
-                            details={
-                                "entity_type": "trade_plan",
-                                "trade_plan_id": plan_id_n,
-                                "trade_plan_version": trade_plan_version,
-                                "subject_id": subject_id_n,
-                                "plan_subject_id": plan.subject_id,
+                                "reason": issue,
                             },
                         )
 
+                validate_playbook_decision(
+                    uow, strategy_code_n, strategy_version_n, primary, decided,
+                )
                 validate_decision_references(
                     uow,
                     subject_id=subject_id_n,

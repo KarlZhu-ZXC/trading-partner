@@ -7,7 +7,7 @@ import ts from "typescript";
 const compiled = ts.transpileModule(readFileSync(new URL("../app/research/valuation-ledger.tsx", import.meta.url), "utf8"), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const source = { instrument_id: "equity:US:TEST", source: "SEC", eps_diluted: "2", currency: "USD", unit: "USD/shares", share_basis: "as_reported", period_start: "2025-01-01", period_end: "2025-12-31", filed_at: "2026-02-01", accession: "fixture", filing_form: "10-K", as_of: "2026-09-14T00:00:00Z", shares_outstanding: null, shares_period_end: null, warning_codes: [] };
 const assumptions = { normalization_factor: "1.1", normalization_step: "0.1", pe_multiple: "15", pe_step: "2", business_model: "operating_company", rationale: "Synthetic user scenario" };
-const snapshot = { method: "EPS_PE", normalized_eps: "2.2", per_share_value: "33", sensitivity: [], value_basis: "as_reported", enterprise_value: null, aggregate_equity_value: null, source, assumptions, warnings: [] };
+const snapshot = { method: "normalized_diluted_eps_pe_v1", normalized_eps: "2.2", per_share_value: "33", sensitivity: [], value_basis: "as_reported", enterprise_value: null, aggregate_equity_value: null, source, assumptions, warnings: [] };
 const receipt = { source_token: "token", source, expires_at: "2026-09-15T00:00:00Z" };
 const version = { version_id: "version-1", supersedes_version_id: null, created_at: "2026-09-14T00:00:00Z", snapshot };
 const approval = "I reviewed these source facts, assumptions and scenarios and authorize saving this version.";

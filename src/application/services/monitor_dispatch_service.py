@@ -38,21 +38,12 @@ class MonitorDispatchService:
         self._clock = clock
 
     async def run_due(self) -> MonitorDispatchDTO:
-        return await self._run_due(frozenset(_SCHEDULED_CADENCES))
-
-    async def run_due_intervals(self) -> MonitorDispatchDTO:
-        """Compatibility entry used by focused interval tests and callers."""
-        return await self._run_due(frozenset({MonitorCadence.INTERVAL}))
-
-    async def _run_due(
-        self,
-        cadences: frozenset[MonitorCadence],
-    ) -> MonitorDispatchDTO:
         now = self._clock.now()
         candidates = tuple(
             item
             for item in self._repository.list_current(MonitorStatus.ACTIVE)
-            if item.cadence in cadences and (item.valid_until is None or now <= item.valid_until)
+            if item.cadence in _SCHEDULED_CADENCES
+            and (item.valid_until is None or now <= item.valid_until)
         )
         due = tuple(
             item
@@ -65,8 +56,6 @@ class MonitorDispatchService:
         )
         runs: list[MonitorRunDTO] = []
         for cadence in _SCHEDULED_CADENCES:
-            if cadence not in cadences:
-                continue
             monitor_ids = tuple(item.monitor_id for item in due if item.cadence is cadence)
             if not monitor_ids:
                 continue

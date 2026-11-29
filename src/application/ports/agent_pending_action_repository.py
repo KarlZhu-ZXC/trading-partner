@@ -19,11 +19,6 @@ class AgentPendingActionRepository(Protocol):
 
     def get_pending_action(self, action_id: str) -> AgentPendingAction | None: ...
 
-    def get_pending_action_by_token_sha256(
-        self,
-        token_sha256: str,
-    ) -> AgentPendingAction | None: ...
-
     def get_by_token_sha256(self, token_sha256: str) -> AgentPendingAction | None: ...
 
     def transition_exact(

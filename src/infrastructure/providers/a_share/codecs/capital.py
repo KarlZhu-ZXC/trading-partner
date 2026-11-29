@@ -28,6 +28,7 @@ from infrastructure.providers.a_share.codecs.base import (
     _VENDOR_BY_VALUE,
     AShareProviderCacheCodec,
     _contract_error,
+    _decode_bool,
     _decode_date,
     _decode_datetime,
     _decode_decimal,
@@ -38,6 +39,7 @@ from infrastructure.providers.a_share.codecs.base import (
     _decode_optional_int,
     _decode_optional_str,
     _decode_str,
+    _encode_bool,
     _encode_date,
     _encode_datetime,
     _encode_decimal,
@@ -175,22 +177,6 @@ _CHIP_KEYS: Final[frozenset[str]] = frozenset(
         "bar_trade_date",
     }
 )
-
-
-def _encode_bool(value: object, *, field: str) -> bool:
-    if type(value) is not bool:
-        raise _contract_error(
-            f"{field} must be bool", field=field, rule="bool_type", type=type(value).__name__
-        )
-    return value
-
-
-def _decode_bool(value: object, *, field: str) -> bool:
-    if type(value) is not bool:
-        raise _contract_error(
-            f"{field} must be bool", field=field, rule="bool_type", type=type(value).__name__
-        )
-    return value
 
 
 def _encode_fund_flow_point(point: FundFlowPoint) -> dict[str, object]:

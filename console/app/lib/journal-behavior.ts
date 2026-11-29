@@ -18,7 +18,7 @@ export const BEHAVIOR_PRIMARY_METRICS = [
 
 export const BEHAVIOR_SECONDARY_METRICS = [
   "wins", "losses", "flat", "avg_win", "avg_loss", "avg_win_return", "avg_loss_return", "average_holding_duration",
-  "median_holding_duration", "turnover", "pre_fill_invalidation_proxy",
+  "median_holding_duration", "turnover", "recorded_pre_fill_decision_coverage", "pre_fill_invalidation_proxy",
   "invalidation_adherence", "same_day_reentry", "entry_attempt_count",
   "same_entry_logic_attempt_count", "third_attempt_without_new_plan",
   "add_confirmation_risk_control", "planned_holding_period_mismatch",
@@ -26,7 +26,7 @@ export const BEHAVIOR_SECONDARY_METRICS = [
 ];
 
 const BEHAVIOR_RATE_METRICS = new Set([
-  "win_rate", "plan_coverage", "pre_fill_decision_coverage",
+  "win_rate", "plan_coverage", "pre_fill_decision_coverage", "recorded_pre_fill_decision_coverage",
   "pre_fill_invalidation_proxy", "invalidation_adherence", "same_day_reentry",
   "third_attempt_without_new_plan", "add_confirmation_risk_control",
   "planned_holding_period_mismatch", "no_action_review_completion",

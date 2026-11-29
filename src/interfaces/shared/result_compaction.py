@@ -9,9 +9,13 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
+from pydantic_core import to_json
+
+from interfaces.shared.behavior_evidence import behavior_metric_totals, update_behavior_page
+from interfaces.shared.fill_cycle_page import fit_fill_cycle_page
 
 CANONICAL_RESULT_MAX_BYTES = 15 * 1024
 MCP_TEXT_CONTENT_MAX_BYTES = 16 * 1024
@@ -446,6 +450,72 @@ def _compact_operation_result(
     return None
 
 
+def _fits(envelope: object, max_bytes: int, *, mcp_text: bool) -> bool:
+    # FastMCP also renders structured objects as indented UTF-8 TextContent.
+    return serialized_size(envelope) <= max_bytes and (
+        not mcp_text or len(to_json(envelope, indent=2)) <= MCP_TEXT_CONTENT_MAX_BYTES
+    )
+
+
+def _bounded_fill_cycle_result(
+    value: Mapping[str, Any], max_bytes: int, *, mcp_text: bool
+) -> dict[str, Any]:
+    projected = safe_projection(value)
+    return fit_fill_cycle_page(
+        projected, intact=projected.get("data") == value.get("data"),
+        fits=lambda envelope: _fits(envelope, max_bytes, mcp_text=mcp_text),
+    )
+
+
+def _bounded_behavior_result(
+    value: dict[str, Any], max_bytes: int, *, mcp_text: bool,
+) -> dict[str, Any]:
+    if _fits(value, max_bytes, mcp_text=mcp_text):
+        return value
+    raw_data = value["data"]
+    if "evidence_version" in raw_data:
+        projected = cast(dict[str, Any], safe_projection(value))
+        data = projected["data"]
+        if data == raw_data:
+            while len(data["evidence"]) > 1:
+                data["evidence"].pop()
+                update_behavior_page(data)
+                if _fits(projected, max_bytes, mcp_text=mcp_text):
+                    return projected
+    else:
+        data = {
+            key: raw_data[key] for key in ("cohort", "algorithm_version", "return_basis",
+                                          "execution_effect", "cohort_exclusion_reasons")
+            if key in raw_data
+        }
+        for key, metric in raw_data.items():
+            if isinstance(metric, dict) and metric.get("name") == key:
+                data[key] = behavior_metric_totals(metric)
+        data["scenario_action_distribution"] = [
+            behavior_metric_totals(metric)
+            for metric in raw_data.get("scenario_action_distribution", ())
+        ]
+        data["metric_evidence_paged"] = True
+        projected = cast(
+            dict[str, Any], safe_projection({**value, "_truncated": True, "data": data}),
+        )
+        if _fits(projected, max_bytes, mcp_text=mcp_text):
+            return projected
+        for metric in (*data.values(), *data["scenario_action_distribution"]):
+            if isinstance(metric, dict) and "name" in metric:
+                metric.pop("note", None)
+        projected["data"] = safe_projection(data, depth=1)
+        if _fits(projected, max_bytes, mcp_text=mcp_text):
+            return projected
+    projected.update(ok=False, degraded=True, data=None, warnings=[], errors=[{
+        "code": "BEHAVIOR_TRANSPORT_LIMIT",
+        "message": "Use a narrower cohort or read the metric in Console.",
+        "retryable": False,
+        "details": {},
+    }])
+    return projected if _fits(projected, max_bytes, mcp_text=mcp_text) else {"_truncated": True}
+
+
 def compact_tool_result(
     value: Any,
     *,
@@ -457,6 +527,18 @@ def compact_tool_result(
 
     if max_bytes < MIN_RESULT_MAX_BYTES:
         raise ValueError(f"max_bytes must be at least {MIN_RESULT_MAX_BYTES}")
+    if (
+        (capability, operation) == ("portfolio_get", "fill_cycle_review")
+        and isinstance(value, Mapping)
+        and value.get("ok") is True
+    ):
+        return _bounded_fill_cycle_result(value, max_bytes, mcp_text=False)
+    if (
+        (capability, operation) == ("portfolio_get", "behavior_summary")
+        and isinstance(value, dict) and value.get("ok") is True
+        and isinstance(value.get("data"), dict)
+    ):
+        return _bounded_behavior_result(value, max_bytes, mcp_text=False)
     projected = safe_projection(value)
     if capability == "view_get" and operation == "note" and isinstance(value, Mapping):
         raw_data = value.get("data")
@@ -631,6 +713,18 @@ def compact_mcp_result(
     """Compact a Registry or FastMCP tool result without touching image bytes."""
 
     operation = operation_from_arguments(arguments)
+    if (
+        (capability, operation) == ("portfolio_get", "fill_cycle_review")
+        and isinstance(value, Mapping)
+        and value.get("ok") is True
+    ):
+        return _bounded_fill_cycle_result(value, max_bytes, mcp_text=True)
+    if (
+        (capability, operation) == ("portfolio_get", "behavior_summary")
+        and isinstance(value, dict) and value.get("ok") is True
+        and isinstance(value.get("data"), dict)
+    ):
+        return _bounded_behavior_result(value, max_bytes, mcp_text=True)
     if not is_content_block_list(value):
         encoded_value = encode_result(value)
         if len(encoded_value) <= max_bytes:

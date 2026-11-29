@@ -9,6 +9,7 @@ import {
   PencilLine,
   RefreshCw,
 } from "lucide-react";
+import { associationResultIdentity, hasAssociationReceipt, reviewAssociationSuggestions } from "../lib/association-suggestions";
 import { useEffect, useMemo, useState } from "react";
 import { authenticatedFetch } from "../lib/api";
 import type { AgentImageAttachment, AgentMessage, AgentReceipt } from "../lib/agent-api";
@@ -16,7 +17,7 @@ import { parseCopilotResearch } from "../lib/agent-api";
 import { CopilotResearchProgress } from "./copilot-research-progress";
 import { AgentMessageContent } from "./agent-message-content";
 import { ResearchAnswerContent } from "./research-answer-content";
-import { Disclosure } from "./ui";
+import { Button, Disclosure } from "./ui";
 import { IconButton, TextLink } from "./ui/controls";
 
 type AgentMessageCardProps = {
@@ -199,6 +200,8 @@ export function AgentMessageCard({
 }: AgentMessageCardProps) {
   const isUser = message.role === "USER";
   const modelReceipt = asRecord(message.model_receipt);
+  const associationScoped = hasAssociationReceipt(message.model_receipt);
+  const associationIdentity = !isUser ? associationResultIdentity(message.model_receipt, message.conversation_id, message.message_id) : null;
   const research = parseCopilotResearch(modelReceipt.research);
   const researchPresentation = !isUser && research ? modelReceipt.research_presentation : undefined;
   const evidenceRefs = useMemo(() => {
@@ -234,7 +237,7 @@ export function AgentMessageCard({
             >
               {copied ? <Check aria-hidden="true" size={11} /> : <Copy aria-hidden="true" size={11} />}
             </IconButton>
-            {isUser ? (
+            {!associationScoped && (isUser ? (
               <IconButton
                 aria-label="Edit This Prompt and Resend"
                 disabled={disabled}
@@ -256,10 +259,12 @@ export function AgentMessageCard({
               >
                 <RefreshCw aria-hidden="true" size={11} />
               </IconButton>
-            )}
+            ))}
           </div>
         </div>
       </header>
+      {associationIdentity && <Button type="button" onClick={() => reviewAssociationSuggestions(associationIdentity)}>Review Link Suggestions</Button>}
+      {associationScoped && isUser && <p>Scoped association review. To change the material, prepare it again from the selected source field.</p>}
       <AgentImageGallery attachments={message.attachments} />
       {!isUser && research ? (
         <ResearchAnswerContent content={message.content} presentation={researchPresentation} />

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 
+from application.dto.provider_state import _require_nonnegative_int
 from application.dto.tool_envelope import WarningInfo
 from domain.common.diagnostics import ProviderFailureDiagnostic
 from domain.common.enums import (
@@ -38,19 +39,6 @@ def _require_optional_nonnegative_int(value: int | None, *, field_name: str) -> 
     if not isinstance(value, int) or isinstance(value, bool):
         raise DataContractError(
             f"{field_name} must be None or a non-negative int",
-            details={"field": field_name, "type": type(value).__name__},
-        )
-    if value < 0:
-        raise DataContractError(
-            f"{field_name} must be nonnegative",
-            details={"field": field_name},
-        )
-
-
-def _require_nonnegative_int(value: int, *, field_name: str) -> None:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise DataContractError(
-            f"{field_name} must be an int",
             details={"field": field_name, "type": type(value).__name__},
         )
     if value < 0:
@@ -175,6 +163,24 @@ class ProviderSuccess[T]:
                 "meta must be a ProviderResultMeta",
                 details={"field": "meta", "type": type(self.meta).__name__},
             )
+
+
+def require_exact_provider_success(success: object, *, expected_category: DataCategory) -> None:
+    """Check the wrapper and category before product-specific validation."""
+    if type(success) is not ProviderSuccess:
+        raise DataContractError(
+            "provider call must return exact ProviderSuccess",
+            details={"field": "result", "rule": "type", "type": type(success).__name__},
+        )
+    if success.meta.category is not expected_category:
+        raise DataContractError(
+            "meta.category must match expected category",
+            details={
+                "field": "meta.category",
+                "rule": "category",
+                "expected": expected_category.value,
+            },
+        )
 
 
 @dataclass(frozen=True, slots=True)

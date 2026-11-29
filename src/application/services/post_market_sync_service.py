@@ -26,6 +26,7 @@ from application.services.daily_equity_materialization_service import (
     DailyEquityMaterializationService,
 )
 from application.services.external_note_sync_service import ExternalNoteSyncService
+from application.services.holdings_watchlist_sync_service import HoldingsWatchlistSyncService
 from application.services.portfolio_tool_coordinator import PortfolioToolCoordinator
 from application.services.watchlist_hub_service import WatchlistHubService
 from domain.common.ids import EntityIdPrefix
@@ -53,6 +54,7 @@ class PostMarketSyncService:
         transaction_repository: AccountTransactionRepository | None = None,
         daily_equity: DailyEquityMaterializationService | None = None,
         external_notes: ExternalNoteSyncService | None = None,
+        holdings_watchlist_group: str | None = None,
     ) -> None:
         self._calendar = calendar
         self._repository = repository
@@ -70,6 +72,10 @@ class PostMarketSyncService:
         self._transaction_repository = transaction_repository
         self._daily_equity = daily_equity
         self._external_notes = external_notes
+        self._holdings_watchlist = (
+            HoldingsWatchlistSyncService(watchlist, holdings_watchlist_group)
+            if holdings_watchlist_group else None
+        )
 
     async def run_if_due(self) -> PostMarketSyncResultDTO:
         now = self._clock.now()
@@ -211,6 +217,11 @@ class PostMarketSyncService:
         schwab_oauth: SchwabOAuthHealthDTO | None,
     ) -> PostMarketSyncResultDTO:
         started_at = self._clock.now()
+        previous_accounts = (
+            {(s.provider.value, s.account_ref) for s in self._account_snapshots.latest_accounts()}
+            if self._holdings_watchlist is not None and self._account_snapshots is not None
+            else set()
+        )
         portfolio = await self._portfolio.get_account_snapshot(AccountGetSnapshotInput())
         transactions_ok = True
         transaction_error_codes: list[str] = []
@@ -243,14 +254,21 @@ class PostMarketSyncService:
                 )
                 self._daily_equity.materialize(
                     snapshots=snapshots,
-                    transactions=self._transaction_repository.list(
-                        providers=(), start=None, end=self._clock.now(), limit=None
-                    ),
                     mode=DailyEquityMaterializationMode.PERSIST,
                 )
             except Exception:  # noqa: BLE001 - incomplete projection must remain visible
                 transactions_ok = False
                 transaction_error_codes.append("DAILY_EQUITY_MATERIALIZATION_FAILED")
+        holdings_errors: tuple[str, ...] = ()
+        if self._holdings_watchlist is not None:
+            try:
+                holdings_errors = await self._holdings_watchlist.reconcile(
+                    portfolio,
+                    previous_accounts=previous_accounts,
+                    run_key=f"post-market:{session.session_date.isoformat()}",
+                )
+            except Exception:  # noqa: BLE001 - retain other independent sync results
+                holdings_errors = ("HOLDINGS_WATCHLIST_SYNC_FAILED",)
         watchlist = await self._watchlist.sync_all()
         observation_receipt = None
         observation_error_codes: list[str] = []
@@ -270,7 +288,8 @@ class PostMarketSyncService:
             else PostMarketSyncStepStatus.FAILED
         )
         watchlist_status = (
-            PostMarketSyncStepStatus.SUCCEEDED if watchlist.ok else PostMarketSyncStepStatus.FAILED
+            PostMarketSyncStepStatus.SUCCEEDED
+            if watchlist.ok and not holdings_errors else PostMarketSyncStepStatus.FAILED
         )
         observation_status = (
             None
@@ -318,6 +337,7 @@ class PostMarketSyncService:
             dict.fromkeys(
                 [item.code for item in portfolio.errors]
                 + [item.code for item in watchlist.errors]
+                + list(holdings_errors)
                 + transaction_error_codes
                 + (
                     list(observation_receipt.error_codes)

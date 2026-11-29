@@ -6,6 +6,7 @@ import hmac
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from itertools import chain
 
 from domain.common.enums import (
     ConfirmationMode,
@@ -28,7 +29,6 @@ from domain.research.validation import (
     _CONTENT_MARKDOWN_MAX,
     _CONTENT_TEXT_MAX,
     _DECISION_RATIONALE_MAX,
-    _JOURNAL_BODY_MAX,
     _NORMAL_ONLY_DECISION_TYPES,
     _RATIONALE_MAX,
     _SOURCE_NAME_MAX,
@@ -37,6 +37,7 @@ from domain.research.validation import (
     _TITLE_MAX,
     _USER_AGENT_OR_CODEX,
     _USER_OR_AGENT,
+    JOURNAL_BODY_MAX,
     _require_actor,
     _require_bounded_str,
     _require_entity_id,
@@ -56,6 +57,16 @@ from domain.research.validation import (
     compute_evidence_content_sha256,
     compute_report_content_sha256,
 )
+
+
+def stable_instrument_union(*groups: tuple[str, ...]) -> tuple[str, ...]:
+    """Keep the first occurrence of each instrument across research records."""
+    return tuple(dict.fromkeys(chain.from_iterable(groups)))
+
+
+def evidence_occurred_at(evidence: Evidence) -> datetime:
+    """Use publication, then effective date, then observation for chronology."""
+    return evidence.published_at or evidence.effective_from or evidence.observed_at
 
 
 @dataclass(frozen=True, slots=True)
@@ -556,7 +567,7 @@ class JournalEntry:
             self.body_markdown,
             field="body_markdown",
             min_len=1,
-            max_len=_JOURNAL_BODY_MAX,
+            max_len=JOURNAL_BODY_MAX,
         )
         require_aware_datetime(self.created_at, field_name="created_at")
         _require_actor(self.authored_by, field="authored_by", allowed=_USER_AGENT_OR_CODEX)

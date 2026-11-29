@@ -35,7 +35,8 @@ async def test_selected_model_uses_native_protocol_and_declared_budget(
         calls.append(payload)
         assert request.url.path.endswith(suffix)
         assert request.headers["User-Agent"] == "trading-partner-note-evaluation/1.0"
-        assert ("x-opencode-session" in request.headers) == (provider == "opencode_go")
+        assert "x-opencode-session" in request.headers
+        assert ("Authorization" in request.headers) == (provider == "opencode_go")
         if suffix.endswith("/responses"):
             assert "max_output_tokens" not in payload
             return httpx.Response(200, json={"status": "completed", "output_text": "ok"})
@@ -175,3 +176,74 @@ def test_profiles_do_not_claim_effort_for_models_using_provider_defaults():
     assert profile_for("opencode_zen", "glm-5.3-flash-free")["reasoning_mode"] == "effort"
     with pytest.raises(ValueError):
         profile_for("opencode_zen", "big-pickle")
+
+
+@pytest.mark.asyncio
+async def test_free_policy_rejection_is_not_reported_as_bad_credentials():
+    from domain.common.errors import ProviderRequestRejectedError
+
+    async def handler(request):
+        return httpx.Response(403, json={"error": {"type": "FreeTierError", "message": "private"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        adapter = EvaluationProtocolProvider(
+            provider="opencode_zen", model="glm-5.3-flash-free", api_key="secret", client=client
+        )
+        with pytest.raises(ProviderRequestRejectedError) as captured:
+            await adapter.complete(ModelRequest(session_id="session"))
+        assert captured.value.details["access_reason"] == "FREE_TIER_RESTRICTION"
+        assert "private" not in str(captured.value.details)
+
+
+@pytest.mark.asyncio
+async def test_minimax_array_compatibility_retains_original_and_forces_extraction_tool():
+    original = {"viewpoints": [{"source_block_ordinals": {"item": ["0", "2"]}}]}
+
+    async def handler(request):
+        payload = json.loads(request.content)
+        assert payload["tool_choice"]["function"]["name"] == "submit_note_interpretation"
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {
+                                    "id": "c",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "submit_note_interpretation",
+                                        "arguments": json.dumps(original),
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        adapter = EvaluationProtocolProvider(
+            provider="opencode_go", model="minimax-m3.1-flash-free", api_key="secret", client=client
+        )
+        result = await adapter.complete(
+            ModelRequest(
+                session_id="s",
+                tools=(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "submit_note_interpretation",
+                            "parameters": {"type": "object"},
+                        },
+                    },
+                ),
+            )
+        )
+        assert json.loads(result.tool_calls[0].arguments)["viewpoints"][0][
+            "source_block_ordinals"
+        ] == [0, 2]
+        assert json.loads(adapter.output_adaptations[0]["original_arguments"]) == original

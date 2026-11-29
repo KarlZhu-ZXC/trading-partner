@@ -565,6 +565,9 @@ class _ExternalNoteReviewsService:
     def get_for_revision(self, _revision_id: str) -> None:
         return None
 
+    def get_for_revisions(self, _revision_ids: tuple[str, ...]) -> dict[str, Any]:
+        return {}
+
     def ensure_pending(self, *, note_revision_id: str, subject_id: str | None = None) -> Any:
         self.ensured.append(note_revision_id)
         return SimpleNamespace(
@@ -677,6 +680,7 @@ class _AgendaContainer:
             behavior_reviews=SimpleNamespace(history=lambda **_kwargs: ()),
             activity_annotations=SimpleNamespace(
                 list_annotations=lambda **_kwargs: (),
+                annotations_for_activities=lambda _keys: (),
                 list_unlinked=lambda **_kwargs: SimpleNamespace(
                     model_dump=lambda **_dump_kwargs: {
                         "activities": [],
@@ -809,6 +813,7 @@ async def test_observation_source_hub_lists_capabilities_and_syncs_all_sources(
         httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client,
     ):
         inbox = await client.get("/api/observations?limit=25")
+        summary = await client.get("/api/observations?limit=25&view=summary")
         sources = await client.get("/api/observations/sources")
         history = await client.get("/api/observations/external_note_test/history")
         headers = await _console_headers(client)
@@ -820,6 +825,8 @@ async def test_observation_source_hub_lists_capabilities_and_syncs_all_sources(
         await asyncio.sleep(0)
 
     assert inbox.status_code == 200
+    assert summary.status_code == 200
+    assert summary.headers["cache-control"] == inbox.headers["cache-control"] == "no-store"
     assert set(inbox.json()["data"]) == {
         "external_notes",
         "observation_sources",
@@ -1021,6 +1028,36 @@ async def test_observation_deep_review_is_explicit_session_gated_and_readable(
     assert reviewed.json()["data"]["model"] == "qwen3.8-max"
     assert latest.json()["data"]["status"] == "SUCCEEDED"
     assert container.services.external_note_review_drafts.calls == [(revision_id, True, False)]
+
+
+@pytest.mark.asyncio
+async def test_thesis_proposal_receipt_accepts_existing_console_keys(monkeypatch: Any) -> None:
+    container = _AgendaContainer()
+    subject_id = "case_original"
+    confirmed = {"candidate_id": "run_confirmed", "status": "confirmed"}
+    container.services.research_state = SimpleNamespace(
+        thesis_proposal_receipt=lambda scope, _key: confirmed if scope == subject_id else None,
+    )
+    monkeypatch.setattr(console_api, "build_default_application", lambda: container)
+    monkeypatch.setattr(
+        console_api, "create_capability_registry", lambda _: CompactCapabilityRegistry(),
+    )
+    async with (
+        console_api._lifespan(console_api.app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=console_api.app), base_url="http://127.0.0.1",
+        ) as client,
+    ):
+        path = f"/api/research/{subject_id}/thesis-proposal-receipt"
+        for suffix in ("a" * 32, "1790000000000-a1b2c3d4"):
+            key = f"console-thesis-propose-{suffix}"
+            response = await client.get(path, params={"key": key})
+            assert response.status_code == 200
+            assert response.json() == {"subject_id": subject_id, "key": key, "receipt": confirmed}
+            other = await client.get(path.replace(subject_id, "case_other"), params={"key": key})
+            assert other.json()["receipt"] is None
+        invalid = await client.get(path, params={"key": "console-thesis-propose-malformed"})
+        assert invalid.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1470,6 +1507,21 @@ async def test_console_rejects_untrusted_host_origin_and_missing_session_token(
             json={"tool_name": "system_health", "arguments": {}},
             headers={"Origin": "http://127.0.0.1:3000"},
         )
+        preview_without_token = [
+            await client.post(
+                endpoint, json={}, headers={"Origin": "http://127.0.0.1:3000"},
+            ) for endpoint in (
+                "/api/chart-drawings/prepare", "/api/chart-drawings/versions",
+                "/api/portfolio/budget/preview",
+                "/api/portfolio/opportunities/preview",
+                "/api/agenda/synthetic/impact",
+                "/api/agenda/synthetic/impact/receipt",
+                "/api/research/synthetic/evidence-locations",
+                "/api/research/synthetic/evidence-location",
+                "/api/note-desk/synthetic/staged-position-preview",
+                "/api/note-desk/synthetic/relative-strength",
+            )
+        ]
         headers = await _console_headers(client)
         accepted = await client.post(
             "/api/tools/invoke",
@@ -1480,6 +1532,7 @@ async def test_console_rejects_untrusted_host_origin_and_missing_session_token(
     assert bad_host.status_code == 400
     assert bad_origin.status_code == 403
     assert missing_token.status_code == 403
+    assert all(response.status_code == 403 for response in preview_without_token)
     assert accepted.status_code == 200
     assert calls == ["health"]
 
@@ -1589,6 +1642,7 @@ async def test_portfolio_console_aggregates_durable_compact_reads_without_sync(
     monkeypatch: Any,
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
+    captured = ("snapshot_old_a", "snapshot_old_b")
 
     async def fake_invoke(
         _request: Any,
@@ -1602,6 +1656,8 @@ async def test_portfolio_console_aggregates_durable_compact_reads_without_sync(
         assert preserve_full_result is True
         request = arguments["request"]
         calls.append((tool_name, request))
+        if tool_name == "portfolio_get" and request["operation"] == "positions":
+            return {"ok": True, "data": {"accounts": [{"snapshot_id": i} for i in captured]}}
         if tool_name == "watchlist_get" and request["operation"] == "groups":
             return {
                 "ok": True,
@@ -1633,6 +1689,31 @@ async def test_portfolio_console_aggregates_durable_compact_reads_without_sync(
         httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client,
     ):
         response = await client.get("/api/portfolio?transaction_limit=17&coverage_limit=23")
+        full_calls = calls.copy()
+        scoped = await client.get("/api/portfolio?scope=returns")
+        assert scoped.status_code == 200
+        assert set(scoped.json()) == {"performance_series", "daily_equity"}
+        assert [args["operation"] for _, args in calls[len(full_calls) :]] == [
+            "performance_series",
+            "daily_equity",
+        ]
+        for scope, keys, operations in (
+            ("holdings", {"accounts", "exposure"}, ["positions", "exposure"]),
+            (
+                "activity",
+                {"accounts", "transactions", "trade_cycles", "coverage"},
+                ["positions", "transactions", "trade_cycles", "coverage"],
+            ),
+            ("risk", {"accounts", "risk_policy", "risk_check"}, ["positions", "policy", "check"]),
+        ):
+            before = len(calls)
+            scoped = await client.get(
+                "/api/portfolio",
+                params={"scope": scope, "transaction_limit": 17, "coverage_limit": 23},
+            )
+            assert scoped.status_code == 200
+            assert scoped.json() == {key: response.json()[key] for key in keys}
+            assert [args["operation"] for _, args in calls[before:]] == operations
 
     assert response.status_code == 200
     payload = response.json()
@@ -1647,7 +1728,7 @@ async def test_portfolio_console_aggregates_durable_compact_reads_without_sync(
         "risk_policy",
         "risk_check",
     }
-    assert calls == [
+    assert full_calls == [
         ("portfolio_get", {"operation": "positions"}),
         ("portfolio_get", {"operation": "transactions", "limit": 17}),
         ("portfolio_get", {"operation": "trade_cycles", "limit": 200}),
@@ -1660,10 +1741,10 @@ async def test_portfolio_console_aggregates_durable_compact_reads_without_sync(
             },
         ),
         ("portfolio_get", {"operation": "daily_equity", "limit": 500}),
-        ("portfolio_get", {"operation": "exposure"}),
+        ("portfolio_get", {"operation": "exposure", "account_snapshot_ids": captured}),
         ("portfolio_get", {"operation": "coverage", "limit": 23}),
         ("portfolio_risk_get", {"operation": "policy"}),
-        ("portfolio_risk_get", {"operation": "check"}),
+        ("portfolio_risk_get", {"operation": "check", "account_snapshot_ids": captured}),
     ]
     assert all(tool != "watchlist_get" for tool, _request in calls)
     assert all(tool != "external_state_sync" for tool, _request in calls)
@@ -1861,10 +1942,16 @@ async def test_scorecard_console_reads_subjects_and_history_through_compact_capa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("scope", "counts_available"), [
+    ("full", True), ("execution", True), ("execution", False),
+    ("behavior", True), ("reviews", True), ("overview", True), ("timeline", True), ("cycles", True),
+])
 async def test_decision_workbench_loads_one_subject_and_preserves_partial_failures(
-    monkeypatch: Any,
+    monkeypatch: Any, scope: str, counts_available: bool,
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
+    annotation_reads: list[tuple[tuple[VendorId, str, str], ...]] = []
+    history_filters: list[dict[str, Any]] = []
 
     async def fake_invoke(
         _request: Any,
@@ -1941,9 +2028,13 @@ async def test_decision_workbench_loads_one_subject_and_preserves_partial_failur
                     "transactions": [
                         {
                             "provider_transaction_id": "tx_001",
+                            "provider": "schwab",
+                            "account_ref": "account_001",
                             "instrument_id": "equity:US:TTWO",
                             "kind": "TRADE",
-                        }
+                        },
+                        {"kind": "transfer", "provider": "schwab", "account_ref": "account_002",
+                         "provider_transaction_id": "cash_001"},
                     ]
                 },
             }
@@ -1982,27 +2073,42 @@ async def test_decision_workbench_loads_one_subject_and_preserves_partial_failur
 
     container = _AgendaContainer()
     container.services.account_transactions = SimpleNamespace()
+    def exact_annotations(keys):
+        annotation_reads.append(keys)
+        return ()
+
+    container.services.activity_annotations.annotations_for_activities = exact_annotations
     reconciled: list[ReviewItemProjection] = []
+    if not counts_available:
+        def failed_metrics(*, subject_id: str) -> Any:
+            raise RuntimeError("Synthetic count read failed")
+
+        monkeypatch.setattr(container.services.review_items, "metrics", failed_metrics)
     container.services.review_items.reconcile = lambda projections, **_kwargs: reconciled.extend(
         projections
     )
 
     async def fake_history(_service: Any, **filters: Any) -> dict[str, Any]:
-        return {
+        history_filters.append(filters)
+        history = {
             "transactions": await fake_invoke(
                 None,
                 "portfolio_get",
                 {"request": {"operation": "transactions"}},
                 preserve_full_result=True,
             ),
-            "trade_cycles": await fake_invoke(
+            "filter_options": {},
+        }
+        if filters["include_cycles"]:
+            history["trade_cycles"] = await fake_invoke(
                 None,
                 "portfolio_get",
                 {"request": {"operation": "trade_cycles"}},
                 preserve_full_result=True,
-            ),
-            "filter_options": {},
-        }
+            )
+        if filters["behavior"] is not None:
+            history["behavior"] = {"ok": True, "data": {"algorithm_version": "behavior_summary_v1"}}
+        return history
 
     monkeypatch.setattr(console_api, "journal_history", fake_history)
     monkeypatch.setattr(console_api, "_invoke_capability", fake_invoke)
@@ -2018,7 +2124,12 @@ async def test_decision_workbench_loads_one_subject_and_preserves_partial_failur
         console_api._lifespan(console_api.app),
         httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client,
     ):
-        response = await client.get("/api/decision-workbench?subject_id=case_001")
+        response = await client.get(
+            "/api/decision-workbench", params={
+                "subject_id": "case_001", "scope": scope,
+                **({"cycle_view": "effective"} if scope in {"behavior", "cycles"} else {}),
+            }
+        )
 
     assert response.status_code == 200
     payload = response.json()
@@ -2026,11 +2137,72 @@ async def test_decision_workbench_loads_one_subject_and_preserves_partial_failur
     assert payload["subjects"][0]["subject"]["subject_id"] == "case_001"
     assert payload["subjects"][0]["state"]["data"]["theses"][0]["thesis_id"] == "thesis_001"
     assert payload["subjects"][1]["state"] is None
-    assert payload["monitors"]["ok"] is False
     assert payload["accounts"]["data"]["accounts"][0]["positions"][0]["quantity"] == "10"
     assert payload["transactions"]["data"]["transactions"][0]["provider_transaction_id"] == "tx_001"
+    assert history_filters[0]["include_cycle_diagnostics"] is (scope not in {"behavior", "cycles"})
+    assert reconciled == []
+    if scope == "execution":
+        assert payload["scope"] == "execution"
+        assert payload["partial_failures"] == ([] if counts_available else ["review_item_metrics"])
+        assert (payload["review_item_metrics"] is not None) == counts_available
+        assert {req["operation"] for _, req in calls} == {
+            "query",
+            "state",
+            "timeline",
+            "positions",
+            "transactions",
+        }
+        assert {"behavior", "trade_cycles", "performance_series"} <= set(
+            payload["unloaded_sections"]
+        )
+        assert set(payload["unloaded_sections"]).isdisjoint(payload)
+        assert "activity_annotations" in payload
+        assert payload["activity_annotations_complete"] is True
+        assert annotation_reads == [((VendorId.SCHWAB, "account_001", "tx_001"),)]
+        return
+    if scope == "timeline":
+        assert annotation_reads == [(
+            (VendorId.SCHWAB, "account_001", "tx_001"),
+            (VendorId.SCHWAB, "account_002", "cash_001"),
+        )]
+        assert payload["activity_annotations_complete"] is True
+        assert {req["operation"] for _, req in calls} == {
+            "query", "state", "timeline", "positions", "transactions",
+        }
+        assert {"timeline", "order_intents", "activity_annotations"} <= payload.keys()
+        assert {"trade_cycles", "performance_series", "behavior"}.isdisjoint(payload)
+        return
+    assert annotation_reads == []
     assert payload["trade_cycles"]["data"]["cycles"][0]["status"] == "OPEN"
+    if scope in {"behavior", "cycles"}:
+        operations = {"query", "state", "timeline", "positions", "transactions", "trade_cycles"}
+        if scope == "behavior":
+            assert payload["behavior"]["ok"]
+            assert history_filters[0]["historical_revisions"] is True
+            assert history_filters[0]["instrument_ids"] == []
+            behavior_query = history_filters[0]["behavior"]
+            assert behavior_query.selected_subject_ids == ("case_001",)
+            assert history_filters[0]["end"] == behavior_query.end == container.context.clock.now()
+        else:
+            assert "behavior" not in payload
+        assert {req["operation"] for _, req in calls} == operations
+        assert not payload["partial_failures"]
+        assert {"retro", "performance_series", "behavior_review_runs"}.isdisjoint(payload)
+        return
+    assert payload["monitors"]["ok"] is False
     assert payload["partial_failures"] == ["monitors"]
+    if scope == "overview":
+        required = {"performance_series", "trade_cycles", "retro", "agenda", "scorecards"}
+        unloaded = {"behavior", "daily_equity", "behavior_review_runs", "order_intents"}
+        assert required <= payload.keys() and unloaded.isdisjoint(payload)
+    if scope == "reviews":
+        unloaded = {"behavior", "performance_series", "daily_equity", "order_intents"}
+        assert unloaded.isdisjoint(payload)
+        assert {"behavior_summary", "performance_series", "daily_equity"}.isdisjoint(
+            req["operation"] for _, req in calls
+        )
+        required = {"retro", "trade_cycles", "behavior_review_runs"}
+        assert required <= payload.keys()
     assert (
         calls.count(
             (
@@ -2074,12 +2246,12 @@ async def test_decision_workbench_loads_one_subject_and_preserves_partial_failur
         },
     ) in calls
     assert all(name != "external_state_sync" for name, _request in calls)
-    assert reconciled == []  # A scoped Journal GET must never materialize source state.
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("chosen_subjects", [[], ["case_001", "case_002"]])
 async def test_decision_workbench_without_subject_id_uses_global_journal_scope(
-    monkeypatch: Any,
+    monkeypatch: Any, chosen_subjects: list[str],
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
@@ -2149,10 +2321,6 @@ async def test_decision_workbench_without_subject_id_uses_global_journal_scope(
         review_calls.append(("open", kwargs))
         return (review_item,)
 
-    def list_recent(**kwargs: Any) -> tuple[Any, ...]:
-        review_calls.append(("recent", kwargs))
-        return (review_item,)
-
     def metrics(**kwargs: Any) -> Any:
         review_calls.append(("metrics", kwargs))
         return SimpleNamespace(model_dump=lambda **_kwargs: review_metrics)
@@ -2165,7 +2333,6 @@ async def test_decision_workbench_without_subject_id_uses_global_journal_scope(
     container.services.review_items = SimpleNamespace(
         reconcile=reconcile,
         list_open=list_open,
-        list_recent=list_recent,
         metrics=metrics,
     )
     monkeypatch.setattr(console_api, "_console_subject_choices", fake_subject_choices)
@@ -2190,6 +2357,7 @@ async def test_decision_workbench_without_subject_id_uses_global_journal_scope(
     result = await console_api.decision_workbench(
         request,
         subject_id=None,
+        subject_ids=chosen_subjects,
         classification=None,
         classifications=["ACTIVE_TRADE", "HEDGE"],
         account_refs=["schwab_test_ira"],
@@ -2208,13 +2376,9 @@ async def test_decision_workbench_without_subject_id_uses_global_journal_scope(
         {"review_item_id": "review_global", "subject_id": "case_002", "status": "OPEN"}
     ]
     assert result["review_item_metrics"] == review_metrics
-    assert result["review_item_history"] == [
-        {"review_item_id": "review_global", "subject_id": "case_002", "status": "OPEN"}
-    ]
     assert review_calls == [
         ("open", {"subject_id": None, "limit": 500}),
         ("metrics", {"subject_id": None}),
-        ("recent", {"subject_id": None, "limit": 20}),
     ]
     assert (
         "portfolio_get",
@@ -2228,6 +2392,7 @@ async def test_decision_workbench_without_subject_id_uses_global_journal_scope(
         if tool == "portfolio_get" and request["operation"] == "behavior_summary"
     ]
     assert len(behavior_requests) == 1
+    assert behavior_requests[0].get("subject_ids", []) == chosen_subjects
     assert behavior_requests[0]["case_id"] is None
     assert behavior_requests[0]["instrument_ids"] == []
     assert behavior_requests[0]["strategy_code"] is None
@@ -2315,6 +2480,8 @@ async def test_review_item_console_transition_requires_session_and_expected_vers
 async def test_retro_console_uses_the_canonical_completed_week_window(
     monkeypatch: Any,
 ) -> None:
+    calls = 0
+
     async def fake_invoke(
         _request: Any,
         tool_name: str,
@@ -2323,6 +2490,8 @@ async def test_retro_console_uses_the_canonical_completed_week_window(
         confirmation: str | None = None,
         preserve_full_result: bool = False,
     ) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
         assert tool_name == "portfolio_get"
         assert arguments == {"request": {"operation": "retro_history", "limit": 50}}
         assert confirmation is None
@@ -2343,9 +2512,14 @@ async def test_retro_console_uses_the_canonical_completed_week_window(
         console_api._lifespan(console_api.app),
         httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client,
     ):
+        preview = await client.get("/api/retro?windows_only=true")
+        assert calls == 0
         response = await client.get("/api/retro")
 
-    assert response.status_code == 200
+    assert preview.status_code == response.status_code == 200
+    assert calls == 1
+    assert response.json()["data"] == {"runs": []}
+    assert preview.json() == {"console_windows": response.json()["console_windows"]}
     assert response.json()["console_windows"] == {
         "previous": {
             "start": "2026-08-03T00:00:00Z",

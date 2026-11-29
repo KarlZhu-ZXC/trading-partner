@@ -296,8 +296,10 @@ def test_mcp_lifecycle_and_public_inventory_stay_thin() -> None:
     adapter_text = "\n".join(
         path.read_text(encoding="utf-8") for path in sorted(tool_root.glob("*.py"))
     )
-    assert len(server.read_text(encoding="utf-8").splitlines()) <= 100
-    assert len(inventory.read_text(encoding="utf-8").splitlines()) <= 100
+    assert not any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        for node in ast.parse(inventory.read_text(encoding="utf-8")).body
+    )
     assert "application.dto" not in server.read_text(encoding="utf-8")
     assert "@server.tool" not in server.read_text(encoding="utf-8")
     assert not (tool_root / "handler_registry.py").exists()

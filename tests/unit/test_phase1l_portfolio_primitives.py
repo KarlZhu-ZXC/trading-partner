@@ -42,7 +42,7 @@ class _MoomooContext:
         return 0, [{"acc_id": "raw-account", "trd_env": "REAL"}]
 
     def history_deal_list_query(self, **kwargs: object) -> tuple[int, list[dict[str, object]]]:
-        assert kwargs["start"] == "2026-07-01"
+        assert kwargs["start"] == "2026-06-30 20:00:00"
         return 0, [
             {
                 "deal_id": "raw-deal",
@@ -132,6 +132,16 @@ def test_portfolio_risk_is_decimal_and_reports_insufficient_history() -> None:
     assert available.beta == Decimal(1)
     assert missing.correlation is None
     assert missing.missing_reason == "requires at least 20 aligned daily returns"
+    with_gap = dict(closes)
+    del with_gap[start + timedelta(days=8)]
+    aligned = calculator.calculate(
+        instrument_id="equity:US:NVDA",
+        benchmark_instrument_id="etf:US:SPY",
+        instrument_closes=with_gap,
+        benchmark_closes=closes,
+    )
+    assert aligned.aligned_observations == 22
+    assert aligned.correlation == Decimal(1)
 
     position = AccountPosition(
         instrument_id="equity:US:NVDA",

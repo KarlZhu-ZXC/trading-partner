@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from domain.a_share.signal_option_models import limit_up_ladder
 from infrastructure.providers.a_share.eastmoney.common import (
     _EM_M_TO_SUFFIX,
     _POOL_SORT_BY_TYPE,
@@ -22,7 +23,6 @@ from infrastructure.providers.a_share.eastmoney.common import (
     LimitPoolEntry,
     LimitPoolType,
     LimitUpContext,
-    LimitUpLadderRung,
     Mapping,
     Market,
     ProviderSuccess,
@@ -117,7 +117,7 @@ class EastmoneySentimentMixin:
                     Decimal("0.0001")
                 )
 
-        ladder, max_consecutive = self._build_limit_ladder(
+        ladder, max_consecutive = limit_up_ladder(
             tuple(e for e in entries if e.pool_type is LimitPoolType.LIMIT_UP)
         )
         # promotion_rate requires prior-day→today identity match; without a
@@ -447,28 +447,6 @@ class EastmoneySentimentMixin:
             )
         text = f"{value:06d}"
         return combine_shanghai_date_time(trade_date, text)
-
-    def _build_limit_ladder(
-        self, limit_up_entries: tuple[LimitPoolEntry, ...]
-    ) -> tuple[tuple[LimitUpLadderRung, ...], int | None]:
-        by_count: dict[int, list[str]] = {}
-        for entry in limit_up_entries:
-            if entry.consecutive_limit_count is None:
-                continue
-            by_count.setdefault(entry.consecutive_limit_count, []).append(entry.instrument_id)
-        if not by_count:
-            return (), None
-        rungs: list[LimitUpLadderRung] = []
-        for count in sorted(by_count):
-            ids = tuple(sorted(set(by_count[count])))
-            rungs.append(
-                LimitUpLadderRung(
-                    consecutive_limit_count=count,
-                    instrument_count=len(ids),
-                    instrument_ids=ids,
-                )
-            )
-        return tuple(rungs), max(by_count)
 
     async def get_sentiment_signals(
         self,

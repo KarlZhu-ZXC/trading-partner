@@ -10,6 +10,7 @@ from domain.common.errors import InputValidationError
 from domain.portfolio.models import PortfolioRiskMetric
 
 MIN_ALIGNED_RETURNS = 20
+ALGORITHM_VERSION = "daily_return_risk_v2"
 
 
 class PortfolioRiskCalculator:
@@ -33,6 +34,7 @@ class PortfolioRiskCalculator:
                 None,
                 None,
                 f"requires at least {MIN_ALIGNED_RETURNS} aligned daily returns",
+                ALGORITHM_VERSION,
             )
 
         with localcontext() as context:
@@ -56,6 +58,7 @@ class PortfolioRiskCalculator:
                     None,
                     None,
                     "return variance is zero",
+                    ALGORITHM_VERSION,
                 )
             correlation = covariance / (variance_x * variance_y).sqrt()
             beta = covariance / variance_y
@@ -63,21 +66,23 @@ class PortfolioRiskCalculator:
                 instrument_id,
                 benchmark_instrument_id,
                 count,
-                +correlation,
+                max(Decimal(-1), min(Decimal(1), correlation)),
                 +beta,
                 None,
+                ALGORITHM_VERSION,
             )
 
     @staticmethod
-    def _returns(closes: Mapping[date, Decimal]) -> dict[date, Decimal]:
+    def _returns(closes: Mapping[date, Decimal]) -> dict[tuple[date, date], Decimal]:
         ordered = sorted(closes.items())
         for _, value in ordered:
             if type(value) is not Decimal or not value.is_finite() or value <= 0:
                 raise InputValidationError("close prices must be positive finite Decimals")
-        return {
-            current_date: (current / previous) - Decimal(1)
-            for (previous_date, previous), (current_date, current) in zip(
-                ordered, ordered[1:], strict=False
-            )
-            if current_date > previous_date
-        }
+        with localcontext() as context:
+            context.prec = 50
+            return {
+                (previous_date, current_date): (current / previous) - Decimal(1)
+                for (previous_date, previous), (current_date, current) in zip(
+                    ordered, ordered[1:], strict=False
+                )
+            }

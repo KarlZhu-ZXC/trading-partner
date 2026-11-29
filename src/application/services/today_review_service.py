@@ -1,7 +1,7 @@
 """Group durable reminders without acknowledging or mutating their source records."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -20,8 +20,11 @@ from application.ports.external_note_review_repository import ExternalNoteReview
 from application.ports.monitor_repository import MonitorRepository
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.ports.review_item_repository import ReviewItemRepository
+from application.services._research_support import current_decisions
+from application.services.review_item_projection import decision_review_href, saved_review_href
 from domain.monitoring.models import MonitorEvent
 from domain.research.models import DecisionRecord, ResearchSubject
+from domain.review_item.enums import ReviewItemSourceType, ReviewItemStatus
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,7 @@ class TodayReviewService:
         now = self._clock.now()
         subjects: dict[str, ResearchSubject] = {}
         decisions: dict[str, DecisionRecord] = {}
+        reminders: dict[str, DecisionRecord] = {}
         coverage: dict[str, str] = {}
         warnings: list[str] = []
         entries: dict[str, _Entry] = {}
@@ -113,23 +117,27 @@ class TodayReviewService:
                 if len(subjects) >= 500:
                     warnings.append("SUBJECT_HISTORY_BOUNDED")
                 for subject_id in subjects:
-                    subject_decisions = [
+                    subject_decisions = tuple(
                         d
                         for d in uow.decisions.list_by_subject(subject_id, as_of=now)
                         if d.subject_id == subject_id
-                        and d.decided_by == "user"
                         and d.recorded_at <= now
-                    ]
-                    if subject_decisions:
+                    )
+                    for decision in current_decisions(subject_decisions):
+                        if decision.review_due_at is not None:
+                            reminders[decision.decision_id] = decision
+                    owner_decisions = [d for d in subject_decisions if d.decided_by == "user"]
+                    if owner_decisions:
                         decisions[subject_id] = max(
-                            subject_decisions, key=lambda d: (d.recorded_at, d.decision_id)
+                            owner_decisions, key=lambda d: (d.recorded_at, d.decision_id)
                         )
             coverage["DECISIONS"] = coverage["SUBJECTS"]
         except Exception:
             coverage["SUBJECTS"] = coverage["DECISIONS"] = "UNAVAILABLE"
             warnings.append("RESEARCH_SOURCE_UNAVAILABLE")
             decisions.clear()
-        for decision in decisions.values():
+            reminders.clear()
+        for decision in reminders.values():
             if decision.review_due_at is not None:
                 entries[f"DECISION_REVIEW_DUE:{decision.decision_id}"] = _Entry(
                     _reason(
@@ -140,7 +148,9 @@ class TodayReviewService:
                         decision.title,
                         decision.recorded_at,
                         decision.review_due_at,
-                        _href(decision.subject_id),
+                        decision_review_href(
+                            decision.subject_id, decision.decision_id, observed_at=now,
+                        ),
                     ),
                     decision.review_due_at > now,
                 )
@@ -166,8 +176,14 @@ class TodayReviewService:
                         previous = entries.get(value.reason.reason_id)
                         if previous is not None and (
                             value.reason.source_type == "DECISION_REVIEW_DUE"
-                            or previous.reason.severity == "ERROR"
                         ):
+                            entries[value.reason.reason_id] = replace(
+                                previous, reason=previous.reason.model_copy(
+                                    update={"href": value.reason.href},
+                                ),
+                            )
+                            continue
+                        if previous is not None and previous.reason.severity == "ERROR":
                             continue
                         entries[value.reason.reason_id] = value
                 coverage[name] = "PARTIAL" if bounded else "COMPLETE"
@@ -176,14 +192,38 @@ class TodayReviewService:
             except Exception:
                 coverage[name] = "UNAVAILABLE"
                 warnings.append(f"{name}_SOURCE_UNAVAILABLE")
-        current_decisions = {d.decision_id for d in decisions.values()}
         entries = {
             key: entry
             for key, entry in entries.items()
             if coverage.get("DECISIONS") != "COMPLETE"
             or entry.reason.source_type != "DECISION_REVIEW_DUE"
-            or entry.reason.source_id in current_decisions
+            or entry.reason.source_id in reminders
         }
+        decision_entries = {
+            (entry.reason.subject_id, entry.reason.source_id): key
+            for key, entry in entries.items() if entry.reason.source_type == "DECISION_REVIEW_DUE"
+        }
+        if decision_entries:
+            try:
+                actions = self._items.decision_reminder_actions(
+                    tuple(decision_id for _, decision_id in decision_entries), as_of=now,
+                )
+            except Exception:  # noqa: BLE001 - unavailable resolution evidence cannot hide a reminder
+                if coverage.get("REVIEW_ITEMS") == "COMPLETE":
+                    coverage["REVIEW_ITEMS"] = "PARTIAL"
+                warnings.append("DECISION_REMINDER_ACTIONS_UNAVAILABLE")
+            else:
+                for pair, (status, due_at) in actions.items():
+                    key = decision_entries.get(pair)
+                    if key is None:
+                        continue
+                    if status is ReviewItemStatus.RESOLVED:
+                        entries.pop(key)
+                    elif due_at is not None:
+                        entry = entries[key]
+                        entries[key] = replace(entry, reason=entry.reason.model_copy(
+                            update={"due_at": due_at},
+                        ), deferred=due_at > now)
         grouped: dict[str, list[_Entry]] = {}
         unscoped = []
         for entry in entries.values():
@@ -213,7 +253,8 @@ class TodayReviewService:
                         "ACTIVE" if r.due_at is not None and r.due_at <= now else "DEFERRED"
                     )
                 elif (
-                    reviewed_decision is not None and reviewed_decision.recorded_at >= r.occurred_at
+                    r.source_type != "OPEN_QUESTION_DUE" and reviewed_decision is not None
+                    and reviewed_decision.recorded_at >= r.occurred_at
                 ):
                     statuses.append("REVIEWED")
                 else:
@@ -233,9 +274,10 @@ class TodayReviewService:
                 else "ATTENTION"
             )
             due = [
-                decisions[s].review_due_at
-                for s in refs
-                if s in decisions and decisions[s].review_due_at is not None
+                entry.reason.due_at
+                for entry in values
+                if entry.reason.source_type == "DECISION_REVIEW_DUE"
+                and entry.reason.due_at is not None
             ]
             groups.append(
                 TodayReviewGroupDTO(
@@ -259,7 +301,7 @@ class TodayReviewService:
                             reverse=True,
                         )
                     ),
-                    review_due_at=min(d for d in due if d is not None) if due else None,
+                    review_due_at=min(due) if due else None,
                 )
             )
         rank = {"ACTIVE": 0, "DEFERRED": 1, "REVIEWED": 2}
@@ -294,7 +336,11 @@ class TodayReviewService:
                         row.detail,
                         row.first_seen_at,
                         row.due_at,
-                        row.href,
+                        decision_review_href(
+                            row.subject_id, row.source_ref, observed_at=row.first_seen_at,
+                        )
+                        if row.source_type is ReviewItemSourceType.DECISION_REVIEW_DUE
+                        and row.subject_id else saved_review_href(row),
                         row.severity.value,
                     ),
                     row.due_at is not None and row.due_at > now,

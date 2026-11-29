@@ -2,31 +2,43 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
+from application.services.external_note_review_service import ExternalNoteReviewService
+from application.services.external_note_sync_service import ExternalNoteSyncService
 from application.services.note_desk_service import NoteDeskService
-from conftest import FixedClock
-from domain.external_note.enums import NoteCoverage
-from domain.external_note.models import ExternalNoteIdentity, ExternalNoteRevision
+from conftest import FixedClock, SequentialIdGenerator
+from domain.external_note.enums import ExternalNoteReviewStatus, NoteCoverage
+from domain.external_note.models import (
+    ExternalNoteIdentity,
+    ExternalNoteInterpretation,
+    ExternalNoteReview,
+    ExternalNoteRevision,
+)
 from infrastructure.persistence.external_note_repository import (
     SqlAlchemyExternalNoteRepository,
     _identity,
     _revision,
+)
+from infrastructure.persistence.external_note_review_repository import (
+    SqlAlchemyExternalNoteReviewRepository,
 )
 from infrastructure.persistence.orm.operations import (
     ExternalNoteIdentityRow,
     ExternalNoteRevisionRow,
 )
 from infrastructure.system.redactor import DefaultSecretRedactor
+from interfaces.console.api import _observation_inbox_payload
 
 NOW = datetime(2026, 10, 1, tzinfo=UTC)
 
 
-def fixture(repository, count):
+def fixture(repository, count, *, full_latest=False):
     for index in range(count):
         at = NOW - timedelta(seconds=index)
         identity = ExternalNoteIdentity(
@@ -34,6 +46,7 @@ def fixture(repository, count):
         )
         repository.append_identity(identity)
         for version in (1, 3):
+            full = version == 3 and full_latest
             repository.append_revision(
                 ExternalNoteRevision(
                     f"synthetic_revision_{index}_{version}",
@@ -43,8 +56,8 @@ def fixture(repository, count):
                     str(version),
                     "Synthetic",
                     "Synthetic",
-                    None,
-                    NoteCoverage.SUMMARY_ONLY,
+                    "Synthetic original" if full else None,
+                    NoteCoverage.FULL if full else NoteCoverage.SUMMARY_ONLY,
                     at,
                     at,
                     "PRIVATE",
@@ -163,7 +176,8 @@ def test_inbox_compares_only_visible_rows_but_keeps_full_discussion_coverage():
         f"revision_{index:02}" for index in range(6)
     )
     assert all(row["discussion"] is None for row in result["items"])
-    assert all(row["change"] == "CONTENT_UNAVAILABLE" for row in result["items"])
+    assert all(row["change"] == "CACHED_TEXT_AVAILABLE" for row in result["items"])
+    assert all(row["has_readable_content"] for row in result["items"])
     uow.commit.assert_not_called()
 
 
@@ -195,7 +209,6 @@ def test_batch_predecessors_keep_per_note_version_bounds_and_independent_corrupt
 
 @pytest.mark.parametrize("limit", [1, 30, 100])
 def test_inbox_preserves_full_response_with_constant_four_selects(migrated_sqlite_url, limit):
-    from conftest import SequentialIdGenerator
     from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 
     engine = create_engine(migrated_sqlite_url)
@@ -254,6 +267,69 @@ def test_inbox_batch_distinguishes_absent_unreadable_and_future_predecessors():
     uow.commit.assert_not_called()
 
 
+def test_journal_inbox_batches_exact_interpretations_and_review_revisions(migrated_sqlite_url):
+    engine = create_engine(migrated_sqlite_url)
+    try:
+        notes = SqlAlchemyExternalNoteRepository(engine)
+        reviews = SqlAlchemyExternalNoteReviewRepository(engine)
+        fixture(notes, 40, full_latest=True)
+        for version in (1, 3):
+            notes.append_interpretation(ExternalNoteInterpretation(
+                f"synthetic_interpretation_{version}", f"synthetic_revision_0_{version}",
+                "SUCCEEDED", "test", "test", "test", "test", f'{{"version":{version}}}', None, NOW,
+            ))
+        pending = ExternalNoteReview(
+            "external_note_review_synthetic", "synthetic_revision_0_3", "synthetic_0", 1,
+            ExternalNoteReviewStatus.PENDING, None, None, None,
+            "system", "Synthetic pending review", "synthetic_pending", NOW,
+        )
+        reviews.append(pending, expected_version=0)
+        reviews.append(replace(
+            pending, version=2, status=ExternalNoteReviewStatus.DEFERRED,
+            due_at=NOW + timedelta(days=1), actor="user", idempotency_key="synthetic_deferred",
+        ), expected_version=1)
+        clock, ids = FixedClock(NOW), SequentialIdGenerator()
+        provider = MagicMock()
+        provider.capability.source_code = "MOOMOO_NOTE"
+        note_service = ExternalNoteSyncService(provider, notes, clock, ids)
+        note_service.source_capabilities = lambda: ()
+        review_service = ExternalNoteReviewService(reviews, notes, MagicMock(), clock, ids)
+        container = SimpleNamespace(
+            services=SimpleNamespace(
+                external_notes=note_service, external_note_reviews=review_service,
+            ),
+            settings=SimpleNamespace(observation_review_workflow_enabled=True),
+        )
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(container=container)))
+        statements = []
+        event.listen(engine, "before_cursor_execute", lambda c, cur, stmt, p, ctx, many:
+                     statements.append(stmt.lstrip().split()[0].upper()))
+        rows = _observation_inbox_payload(request, limit=100)["external_notes"]
+        assert len(rows) == 40 and statements == ["SELECT"] * 4
+        assert rows[0]["interpretation"]["payload"] == {"version": 3}
+        assert rows[0]["review"]["status"] == "DEFERRED" and rows[0]["review"]["version"] == 2
+        assert rows[0]["revision"]["full_body"] == "Synthetic original"
+        assert rows[1]["interpretation"] is None and rows[1]["review"] is None
+        statements.clear()
+        summaries = _observation_inbox_payload(request, limit=100, summary_only=True)[
+            "external_notes"
+        ]
+        assert statements == ["SELECT"] * 3
+        assert [row["identity"]["note_id"] for row in summaries] == [
+            row["identity"]["note_id"] for row in rows
+        ]
+        assert summaries[0]["revision"]["note_revision_id"] == (
+            rows[0]["revision"]["note_revision_id"]
+        )
+        assert set(summaries[0]["revision"]) == {
+            "note_revision_id", "observed_at", "summary", "coverage",
+        }
+        assert set(summaries[0]["interpretation"]["payload"]) == {"material_change_summary"}
+        assert "review" not in summaries[0]
+    finally:
+        engine.dispose()
+
+
 def test_browse_reaches_older_notes_and_searches_latest_titles_without_loading_all_bodies(
     migrated_sqlite_url,
 ):
@@ -266,7 +342,7 @@ def test_browse_reaches_older_notes_and_searches_latest_titles_without_loading_a
         with engine.begin() as connection:
             connection.execute(update(ExternalNoteRevisionRow).where(
                 ExternalNoteRevisionRow.note_revision_id == "synthetic_revision_504_3"
-            ).values(title="Older 100% Thinking"))
+            ).values(title="Older 100% Thinking", related_codes=("NYMEX.CLmain",)))
             connection.execute(update(ExternalNoteIdentityRow).where(
                 ExternalNoteIdentityRow.note_id == "synthetic_504"
             ).values(primary_instrument_id="equity:US:SYNM"))
@@ -279,7 +355,7 @@ def test_browse_reaches_older_notes_and_searches_latest_titles_without_loading_a
         )
         assert len(page) == 25 and not more
         assert page[-1][1].note_revision_id == "synthetic_revision_504_3"
-        for query in ("100%", "THINKING", "us:synm"):
+        for query in ("100%", "THINKING", "us:synm", "clmain", "nymeX.CLMAIN"):
             found, more = repository.browse_latest(
                 limit=30, offset=0, query=query, observed_through=NOW,
             )
@@ -287,6 +363,9 @@ def test_browse_reaches_older_notes_and_searches_latest_titles_without_loading_a
                 "synthetic_revision_504_3",
             ]
             assert not more
+        desk = NoteDeskService(repository, MagicMock(), FixedClock(NOW), DefaultSecretRedactor())
+        (match,) = desk.browse(query="clmain")["items"]
+        assert match["related_provider_codes"] == ("NYMEX.CLmain",)
         assert repository.browse_latest(
             limit=30, offset=510, query="", observed_through=NOW,
         ) == ((), False)

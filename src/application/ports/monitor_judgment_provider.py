@@ -34,6 +34,8 @@ class MonitorJudgmentResponse:
 
 
 class MonitorJudgmentProvider(Protocol):
+    """Owns any bounded structure repair for a judgment request."""
+
     provider_name: str
     model: str
     reasoning_effort: str

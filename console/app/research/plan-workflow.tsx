@@ -1,16 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApi, postApi, listOf } from "../lib/api";
 import { asRecord, textStrict as text } from "../lib/coerce";
 import { Badge, Button, Disclosure, ErrorNote, LinkButton, Table, displayJson, formatDate } from "../components/ui";
 
 type Dict = Record<string, unknown>;
 
-export function PlanWorkflow({ subjectId, plan, onEdit }: { subjectId: string; plan: Dict; onEdit: () => void }) {
+export function PlanWorkflow({ subjectId, plan, onEdit, active }: {
+  subjectId: string; plan: Dict; onEdit: () => void; active: boolean;
+}) {
   const planId = text(plan.plan_id);
   const version = Number(plan.version);
-  const query = useApi<{ data: Dict }>(`/api/research/${encodeURIComponent(subjectId)}/plans/${encodeURIComponent(planId)}/workflow?version=${version}`);
+  const [visited, setVisited] = useState(false);
+  useEffect(() => {
+    if (active) setVisited(true);
+  }, [active]);
+  const query = useApi<{ data: Dict }>(
+    `/api/research/${encodeURIComponent(subjectId)}/plans/${encodeURIComponent(planId)}/workflow?version=${version}`,
+    { enabled: active || visited },
+  );
   const [choice, setChoice] = useState("");
   const [checking, setChecking] = useState(false);
   const [risk, setRisk] = useState<Dict | null>(null);

@@ -268,6 +268,12 @@ def _facts_payload() -> dict[str, object]:
                         ]
                     },
                 },
+                "PaymentsToAcquireProductiveAssets": {
+                    "units": {"USD": [_unit_entry(
+                        start="2024-01-29", end="2025-01-26", val=3500000000,
+                        accn=ACC_AMEND, fy=2025, fp="FY", form="10-K/A", filed="2025-03-15",
+                    )]},
+                },
                 "ShareBasedCompensation": {
                     "units": {
                         "USD": [
@@ -455,6 +461,7 @@ async def test_annual_quarterly_ytd_exclusion_and_no_mixed_period() -> None:
     cf = _line_map(annual.value.cash_flow[0])
     assert cf["operating_cash_flow"] == Decimal("64089000000")
     assert cf["capital_expenditure"] == Decimal("3236000000")
+    assert cf["productive_asset_purchases"] == Decimal("3500000000")
 
     quarterly = await adapter.get_financial_statements(
         _instrument(),

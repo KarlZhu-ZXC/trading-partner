@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -10,7 +11,10 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 
 from application.services.decision_record_service import DecisionRecordService
+from application.services.decision_replay_service import DecisionReplayService
+from application.services.review_item_projection import decision_review_attention_items
 from conftest import FixedClock, SequentialIdGenerator
+from domain.behavior.calculator import BehaviorSummaryCalculator
 from domain.common.enums import (
     ConfirmationMode,
     DecisionScenario,
@@ -25,6 +29,7 @@ from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject, The
 from domain.trade_plan.enums import TradePlanStatus
 from domain.trade_plan.models import TradePlan
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
+from infrastructure.persistence.trade_plan_repository import SqlAlchemyTradePlanRepository
 from infrastructure.system.redactor import DefaultSecretRedactor
 from interfaces.mcp.schemas import DecisionRecordAppendInput
 
@@ -40,10 +45,14 @@ def _enable_fk(engine: Engine) -> None:
 
 
 @pytest.fixture
-def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
+def clock() -> FixedClock:
+    return FixedClock(NOW)
+
+
+@pytest.fixture
+def harness(migrated_sqlite_url: str, clock: FixedClock):  # type: ignore[no-untyped-def]
     engine = create_engine(migrated_sqlite_url)
     _enable_fk(engine)
-    clock = FixedClock(NOW)
     ids = SequentialIdGenerator()
     redactor = DefaultSecretRedactor()
 
@@ -208,6 +217,43 @@ def test_normal_no_action_and_strict_intent_are_accepted(harness) -> None:  # ty
     assert strict.ok
 
 
+def test_waiting_without_a_trade_can_finish_its_explicit_review(harness, clock: FixedClock) -> None:
+    service, factory, subject_id, _ = harness
+    due = NOW + timedelta(days=2)
+    original = service.append(**_append_kwargs(subject_id, review_due_at=due))
+    assert original.ok and original.data
+    original_id = original.data.decision_id
+
+    with factory() as uow:
+        assert uow.decisions.list_review_due(now=NOW, subject_id=subject_id) == ()
+        reminder, = decision_review_attention_items(
+            uow.decisions.list_review_due(now=due, subject_id=subject_id)
+        )
+        assert reminder["source_ref"] == original_id
+        assert reminder["due_at"] == due.isoformat()
+
+    clock.set(due)
+    followup = service.append(**_append_kwargs(
+        subject_id,
+        title="Keep waiting for the stated condition",
+        decided_at=due,
+        supersedes_decision_id=original_id,
+        idempotency_key="due-followup",
+    ))
+    assert followup.ok and followup.data
+    assert followup.data.review_due_at is None and followup.data.trade_plan_id is None
+    assert followup.data.execution_effect is False
+    with factory() as uow:
+        assert uow.decisions.list_review_due(now=due, subject_id=subject_id) == ()
+        records = uow.decisions.list_by_subject(subject_id)
+    behavior = BehaviorSummaryCalculator().calculate((), records)
+    completion = behavior.no_action_review_completion
+    assert (completion.numerator, completion.denominator) == (1, 1)
+    evidence, = behavior.no_action_review_sources
+    assert evidence.follow_up_decision_id == followup.data.decision_id
+    assert behavior.win_rate.denominator == 0 and behavior.win_rate.value is None
+
+
 def test_invalid_scenario_and_plan_pair_fail_at_schema_boundary() -> None:
     base = {
         "case_id": "case_00000000-0000-7000-8000-000000000001",
@@ -246,3 +292,91 @@ def test_plan_from_another_subject_fails_closed(harness) -> None:  # type: ignor
     )
     assert not result.ok
     assert result.errors[0].code in {"INVALID_RESEARCH_LINK", "INVESTMENT_CASE_NOT_FOUND"}
+
+
+def test_decision_can_only_bind_a_plan_available_at_decision_time(harness, clock) -> None:
+    service, factory, subject_id, plan_id = harness
+    later = NOW + timedelta(microseconds=1)
+    with factory() as uow:
+        plan = uow.trade_plans.get_version(plan_id, 1)
+        assert plan is not None
+        uow.trade_plans.append(replace(
+            plan, version=2, reference_price_at=later, idempotency_key="new-reference-price",
+        ))
+        uow.commit()
+    clock.set(NOW + timedelta(days=1))
+    args = _append_kwargs(subject_id, trade_plan_id=plan_id, trade_plan_version=2)
+    rejected = service.append(**args)
+    assert not rejected.ok
+    assert rejected.errors[0].code == "INVALID_RESEARCH_LINK"
+    with factory() as uow:
+        assert uow.decisions.list_by_subject(subject_id) == ()
+    accepted = service.append(**{**args, "decided_at": later})
+    assert accepted.ok and accepted.data.trade_plan_version == 2
+
+
+def test_decision_replay_reads_only_pinned_plan_version_without_writes(
+    harness,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+) -> None:
+    service, factory, subject_id, plan_id = harness
+    decision = service.append(
+        **_append_kwargs(subject_id, trade_plan_id=plan_id, trade_plan_version=1)
+    )
+    assert decision.ok and decision.data is not None
+    with factory() as uow:
+        original = uow.trade_plans.get_version(plan_id, 1)
+        assert original is not None
+        uow.trade_plans.append(
+            replace(
+                original,
+                version=2,
+                reference_price=Decimal("250"),
+                reference_price_at=NOW + timedelta(days=1),
+                created_at=NOW + timedelta(days=1),
+                notes="Newer plan must not replace the reviewed plan",
+                idempotency_key="later-synthetic-plan-version",
+            )
+        )
+        uow.commit()
+    with factory() as uow:
+        assert uow.trade_plans.get_current(plan_id).version == 2
+
+    calls: list[tuple[str, int]] = []
+    statements: list[str] = []
+    original_get_version = SqlAlchemyTradePlanRepository.get_version
+
+    def exact_read(
+        repository: SqlAlchemyTradePlanRepository, requested_id: str, version: int
+    ) -> TradePlan | None:
+        calls.append((requested_id, version))
+        return original_get_version(repository, requested_id, version)
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Historical replay must not read current Plans or commit writes")
+
+    def capture(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    monkeypatch.setattr(SqlAlchemyTradePlanRepository, "get_version", exact_read)
+    monkeypatch.setattr(SqlAlchemyTradePlanRepository, "get_current", forbidden)
+    monkeypatch.setattr(SqlAlchemyTradePlanRepository, "get_current_by_subject", forbidden)
+    monkeypatch.setattr(SqlAlchemyResearchUnitOfWork, "commit", forbidden)
+    event.listen(Engine, "before_cursor_execute", capture)
+    try:
+        replay = DecisionReplayService(factory, FixedClock(NOW + timedelta(days=2))).get(
+            subject_id, decision.data.decision_id
+        )
+    finally:
+        event.remove(Engine, "before_cursor_execute", capture)
+
+    assert calls == [(plan_id, 1)]
+    assert replay.coverage["trade_plan"] == "COMPLETE"
+    assert replay.trade_plan is not None
+    assert replay.trade_plan.version == 1
+    assert replay.trade_plan.notes == "Fixture plan"
+    assert replay.trade_plan.reference_price == Decimal("100")
+    assert not replay.revisions  # The pinned Plan needs no selected Thesis revision.
+    assert statements and all(
+        statement.lstrip().upper().startswith(("SELECT", "PRAGMA")) for statement in statements
+    )

@@ -83,17 +83,29 @@ class _ResearchCases:
 class _ResearchTheses:
     def __init__(self, values=None) -> None:
         self.values = values or {}
+        self.batches = []
 
     def list_by_subject(self, subject_id):
         return self.values.get(subject_id, ())
+
+    def list_by_subjects(self, subject_ids):
+        self.batches.append(subject_ids)
+        return {subject_id: self.values[subject_id] for subject_id in subject_ids
+                if subject_id in self.values}
 
 
 class _ResearchPlans:
     def __init__(self, values=None) -> None:
         self.values = values or {}
+        self.batches = []
 
     def get_current_by_subject(self, subject_id):
         return self.values.get(subject_id)
+
+    def get_current_by_subjects(self, subject_ids):
+        self.batches.append(subject_ids)
+        return {subject_id: self.values[subject_id] for subject_id in subject_ids
+                if subject_id in self.values}
 
 
 class _ResearchUow:
@@ -265,6 +277,7 @@ def test_non_tracking_case_with_live_judgment_is_reported() -> None:
     codes = {item.code for item in envelope.data.issues}
     assert "RESEARCH_CASE_WITH_LIVE_THESIS" in codes
     assert "RESEARCH_CASE_WITH_LIVE_TRADE_PLAN" in codes
+    assert uow.theses.batches == uow.trade_plans.batches == [(subject.subject_id,)]
 
 
 def test_old_definition_run_does_not_cover_the_current_monitor_version() -> None:

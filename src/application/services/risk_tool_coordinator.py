@@ -14,12 +14,14 @@ from application.dto.tool_envelope import SourceReference, ToolEnvelope, Warning
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import exception_envelope
+from application.services._router_envelope_support import (
+    account_snapshot_sources,
+    exception_envelope,
+)
 from application.services.risk_engine_service import RiskEngineService
 from application.services.risk_policy_service import RiskPolicyService
-from domain.common.enums import Freshness, SourceRole, VendorId
+from domain.common.enums import Freshness, SourceRole
 from domain.common.ids import EntityIdPrefix
-from domain.portfolio.models import AccountSnapshot
 
 _WARNING_MESSAGES = {
     "RISK_POLICY_DEFAULT_UNCONFIRMED": (
@@ -129,7 +131,7 @@ class RiskToolCoordinator:
                 as_of=result.as_of,
                 fetched_at=max(item.fetched_at for item in snapshots),
                 freshness=Freshness.UNKNOWN,
-                sources=self._account_sources(snapshots),
+                sources=account_snapshot_sources(snapshots),
                 data=RiskCheckResultDTO.from_domain(result),
                 degraded=bool(warnings),
                 warnings=warnings,
@@ -143,26 +145,6 @@ class RiskToolCoordinator:
             return ()
         code = "RISK_POLICY_DEFAULT_UNCONFIRMED"
         return (WarningInfo(code=code, message=_WARNING_MESSAGES[code], details={}),)
-
-    @staticmethod
-    def _account_sources(
-        snapshots: tuple[AccountSnapshot, ...],
-    ) -> tuple[SourceReference, ...]:
-        roles = {
-            VendorId.SCHWAB: SourceRole.PRIMARY,
-            VendorId.MOOMOO: SourceRole.PRIMARY,
-            VendorId.MANUAL_CSV: SourceRole.SUPPLEMENTAL,
-        }
-        return tuple(
-            SourceReference(
-                name=vendor.value,
-                role=roles.get(vendor, SourceRole.SUPPLEMENTAL),
-                retrieved_at=max(
-                    item.fetched_at for item in snapshots if item.provider is vendor
-                ),
-            )
-            for vendor in dict.fromkeys(item.provider for item in snapshots)
-        )
 
     def _failure[T](
         self, request_id: str, as_of: datetime, exc: BaseException

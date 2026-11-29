@@ -19,6 +19,7 @@ from application.services.instrument_master_service import InstrumentMasterServi
 from application.services.us_community_heat_service import USCommunityHeatService
 from application.services.us_market_breadth_service import USMarketBreadthService
 from application.services.us_market_data_service import USMarketDataService
+from domain.common.as_of import reject_future_as_of
 from domain.common.errors import DataContractError, InvalidInstrument, TradingPartnerError
 from domain.common.time import require_aware_datetime
 from domain.instruments.models import Instrument
@@ -82,11 +83,7 @@ class USMarketContextService:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
 
     @staticmethod
     def _unavailable_proxy(instrument_id: str) -> USMarketProxy:

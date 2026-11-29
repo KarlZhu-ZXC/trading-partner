@@ -24,6 +24,13 @@ _CANDIDATES_PREVIEW_LIMIT = 10
 _NAME_SEARCH_LIMIT = 11
 
 
+def require_exact_local_instrument(repository: InstrumentRepository, identity: str) -> Instrument:
+    instrument = repository.get_by_id(identity)
+    if instrument is None or instrument.instrument_id != identity:
+        raise DataContractError("The exact local instrument is unavailable")
+    return instrument
+
+
 @dataclass(frozen=True, slots=True)
 class InstrumentResolveOutcome:
     match_type: ResolveMatchType

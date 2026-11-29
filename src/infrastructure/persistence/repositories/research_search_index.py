@@ -26,6 +26,7 @@ from application.dto.research_memory import (
 from application.ports.local_embedding_provider import LocalEmbeddingProvider
 from domain.common.enums import EvidenceStance, ResearchSearchEntityType
 from domain.common.errors import ResearchMemoryNotFound, SearchBackendUnavailable
+from domain.research.memory_models import evidence_occurred_at, stable_instrument_union
 from infrastructure.persistence.orm import (
     DecisionRecordRow,
     JournalEntryRow,
@@ -40,14 +41,12 @@ from infrastructure.persistence.repositories._research_search_normalization impo
 )
 from infrastructure.persistence.repositories._research_search_projection import (
     SearchDocumentProjection,
-    evidence_occurred_at,
     instrument_ids_text,
     project_decision,
     project_event,
     project_evidence,
     project_journal,
     project_report,
-    stable_instrument_union,
 )
 from infrastructure.persistence.repositories.decision_record import (
     _to_domain as decision_to_domain,

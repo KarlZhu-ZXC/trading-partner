@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ActionButton, Badge, DescriptionList, ErrorNote, LinkButton, formatDate } from "../components/ui";
+import { ActionGroup, ActionButton, Badge, DescriptionList, ErrorNote, LinkButton, formatDate } from "../components/ui";
 import { getJson } from "../lib/api";
 
 type Context = {
@@ -45,12 +45,12 @@ export function ObservationContext({ revisionId }: { revisionId: string }) {
         { label: "Comparison Decision", value: value.latest_decision?.title ?? "Unavailable", detail: value.latest_decision ? `${value.latest_decision.decision_id} · ${formatDate(value.latest_decision.decided_at)} · ${value.latest_decision.rationale}` : undefined },
         { label: "Escalated Draft", value: value.deep_review?.status ?? "Not available", detail: value.deep_review?.error_code ?? undefined },
       ]} />
-      <div className="page-actions">{Object.entries(value.coverage).map(([name, status]) => <span key={name}>{name} <Badge value={status} /></span>)}</div>
-      <div className="page-actions">
+      <ActionGroup className="page-actions">{Object.entries(value.coverage).map(([name, status]) => <span key={name}>{name} <Badge value={status} /></span>)}</ActionGroup>
+      <ActionGroup className="page-actions">
         {value.subject_id ? <LinkButton href={`/research#subject-${encodeURIComponent(value.subject_id)}`}>Open Research</LinkButton> : null}
         <LinkButton href="/#data-quality">Open Data Quality Center</LinkButton>
         <LinkButton href="/portfolio#activity">Open Account Coverage</LinkButton>
-      </div>
+      </ActionGroup>
     </> : null}
   </section>;
 }

@@ -1,5 +1,5 @@
 {
   "generator": "pydantic-json-schema+json-schema-to-typescript",
-  "schema_sha256": "7ea71ea71f92412980e0f90cef1ca4ec3d5df3318f2f5be289f4db97420709f1",
+  "schema_sha256": "e1cbf8d27514a3c0e5c25e9c8a430180f5ee2cd7ab54bd1e84001e24788be5bd",
   "type_count": 12
 }

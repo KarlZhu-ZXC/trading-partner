@@ -252,7 +252,10 @@ class ThesisRevisionService:
         if isinstance(payload, EvidenceImpactCandidatePayload):
             if candidate.subject_id is None:
                 raise DataContractError("Evidence impact requires a Research Subject")
-            validate_impact(uow, candidate.subject_id, payload, now)
+            validate_impact(
+                uow, candidate.subject_id, payload, now,
+                proposed_at=candidate.proposed_at if confirmation else None,
+            )
             if payload.action != "retract":
                 revision = uow.revisions.get(payload.thesis_revision_id or "")
                 if (

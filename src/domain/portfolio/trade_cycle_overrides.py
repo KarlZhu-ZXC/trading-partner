@@ -357,6 +357,7 @@ def _invalidated_cycle(
         cycle,
         cycle_id=cycle_id,
         activity_ids=tuple(activity_ids),
+        basis_checkpoint_ids=(),
         status=type(cycle.status).UNRESOLVED,
         opening_count=0,
         add_count=0,

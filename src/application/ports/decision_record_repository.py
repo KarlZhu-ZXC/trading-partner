@@ -25,6 +25,27 @@ class DecisionRecordRepository(Protocol):
         self, subject_id: str, *, as_of: datetime | None = None
     ) -> tuple[DecisionRecord, ...]: ...
 
+    def list_for_behavior(
+        self,
+        *,
+        subject_ids: tuple[str, ...],
+        instrument_ids: tuple[str, ...],
+        recorded_by: datetime,
+    ) -> tuple[DecisionRecord, ...]: ...
+
+    def list_for_note(
+        self, revision_id: str, *, as_of: datetime, limit: int,
+    ) -> tuple[DecisionRecord, ...]: ...
+
+    def list_follow_ups(
+        self, subject_id: str, decision_id: str, *, as_of: datetime, limit: int,
+        offset: int = 0, recorded_from: datetime | None = None,
+    ) -> tuple[DecisionRecord, ...]: ...
+
+    def list_for_instrument(
+        self, subject_id: str, instrument_id: str, *, as_of: datetime, limit: int
+    ) -> tuple[DecisionRecord, ...]: ...
+
     def list_review_due(
         self,
         *,

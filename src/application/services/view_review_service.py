@@ -9,6 +9,7 @@ from application.dto.external_note_review import (
     ExternalNoteReviewDraftDTO,
     ExternalNoteReviewDTO,
 )
+from application.dto.research import ResearchStateDTO
 from application.dto.view_review import (
     CurrentViewDTO,
     ExternalViewpointDTO,
@@ -25,9 +26,11 @@ from application.dto.view_review import (
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.external_note_review_repository import ExternalNoteReviewRepository
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.monitor_repository import MonitorRepository
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.services._research_support import build_research_state
+from application.services.note_instrument_scope import revision_instrument_id
 from domain.common.errors import DataContractError, ExternalNoteReviewNotFound
 from domain.external_note.enums import ExternalNoteReviewStatus
 
@@ -53,12 +56,14 @@ class ViewReviewService:
         research_uow_factory: ResearchUowFactory,
         account_snapshots: AccountSnapshotRepository,
         monitors: MonitorRepository,
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ) -> None:
         self._notes = notes
         self._reviews = reviews
         self._research_uow_factory = research_uow_factory
         self._account_snapshots = account_snapshots
         self._monitors = monitors
+        self._instruments = instruments
 
     def get(
         self,
@@ -95,6 +100,7 @@ class ViewReviewService:
         }:
             raise DataContractError("Observation review requires all four USER scenarios")
         external_viewpoints = self._external_viewpoints(raw.get("viewpoints"))
+        instrument_id = revision_instrument_id(identity, revision, self._instruments)
         subject_id = review.subject_id
         subject_title: str | None = None
         subject_status: str | None = None
@@ -115,59 +121,31 @@ class ViewReviewService:
         else:
             try:
                 with self._research_uow_factory() as uow:
-                    state = build_research_state(
-                        uow,
-                        subject_id,
-                        include_archived_theses=True,
-                        include_watchlist=False,
+                    subject = uow.subjects.get(subject_id)
+                    matching = (
+                        instrument_id is not None
+                        and subject.primary_instrument_id == instrument_id
                     )
-                    decisions = uow.decisions.list_by_subject(subject_id)
+                    state = build_research_state(
+                        uow, subject_id, include_archived_theses=True, include_watchlist=False,
+                    ) if matching else None
+                    decisions = uow.decisions.list_by_subject(subject_id) if state else ()
             except Exception:  # noqa: BLE001 - one context source degrades independently
                 coverage["research"] = "UNAVAILABLE"
                 flags.append("RESEARCH_CONTEXT_UNAVAILABLE")
+                state = None
             else:
+                if not matching:
+                    coverage["research"] = "UNAVAILABLE"
+                    flags.append("RESEARCH_INSTRUMENT_SCOPE_UNVERIFIED")
+            if state is not None:
                 subject_title = state.subject.title
                 subject_status = str(state.subject.status)
                 if subject_status.lower() == "archived":
                     flags.append("SUBJECT_ARCHIVED")
-                live = [
-                    item
-                    for item in state.theses
-                    if str(item.status).lower() in _LIVE_THESIS
-                ]
-                primary = next(
-                    (item for item in live if str(item.role).lower() == "primary"),
-                    live[0] if live else None,
-                )
-                if primary is None:
+                thesis, plan = self._baselines(state)
+                if thesis is None:
                     flags.append("NO_LIVE_THESIS")
-                else:
-                    latest = next(
-                        (
-                            item
-                            for item in state.latest_revisions
-                            if item.thesis_id == primary.thesis_id
-                        ),
-                        None,
-                    )
-                    if latest is not None:
-                        thesis = ViewThesisBaselineDTO(
-                            thesis_id=primary.thesis_id,
-                            revision_id=latest.revision_id,
-                            title=primary.title,
-                            statement=latest.statement,
-                            status=str(primary.status),
-                            rating=str(latest.rating),
-                            confidence_band=str(latest.confidence_band),
-                        )
-                current_plan = state.current_trade_plan
-                if current_plan is not None:
-                    plan = ViewPlanBaselineDTO(
-                        plan_id=current_plan.plan_id,
-                        version=current_plan.version,
-                        status=str(current_plan.status),
-                        instrument_id=current_plan.instrument_id,
-                    )
                 baseline_decision = next(
                     (
                         item
@@ -201,12 +179,11 @@ class ViewReviewService:
         if subject_id is not None and suggested == "PROPOSE_PLAN" and plan is None:
             flags.append("NO_ACTIVE_TRADE_PLAN")
 
-        instrument_id = identity.primary_instrument_id
         positions: list[ViewPositionContextDTO] = []
         if instrument_id is None:
             coverage["portfolio"] = "NOT_APPLICABLE"
         try:
-            accounts = self._account_snapshots.latest_accounts()
+            accounts = self._account_snapshots.latest_accounts() if instrument_id else ()
         except Exception:  # noqa: BLE001 - one context source degrades independently
             accounts = ()
             coverage["portfolio"] = "UNAVAILABLE"
@@ -226,7 +203,9 @@ class ViewReviewService:
 
         monitor_values: list[ViewMonitorBaselineDTO] = []
         try:
-            current_monitors = self._monitors.list_current()
+            current_monitors = (
+                self._monitors.list_current() if coverage["research"] == "COMPLETE" else ()
+            )
         except Exception:  # noqa: BLE001 - one context source degrades independently
             current_monitors = ()
             coverage["monitors"] = "UNAVAILABLE"
@@ -325,24 +304,47 @@ class ViewReviewService:
             limit=1,
         )
         if not reviews:
+            with self._research_uow_factory() as uow:
+                uow.subjects.get(normalized)
             return None
         review = reviews[0]
         if review.decision_id is None:
             raise DataContractError("Confirmed Observation review is missing its Decision")
-        package = self.get(review.note_revision_id)
-        if package.subject_title is None or package.subject_status is None:
+        revision = self._notes.revision_by_id(review.note_revision_id)
+        if revision is None or revision.note_id != review.note_id:
             raise ExternalNoteReviewNotFound(
-                "Current View Research Subject context is unavailable"
+                "Current View source Observation revision is unavailable"
             )
         with self._research_uow_factory() as uow:
+            subject = uow.subjects.get(normalized)
             decision = uow.decisions.get(review.decision_id)
         if (
-            decision.subject_id != normalized
+            review.subject_id != normalized
+            or decision.subject_id != normalized
             or decision.external_note_revision_id != review.note_revision_id
         ):
             raise DataContractError(
                 "Current View Decision does not match its exact Subject and Observation"
             )
+        thesis = None
+        plan = None
+        research_coverage = "UNAVAILABLE"
+        instrument_id = None
+        try:
+            identity = self._notes.get(revision.note_id)
+            resolved = (
+                revision_instrument_id(identity, revision, self._instruments) if identity else None
+            )
+            if resolved is not None and resolved == subject.primary_instrument_id:
+                instrument_id = resolved
+                with self._research_uow_factory() as uow:
+                    state = build_research_state(
+                        uow, normalized, include_archived_theses=True, include_watchlist=False,
+                    )
+                thesis, plan = self._baselines(state)
+                research_coverage = "COMPLETE"
+        except Exception:  # noqa: BLE001 - optional context cannot hide a confirmed Decision
+            pass
         decision_dto = ViewDecisionBaselineDTO(
             decision_id=decision.decision_id,
             decision_type=str(decision.decision_type),
@@ -353,18 +355,61 @@ class ViewReviewService:
         )
         return CurrentViewDTO(
             subject_id=normalized,
-            subject_title=package.subject_title,
-            subject_status=package.subject_status,
-            instrument_id=package.instrument_id,
+            subject_title=subject.title,
+            subject_status=str(subject.status),
+            instrument_id=instrument_id,
             source_note_revision_id=review.note_revision_id,
-            source_title=package.title,
-            source_note_version=package.note_version,
+            source_title=revision.title,
+            source_note_version=revision.version,
             review=ExternalNoteReviewDTO.from_domain(review),
             decision=decision_dto,
-            thesis=package.thesis,
-            trade_plan=package.trade_plan,
-            coverage=package.coverage,
+            thesis=thesis,
+            trade_plan=plan,
+            coverage={
+                "observation": "COMPLETE",
+                "interpretation": "NOT_EVALUATED",
+                "research": research_coverage,
+                "portfolio": "NOT_EVALUATED",
+                "monitors": "NOT_EVALUATED",
+            },
         )
+
+    @staticmethod
+    def _baselines(
+        state: ResearchStateDTO,
+    ) -> tuple[ViewThesisBaselineDTO | None, ViewPlanBaselineDTO | None]:
+        live = [item for item in state.theses if str(item.status).lower() in _LIVE_THESIS]
+        primary = next(
+            (item for item in live if str(item.role).lower() == "primary"),
+            live[0] if live else None,
+        )
+        thesis = None
+        if primary is not None:
+            revision = next(
+                (item for item in state.latest_revisions if item.thesis_id == primary.thesis_id),
+                None,
+            )
+            if revision is not None:
+                thesis = ViewThesisBaselineDTO(
+                    thesis_id=primary.thesis_id,
+                    revision_id=revision.revision_id,
+                    title=primary.title,
+                    statement=revision.statement,
+                    status=str(primary.status),
+                    rating=str(revision.rating),
+                    confidence_band=str(revision.confidence_band),
+                )
+        current_plan = state.current_trade_plan
+        plan = (
+            ViewPlanBaselineDTO(
+                plan_id=current_plan.plan_id,
+                version=current_plan.version,
+                status=str(current_plan.status),
+                instrument_id=current_plan.instrument_id,
+            )
+            if current_plan is not None else None
+        )
+        return thesis, plan
 
     def inbox(self, *, limit: int = 50) -> ViewInboxDTO:
         if not 1 <= limit <= 100:
@@ -409,7 +454,7 @@ class ViewReviewService:
                     note_revision_id=revision.note_revision_id,
                     note_version=revision.version,
                     title=revision.title,
-                    instrument_id=identity.primary_instrument_id,
+                    instrument_id=revision_instrument_id(identity, revision, self._instruments),
                     observed_at=revision.observed_at,
                     change_relation=_text(
                         payload.get("change_relation"), "UNKNOWN"

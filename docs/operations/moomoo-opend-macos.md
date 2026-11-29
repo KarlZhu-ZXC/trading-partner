@@ -58,4 +58,4 @@ must also require the expected server version before declaring it ready.
 - Upgrade the command-line OpenD and `moomoo-api` SDK together. A version mismatch
   can leave basic calls working while newer protocols return `Unknown protocol ID`.
 - First-device login, device-lock, SMS, or graphical verification can still require
-  manual intervention. Trading Partner remains read-only and never unlocks trading.
+  manual intervention. The Moomoo integration remains read-only and never unlocks trading.

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from domain.common.errors import DataContractError
+from domain.common.as_of import reject_future_as_of
 from domain.common.time import require_aware_datetime
 
 
@@ -24,9 +24,5 @@ def require_as_of(*, as_of: datetime, clock_now: datetime) -> datetime:
 
     require_aware_datetime(as_of, field_name="as_of")
     require_aware_datetime(clock_now, field_name="clock.now")
-    if as_of > clock_now:
-        raise DataContractError(
-            "as_of must not be in the future relative to clock",
-            details={"field": "as_of", "rule": "not_future"},
-        )
+    reject_future_as_of(as_of, clock_now)
     return clock_now

@@ -10,13 +10,18 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, NoReturn
 
-from application.dto.research_links import EvidenceImpactCandidatePayload
+from application.dto.research_links import EvidenceImpactCandidatePayload, ResearchSourcePayload
 from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
+from application.services._research_reference_validation import (
+    require_repository_value,
+    resolve_candidate_source,
+)
 from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
-from domain.research.evidence_impact import EvidenceImpact
+from domain.research.evidence_impact import EvidenceImpact, ResearchSourceRef
+from domain.research.source_locator import ResearchSourceLocator
 
 
 def _fail(message: str, **details: object) -> NoReturn:
@@ -28,28 +33,8 @@ def _value(value: object) -> str:
     return str(raw)
 
 
-def _safe_get(getter: Any, message: str, **details: object) -> Any:
-    """Read a repository value and normalize missing/repository failures.
-
-    A rule failure must be reported as a data-contract failure at the application
-    boundary.  The repositories normally raise a typed domain error; synthetic
-    UoWs and compatibility repositories may instead return ``None`` or raise a
-    plain lookup exception, so both shapes are normalized here.
-    """
-
-    try:
-        value = getter()
-    except DataContractError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - repository adapters vary by deployment
-        raise DataContractError(message, details=details) from exc
-    if value is None:
-        _fail(message, **details)
-    return value
-
-
 def _subject(uow: ResearchUnitOfWork, subject_id: str) -> Any:
-    return _safe_get(
+    return require_repository_value(
         lambda: uow.subjects.get(subject_id),
         "Research Subject does not exist",
         subject_id=subject_id,
@@ -65,7 +50,7 @@ def _revision_and_thesis(
 ) -> tuple[Any, Any]:
     if not revision_id:
         _fail("evidence impact requires thesis_revision_id", subject_id=subject_id)
-    revision = _safe_get(
+    revision = require_repository_value(
         lambda: uow.revisions.get(revision_id),
         "thesis revision does not exist",
         thesis_revision_id=revision_id,
@@ -82,7 +67,7 @@ def _revision_and_thesis(
             thesis_revision_id=revision_id,
             subject_id=subject_id,
         )
-    thesis = _safe_get(
+    thesis = require_repository_value(
         lambda: uow.theses.get(revision.thesis_id),
         "thesis does not exist",
         thesis_id=revision.thesis_id,
@@ -116,7 +101,7 @@ def _current_impact(
 ) -> Any:
     if not impact_id:
         _fail("evidence impact action requires impact_id", subject_id=subject_id)
-    current = _safe_get(
+    current = require_repository_value(
         lambda: uow.evidence_impacts.get(impact_id),
         "evidence impact does not exist",
         impact_id=impact_id,
@@ -144,34 +129,64 @@ def _current_impact(
 
 
 def _source_ref(
-    payload_source: Any,
+    payload_source: ResearchSourcePayload | None,
     *,
     subject_id: str,
     uow: ResearchUnitOfWork,
     now: datetime,
-) -> Any:
+    verify_identity: bool = False,
+) -> ResearchSourceRef:
     if payload_source is None:
         _fail("evidence impact requires an exact source reference", subject_id=subject_id)
-    try:
-        ref = payload_source.to_domain()
-    except DataContractError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - DTO adapters may expose ValueError
-        raise DataContractError(
-            "invalid evidence impact source reference",
-            details={"subject_id": subject_id},
-        ) from exc
-    snapshot = _safe_get(
-        lambda: uow.research_sources.get(subject_id, ref, as_of=now),
-        "source reference is not visible in the Research Subject scope",
-        subject_id=subject_id,
-        source_id=getattr(ref, "source_id", None),
+    ref, snapshot = resolve_candidate_source(
+        uow, subject_id, payload_source, now,
+        invalid_reference_message="invalid evidence impact source reference",
     )
-    # Keep the snapshot intentionally unused.  The repository is the authority
-    # for exact identity, scope, full-text availability, and point-in-time
-    # visibility; rules must never copy source content into a candidate.
-    del snapshot
+    if verify_identity and getattr(snapshot, "source", None) != ref:
+        _fail("The reviewed source identity does not match its exact reference")
     return ref
+
+
+def _source_location(
+    uow: ResearchUnitOfWork,
+    subject_id: str,
+    payload: EvidenceImpactCandidatePayload,
+    now: datetime,
+    *,
+    proposed_at: datetime | None,
+) -> tuple[Any, ResearchSourceLocator | None, datetime | None]:
+    """Resolve a located source at the user's frozen read cutoff, never at confirm time."""
+    locator_payload = payload.source_locator
+    reviewed_at = payload.source_reviewed_as_of
+    if (locator_payload is None) != (reviewed_at is None):
+        _fail("source locator and source review cutoff must be supplied together")
+    if locator_payload is None:
+        return _source_ref(payload.source, subject_id=subject_id, uow=uow, now=now), None, None
+    assert reviewed_at is not None
+    require_aware_datetime(reviewed_at, field_name="source_reviewed_as_of")
+    if reviewed_at > now:
+        _fail("source review cutoff must not be later than the current time")
+    if proposed_at is not None:
+        require_aware_datetime(proposed_at, field_name="candidate.proposed_at")
+        if reviewed_at > proposed_at:
+            _fail("source review cutoff must not be later than the candidate proposal")
+    try:
+        locator = locator_payload.to_domain()
+        source = _source_ref(
+            payload.source, subject_id=subject_id, uow=uow, now=reviewed_at,
+            verify_identity=True,
+        )
+        location = uow.research_sources.read_location(
+            subject_id, source, locator, as_of=reviewed_at
+        )
+        if location is None or location.locator != locator:
+            _fail("The reviewed source location is unavailable or has changed")
+    except Exception:  # noqa: BLE001 - keep source text and adapter diagnostics private
+        raise DataContractError(
+            "The reviewed source location is unavailable or has changed",
+            details={"subject_id": subject_id},
+        ) from None
+    return source, locator, reviewed_at
 
 
 def validate_impact(
@@ -179,6 +194,8 @@ def validate_impact(
     subject_id: str,
     payload: EvidenceImpactCandidatePayload,
     now: datetime,
+    *,
+    proposed_at: datetime | None = None,
 ) -> None:
     """Validate an evidence-impact candidate without mutating the UoW."""
 
@@ -213,11 +230,12 @@ def validate_impact(
         revision_id=payload.thesis_revision_id,
         now=now,
     )
-    if payload.assumption_id is not None:
-        assumption = _safe_get(
-            lambda: uow.assumptions.get(payload.assumption_id),
+    assumption_id = payload.assumption_id
+    if assumption_id is not None:
+        assumption = require_repository_value(
+            lambda: uow.assumptions.get(assumption_id),
             "assumption does not exist",
-            assumption_id=payload.assumption_id,
+            assumption_id=assumption_id,
         )
         if (
             assumption.subject_id != subject_id
@@ -235,7 +253,7 @@ def validate_impact(
                 assumption_id=payload.assumption_id,
                 status=_value(assumption.status),
             )
-    _source_ref(payload.source, subject_id=subject_id, uow=uow, now=now)
+    _source_location(uow, subject_id, payload, now, proposed_at=proposed_at)
 
 
 def apply_impact(
@@ -255,7 +273,10 @@ def apply_impact(
     if not subject_id:
         _fail("evidence impact candidate requires subject_id")
     require_aware_datetime(now, field_name="now")
-    validate_impact(uow, subject_id, payload, now)
+    candidate_proposed_at = getattr(candidate, "proposed_at", None)
+    if payload.source_locator is not None and candidate_proposed_at is None:
+        _fail("located evidence impact requires the candidate proposal time")
+    validate_impact(uow, subject_id, payload, now, proposed_at=candidate_proposed_at)
 
     action = _value(payload.action).lower()
     current = (
@@ -287,6 +308,8 @@ def apply_impact(
             thesis_revision_id=current.thesis_revision_id,
             assumption_id=current.assumption_id,
             source=current.source,
+            source_locator=getattr(current, "source_locator", None),
+            source_reviewed_as_of=getattr(current, "source_reviewed_as_of", None),
             stance=current.stance,
             rationale=payload.rationale,
             state="RETRACTED",
@@ -317,7 +340,11 @@ def apply_impact(
         )
     if payload.assumption_id is None:
         _fail("evidence impact requires assumption_id")
-    source = _source_ref(payload.source, subject_id=subject_id, uow=uow, now=now)
+    # The exact source/location was checked above in this same UoW. Persist only
+    # its immutable reference, locator and cutoff, never the source content.
+    assert payload.source is not None
+    source = payload.source.to_domain()
+    locator = payload.source_locator.to_domain() if payload.source_locator is not None else None
     impact_id = (
         current.impact_id
         if current is not None
@@ -332,6 +359,8 @@ def apply_impact(
         thesis_revision_id=revision.revision_id,
         assumption_id=payload.assumption_id,
         source=source,
+        source_locator=locator,
+        source_reviewed_as_of=payload.source_reviewed_as_of,
         stance=str(payload.stance),
         rationale=payload.rationale,
         state="ACTIVE",

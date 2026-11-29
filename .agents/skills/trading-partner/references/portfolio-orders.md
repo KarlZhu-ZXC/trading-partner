@@ -15,6 +15,14 @@
 - `portfolio_get/behavior_summary` exposes numerator, denominator, exclusions,
   and exact refs without an aggregate score. Do not infer exact Decision coverage
   from Instrument and time alone.
+- For “how did this recorded fill turn out?”, take `provider`, `account_ref` and
+  `provider_transaction_id` from the selected note transaction or saved ledger row.
+  Discover `portfolio_get/fill_cycle_review` and call it through `capability_read`.
+  Distinguish the recorded cycle's net trading profit or loss from the account's return.
+  Report the currency, recorded fees, maximum deployed capital, source coverage and
+  any missing inputs. Follow `next_cursor` when the question needs the remaining
+  constituent fills or receipts. If the evidence changed, restart at the first page.
+  A matching Instrument does not establish a Decision or a causal link to the note.
 - `portfolio_get/unlinked_activity` reads unmatched Broker trades. Use
   `research_memory_append/activity_annotation` only after an explicit user choice
   to link the exact activity or mark it unplanned/cash-management/correction.

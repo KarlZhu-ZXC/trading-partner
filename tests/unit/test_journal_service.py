@@ -9,17 +9,21 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from portfolio_budget_fixtures import ONE, TWO, service_fixture, snapshot
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from application.dto.portfolio_budget import PortfolioThemeExposureInput
 from application.dto.research_memory import ResearchSearchQuery
+from application.dto.theme_membership import ThemeMembershipReceiptInput, ThemeMembershipSaveInput
 from application.dto.tool_envelope import DUPLICATE_IDEMPOTENCY_KEY
 from application.services._research_memory_write_support import (
     compute_journal_idempotency_payload_sha256,
 )
 from application.services.evidence_service import EvidenceService
 from application.services.journal_service import JournalService
+from application.services.theme_membership_service import ThemeMembershipService
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import (
     EvidenceOrigin,
@@ -31,8 +35,10 @@ from domain.common.enums import (
     ResearchSubjectStatus,
     ResearchSubjectType,
 )
+from domain.common.errors import IdempotencyConflict
 from domain.common.ids import EntityIdPrefix
 from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
+from infrastructure.persistence.instrument_unit_of_work import SqlAlchemyInstrumentUnitOfWork
 from infrastructure.persistence.orm import JournalEntryRow, SystemAuditLogRow
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
@@ -69,10 +75,10 @@ def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
     eng.dispose()
 
 
-def _create_subject(factory, ids, clock) -> str:  # type: ignore[no-untyped-def]
+def _create_subject(factory, ids, clock, subject_type=ResearchSubjectType.COMPANY) -> str:  # type: ignore[no-untyped-def]
     subject = ResearchSubject(
         subject_id=ids.new(EntityIdPrefix.SUBJECT),
-        subject_type=ResearchSubjectType.COMPANY,
+        subject_type=subject_type,
         title="Case",
         summary="Summary",
         status=ResearchSubjectStatus.ACTIVE,
@@ -113,6 +119,56 @@ def _base_append(**overrides: Any) -> dict[str, Any]:
     }
     base.update(overrides)
     return base
+
+
+def test_theme_membership_versions_pin_exact_choices_and_recover_save_receipt(harness):
+    journal, _, factory, clock, ids, engine = harness
+    theme = _create_subject(factory, ids, clock, ResearchSubjectType.THEME)
+    with SqlAlchemyInstrumentUnitOfWork(engine, clock) as uow:
+        for item in (ONE, TWO):
+            uow.instruments.upsert_instrument(item)
+        uow.commit()
+    service = ThemeMembershipService(factory, journal, clock)
+    body = ThemeMembershipSaveInput(
+        theme_subject_id=theme, instrument_ids=(ONE.instrument_id,),
+        request_id="console-theme-00000000-0000-4000-8000-000000000001", confirmed=True,
+    )
+    assert service.receipt(ThemeMembershipReceiptInput(
+        **body.model_dump(exclude={"confirmed", "instrument_ids"}),
+    ))["status"] == "NOT_FOUND"
+    first = service.save(body)
+    assert service.save(body) == first
+    with pytest.raises(IdempotencyConflict):
+        service.save(body.model_copy(update={"instrument_ids": (TWO.instrument_id,)}))
+    competing = body.model_copy(update={
+        "request_id": "console-theme-00000000-0000-4000-8000-000000000002",
+    })
+    assert service.receipt(competing)["status"] == "CONFLICT"
+    with pytest.raises(IdempotencyConflict):
+        service.save(competing)
+    second = service.save(competing.model_copy(update={
+        "expected_version_id": first["version_id"], "instrument_ids": (TWO.instrument_id,),
+    }))
+    assert service.read(theme)["current"] == second
+    assert service.version(first["version_id"]) == first
+    assert service.receipt(body) == {"status": "RECORDED", "version": first}
+    assert journal.append(**_base_append(topic_tags=("theme_membership_v1",))).ok is False
+    with Session(engine) as db:
+        assert len(db.scalars(select(JournalEntryRow)).all()) == 2
+
+    budget, _, _ = service_fixture()
+    budget._read_theme_membership = service.version
+    account = snapshot()
+    request = PortfolioThemeExposureInput.model_validate({
+        "accounts": [{
+            "snapshot_id": account.snapshot_id, "account_ref": account.account_ref,
+            "provider": account.provider.value, "environment": account.environment.value,
+        }],
+        "theme_version_id": first["version_id"],
+    })
+    exposure = budget.theme_exposure(request)
+    assert exposure["instrument_ids"] == (ONE.instrument_id,)
+    assert exposure["theme_membership"]["version_id"] == first["version_id"]
 
 
 def test_append_happy_path_redaction_and_topic_dedupe(harness) -> None:  # type: ignore[no-untyped-def]

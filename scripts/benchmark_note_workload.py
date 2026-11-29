@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 NOW = datetime(2026, 10, 1, tzinfo=UTC)
@@ -38,8 +39,11 @@ def sample(notes: int, transactions: int) -> dict:
 
     socket.socket.connect = block
     socket.socket.connect_ex = block
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
     from sqlalchemy import event, insert
 
+    from application.dto.market import decimal_to_wire_string
     from application.services.note_desk_service import NoteDeskService
     from application.services.note_portfolio_context import NotePortfolioContext
     from bootstrap import build_application
@@ -206,6 +210,18 @@ def sample(notes: int, transactions: int) -> dict:
                         context_cursor=context["next_cursor"],
                     ),
                 )
+            revision_id = "synthetic_revision_0_2"
+            baseline = measure("console_account_detail", lambda: desk.note(
+                revision_id, include_discussions=False,
+            ))
+            projection = measure("console_account_projection", lambda: desk.account_context(
+                revision_id,
+            ))
+            assert projection == {key: baseline[key] for key in projection}
+            for name, result in (("console_account_detail", baseline),
+                                 ("console_account_projection", projection)):
+                data = jsonable_encoder(result, custom_encoder={Decimal: decimal_to_wire_string})
+                phases[name]["response_bytes"] = len(JSONResponse({"data": data}).body)
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             loaded_rss = None
             try:

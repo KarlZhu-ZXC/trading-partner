@@ -2,26 +2,36 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from itertools import groupby
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from application.ports.daily_equity_repository import (
     DailyEquityRepository,
+    EquitySourceIdentity,
     JournalActivationRepository,
 )
+from domain.common.enums import VendorId
 from domain.common.errors import PersistenceError
 from domain.common.time import require_aware_datetime
 from domain.performance.daily_equity import (
+    DAILY_EQUITY_NAV_VERSION,
     DailyEquityMaterializationWriteResult,
     DailyEquitySnapshot,
     JournalActivation,
 )
 from domain.performance.enums import DailyEquityCoverageStatus
-from infrastructure.persistence.orm import DailyEquitySnapshotRow, JournalActivationRow
+from domain.portfolio.enums import AccountEnvironment
+from infrastructure.persistence.orm import (
+    AccountSnapshotRow,
+    DailyEquitySnapshotRow,
+    JournalActivationRow,
+)
 from infrastructure.persistence.repositories._mapping import (
     date_from_db,
     decimal_from_db,
@@ -197,16 +207,56 @@ class SqlAlchemyDailyEquityRepository(DailyEquityRepository, JournalActivationRe
         self,
         *,
         source_snapshot_id: str,
-        algorithm_version: str = "daily_equity_v1",
+        algorithm_version: str | None = None,
     ) -> DailyEquitySnapshot | None:
-        with Session(self._engine) as session:
-            row = session.scalar(
-                select(DailyEquitySnapshotRow).where(
-                    DailyEquitySnapshotRow.source_snapshot_id == source_snapshot_id,
-                    DailyEquitySnapshotRow.algorithm_version == algorithm_version,
+        statement = select(DailyEquitySnapshotRow).where(
+            DailyEquitySnapshotRow.source_snapshot_id == source_snapshot_id
+        )
+        if algorithm_version is None:
+            statement = statement.where(
+                DailyEquitySnapshotRow.algorithm_version.in_(
+                    (DAILY_EQUITY_NAV_VERSION, "daily_equity_v1")
+                )
+            ).order_by(
+                case(
+                    (DailyEquitySnapshotRow.algorithm_version == DAILY_EQUITY_NAV_VERSION, 0),
+                    else_=1,
                 )
             )
+        else:
+            statement = statement.where(
+                DailyEquitySnapshotRow.algorithm_version == algorithm_version
+            )
+        with Session(self._engine) as session:
+            row = session.scalar(statement.limit(1))
             return _daily_equity(row) if row is not None else None
+
+    def source_identities(self, snapshot_ids: tuple[str, ...]) -> dict[str, EquitySourceIdentity]:
+        found: dict[str, EquitySourceIdentity] = {}
+        with Session(self._engine) as session:
+            for offset in range(0, len(snapshot_ids), 400):
+                rows = session.execute(
+                    select(
+                        AccountSnapshotRow.snapshot_id,
+                        AccountSnapshotRow.provider,
+                        AccountSnapshotRow.environment,
+                        AccountSnapshotRow.account_ref,
+                        AccountSnapshotRow.base_currency,
+                        AccountSnapshotRow.account_as_of,
+                        AccountSnapshotRow.fetched_at,
+                    ).where(AccountSnapshotRow.snapshot_id.in_(snapshot_ids[offset : offset + 400]))
+                )
+                for row in rows:
+                    found[row.snapshot_id] = EquitySourceIdentity(
+                        row.snapshot_id,
+                        VendorId(row.provider),
+                        AccountEnvironment(row.environment),
+                        row.account_ref,
+                        row.base_currency,
+                        datetime.fromisoformat(row.account_as_of),
+                        datetime.fromisoformat(row.fetched_at),
+                    )
+        return found
 
     def append(self, value: DailyEquitySnapshot) -> DailyEquitySnapshot:
         return self.append_many((value,)).snapshots[0]
@@ -225,10 +275,8 @@ class SqlAlchemyDailyEquityRepository(DailyEquityRepository, JournalActivationRe
                 for value in values:
                     existing_row = session.scalar(
                         select(DailyEquitySnapshotRow).where(
-                            DailyEquitySnapshotRow.source_snapshot_id
-                            == value.source_snapshot_id,
-                            DailyEquitySnapshotRow.algorithm_version
-                            == value.algorithm_version,
+                            DailyEquitySnapshotRow.source_snapshot_id == value.source_snapshot_id,
+                            DailyEquitySnapshotRow.algorithm_version == value.algorithm_version,
                         )
                     )
                     if existing_row is not None:
@@ -261,6 +309,8 @@ class SqlAlchemyDailyEquityRepository(DailyEquityRepository, JournalActivationRe
         *,
         account_refs: tuple[str, ...] = (),
         currencies: tuple[str, ...] = (),
+        source_snapshot_ids: tuple[str, ...] | None = None,
+        include_superseded: bool = False,
         start: datetime | None = None,
         end: datetime | None = None,
         limit: int | None = None,
@@ -274,31 +324,62 @@ class SqlAlchemyDailyEquityRepository(DailyEquityRepository, JournalActivationRe
         if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError("limit must be a positive integer")
         with Session(self._engine) as session:
-            statement = select(DailyEquitySnapshotRow).order_by(
+            instant = func.julianday(DailyEquitySnapshotRow.valuation_at)
+            statement = select(DailyEquitySnapshotRow, instant).order_by(
                 DailyEquitySnapshotRow.account_ref,
                 DailyEquitySnapshotRow.currency,
-                DailyEquitySnapshotRow.valuation_at,
-                DailyEquitySnapshotRow.daily_equity_snapshot_id,
+                instant,
             )
-            if account_refs:
-                statement = statement.where(
-                    DailyEquitySnapshotRow.account_ref.in_(account_refs)
+            if not include_superseded:
+                newer = aliased(DailyEquitySnapshotRow)
+                has_current = (
+                    select(newer.daily_equity_snapshot_id)
+                    .where(
+                        newer.source_snapshot_id == DailyEquitySnapshotRow.source_snapshot_id,
+                        newer.algorithm_version == DAILY_EQUITY_NAV_VERSION,
+                    )
+                    .exists()
                 )
-            if currencies:
                 statement = statement.where(
-                    DailyEquitySnapshotRow.currency.in_(currencies)
+                    (DailyEquitySnapshotRow.algorithm_version != "daily_equity_v1") | ~has_current
+                )
+            if account_refs:
+                statement = statement.where(DailyEquitySnapshotRow.account_ref.in_(account_refs))
+            if currencies:
+                statement = statement.where(DailyEquitySnapshotRow.currency.in_(currencies))
+            if source_snapshot_ids is not None:
+                sources = func.json_each(json.dumps(source_snapshot_ids)).table_valued("value")
+                statement = statement.where(
+                    DailyEquitySnapshotRow.source_snapshot_id.in_(select(sources.c.value))
                 )
             if start is not None:
-                statement = statement.where(
-                    DailyEquitySnapshotRow.valuation_at >= dt_to_db(start)
-                )
+                statement = statement.where(instant >= func.julianday(dt_to_db(start)))
             if end is not None:
-                statement = statement.where(
-                    DailyEquitySnapshotRow.valuation_at <= dt_to_db(end)
+                statement = statement.where(instant <= func.julianday(dt_to_db(end)))
+            # Historical rows keep their UTC offsets. SQLite narrows and orders
+            # millisecond buckets; compare actual instants before applying the limit.
+            rows = session.execute(statement.execution_options(yield_per=128))
+            result = []
+            for _, tied in groupby(
+                rows, key=lambda pair: (pair[0].account_ref, pair[0].currency, pair[1])
+            ):
+                batch = sorted(
+                    (
+                        (
+                            datetime.fromisoformat(row.valuation_at),
+                            row.daily_equity_snapshot_id,
+                            row,
+                        )
+                        for row, _ in tied
+                    ),
+                    key=lambda item: (item[0], item[1]),
                 )
-            if limit is not None:
-                statement = statement.limit(limit)
-            return tuple(_daily_equity(row) for row in session.scalars(statement))
+                for at, _, row in batch:
+                    if (start is None or start <= at) and (end is None or at <= end):
+                        result.append(_daily_equity(row))
+                        if len(result) == limit:
+                            return tuple(result)
+            return tuple(result)
 
     list_history = list
 

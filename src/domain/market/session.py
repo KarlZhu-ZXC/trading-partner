@@ -6,7 +6,7 @@ Holidays and temporary closures may be misclassified as REGULAR or CLOSED.
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from domain.common.enums import Market, TradingSession
@@ -30,6 +30,13 @@ _US_POST = (time(16, 0), time(20, 0))
 _US_OVERNIGHT_START = time(20, 0)
 _US_OVERNIGHT_END = time(4, 0)
 _KR_REGULAR = (time(9, 0), time(15, 30))
+
+
+def market_local_date(market: Market, at: datetime) -> date | None:
+    """Return the market's calendar date where its local timezone is defined."""
+    require_aware_datetime(at, field_name="at")
+    timezone = _MARKET_TIMEZONES.get(market)
+    return at.astimezone(ZoneInfo(timezone)).date() if timezone else None
 
 
 def _safe_timezone_error() -> DataContractError:

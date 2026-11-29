@@ -7,7 +7,7 @@ import {
   InteractiveTechnicalChart,
   type InteractiveTechnicalScene,
 } from "../components/interactive-technical-chart";
-import { Disclosure, ErrorNote, ActionButton, Badge, Card, DataBoundary, FieldLabel, PageActionMenu, displayJson,
+import { ActionGroup, Disclosure, ErrorNote, ActionButton, Badge, Card, DataBoundary, FieldLabel, PageActionMenu, displayJson,
   Button,
   Input,
   LinkButton,
@@ -359,7 +359,7 @@ export default function CapabilitiesPage() {
                 <label className="editor-label" htmlFor="tool-arguments"><b className="required-mark" aria-hidden="true">*</b>Arguments JSON</label>
                 <Textarea required id="tool-arguments" className="json-editor" spellCheck={false} value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} />
                 {selected.confirmation_required && <label className="confirmation-check"><Input required type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span><b className="required-mark" aria-hidden="true">*</b>I explicitly request this controlled action and understand that the tool&apos;s own confirmation fields still apply.</span></label>}
-                <div className="workbench-actions"><ActionButton onClick={invoke} busy={running} tone={selected.destructive ? "warning" : "default"}>Run Tool</ActionButton><Badge value={selected.confirmation_required ? "CONFIRM" : selected.effect} /></div>
+                <ActionGroup className="workbench-actions"><ActionButton onClick={invoke} busy={running} tone={selected.destructive ? "warning" : "default"}>Run Tool</ActionButton><Badge value={selected.confirmation_required ? "CONFIRM" : selected.effect} /></ActionGroup>
                 <ErrorNote>{runError}</ErrorNote>
               </div>
               <div>

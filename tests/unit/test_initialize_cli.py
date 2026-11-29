@@ -38,7 +38,7 @@ def test_initialize_creates_owner_only_config_and_upgrades_idempotently(
             revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
     finally:
         engine.dispose()
-    assert revision == "0073_research_evidence_links"
+    assert revision == "0077_transaction_order_source"
     assert first["mcp_args"] == ["--env-file", str(env_file)]
 
 

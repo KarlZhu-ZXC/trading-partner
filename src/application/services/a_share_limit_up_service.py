@@ -33,6 +33,7 @@ from application.dto.provider_routing import (
     ProviderSuccess,
     RouterExecutionResult,
     ToolDataPolicy,
+    require_exact_provider_success,
 )
 from application.dto.tool_envelope import WarningInfo
 from application.ports.a_share_providers import AShareLimitUpProvider
@@ -44,13 +45,19 @@ from application.services.a_share_market_structure_service import (
     build_a_share_fingerprint,
 )
 from application.services.a_share_tool_policies import LIMIT_UP_POLICY
-from application.services.component_settlement import settle_router_component
+from application.services.component_settlement import (
+    PUBLICATION_WARNING_MESSAGES,
+    merge_router_warnings,
+    settle_router_component,
+)
 from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import AShareComponentType, LimitPoolType
-from domain.a_share.models import LimitPoolEntry, LimitUpContext, LimitUpLadderRung
+from domain.a_share.models import LimitPoolEntry, LimitUpContext
+from domain.a_share.signal_option_models import limit_up_ladder
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import DataCategory, Market, ReliabilityLevel, VendorId
 from domain.common.errors import DataContractError, TradingPartnerError
-from domain.common.time import require_aware_datetime
+from domain.common.time import require_aware_datetime, require_exact_date
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -76,54 +83,12 @@ _PRIMARY_POLICY = ToolDataPolicy(
     category_chain_overrides={DataCategory.LIMIT_UP: (VendorId.EASTMONEY,)},
 )
 
-_ESTABLISHED_META_WARNING_CODES = frozenset(
-    {
-        "LOW_RELIABILITY_MARKET_SIGNAL",
-        "PUBLICATION_TIME_UNKNOWN_EXCLUDED",
-    }
-)
 _META_WARNING_MESSAGES: dict[str, str] = {
     "LOW_RELIABILITY_MARKET_SIGNAL": "Limit-up context carries low reliability",
-    "PUBLICATION_TIME_UNKNOWN_EXCLUDED": (
-        "Records with unknown publication time excluded"
-    ),
+    **PUBLICATION_WARNING_MESSAGES,
 }
 
 _Role = Literal["primary", "enrichment"]
-
-
-def _require_exact_date(value: object, *, field: str) -> date:
-    if type(value) is not date:
-        raise DataContractError(
-            f"{field} must be a date (not datetime)",
-            details={"field": field, "rule": "exact_date_type"},
-        )
-    return value
-
-
-def _derive_ladder_and_max(
-    limit_up_entries: tuple[LimitPoolEntry, ...],
-) -> tuple[tuple[LimitUpLadderRung, ...], int | None]:
-    by_count: dict[int, list[str]] = {}
-    for entry in limit_up_entries:
-        if entry.consecutive_limit_count is None:
-            continue
-        by_count.setdefault(entry.consecutive_limit_count, []).append(
-            entry.instrument_id
-        )
-    if not by_count:
-        return (), None
-    rungs: list[LimitUpLadderRung] = []
-    for count in sorted(by_count):
-        ids = tuple(sorted(set(by_count[count])))
-        rungs.append(
-            LimitUpLadderRung(
-                consecutive_limit_count=count,
-                instrument_count=len(ids),
-                instrument_ids=ids,
-            )
-        )
-    return tuple(rungs), max(by_count)
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,16 +223,12 @@ class AShareLimitUpService:
         pools: tuple[LimitPoolType, ...] = (),
         as_of: datetime,
     ) -> AShareLimitUpResult:
-        trade_date = _require_exact_date(trade_date, field="trade_date")
+        trade_date = require_exact_date(trade_date, field="trade_date")
         require_aware_datetime(as_of, field_name="as_of")
         # Sample clock once for composition decisions (no stepping-clock drift).
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         if not self._calendar.is_trading_day(trade_date):
             raise DataContractError(
                 "trade_date must be an A-share trading day",
@@ -356,9 +317,9 @@ class AShareLimitUpService:
                 )
             )
         provenance = tuple(provenance_items)
-        self._merge_warnings(warnings, primary)
+        merge_router_warnings(warnings, primary, meta_messages=_META_WARNING_MESSAGES)
         if enrich is not None:
-            self._merge_warnings(warnings, enrich)
+            merge_router_warnings(warnings, enrich, meta_messages=_META_WARNING_MESSAGES)
         if not primary.ok or primary.value is None:
             return AShareLimitUpResult(
                 ok=False,
@@ -491,29 +452,6 @@ class AShareLimitUpService:
 
     # --- strict validators (Router result_validator) --------------------------
 
-    def _require_success(
-        self, success: object, *, expected_category: DataCategory
-    ) -> ProviderSuccess[object]:
-        if type(success) is not ProviderSuccess:
-            raise DataContractError(
-                "provider call must return exact ProviderSuccess",
-                details={
-                    "field": "result",
-                    "rule": "type",
-                    "type": type(success).__name__,
-                },
-            )
-        if success.meta.category is not expected_category:
-            raise DataContractError(
-                "meta.category must match expected category",
-                details={
-                    "field": "meta.category",
-                    "rule": "category",
-                    "expected": expected_category.value,
-                },
-            )
-        return success
-
     def _validate_primary_limit_context(
         self,
         success: ProviderSuccess[LimitUpContext],
@@ -521,7 +459,7 @@ class AShareLimitUpService:
         trade_date: date,
         pools: tuple[LimitPoolType, ...],
     ) -> None:
-        self._require_success(success, expected_category=DataCategory.LIMIT_UP)
+        require_exact_provider_success(success, expected_category=DataCategory.LIMIT_UP)
         # Response-meta provenance: even empty pools must claim Eastmoney.
         if success.meta.vendor is not VendorId.EASTMONEY:
             raise DataContractError(
@@ -659,7 +597,7 @@ class AShareLimitUpService:
         limit_up_entries = tuple(
             e for e in context.entries if e.pool_type is LimitPoolType.LIMIT_UP
         )
-        expected_ladder, expected_max = _derive_ladder_and_max(limit_up_entries)
+        expected_ladder, expected_max = limit_up_ladder(limit_up_entries)
         if context.ladder != expected_ladder:
             raise DataContractError(
                 "ladder must be exactly derived from emitted LIMIT_UP entries",
@@ -680,7 +618,7 @@ class AShareLimitUpService:
         *,
         trade_date: date,
     ) -> None:
-        self._require_success(success, expected_category=DataCategory.LIMIT_UP)
+        require_exact_provider_success(success, expected_category=DataCategory.LIMIT_UP)
         # Response-meta provenance: even empty enrichment must claim THS.
         if success.meta.vendor is not VendorId.THS:
             raise DataContractError(
@@ -798,24 +736,3 @@ class AShareLimitUpService:
                 "enrichment must not claim ladder/max_consecutive factuals",
                 details={"field": "ladder", "rule": "enrichment_no_factual_summary"},
             )
-
-    @staticmethod
-    def _merge_warnings(
-        warnings: list[WarningInfo], result: RouterExecutionResult[object]
-    ) -> None:
-        for w in result.warnings:
-            if w not in warnings:
-                warnings.append(w)
-        if result.meta is not None:
-            for code in result.meta.warnings:
-                if code not in _ESTABLISHED_META_WARNING_CODES:
-                    continue
-                if any(x.code == code for x in warnings):
-                    continue
-                warnings.append(
-                    WarningInfo(
-                        code=code,
-                        message=_META_WARNING_MESSAGES[code],
-                        details={},
-                    )
-                )

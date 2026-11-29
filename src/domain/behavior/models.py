@@ -18,7 +18,7 @@ from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.portfolio.enums import TradeCycleClassification
 
-BEHAVIOR_SUMMARY_ALGORITHM_VERSION = "behavior_summary_v3"
+BEHAVIOR_SUMMARY_ALGORITHM_VERSION = "behavior_summary_v5"
 BEHAVIOR_RETURN_BASIS = "NET_PNL_OVER_MAXIMUM_DEPLOYED_CAPITAL"
 type BehaviorScalar = int | Decimal | None
 
@@ -68,7 +68,10 @@ class BehaviorCohort:
     start: datetime | None = None
     end: datetime | None = None
 
+    subject_ids: tuple[str, ...] = ()
+
     def __post_init__(self) -> None:
+        _unique_texts(self.subject_ids, "subject_ids", maximum=128)
         if self.strategy_code is not None:
             _bounded_text(self.strategy_code, "strategy_code")
         if self.strategy_version is not None:
@@ -105,6 +108,34 @@ BehaviorSummaryFilter = BehaviorCohort
 
 
 @dataclass(frozen=True, slots=True)
+class PreFillDecisionReference:
+    decision_id: str
+    subject_id: str
+    decided_at: datetime
+    recorded_at: datetime
+    contributes: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PreFillCycleSource:
+    cycle_id: str
+    opening_fill_at: datetime | None
+    decisions: tuple[PreFillDecisionReference, ...]
+    review_flags: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PlanCoverageReference:
+    plan_id: str
+    plan_version: int
+    activity_id: str | None = None
+    annotation_version: int | None = None
+    subject_id: str | None = None
+    decision_id: str | None = None
+    recorded_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BehaviorMetric:
     """One explainable behavior statistic.
 
@@ -131,6 +162,10 @@ class BehaviorMetric:
     note: str | None = None
     availability: BehaviorMetricAvailability = BehaviorMetricAvailability.AVAILABLE
     unavailable_reason: str | None = None
+    excluded_cycle_reasons: tuple[tuple[str, str], ...] = ()
+    excluded_decision_reasons: tuple[tuple[str, str], ...] = ()
+    pre_fill_sources: tuple[PreFillCycleSource, ...] | None = None
+    plan_sources: tuple[tuple[str, tuple[PlanCoverageReference, ...]], ...] | None = None
 
     def __post_init__(self) -> None:
         _bounded_text(self.name, "metric name", maximum=160)
@@ -181,6 +216,16 @@ class BehaviorMetric:
 
 
 @dataclass(frozen=True, slots=True)
+class NoActionReviewSource:
+    decision_id: str
+    subject_id: str
+    review_due_at: datetime
+    follow_up_decision_id: str
+    follow_up_decided_at: datetime
+    follow_up_recorded_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class BehaviorSummary:
     """Complete no-score behavior summary for one deterministic cohort."""
 
@@ -200,6 +245,7 @@ class BehaviorSummary:
     turnover: BehaviorMetric
     plan_coverage: BehaviorMetric
     pre_fill_decision_coverage: BehaviorMetric
+    recorded_pre_fill_decision_coverage: BehaviorMetric
     pre_fill_invalidation_proxy: BehaviorMetric
     invalidation_adherence: BehaviorMetric
     same_day_reentry: BehaviorMetric
@@ -211,6 +257,7 @@ class BehaviorSummary:
     scenario_action_distribution: tuple[BehaviorMetric, ...]
     no_action_count: BehaviorMetric
     no_action_review_completion: BehaviorMetric
+    no_action_review_sources: tuple[NoActionReviewSource, ...] = ()
     cohort: BehaviorCohort = BehaviorCohort()
     cohort_cycle_ids: tuple[str, ...] = ()
     cohort_excluded_cycle_ids: tuple[str, ...] = ()
@@ -254,6 +301,7 @@ class BehaviorSummary:
             self.turnover,
             self.plan_coverage,
             self.pre_fill_decision_coverage,
+            self.recorded_pre_fill_decision_coverage,
             self.pre_fill_invalidation_proxy,
             self.invalidation_adherence,
             self.same_day_reentry,

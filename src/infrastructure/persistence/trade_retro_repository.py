@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, date, datetime
+from heapq import nlargest
+from itertools import batched
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select, tuple_
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from application.ports.trade_retro_repository import AcceptedReviewActions
 from domain.common.errors import (
     DataContractError,
     IdempotencyConflict,
@@ -31,6 +34,7 @@ from domain.retro.models import (
     TradeRetroPlanSnapshot,
     TradeRetroReviewRevision,
     TradeRetroRun,
+    TradeRetroRunHeader,
 )
 from infrastructure.persistence.orm.trade_retro import (
     TradeRetroExportReceiptRow,
@@ -38,6 +42,17 @@ from infrastructure.persistence.orm.trade_retro import (
     TradeRetroReviewRevisionRow,
     TradeRetroRunRow,
 )
+
+_RUN_ORDER = (
+    TradeRetroRunRow.period_end.desc(),
+    TradeRetroRunRow.generated_at.desc(),
+    TradeRetroRunRow.run_id.desc(),
+)
+
+
+def _validate_run_limit(limit: int) -> None:
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise DataContractError("Trade Retro run limit must be between 1 and 100")
 
 
 def _dump(value: object) -> str:
@@ -263,22 +278,111 @@ class SqlAlchemyTradeRetroRepository:
             return _run(row) if row is not None else None
 
     def list_runs(self, limit: int, offset: int = 0) -> tuple[TradeRetroRun, ...]:
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise DataContractError("Trade Retro run limit must be between 1 and 100")
+        _validate_run_limit(limit)
         if type(offset) is not int or offset < 0:
             raise DataContractError("Trade Retro run offset must be non-negative")
         with Session(self._engine) as session:
             rows = session.scalars(
                 select(TradeRetroRunRow)
-                .order_by(
-                    TradeRetroRunRow.period_end.desc(),
-                    TradeRetroRunRow.generated_at.desc(),
-                    TradeRetroRunRow.run_id.desc(),
-                )
+                .order_by(*_RUN_ORDER)
                 .offset(offset)
                 .limit(limit)
             )
             return tuple(_run(row) for row in rows)
+
+    def list_run_headers(
+        self, limit: int, *, decisions: tuple[tuple[str, str], ...], as_of: datetime,
+    ) -> tuple[TradeRetroRunHeader, ...]:
+        _validate_run_limit(limit)
+        if not decisions:
+            return ()
+        run, snapshot = TradeRetroRunRow, TradeRetroPlanSnapshotRow
+        valid = func.json_valid(snapshot.entries_json) == 1
+        entries = func.json_each(case((valid, snapshot.entries_json), else_="[]")).table_valued(
+            "value", "type", joins_implicitly=True,
+        )
+        entry = case((entries.c.type == "object", entries.c.value), else_="{}")
+        records = func.json_each(entry, "$.decision_records").table_valued(
+            "value", "type", joins_implicitly=True,
+        )
+        record = case((records.c.type == "array", records.c.value), else_="[]")
+        matched = select(1).where(tuple_(
+            func.json_extract(entry, "$.subject_id"), func.json_extract(record, "$[0]"),
+        ).in_(decisions)).correlate(snapshot).exists()
+        unreadable = snapshot.snapshot_id.is_(None) | ~valid
+        statement = select(
+            run.run_id, run.period_start, run.period_end,
+            run.generated_at, run.status, run.plan_snapshot_id,
+        ).outerjoin(snapshot, run.plan_snapshot_id == snapshot.snapshot_id).where(
+            run.plan_snapshot_id.is_not(None),
+            func.julianday(run.generated_at) <= func.julianday(as_of.isoformat()),
+            unreadable | matched,
+        )
+        # Rank aware instants after SQLite's coarse cutoff prefilter.
+        with Session(self._engine) as session:
+            headers = (
+                (not unknown, TradeRetroRunHeader(
+                    run_id=run_id,
+                    period_start=datetime.fromisoformat(start),
+                    period_end=datetime.fromisoformat(end),
+                    generated_at=generated_at,
+                    status=TradeRetroStatus(status),
+                    plan_snapshot_id=snapshot_id,
+                ))
+                for run_id, start, end, generated, status, snapshot_id, unknown in session.execute(
+                    statement.add_columns(unreadable).execution_options(yield_per=256)
+                )
+                if (generated_at := datetime.fromisoformat(generated)) <= as_of
+            )
+            return tuple(header for _, header in nlargest(
+                limit, headers,
+                key=lambda item: (
+                    item[0], item[1].period_end, item[1].generated_at, item[1].run_id,
+                ),
+            ))
+
+    def list_accepted_reviews_by_period(
+        self, start: date, end: date, *, cutoff: datetime,
+    ) -> tuple[AcceptedReviewActions, ...]:
+        run, review = TradeRetroRunRow, TradeRetroReviewRevisionRow
+        metadata = (
+            select(
+                run.period_start, run.period_end, run.generated_at, run.run_id,
+                review.review_id, review.version, review.created_at,
+                func.json_array_length(review.action_items_json),
+            )
+            .join(review, review.run_id == run.run_id)
+            .where(
+                review.status == TradeRetroReviewStatus.ACCEPTED.value,
+                review.reviewed_by == "user",
+            )
+            .order_by(review.version.desc())
+        )
+        latest: dict[str, tuple[tuple[datetime, datetime, str], AcceptedReviewActions]] = {}
+        with Session(self._engine) as session:
+            for row in session.execute(metadata.execution_options(yield_per=256)):
+                (raw_start, raw_end, raw_run_at, run_id,
+                 review_id, version, raw_review_at, count) = row
+                if run_id in latest:
+                    continue
+                # SQLite date and text comparisons lose precision or misorder offsets.
+                period_end = datetime.fromisoformat(raw_end)
+                run_at = datetime.fromisoformat(raw_run_at)
+                review_at = datetime.fromisoformat(raw_review_at)
+                if (
+                    not start <= period_end.astimezone(UTC).date() <= end
+                    or run_at > cutoff or review_at > cutoff
+                ):
+                    continue
+                latest[run_id] = (
+                    (period_end, run_at, run_id),
+                    AcceptedReviewActions(
+                        run_id, review_id, version, datetime.fromisoformat(raw_start),
+                        period_end, review_at, count,
+                    ),
+                )
+        ordered = sorted(latest.values(), key=lambda item: item[0], reverse=True)
+        return tuple(selected for _, selected in ordered)
 
     def append_review(self, value: TradeRetroReviewRevision) -> TradeRetroReviewRevision:
         existing = self.get_review_by_idempotency_key(value.idempotency_key)
@@ -333,6 +437,19 @@ class SqlAlchemyTradeRetroRepository:
             )
             return _review(row) if row is not None else None
 
+    def get_review_version(self, run_id: str, version: int) -> TradeRetroReviewRevision | None:
+        with Session(self._engine) as session:
+            row = session.scalar(select(TradeRetroReviewRevisionRow).where(
+                TradeRetroReviewRevisionRow.run_id == run_id,
+                TradeRetroReviewRevisionRow.version == version,
+            ))
+            return _review(row) if row is not None else None
+
+    def get_review(self, review_id: str) -> TradeRetroReviewRevision | None:
+        with Session(self._engine) as session:
+            row = session.get(TradeRetroReviewRevisionRow, review_id)
+            return _review(row) if row is not None else None
+
     def latest_review(self, run_id: str) -> TradeRetroReviewRevision | None:
         with Session(self._engine) as session:
             row = session.scalar(
@@ -360,26 +477,69 @@ class SqlAlchemyTradeRetroRepository:
         run_ids: tuple[str, ...],
         *,
         limit_per_run: int = 100,
+        as_of: datetime | None = None,
     ) -> dict[str, tuple[TradeRetroReviewRevision, ...]]:
         if type(limit_per_run) is not int or not 1 <= limit_per_run <= 500:
             raise DataContractError("Trade Retro review limit must be between 1 and 500")
         if not run_ids:
             return {}
+        run_keys = set(run_ids)
+        if as_of is None and len(run_keys) == 1:
+            key = run_ids[0]
+            versions = self.list_reviews(key, limit=limit_per_run)
+            return {key: versions} if versions else {}
+        row_type = TradeRetroReviewRevisionRow
+        if as_of is not None:
+            return self._reviews_visible_by(run_keys, limit_per_run, as_of)
+        # Rank only keys, then hydrate just the requested immutable versions.
+        ranked = (
+            select(
+                row_type.review_id,
+                func.row_number().over(
+                    partition_by=row_type.run_id, order_by=row_type.version.desc()
+                ).label("position"),
+            )
+            .where(row_type.run_id.in_(run_keys))
+            .subquery()
+        )
+        statement = (
+            select(row_type)
+            .join(ranked, row_type.review_id == ranked.c.review_id)
+            .where(ranked.c.position <= limit_per_run)
+            .order_by(row_type.run_id, row_type.version.desc())
+        )
         grouped: dict[str, list[TradeRetroReviewRevision]] = {}
         with Session(self._engine) as session:
-            rows = session.scalars(
-                select(TradeRetroReviewRevisionRow)
-                .where(TradeRetroReviewRevisionRow.run_id.in_(set(run_ids)))
-                .order_by(
-                    TradeRetroReviewRevisionRow.run_id,
-                    TradeRetroReviewRevisionRow.version.desc(),
-                )
-            )
-            for row in rows:
-                values = grouped.setdefault(row.run_id, [])
-                if len(values) < limit_per_run:
-                    values.append(_review(row))
+            for row in session.scalars(statement):
+                grouped.setdefault(row.run_id, []).append(_review(row))
         return {run_id: tuple(values) for run_id, values in grouped.items()}
+
+    def _reviews_visible_by(
+        self, run_ids: set[str], limit: int, as_of: datetime,
+    ) -> dict[str, tuple[TradeRetroReviewRevision, ...]]:
+        row = TradeRetroReviewRevisionRow
+        metadata = select(row.run_id, row.review_id, row.created_at).where(
+            row.run_id.in_(run_ids),
+            func.julianday(row.created_at) <= func.julianday(as_of.isoformat()),
+        ).order_by(row.run_id, row.version.desc())
+        selected: dict[str, list[str]] = {}
+        with Session(self._engine) as session:
+            for run_id, review_id, created_at in session.execute(
+                metadata.execution_options(yield_per=256)
+            ):
+                ids = selected.setdefault(run_id, [])
+                if len(ids) < limit and datetime.fromisoformat(created_at) <= as_of:
+                    ids.append(review_id)
+            reviews = {
+                item.review_id: _review(item)
+                for batch in batched((key for ids in selected.values() for key in ids), 500,
+                                     strict=False)
+                for item in session.scalars(select(row).where(row.review_id.in_(batch)))
+            }
+        return {
+            run_id: tuple(reviews[key] for key in ids)
+            for run_id, ids in selected.items() if ids
+        }
 
     def append_export(self, value: TradeRetroExportReceipt) -> TradeRetroExportReceipt:
         existing = self.get_export_by_idempotency_key(value.idempotency_key)

@@ -159,6 +159,11 @@ class SqlAlchemyCatalystAgendaRepository:
             )
             return _version_from_row(row) if row is not None else None
 
+    def get_version(self, agenda_item_id: str, version: int) -> CatalystAgendaVersion | None:
+        with Session(self._engine) as session:
+            row = session.get(CatalystAgendaVersionRow, (agenda_item_id, version))
+            return _version_from_row(row) if row is not None else None
+
     def get_current_by_logical_key(self, logical_key: str) -> CatalystAgendaVersion | None:
         with Session(self._engine) as session:
             identity = session.scalar(

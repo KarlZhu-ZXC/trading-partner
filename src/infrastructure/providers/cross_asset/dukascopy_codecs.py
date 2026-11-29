@@ -10,7 +10,6 @@ format.  Legacy Trading Tools codecs remain for an optional key-backed fallback.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from domain.common.errors import DataContractError
 from domain.cross_asset.enums import OfferSide
 from domain.market.models import MarketBar
 from domain.us_market.enums import USBarInterval
+from infrastructure.providers.common.response_values import parse_json_decimal
 
 _VENDOR = "dukascopy"
 _JSONP_RE = re.compile(r"^\s*(?:/\*.*?\*/\s*)?[A-Za-z_$][\w$]*\s*\((.*)\)\s*;?\s*$", re.DOTALL)
@@ -176,27 +176,6 @@ def _contract(
     return DataContractError(message, details=details)
 
 
-def _reject_duplicate_object_pairs(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    out: dict[str, object] = {}
-    for key, value in pairs:
-        if key in out:
-            raise DataContractError(
-                "JSON object contains duplicate keys",
-                details={"field": "json", "rule": "duplicate_key"},
-            )
-        out[key] = value
-    return out
-
-
-def _reject_nonfinite_constant(name: str) -> None:
-    raise DataContractError(
-        "JSON non-finite constant is not allowed",
-        details={"field": "json", "rule": "no_nan_infinity", "constant": name},
-    )
-
-
 def _strip_jsonp(text: str) -> str:
     stripped = text.strip()
     if not stripped:
@@ -220,15 +199,7 @@ def loads_dukascopy_json(body: bytes, *, operation: str) -> Any:
         ) from exc
     text = _strip_jsonp(text)
     try:
-        return json.loads(
-            text,
-            parse_float=Decimal,
-            parse_int=int,
-            parse_constant=_reject_nonfinite_constant,
-            object_pairs_hook=_reject_duplicate_object_pairs,
-        )
-    except DataContractError:
-        raise
+        return parse_json_decimal(text)
     except (ValueError, TypeError) as exc:
         raise _contract(
             "Dukascopy response is not valid JSON",

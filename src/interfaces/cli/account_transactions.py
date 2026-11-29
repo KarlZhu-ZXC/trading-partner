@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 from application.dto.account_transactions import AccountGetTransactionsInput
 from domain.common.enums import VendorId
 from interfaces.cli._lifecycle import application_container
 
-_ET = ZoneInfo("America/New_York")
+_DEFAULT_ZONE = "America/New_York"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -23,11 +23,15 @@ def _parser() -> argparse.ArgumentParser:
         )
     )
     window = parser.add_mutually_exclusive_group(required=True)
-    window.add_argument("--date", help="One US trade date (YYYY-MM-DD).")
-    window.add_argument("--start-date", help="Inclusive US start date (YYYY-MM-DD).")
+    window.add_argument("--date", help="One local trade date (YYYY-MM-DD).")
+    window.add_argument("--start-date", help="Inclusive local start date (YYYY-MM-DD).")
     parser.add_argument(
         "--end-date",
-        help="Inclusive US end date; valid only with --start-date (defaults to start).",
+        help="Inclusive local end date; valid only with --start-date (defaults to start).",
+    )
+    parser.add_argument(
+        "--timezone", choices=(_DEFAULT_ZONE, "Asia/Shanghai"), default=_DEFAULT_ZONE,
+        help="Calendar used for the date window (default: America/New_York).",
     )
     parser.add_argument(
         "--provider",
@@ -55,14 +59,6 @@ def _bounded_limit(value: str) -> int:
     return parsed
 
 
-def _window(day: date) -> tuple[datetime, datetime]:
-    start = datetime.combine(day, time.min, tzinfo=_ET)
-    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=_ET) - timedelta(
-        microseconds=1
-    )
-    return start, end
-
-
 async def _run(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -75,8 +71,9 @@ async def _run(argv: list[str] | None = None) -> int:
         parser.error("--end-date requires --start-date")
     if start_day > end_day:
         parser.error("--start-date must be <= --end-date")
-    start, _ = _window(start_day)
-    _, end = _window(end_day)
+    zone = ZoneInfo(args.timezone)
+    start = datetime.combine(start_day, time.min, tzinfo=zone)
+    end = datetime.combine(end_day, time.max, tzinfo=zone)
     providers = tuple(
         VendorId(value)
         for value in (args.provider or (VendorId.SCHWAB.value, VendorId.MOOMOO.value))

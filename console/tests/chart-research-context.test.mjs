@@ -42,6 +42,11 @@ test("Date-label snapshot handoff remains usable but cannot assert a historical 
 test("Historical selection excludes structures whose confirmation came later, preserving snapshot status", () => {
   assert.equal(chartStructures(frame, "2026-09-09T00:00:00Z").length, 0);
   assert.deepEqual(chartStructures(frame, "2026-09-10T00:00:00Z").map((r) => r.id), ["event-0"]);
+  const lateFrame = { ...frame, smart_money: { ...frame.smart_money, structure_events: [
+    ...frame.smart_money.structure_events,
+    { ...frame.smart_money.structure_events[0], occurred_at: "2026-09-10T08:00:00.000001+08:00" },
+  ] } };
+  assert.deepEqual(chartStructures(lateFrame, "2026-09-10T00:00Z").map((r) => r.id), ["event-0"]);
   assert.deepEqual(chartStructures(frame, "2026-09-11T00:00:00Z").map((r) => r.status), ["confirmed", "invalidated"]);
   assert.equal(chartStructures(frame).length, 3);
 });
@@ -116,4 +121,36 @@ test("Optional version-1 disclosure metadata has a closed, bounded shape while l
   }
   stageChartResearchContext(storage, { ...value, disclosures: [] });
   assert.deepEqual(readChartResearchContext(storage, value.id, value.instrument_id, value.subject_id).disclosures, []);
+});
+
+test("breaker confirmation gates selection while legacy zone identities stay stable", () => {
+  const zone = { ...frame.smart_money.order_blocks[0], kind: "breaker_block", direction: "bearish",
+    confirmed_at: "2026-09-13T00:00:00Z", status: "active" };
+  const current = { ...frame, smart_money: { ...frame.smart_money, breaker_blocks: [zone] } };
+  assert.deepEqual(chartStructures(current, "2026-09-12T00:00:00Z"), chartStructures(frame));
+  const breaker = chartStructures(current, "2026-09-13T00:00:00Z").at(-1);
+  assert.equal(breaker.id, "zone-1");
+  assert.equal(breaker.kind, "swing breaker_block bearish");
+  assert.equal(breaker.occurred_at, zone.created_at);
+  assert.equal(breaker.confirmed_at, zone.confirmed_at);
+  assert.equal(chartStructures(current).length, chartStructures(frame).length + 1);
+});
+
+test("liquidity history gates every observation by its own bar time and retains breakout identity", () => {
+  const level = { ...frame.smart_money.liquidity_levels[0], tolerance: "0.2", events: [
+    { kind: "wick_reclaim", bar_at: "2026-09-13T00:00:00Z", open_price: "100", extreme_price: "103", close_price: "100", breakout_at: null },
+    { kind: "close_break", bar_at: "2026-09-14T00:00:00Z", open_price: "101.5", extreme_price: "104", close_price: "103", breakout_at: null },
+    { kind: "break_retest", bar_at: "2026-09-15T00:00:00Z", open_price: "103", extreme_price: "100", close_price: "103", breakout_at: "2026-09-14T00:00:00Z" },
+  ] };
+  const current = { ...frame, smart_money: { ...frame.smart_money, liquidity_levels: [level] } };
+  assert.deepEqual(chartStructures(current, "2026-09-12T00:00:00Z"), chartStructures(frame));
+  assert.deepEqual(chartStructures(current, "2026-09-13T00:00:00Z").filter(row => row.id.startsWith("liquidity-event-")).map(row => row.kind), ["equal_high wick_reclaim"]);
+  const retest = chartStructures(current, "2026-09-15T00:00:00Z").at(-1);
+  assert.equal(retest.id, "liquidity-event-0-2");
+  assert.equal(retest.confirmed_at, level.events[2].bar_at);
+  assert.equal(retest.status, "observed");
+  assert.match(retest.values, /Level 101 ± 0.2 · Open 103 · Extreme 100 · Close 103/);
+  assert.match(retest.values, /Breakout 2026-09-14T00:00:00Z/);
+  const dateLabel = { ...current, smart_money: { ...current.smart_money, limitations: ["SMC_FUTURES_DATE_LABEL_CONFIRMATION_TIME_UNKNOWN"] } };
+  assert.deepEqual(chartStructures(dateLabel, "2026-09-15T00:00:00Z"), []);
 });

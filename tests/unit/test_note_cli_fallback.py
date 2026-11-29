@@ -4,8 +4,9 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from application.ports.agent_model_provider import ModelRequest, ModelResponse, ModelToolCall
@@ -159,6 +160,28 @@ def test_cli_rejects_partial_output_and_tool_operations():
         "failure_kind": "tool_operation",
         "partial_output": False,
     }
+    assert caught.value.retryable is False
+    assert "private text" not in json.dumps(caught.value.details)
+
+
+def test_free_client_policy_error_keeps_reason_without_misreporting_credentials():
+    provider = OpenCodeCliNoteProvider(model="deepseek-v4.1-flash-free")
+    event = {
+        "type": "error",
+        "error": {
+            "name": "APIError",
+            "data": {
+                "statusCode": 403,
+                "message": (
+                    "OpenCode's free tier can only be used from within OpenCode; private input"
+                ),
+            },
+        },
+    }
+    with pytest.raises(ProviderRequestRejectedError) as caught:
+        provider._response(json.dumps(event).encode())
+    assert caught.value.details["access_reason"] == "FREE_TIER_RESTRICTION"
+    assert "private input" not in str(caught.value.details)
     assert caught.value.retryable is False
     assert "private text" not in json.dumps(caught.value.details)
 
@@ -333,9 +356,17 @@ async def test_primary_success_auth_failure_and_cancellation_do_not_fallback():
 
 
 @pytest.mark.parametrize(
-    "model", ["space-bunny-free", "deepseek-v4.1-flash-free", "glm-5.3-flash-free"]
+    "model",
+    [
+        "space-bunny-free",
+        "deepseek-v4.1-flash-free",
+        "glm-5.3-flash-free",
+        "minimax-m3.1-flash-free",
+        "beam-free",
+    ],
 )
-def test_composition_enables_only_explicit_note_fallback(model):
+@pytest.mark.parametrize("secondary", [None, "deepseek-v4.1-flash-free"])
+def test_composition_enables_only_explicit_note_fallback(model, secondary):
     from composition_root.external_notes import build_external_note_services
     from domain.common.enums import AppEnvironment, LogLevel
     from infrastructure.config.settings import AppSettings
@@ -354,6 +385,7 @@ def test_composition_enables_only_explicit_note_fallback(model):
             moomoo_notes_remote_enabled=False,
             external_note_cli_fallback_enabled=enabled,
             external_note_cli_fallback_model=model,
+            external_note_cli_secondary_fallback_model=secondary,
             provider_proxy_url="http://proxy.invalid:3128",
         )
         bundle = build_external_note_services(
@@ -361,6 +393,7 @@ def test_composition_enables_only_explicit_note_fallback(model):
             repository=Mock(),
             review_repository=Mock(),
             research_uow_factory=Mock(),
+            instruments=Mock(),
             account_snapshots=Mock(),
             monitors=Mock(),
             clock=SystemClock(),
@@ -372,10 +405,185 @@ def test_composition_enables_only_explicit_note_fallback(model):
             fallback = bundle.service._interpretation._fallback
             assert fallback._provider.model == model
             assert fallback._provider._proxy_url == "http://proxy.invalid:3128"
+            assert (fallback._fallback is not None) == (
+                secondary is not None and secondary != model
+            )
+            if fallback._fallback is not None:
+                assert fallback._fallback._model == secondary
+                assert fallback._fallback._fallback is None
     with pytest.raises(ValueError):
         AppSettings(
             _env_file=None, external_note_cli_fallback_model="muse-spark-1.3-contributor-free"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "beam_error, invalid_author, last_error, expected_model, expected_status",
+    [
+        (None, False, None, "beam-free", "SUCCEEDED"),
+        (ProviderTimeoutError("safe"), False, None, "deepseek-v4.1-flash-free", "SUCCEEDED"),
+        (None, True, None, "deepseek-v4.1-flash-free", "SUCCEEDED"),
+        (ProviderAuthenticationError("safe"), False, None, "beam-free", "FAILED"),
+        (ProviderNotConfigured("safe"), False, None, "beam-free", "FAILED"),
+        (asyncio.CancelledError(), False, None, "beam-free", "CANCELLED"),
+        (
+            ProviderTimeoutError("safe"),
+            False,
+            ProviderUnavailableError("safe"),
+            "deepseek-v4.1-flash-free",
+            "FAILED",
+        ),
+    ],
+)
+async def test_composed_chain_automatically_selects_last_successful_stage(
+    monkeypatch, beam_error, invalid_author, last_error, expected_model, expected_status
+):
+    from composition_root import external_notes
+    from domain.common.enums import AppEnvironment, LogLevel
+    from infrastructure.config.settings import AppSettings
+
+    providers = {
+        "gpt-6-luna": Provider(error=ProviderUnavailableError("safe")),
+        "beam-free": Provider(error=beam_error, wrong_author=invalid_author),
+        "deepseek-v4.1-flash-free": Provider(error=last_error),
+    }
+    monkeypatch.setattr(
+        external_notes, "OpenCodeGoModelProvider", lambda config, **_: providers[config.model]
+    )
+    monkeypatch.setattr(
+        external_notes, "OpenCodeCliNoteProvider", lambda *, model, **_: providers[model]
+    )
+    settings = AppSettings(
+        _env_file=None,
+        app_name="tp",
+        app_env=AppEnvironment.TEST,
+        log_level=LogLevel.INFO,
+        mcp_server_name="tp",
+        default_timezone="UTC",
+        provider_timeout_seconds=1,
+        database_url="sqlite:///:memory:",
+        opencode_go_api_key="test-key",
+        external_note_analysis_model="gpt-6-luna",
+        external_note_analysis_reasoning_effort="high",
+        external_note_review_model="gpt-6-luna",
+        external_note_cli_fallback_enabled=True,
+        external_note_cli_fallback_model="beam-free",
+        external_note_cli_secondary_fallback_model="deepseek-v4.1-flash-free",
+        moomoo_notes_remote_enabled=False,
+    )
+    bundle = external_notes.build_external_note_services(
+        settings=settings,
+        repository=Mock(),
+        review_repository=Mock(),
+        research_uow_factory=Mock(),
+        instruments=Mock(),
+        account_snapshots=Mock(),
+        monitors=Mock(),
+        clock=SystemClock(),
+        id_generator=Uuid7IdGenerator(),
+        resilience=Mock(acquire=AsyncMock()),
+    )
+    service = bundle.service._interpretation
+    context = {"owner_clarifications": ["synthetic local-only clarification"]}
+    previous = '{"summary":"previous unchanged"}'
+    if expected_status == "CANCELLED":
+        with pytest.raises(asyncio.CancelledError):
+            await service.analyze(_revision(), previous, interpretation_context=context)
+    else:
+        result = await service.analyze(_revision(), previous, interpretation_context=context)
+        assert result.status == expected_status
+        assert result.model == expected_model
+        assert result.provider == "opencode_cli"
+        assert result.reasoning_effort == "provider_default"
+    assert len(providers["gpt-6-luna"].requests) == 1
+    assert len(providers["beam-free"].requests) == (2 if invalid_author else 1)
+    assert len(providers["deepseek-v4.1-flash-free"].requests) == (
+        1 if expected_model == "deepseek-v4.1-flash-free" else 0
+    )
+    first = providers["gpt-6-luna"].requests[0]
+    for provider in providers.values():
+        if provider.requests:
+            request = provider.requests[0]
+            assert request.session_id == first.session_id
+            assert request.messages == first.messages
+    assert first.reasoning_effort == "high"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("effort, expected", [(None, "max"), ("high", "high")])
+async def test_composed_note_effort_reaches_luna_wire_request(monkeypatch, effort, expected):
+    from composition_root import external_notes
+    from domain.common.enums import AppEnvironment, LogLevel
+    from infrastructure.config.settings import AppSettings
+    from infrastructure.providers.llm.opencode_go import OpenCodeGoModelProvider
+
+    calls = []
+
+    async def handler(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        assert request.url.path.endswith("/responses")
+        assert payload["model"] == "gpt-6-luna"
+        assert payload["reasoning"]["effort"] == expected
+        assert "max_output_tokens" not in payload
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-6-luna",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "test_call",
+                        "name": "submit_note_interpretation",
+                        "arguments": json.dumps(_payload()),
+                    }
+                ],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(
+            external_notes,
+            "OpenCodeGoModelProvider",
+            lambda config, **_kwargs: OpenCodeGoModelProvider(config, client=client),
+        )
+        bundle = external_notes.build_external_note_services(
+            settings=AppSettings(
+                _env_file=None,
+                app_name="tp",
+                app_env=AppEnvironment.TEST,
+                log_level=LogLevel.INFO,
+                mcp_server_name="tp",
+                default_timezone="UTC",
+                provider_timeout_seconds=1,
+                database_url="sqlite:///:memory:",
+                opencode_go_api_key="test-key",
+                external_note_analysis_model="gpt-6-luna",
+                external_note_analysis_reasoning_effort=effort,
+                external_note_cli_fallback_enabled=True,
+                external_note_cli_fallback_model="beam-free",
+                moomoo_notes_remote_enabled=False,
+            ),
+            repository=Mock(),
+            review_repository=Mock(),
+            research_uow_factory=Mock(),
+            instruments=Mock(),
+            account_snapshots=Mock(),
+            monitors=Mock(),
+            clock=SystemClock(),
+            id_generator=Uuid7IdGenerator(),
+            resilience=Mock(acquire=AsyncMock()),
+        )
+        service = bundle.service._interpretation
+        result = await service.analyze(_revision(), None)
+    assert len(calls) == 1
+    assert result.status == "SUCCEEDED"
+    assert result.model == "gpt-6-luna"
+    assert result.reasoning_effort == expected
+    assert service._fallback._model == "beam-free"
+    assert service._fallback._reasoning_effort == "provider_default"
 
 
 @pytest.mark.asyncio

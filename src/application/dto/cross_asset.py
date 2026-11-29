@@ -1,7 +1,7 @@
-"""Closed cross-asset futures/spot/basis DTOs (Phase 3A-0 scaffolding).
+"""Closed cross-asset futures/spot/basis DTOs.
 
 Output DTOs mirror frozen domain models with ``extra=forbid`` and Decimal wire
-serialization. No MCP tool surface is registered in this slice.
+serialization for the market-data capability.
 """
 
 from __future__ import annotations
@@ -18,21 +18,17 @@ from domain.common.values import parse_instrument_id
 from domain.cross_asset.basis_service import BasisLeg, BasisSnapshot
 from domain.cross_asset.enums import (
     BasisComparability,
-    ContinuousAdjustment,
     ContractLifecycleStatus,
     CurveCompleteness,
     CurveShape,
     OfferSide,
     PriceBasis,
-    RollRule,
     SettlementMethod,
     SettlementStatus,
     SpotVenueBasis,
     SpotVolumeBasis,
 )
 from domain.cross_asset.futures_models import (
-    ContinuousContractMapping,
-    ContinuousSeriesDefinition,
     FuturesContractDefinition,
     FuturesContractStatistics,
     FuturesCurveContractPoint,
@@ -152,48 +148,6 @@ class FuturesContractStatisticsDTO(_FrozenForbid):
             open_interest=value.open_interest,
             published_at=value.published_at,
             source=value.source,
-        )
-
-
-class ContinuousSeriesDefinitionDTO(_FrozenForbid):
-    instrument_id: str
-    product_id: str
-    roll_rule: RollRule
-    rank: int = Field(ge=0)
-    adjustment: ContinuousAdjustment
-    provider_methodology_version: str
-    valid_from: datetime
-    valid_to: datetime | None = None
-
-    @classmethod
-    def from_domain(cls, value: ContinuousSeriesDefinition) -> Self:
-        return cls(
-            instrument_id=value.instrument_id,
-            product_id=value.product_id,
-            roll_rule=value.roll_rule,
-            rank=value.rank,
-            adjustment=value.adjustment,
-            provider_methodology_version=value.provider_methodology_version,
-            valid_from=value.valid_from,
-            valid_to=value.valid_to,
-        )
-
-
-class ContinuousContractMappingDTO(_FrozenForbid):
-    continuous_instrument_id: str
-    contract_instrument_id: str
-    effective_from: datetime
-    mapping_source: str
-    effective_to: datetime | None = None
-
-    @classmethod
-    def from_domain(cls, value: ContinuousContractMapping) -> Self:
-        return cls(
-            continuous_instrument_id=value.continuous_instrument_id,
-            contract_instrument_id=value.contract_instrument_id,
-            effective_from=value.effective_from,
-            mapping_source=value.mapping_source,
-            effective_to=value.effective_to,
         )
 
 

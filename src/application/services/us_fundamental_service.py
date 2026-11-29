@@ -188,7 +188,11 @@ class USFundamentalService:
             if success.value.view is not view:
                 raise DataContractError("statement view does not match request")
 
-        params = {"frequency": frequency.value, "view": view.value, "limit": str(limit)}
+        # Older normalized statements did not retain the productive-assets line.
+        params = {
+            "frequency": frequency.value, "view": view.value, "limit": str(limit),
+            "statement_lines_version": "2",
+        }
         return await self._router.execute(
             market=Market.US,
             category=DataCategory.FINANCIAL_STATEMENTS,

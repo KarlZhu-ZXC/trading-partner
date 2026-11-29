@@ -21,6 +21,7 @@ def revision(version=1, **updates):
                 source_timestamp=NOW,
                 observed_at=NOW,
                 coverage=NoteCoverage.FULL,
+                related_provider_codes=(),
                 blocks=(
                     AttributedNoteBlock(
                         0, NoteSpeakerKind.USER, "USER", "Synthetic latest view", "2026-09-14"

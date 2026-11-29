@@ -7,11 +7,9 @@ API key is a request param only — never errors, logs, details, or cache keys.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
@@ -32,6 +30,7 @@ from domain.common.enums import (
 from domain.common.errors import (
     DataContractError,
     NoMarketData,
+    ProviderEntitlementError,
     ProviderNotConfigured,
     ProviderRateLimitError,
     ProviderUnavailableError,
@@ -41,13 +40,20 @@ from domain.common.time import require_aware_datetime
 from domain.instruments.models import Instrument
 from domain.market.freshness import classify_freshness
 from domain.market.models import MarketBar
+from domain.portfolio.cycle_excursion import CashDividendDeclaration, DailyExecutionPrices
 from domain.us_market.enums import USBarInterval
 from domain.us_market.models import USBarSeries, USQuote
 from infrastructure.calendars.us_market_session_calendar import XnysMarketSessionCalendar
 from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.response_values import (
+    as_decimal as _as_decimal,
+)
+from infrastructure.providers.common.response_values import (
+    loads_json_decimal as _loads_json_decimal,
+)
 from infrastructure.providers.us.alpha_vantage_key_pool import (
     AlphaVantageKeyPool,
-    classify_alpha_vantage_notice,
+    alpha_vantage_notice_error,
 )
 from infrastructure.system.clock import SystemClock
 
@@ -79,86 +85,12 @@ def _contract(message: str, *, operation: str, rule: str, **extra: object) -> Da
     return DataContractError(message, details=details)
 
 
-def _reject_duplicate_object_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    out: dict[str, object] = {}
-    for key, value in pairs:
-        if key in out:
-            raise DataContractError(
-                "JSON object contains duplicate keys",
-                details={"field": "json", "rule": "duplicate_key"},
-            )
-        out[key] = value
-    return out
-
-
-def _reject_nonfinite_constant(name: str) -> None:
-    raise DataContractError(
-        "JSON non-finite constant is not allowed",
-        details={"field": "json", "rule": "no_nan_infinity", "constant": name},
-    )
-
-
-def _loads_json_decimal(body: bytes) -> Any:
-    try:
-        text = body.decode("utf-8")
-    except UnicodeDecodeError:
-        raise DataContractError(
-            "response body is not valid UTF-8",
-            details={"field": "body", "rule": "encoding"},
-        ) from None
-    try:
-        return json.loads(
-            text,
-            parse_float=Decimal,
-            parse_int=int,
-            parse_constant=_reject_nonfinite_constant,
-            object_pairs_hook=_reject_duplicate_object_pairs,
-        )
-    except DataContractError:
-        raise
-    except (TypeError, ValueError, json.JSONDecodeError):
-        raise DataContractError(
-            "response body is not valid JSON",
-            details={"field": "body", "rule": "json"},
-        ) from None
-
-
 def _content_type_ok(headers: Mapping[str, str]) -> bool:
     raw = headers.get("content-type") or headers.get("Content-Type")
     if not isinstance(raw, str) or not raw.strip():
         return False
     lowered = raw.split(";", 1)[0].strip().casefold()
     return any(token in lowered for token in _JSON_CONTENT)
-
-
-def _as_decimal(value: object, *, field: str) -> Decimal:
-    if type(value) is Decimal:
-        if not value.is_finite():
-            raise DataContractError(
-                f"{field} must be a finite Decimal",
-                details={"field": field, "rule": "finite_decimal"},
-            )
-        return value
-    if type(value) is int and not isinstance(value, bool):
-        return Decimal(value)
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = Decimal(value.strip())
-        except Exception:
-            raise DataContractError(
-                f"{field} is not a valid decimal",
-                details={"field": field, "rule": "decimal_parse"},
-            ) from None
-        if not parsed.is_finite():
-            raise DataContractError(
-                f"{field} must be a finite Decimal",
-                details={"field": field, "rule": "finite_decimal"},
-            )
-        return parsed
-    raise DataContractError(
-        f"{field} must be a decimal number",
-        details={"field": field, "rule": "decimal_type", "type": type(value).__name__},
-    )
 
 
 def _optional_decimal(value: object, *, field: str) -> Decimal | None:
@@ -350,38 +282,13 @@ class AlphaVantageAdapter:
                 break
         if notice is None:
             return
-        notice_kind = classify_alpha_vantage_notice(notice)
-        if notice_kind == "rate_limit":
-            raise ProviderRateLimitError(
-                "Alpha Vantage rate limit or entitlement notice",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": operation,
-                    "error_type": "rate_limit",
-                },
-            )
-        if notice_kind == "api_key":
-            raise ProviderNotConfigured(
-                "Alpha Vantage API key invalid or missing",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": operation,
-                    "error_type": "api_key",
-                },
-            )
-        raise ProviderUnavailableError(
-            "Alpha Vantage returned an informational notice",
-            details={
-                "vendor": self.vendor_id.value,
-                "operation": operation,
-                "error_type": "notice",
-            },
-        )
+        raise alpha_vantage_notice_error(notice, operation=operation)
 
     async def _fetch(
         self, *, params: Mapping[str, str], operation: str
     ) -> tuple[dict[str, object], datetime]:
         last_rate_limit: ProviderRateLimitError | None = None
+        last_entitlement: ProviderEntitlementError | None = None
         for key_index, api_key in self._key_pool.ordered_candidates():
             wire = dict(params)
             wire["apikey"] = api_key  # request param only
@@ -432,9 +339,14 @@ class AlphaVantageAdapter:
             except ProviderRateLimitError as exc:
                 last_rate_limit = exc
                 continue
+            except ProviderEntitlementError as exc:
+                last_entitlement = exc
+                continue
             self._key_pool.mark_success(key_index)
             return payload, fetched_at
 
+        if last_rate_limit is None and last_entitlement is not None:
+            raise last_entitlement from None
         assert last_rate_limit is not None
         raise ProviderRateLimitError(
             "Alpha Vantage key pool exhausted by rate limits",
@@ -535,6 +447,7 @@ class AlphaVantageAdapter:
         as_of: datetime,
         start: date,
         end: date,
+        volume_key: str = _BAR_VOLUME,
     ) -> tuple[list[MarketBar], bool]:
         series = payload.get(_TS_KEY)
         if series is None:
@@ -576,7 +489,7 @@ class AlphaVantageAdapter:
             high = _as_decimal(row.get(_BAR_HIGH), field=f"bars[{day_key}].high")
             low = _as_decimal(row.get(_BAR_LOW), field=f"bars[{day_key}].low")
             close = _as_decimal(row.get(_BAR_CLOSE), field=f"bars[{day_key}].close")
-            volume = _as_decimal(row.get(_BAR_VOLUME), field=f"bars[{day_key}].volume")
+            volume = _as_decimal(row.get(volume_key), field=f"bars[{day_key}].volume")
             if volume < 0:
                 raise _contract(
                     "bar volume must be nonnegative",
@@ -693,6 +606,154 @@ class AlphaVantageAdapter:
             ),
         )
 
+    async def _daily_payload(self, symbol: str, start: date) -> tuple[dict[str, object], datetime]:
+        today = self._clock.now().astimezone(_NY).date()
+        params = {"function": "TIME_SERIES_DAILY_ADJUSTED", "symbol": symbol}
+        # The documented daily endpoint defaults to compact JSON.
+        if (today - start).days >= _COMPACT_LOOKBACK_DAYS:
+            params["outputsize"] = "full"
+        return await self._fetch(params=params, operation="bars")
+
+    async def execution_prices(
+        self, instrument: Instrument, start: date, end: date, as_of: datetime,
+    ) -> DailyExecutionPrices:
+        """Read raw session bars and independently verify split and dividend coverage."""
+        self._require_configured()
+        self._require_as_of(as_of)
+        symbol = self._require_us_instrument(instrument)
+        try:
+            payload, fetched_at = await self._daily_payload(symbol, start)
+        except ProviderEntitlementError:
+            return await self._execution_prices_from_raw(
+                instrument.instrument_id, symbol, start, end, as_of
+            )
+        bars = self._execution_bars(payload, symbol, start, end, as_of, volume_key=_BAR_VOLUME)
+        rows = payload[_TS_KEY]
+        assert isinstance(rows, dict)
+        actions = []
+        for bar in bars:
+            day = bar.timestamp.astimezone(_NY).date()
+            row = rows[day.isoformat()]
+            split = _as_decimal(row.get("8. split coefficient"), field="split_coefficient")
+            dividend = _as_decimal(row.get("7. dividend amount"), field="dividend_amount")
+            if split != 1 or dividend != 0:
+                actions.append(day)
+        return DailyExecutionPrices(
+            instrument.instrument_id, fetched_at, bars, tuple(actions),
+            ("TIME_SERIES_DAILY_ADJUSTED",),
+        )
+
+    def _execution_bars(
+        self, payload: dict[str, object], symbol: str, start: date, end: date, as_of: datetime,
+        *, volume_key: str,
+    ) -> tuple[MarketBar, ...]:
+        metadata = payload.get("Meta Data")
+        _require_response_symbol(
+            metadata.get("2. Symbol") if isinstance(metadata, dict) else None,
+            symbol=symbol, operation="execution_prices",
+        )
+        bars, non_session = self._parse_daily_series(
+            payload, operation="execution_prices", adjustment=AdjustmentMethod.NONE,
+            as_of=as_of, start=start, end=end, volume_key=volume_key,
+        )
+        if non_session or not bars:
+            raise DataContractError("No coherent regular-session daily path is available")
+        return tuple(bars)
+
+    async def _execution_prices_from_raw(
+        self, instrument_id: str, symbol: str, start: date, end: date, as_of: datetime,
+    ) -> DailyExecutionPrices:
+        reports = ("TIME_SERIES_DAILY", "SPLITS", "DIVIDENDS")
+        payload, fetched_at = await self._fetch(
+            params={"function": reports[0], "symbol": symbol, "outputsize": "compact"},
+            operation="execution_prices",
+        )
+        bars = self._execution_bars(payload, symbol, start, end, as_of, volume_key="5. volume")
+        if (
+            bars[0].timestamp.astimezone(_NY).date() != start
+            or bars[-1].timestamp.astimezone(_NY).date() != end
+        ):
+            raise DataContractError("The latest 100 as-traded daily bars do not cover this Cycle")
+        actions: set[date] = set()
+        date_fields = ("effective_date", "ex_dividend_date")
+        for report, date_field in zip(reports[1:], date_fields, strict=True):
+            action, action_fetched_at = await self._fetch(
+                params={"function": report, "symbol": symbol}, operation="execution_actions",
+            )
+            fetched_at = max(fetched_at, action_fetched_at)
+            _require_response_symbol(
+                action.get("symbol"), symbol=symbol, operation="execution_actions"
+            )
+            rows = action.get("data")
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise DataContractError("Split or dividend report could not be verified")
+            for row in rows:
+                day = _parse_ymd(row.get(date_field), field=date_field)
+                if start <= day <= end:
+                    actions.add(day)
+        return DailyExecutionPrices(
+            instrument_id, fetched_at, bars, tuple(sorted(actions)), reports
+        )
+
+    async def cash_dividend_declarations(
+        self, instrument: Instrument, ex_dates: tuple[date, ...]
+    ) -> tuple[CashDividendDeclaration, ...]:
+        self._require_configured()
+        symbol = self._require_us_instrument(instrument)
+        report, fetched_at = await self._fetch(
+            params={"function": "DIVIDENDS", "symbol": symbol}, operation="execution_actions"
+        )
+        _require_response_symbol(report.get("symbol"), symbol=symbol, operation="execution_actions")
+        rows = report.get("data")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise DataContractError("Dividend declaration report could not be verified")
+        declarations = []
+        for ex_date in ex_dates:
+            matching = [row for row in rows if row.get("ex_dividend_date") == ex_date.isoformat()]
+            if len(matching) != 1:
+                raise DataContractError("The reported ex-date has no unique dividend declaration")
+            row = matching[0]
+            payment_date = _parse_ymd(row.get("payment_date"), field="payment_date")
+            record_date = _parse_ymd(row.get("record_date"), field="record_date")
+            per_share = _as_decimal(row.get("amount"), field="dividend_amount")
+            if (
+                not ex_date <= record_date <= payment_date
+                or ex_date == payment_date
+                or per_share <= 0
+                or sum(other.get("payment_date") == payment_date.isoformat() for other in rows) != 1
+            ):
+                raise DataContractError(
+                    "Dividend amount or payable date is not independently verifiable"
+                )
+            declarations.append(
+                CashDividendDeclaration(ex_date, payment_date, per_share, fetched_at)
+            )
+        return tuple(declarations)
+
+    async def split_factors(
+        self, instrument: Instrument, start: date, end: date
+    ) -> tuple[tuple[tuple[date, Decimal], ...], datetime]:
+        self._require_configured()
+        symbol = self._require_us_instrument(instrument)
+        report, fetched_at = await self._fetch(
+            params={"function": "SPLITS", "symbol": symbol}, operation="execution_actions"
+        )
+        _require_response_symbol(
+            report.get("symbol"), symbol=symbol, operation="execution_actions"
+        )
+        rows = report.get("data")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise DataContractError("Split report could not be verified")
+        values: dict[date, Decimal] = {}
+        for row in rows:
+            day = _parse_ymd(row.get("effective_date"), field="effective_date")
+            if start < day <= end:
+                factor = _as_decimal(row.get("split_factor"), field="split_factor")
+                if not factor.is_finite() or factor <= 0 or factor == 1 or day in values:
+                    raise DataContractError("Split report has an invalid or repeated factor")
+                values[day] = factor
+        return tuple(sorted(values.items())), fetched_at
+
     async def get_bars(
         self,
         instrument: Instrument,
@@ -749,17 +810,7 @@ class AlphaVantageAdapter:
                 rule="unsupported_adjustment",
             )
 
-        today = self._clock.now().astimezone(_NY).date()
-        outputsize = "compact" if (today - start).days < _COMPACT_LOOKBACK_DAYS else "full"
-        payload, fetched_at = await self._fetch(
-            params={
-                "function": "TIME_SERIES_DAILY_ADJUSTED",
-                "symbol": symbol,
-                "outputsize": outputsize,
-                "datatype": "json",
-            },
-            operation="bars",
-        )
+        payload, fetched_at = await self._daily_payload(symbol, start)
         bars, has_non_session_bar = self._parse_daily_series(
             payload,
             operation="bars",

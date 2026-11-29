@@ -227,6 +227,29 @@ class SqlAlchemyBehaviorReviewRepository:
             )
             return tuple(_action(row) for row in rows)
 
+    def get_observation(self, observation_id: str) -> BehaviorActionObservation | None:
+        with Session(self._engine) as session:
+            row = session.get(BehaviorActionObservationRow, observation_id)
+            return _action(row) if row is not None else None
+
+    def previous_observation(
+        self, observation_id: str,
+    ) -> tuple[BehaviorReviewCohort, BehaviorActionObservation] | None:
+        with Session(self._engine) as session:
+            current = session.get(BehaviorActionObservationRow, observation_id)
+            if current is None or current.previous_observation_id is None:
+                return None
+            previous = session.get(BehaviorActionObservationRow, current.previous_observation_id)
+            if (
+                previous is None
+                or previous.stable_key != current.stable_key
+                or datetime.fromisoformat(previous.observed_at)
+                > datetime.fromisoformat(current.observed_at)
+            ):
+                return None
+            run = session.get(BehaviorReviewRunRow, previous.run_id)
+            return (_cohort(run), _action(previous)) if run is not None else None
+
     @staticmethod
     def _actions_for_run(
         session: Session,

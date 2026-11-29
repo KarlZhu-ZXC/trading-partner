@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from domain.catalyst_agenda.calendar import (
     CatalystAgendaProviderSyncResult,
@@ -16,6 +17,46 @@ from domain.common.enums import VendorId
 
 class _DTO(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, use_enum_values=True)
+
+
+class MeetingNoticeDTO(_DTO):
+    announcement_id: str
+    title: str
+    disclosure_date: date
+    source_url: str
+    published_at: AwareDatetime | None = None
+
+
+class MeetingRevisionDTO(_DTO):
+    announcement_id: str
+    predecessor_id: str
+    notice_number: str
+    change: Literal["postponed", "cancelled"]
+    previous_meeting_date: date
+    meeting_date: date | None
+    matched_by: Literal["issuer_notice_number", "prior_schedule"]
+
+
+class MeetingRevisionReviewDTO(_DTO):
+    original_id: str
+    original_notice_number: str
+    original_meeting_date: date
+    revisions: tuple[MeetingRevisionDTO, ...]
+    unverified_ids: tuple[str, ...]
+
+
+class MeetingNoticeIndexDTO(_DTO):
+    instrument_id: str
+    start: date
+    end: date
+    observed_at: datetime
+    reported_count: int
+    truncated: bool
+    notices: tuple[MeetingNoticeDTO, ...]
+    revision_review: MeetingRevisionReviewDTO | None = None
+    pages_read: int = 1
+    publication_cutoff: AwareDatetime | None = None
+    withheld_by_cutoff: int = 0
 
 
 class CatalystAgendaSyncInput(_DTO):

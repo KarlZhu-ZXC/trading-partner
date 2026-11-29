@@ -70,6 +70,7 @@ class AgendaUpsertPayload(_DTO):
 
 
 class AgendaCancelPayload(_DTO):
+    source_reference: str | None = Field(default=None, min_length=1, max_length=1_000)
     cancellation_reason: str = Field(min_length=1, max_length=1_000)
     source_visible_at: datetime | None = None
     last_verified_at: datetime | None = None

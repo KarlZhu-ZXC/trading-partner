@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import datetime
+from itertools import groupby, islice
 from typing import Any
 
 from sqlalchemy import func, select
@@ -382,43 +384,33 @@ class SqlAlchemyOpenQuestionRepository:
             raise DataContractError("OpenQuestion due limit must be between 1 and 100")
         if type(offset) is not int or offset < 0:
             raise DataContractError("OpenQuestion due offset must be non-negative")
+        due_day = func.julianday(OpenQuestionRow.due_at)
         stmt = (
-            select(OpenQuestionRow)
+            select(OpenQuestionRow, due_day)
             .where(OpenQuestionRow.status == OpenQuestionStatus.OPEN.value)
             .where(OpenQuestionRow.due_at.is_not(None))
             .where(func.julianday(OpenQuestionRow.asked_at) <= func.julianday(_due_to_db(now)))
-            .where(func.julianday(OpenQuestionRow.due_at) <= func.julianday(_due_to_db(now)))
+            .where(due_day <= func.julianday(_due_to_db(now)))
             .order_by(
-                func.julianday(OpenQuestionRow.due_at).asc(),
+                due_day.asc(),
                 OpenQuestionRow.question_id.asc(),
             )
         )
         if subject_id is not None:
             stmt = stmt.where(OpenQuestionRow.subject_id == subject_id)
-        # SQLite's Julian-day arithmetic is deliberately only a SQL candidate
-        # filter.  Decode and compare aware timestamps in Python, paging until
-        # the requested bound is filled so a near-boundary rounding artefact
-        # cannot make a complete due page look short.
-        result: list[OpenQuestion] = []
-        query_offset = offset
-        while len(result) < limit:
-            page = self._session.scalars(stmt.offset(query_offset).limit(limit)).all()
-            if not page:
-                break
-            query_offset += len(page)
-            for row in page:
-                question = _to_domain(row)
-                if (
-                    question.asked_at <= now
-                    and question.due_at is not None
-                    and question.due_at <= now
-                ):
-                    result.append(question)
-                    if len(result) >= limit:
-                        break
-            if len(page) < limit:
-                break
-        return tuple(result)
+        # SQLite rounds nearby times to the same Julian day. Order each tied
+        # group by exact time, then apply offsets to eligible questions only.
+        with self._session.execute(stmt.execution_options(yield_per=100)) as candidates:
+            def eligible_questions() -> Iterator[OpenQuestion]:
+                for _, group in groupby(candidates, key=lambda row: row[1]):
+                    questions = (_to_domain(row) for row, _ in group)
+                    ordered = sorted(
+                        (q.due_at, q.question_id, q) for q in questions
+                        if q.due_at is not None and q.asked_at <= now and q.due_at <= now
+                    )
+                    yield from (question for _, _, question in ordered)
+
+            return tuple(islice(eligible_questions(), offset, offset + limit))
 
 
 __all__ = ["SqlAlchemyOpenQuestionRepository"]

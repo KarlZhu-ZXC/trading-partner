@@ -6,12 +6,11 @@ GET chart JSON — no yfinance package. Implements ``USQuoteProvider`` + ``USBar
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -54,6 +53,12 @@ from domain.us_market.enums import USBarInterval
 from domain.us_market.models import USBarSeries, USQuote
 from infrastructure.calendars.us_market_session_calendar import XnysMarketSessionCalendar
 from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.response_values import (
+    as_decimal as _as_decimal,
+)
+from infrastructure.providers.common.response_values import (
+    loads_json_decimal as _loads_json_decimal,
+)
 from infrastructure.system.clock import SystemClock
 
 _NY = ZoneInfo("America/New_York")
@@ -104,9 +109,11 @@ def _future_daily_mode(instrument: Instrument) -> str:
     if instrument.asset_type is not AssetType.FUTURE:
         return "not_future"
     if instrument.market is Market.CME:
-        parse_cme_contract_code(instrument.symbol)
-        return "standard_metal"
+        code = parse_cme_contract_code(instrument.symbol)
+        return "date_only" if code.root == "CL" else "standard_metal"
     symbol = instrument.symbol.strip()
+    if instrument.market is Market.US and instrument.exchange == "NYMEX" and symbol == "CL=F":
+        return "date_only"
     match = re.fullmatch(r"(GC|MGC|SI|HG|PL|PA)=F", symbol)
     if instrument.market is not Market.US or match is None:
         return "unsupported"
@@ -114,7 +121,7 @@ def _future_daily_mode(instrument: Instrument) -> str:
     expected_exchange = "NYMEX" if root in {"PL", "PA"} else "COMEX"
     if instrument.exchange.upper() != expected_exchange:
         return "unsupported"
-    return "standard_metal" if root == "GC" else "date_only_metal"
+    return "standard_metal" if root == "GC" else "date_only"
 
 
 
@@ -153,88 +160,12 @@ def _contract(
     return DataContractError(message, details=details)
 
 
-def _reject_duplicate_object_pairs(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    out: dict[str, object] = {}
-    for key, value in pairs:
-        if key in out:
-            raise DataContractError(
-                "JSON object contains duplicate keys",
-                details={"field": "json", "rule": "duplicate_key"},
-            )
-        out[key] = value
-    return out
-
-
-def _reject_nonfinite_constant(name: str) -> None:
-    raise DataContractError(
-        "JSON non-finite constant is not allowed",
-        details={"field": "json", "rule": "no_nan_infinity", "constant": name},
-    )
-
-
-def _loads_json_decimal(body: bytes) -> Any:
-    try:
-        text = body.decode("utf-8")
-    except UnicodeDecodeError:
-        raise DataContractError(
-            "response body is not valid UTF-8",
-            details={"field": "body", "rule": "encoding"},
-        ) from None
-    try:
-        return json.loads(
-            text,
-            parse_float=Decimal,
-            parse_int=int,
-            parse_constant=_reject_nonfinite_constant,
-            object_pairs_hook=_reject_duplicate_object_pairs,
-        )
-    except DataContractError:
-        raise
-    except (TypeError, ValueError, json.JSONDecodeError):
-        raise DataContractError(
-            "response body is not valid JSON",
-            details={"field": "body", "rule": "json"},
-        ) from None
-
-
 def _content_type_ok(headers: Mapping[str, str]) -> bool:
     raw = headers.get("content-type") or headers.get("Content-Type")
     if not isinstance(raw, str) or not raw.strip():
         return False
     lowered = raw.split(";", 1)[0].strip().casefold()
     return any(token in lowered for token in _JSON_CONTENT)
-
-
-def _as_decimal(value: object, *, field: str) -> Decimal:
-    if type(value) is Decimal:
-        if not value.is_finite():
-            raise DataContractError(
-                f"{field} must be a finite Decimal",
-                details={"field": field, "rule": "finite_decimal"},
-            )
-        return value
-    if type(value) is int and not isinstance(value, bool):
-        return Decimal(value)
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = Decimal(value.strip())
-        except Exception:
-            raise DataContractError(
-                f"{field} is not a valid decimal",
-                details={"field": field, "rule": "decimal_parse"},
-            ) from None
-        if not parsed.is_finite():
-            raise DataContractError(
-                f"{field} must be a finite Decimal",
-                details={"field": field, "rule": "finite_decimal"},
-            )
-        return parsed
-    raise DataContractError(
-        f"{field} must be a decimal number",
-        details={"field": field, "rule": "decimal_type", "type": type(value).__name__},
-    )
 
 
 def _optional_decimal(value: object, *, field: str) -> Decimal | None:
@@ -1182,7 +1113,7 @@ class YahooFinanceAdapter:
         )
         if future_daily_mode == "standard_metal":
             parse_warnings.append(_METAL_DAILY_COMPLETION_BOUND_WARNING)
-        elif future_daily_mode in {"date_only_metal", "unsupported"}:
+        elif future_daily_mode in {"date_only", "unsupported"}:
             # A date-labelled candle cannot provide a truthful quote timestamp.
             # Actual metadata/intraday observations retain their own timestamps.
             parse_warnings.append(_FUTURES_DAILY_QUOTE_TIME_WARNING)
@@ -1260,7 +1191,7 @@ class YahooFinanceAdapter:
         initial_intraday_quote = False
         if (
             (last is None or quote_at is None)
-            and future_daily_mode in {"date_only_metal", "unsupported"}
+            and future_daily_mode in {"date_only", "unsupported"}
             and 0 <= (now - as_of).total_seconds() <= self._current_window_seconds
         ):
             # Unproved daily dates cannot bootstrap a quote timestamp. A current
@@ -1574,18 +1505,25 @@ class YahooFinanceAdapter:
                 instrument.market is Market.US
                 and instrument.asset_type in _REGULAR_SESSION_ASSETS
             ),
-            previous_daily_date_only=(future_daily_mode == "date_only_metal"),
+            previous_daily_date_only=(future_daily_mode == "date_only"),
         )
         if parse_interval is USBarInterval.ONE_DAY:
             if future_daily_mode == "standard_metal":
                 parse_warnings.append(_METAL_DAILY_COMPLETION_BOUND_WARNING)
-            elif future_daily_mode == "date_only_metal":
+            elif future_daily_mode == "date_only":
                 parse_warnings.append(_METAL_DAILY_DATE_ONLY_WARNING)
         if not bars:
             raise NoMarketData(
                 "Yahoo Finance returned no bars",
                 details={"vendor": self.vendor_id.value, "operation": "bars"},
             )
+        if symbol == "CL=F" or re.fullmatch(r"CL[FGHJKMNQUVXZ]\d{2}\.NYM", symbol):
+            # Yahoo encodes WTI ticks as binary floats. Restore NYMEX's cent tick.
+            tick = Decimal("0.01")
+            bars = [replace(
+                bar, open=bar.open.quantize(tick), high=bar.high.quantize(tick),
+                low=bar.low.quantize(tick), close=bar.close.quantize(tick),
+            ) for bar in bars]
 
         if parse_interval is USBarInterval.ONE_DAY:
             self._require_unique_daily_timestamps(bars, timezone=timezone)

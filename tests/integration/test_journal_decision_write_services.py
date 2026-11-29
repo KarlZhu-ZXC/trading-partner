@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from application.dto.playbook import PlaybookSaveInput
 from application.dto.tool_envelope import DUPLICATE_IDEMPOTENCY_KEY
 from application.services.decision_record_service import DecisionRecordService
 from application.services.evidence_service import EvidenceService
@@ -30,6 +34,7 @@ from domain.common.enums import (
     ResearchSubjectStatus,
     ResearchSubjectType,
 )
+from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
 from infrastructure.persistence.orm import (
@@ -39,11 +44,39 @@ from infrastructure.persistence.orm import (
 )
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
+from interfaces.console.playbook_api import router as playbook_router
 
 NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
 EARLIER = NOW - timedelta(hours=2)
 A_SHARE = "equity:A_SHARE:600519.SH"
 US = "equity:US:NVDA"
+
+
+def _playbook_request(number: int = 1, **changes) -> PlaybookSaveInput:
+    return PlaybookSaveInput.model_validate({
+        "title": "Synthetic reusable process",
+        "applicability": "Review a dated company release before choosing an action.",
+        "rules": [
+            "Read the original release.", "Write the condition that would invalidate the view.",
+        ],
+        "confirmed": True, "authorization_note": "Reviewed this exact synthetic rule version.",
+        "idempotency_key": f"console-playbook-00000000-0000-4000-8000-{number:012d}",
+    } | changes)
+
+
+def _playbook_decision(subject_id, clock, version, **changes):
+    return {
+        "subject_id": subject_id, "decision_type": DecisionType.NO_ACTION,
+        "title": "Synthetic process review",
+        "rationale": "The owner reviewed the exact saved rules.",
+        "decided_at": clock.now(), "decided_by": "user",
+        "confirmation_mode": ConfirmationMode.NORMAL,
+        "primary_instrument_id": US,
+        "thesis_revision_ids": (), "evidence_ids": (), "report_ids": (),
+        "supersedes_decision_id": None, "position_context_snapshot_id": None,
+        "strategy_code": version.snapshot.method_code, "strategy_version": version.version_id,
+        "idempotency_key": "synthetic-playbook-decision-" + subject_id,
+    } | changes
 
 
 def _enable_fk(engine: Engine) -> None:
@@ -330,3 +363,103 @@ def test_global_journal_and_supersede_chain(harness) -> None:  # type: ignore[no
     # default include_superseded=False → only successor visible
     assert page.data.total == 1
     assert page.data.items[0].journal_id == g2.data.journal_id
+
+
+@pytest.mark.asyncio
+async def test_playbook_versions_reuse_journal_and_pin_cross_subject_decisions(harness):
+    journal, decisions, _, _, factory, clock, ids, engine = harness
+    first_subject = _seed_case(factory, ids, clock)
+    other_subject = _seed_case(factory, ids, clock)
+    request = _playbook_request()
+    original = journal.save_playbook(request)
+    assert journal.save_playbook(request) == original
+    assert journal.playbook_receipt(request.idempotency_key) == original
+    assert journal.playbook_versions()["items"][0]["version_id"] == original.version_id
+    for subject_id in (first_subject, other_subject):
+        result = decisions.append(**_playbook_decision(subject_id, clock, original))
+        assert result.ok and result.data.strategy_version == original.version_id
+    clock.advance(60)
+    revised = journal.save_playbook(_playbook_request(
+        2, supersedes_version_id=original.version_id,
+        rules=["Inspect the dated original and its counterevidence."],
+    ))
+    assert revised.snapshot.method_code == original.snapshot.method_code
+    assert revised.supersedes_version_id == original.version_id
+    assert journal.playbook_version(original.version_id, NOW) == original
+    app = FastAPI()
+    app.state.container = SimpleNamespace(services=SimpleNamespace(journal=journal))
+    app.include_router(playbook_router)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        response = await client.post("/api/playbook/versions", json=request.model_dump(mode="json"))
+        assert response.status_code == 200 and response.json()["data"]["version_id"]
+        assert response.json()["request_id"] == request.idempotency_key
+        response = await client.get("/api/playbook/receipts/" + request.idempotency_key)
+        assert response.json() == {
+            "request_id": request.idempotency_key, "data": original.model_dump(mode="json"),
+        }
+        response = await client.get("/api/playbook/versions")
+        assert response.json()["data"]["items"]
+        pinned = await client.get("/api/playbook/versions", params={"cutoff": NOW.isoformat()})
+        assert pinned.headers["cache-control"] == "no-store"
+        assert [item["version_id"] for item in pinned.json()["data"]["items"]] == [
+            original.version_id
+        ]
+        page = await client.get(
+            "/api/playbook/versions",
+            params={"cutoff": pinned.json()["data"]["as_of"], "offset": 1},
+        )
+        assert page.json()["data"]["items"] == []
+        assert (await client.get("/api/playbook/versions", params={"offset": 1})).json()["data"][
+            "items"
+        ][0]["version_id"] == original.version_id
+        response = await client.get(
+            "/api/playbook/versions/" + original.version_id, params={"cutoff": NOW.isoformat()},
+        )
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+    with factory() as uow:
+        assert uow.decisions.get(result.data.decision_id).strategy_version == original.version_id
+    with pytest.raises(DataContractError):
+        journal.save_playbook(_playbook_request(2, title="A conflicting request"))
+    with Session(engine) as session:
+        assert len(session.scalars(select(JournalEntryRow)).all()) == 2
+        assert len(session.scalars(select(DecisionRecordRow)).all()) == 2
+
+
+def test_playbook_full_page_requires_another_version_visible_at_its_cutoff(harness):
+    journal, _, _, _, _, clock, _, _ = harness
+    versions = [journal.save_playbook(_playbook_request(number)) for number in range(1, 101)]
+    first = journal.playbook_versions()
+    assert len(first["items"]) == 100 and not first["has_more"]
+
+    cutoff = clock.now()
+    clock.advance(1)
+    journal.save_playbook(_playbook_request(101, supersedes_version_id=versions[0].version_id))
+    assert journal.playbook_versions(cutoff=cutoff) == first
+    assert journal.playbook_versions()["has_more"]
+    second = journal.playbook_versions(offset=100)
+    assert [item["version_id"] for item in second["items"]] == [versions[0].version_id]
+    assert not second["has_more"]
+
+
+@pytest.mark.parametrize("invalid", [
+    "missing_version", "wrong_method", "wrong_instrument", "future_version", "retired",
+])
+def test_playbook_decision_rejects_unavailable_or_mismatched_exact_versions(harness, invalid):
+    journal, decisions, _, _, factory, clock, ids, engine = harness
+    subject_id = _seed_case(factory, ids, clock)
+    version = journal.save_playbook(_playbook_request(
+        status="RETIRED" if invalid == "retired" else "ACTIVE", instrument_ids=[US],
+    ))
+    changes = {
+        "missing_version": {"strategy_version": None},
+        "wrong_method": {"strategy_code": "playbook:" + "f" * 64},
+        "wrong_instrument": {"primary_instrument_id": A_SHARE},
+        "future_version": {"decided_at": EARLIER},
+        "retired": {},
+    }[invalid]
+    assert not decisions.append(**_playbook_decision(subject_id, clock, version, **changes)).ok
+    with Session(engine) as session:
+        assert not session.scalars(select(DecisionRecordRow)).first()

@@ -7,7 +7,6 @@ and JSON-native datetimes.
 
 from __future__ import annotations
 
-import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Self
@@ -18,7 +17,7 @@ from application.dto.financial_quality import (
     FinancialQualityMetricDTO,
     derive_financial_quality_metrics,
 )
-from application.dto.market import DecimalWire
+from application.dto.market import DecimalWire, require_exact_date_wire
 from application.dto.us_context import USNewsArticleDTO
 from domain.common.enums import AssetType, Market
 from domain.common.errors import TradingPartnerError
@@ -47,20 +46,7 @@ from domain.us_research.models import (
     USStatementPeriod,
 )
 
-_DATE_WIRE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _EQUITY_ONLY = frozenset({AssetType.EQUITY})
-
-
-def _require_exact_date_wire(value: object) -> object:
-    if value is None:
-        return value
-    if isinstance(value, datetime):
-        raise ValueError("must be an exact date, not datetime")
-    if isinstance(value, str) and not _DATE_WIRE_RE.fullmatch(value):
-        raise ValueError("must use YYYY-MM-DD date format")
-    if not isinstance(value, (date, str)):
-        raise ValueError("must be an exact date")
-    return value
 
 
 class _FrozenForbid(BaseModel):
@@ -151,7 +137,7 @@ class USGetFilingsInput(_FrozenForbid):
     @field_validator("start", "end", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @model_validator(mode="after")
     def _inclusive_range(self) -> Self:
@@ -180,7 +166,7 @@ class USGetInsiderActivityInput(_FrozenForbid):
     @field_validator("start", "end", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @model_validator(mode="after")
     def _inclusive_range(self) -> Self:
@@ -240,7 +226,7 @@ class EventsSearchInput(_FrozenForbid):
     @field_validator("start", "end", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @model_validator(mode="after")
     def _inclusive_range(self) -> Self:

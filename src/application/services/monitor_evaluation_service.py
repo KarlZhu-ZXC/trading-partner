@@ -28,6 +28,7 @@ from application.services.monitor_notification_rendering import (
     _RISK_RANK,
     _append_judgment_notification,
     _append_model_analysis,
+    _data_recovery_detail,
     _data_recovery_message,
     _latest_completed_session,
     _notification_messages,
@@ -159,6 +160,7 @@ class MonitorEvaluationService:
         states: list[MonitorRuleState] = []
         events: list[MonitorEvent] = []
         notifications: list[NotificationMessage] = []
+        recovery_details: list[tuple[str, str]] = []
         observations: list[MonitorRunObservation] = []
         judgments: list[MonitorJudgment] = []
         warnings = list(selection_warnings)
@@ -408,15 +410,12 @@ class MonitorEvaluationService:
                             else judgment_notification
                         )
                 if data_recovered and request.cadence not in _POST_MARKET_CADENCES:
-                    notifications.append(
-                        _data_recovery_message(
-                            run_id=run_id,
+                    recovery_details.append(
+                        _data_recovery_detail(
                             monitor=monitor,
                             observations=tuple(monitor_observations),
                             recovered=data_recovered,
                             data_sources=tuple(dict.fromkeys(monitor_sources)),
-                            id_generator=self._ids,
-                            created_at=self._clock.now(),
                         )
                     )
 
@@ -449,6 +448,15 @@ class MonitorEvaluationService:
             observations=tuple(observations),
             execution_effect=False,
         )
+        if recovery_details:
+            notifications.append(
+                _data_recovery_message(
+                    run_id=run.run_id,
+                    details=recovery_details,
+                    id_generator=self._ids,
+                    created_at=run.completed_at,
+                )
+            )
         if (
             run.cadence
             in {

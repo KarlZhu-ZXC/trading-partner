@@ -25,6 +25,8 @@ class NoteHistoryMetadata:
     coverage: NoteCoverage
     observed_at: datetime
     source_timestamp: datetime | None
+    related_provider_codes: tuple[str, ...] = ()
+    current_instrument_id: str | None = None
 
 
 class ExternalNoteRepository(Protocol):
@@ -35,6 +37,10 @@ class ExternalNoteRepository(Protocol):
     def latest_revision(self, note_id: str) -> ExternalNoteRevision | None: ...
 
     def revision_by_id(self, note_revision_id: str) -> ExternalNoteRevision | None: ...
+
+    def revision_metadata(self, note_revision_id: str) -> NoteHistoryMetadata | None:
+        """Read immutable Moomoo revision metadata without loading private content."""
+        ...
 
     def previous_revision(
         self, note_id: str, before_version: int
@@ -62,6 +68,10 @@ class ExternalNoteRepository(Protocol):
         self, note_revision_id: str
     ) -> ExternalNoteInterpretation | None: ...
 
+    def interpretations_for_revisions(
+        self, note_revision_ids: tuple[str, ...]
+    ) -> dict[str, ExternalNoteInterpretation]: ...
+
     def append_sync_receipt(self, value: ExternalNoteSyncReceipt) -> None: ...
 
     def list_revisions_for_instrument(
@@ -70,7 +80,9 @@ class ExternalNoteRepository(Protocol):
         *,
         observed_after: datetime | None = None,
         observed_through: datetime | None = None,
-    ) -> tuple[ExternalNoteRevision, ...]: ...
+    ) -> tuple[ExternalNoteRevision, ...]:
+        """Candidates selected by current identity or historical provider code."""
+        ...
 
     def list_latest(
         self, limit: int = 100

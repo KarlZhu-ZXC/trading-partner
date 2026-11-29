@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 
-from sqlalchemy import event, select
+from sqlalchemy import case, event, func, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Mapper, Session
+from sqlalchemy.sql.selectable import Subquery
 
 from domain.common.enums import CandidateKind, CandidateStatus, ConfirmationMode
 from domain.common.errors import (
@@ -16,7 +18,7 @@ from domain.common.errors import (
     DataContractError,
 )
 from domain.research.models import CandidateThesisRevision
-from infrastructure.persistence.orm import CandidateThesisRevisionRow
+from infrastructure.persistence.orm import CandidateThesisRevisionRow, SystemAuditLogRow
 from infrastructure.persistence.repositories._mapping import (
     dt_from_db,
     dt_opt_from_db,
@@ -140,6 +142,39 @@ class SqlAlchemyCandidateThesisRevisionRepository:
             )
         return _to_domain(row)
 
+    def confirmed_for_thesis_revision(self, revision_id: str) -> CandidateThesisRevision | None:
+        candidate = CandidateThesisRevisionRow
+        audit = self._thesis_confirmations()
+        rows = self._session.scalars(
+            select(candidate).join(
+                audit, audit.c.candidate_id == candidate.candidate_id,
+            ).where(
+                audit.c.revision_id == revision_id,
+                candidate.kind == CandidateKind.THESIS_REVISION.value,
+                candidate.status == CandidateStatus.CONFIRMED.value,
+            ).limit(2)
+        ).all()
+        return _to_domain(rows[0]) if len(rows) == 1 else None
+
+    def confirmed_thesis_revision_id(self, candidate_id: str) -> str | None:
+        audit = self._thesis_confirmations()
+        rows = self._session.scalars(
+            select(audit.c.revision_id).where(audit.c.candidate_id == candidate_id).limit(2)
+        ).all()
+        return rows[0] if len(rows) == 1 and isinstance(rows[0], str) else None
+
+    @staticmethod
+    def _thesis_confirmations() -> Subquery:
+        audit = SystemAuditLogRow
+        payload = case((func.json_valid(audit.payload_json) == 1, audit.payload_json), else_="{}")
+        return select(
+            func.json_extract(payload, "$.candidate_id").label("candidate_id"),
+            func.json_extract(payload, "$.affected_entity_id").label("revision_id"),
+        ).where(
+            audit.event_type == "phase1b.candidate.confirmed",
+            func.json_extract(payload, "$.affected_entity_type") == "thesis_revision",
+        ).subquery()
+
     def get_by_idempotency_key(self, idempotency_key: str) -> CandidateThesisRevision | None:
         stmt = select(CandidateThesisRevisionRow).where(
             CandidateThesisRevisionRow.idempotency_key == idempotency_key
@@ -148,6 +183,80 @@ class SqlAlchemyCandidateThesisRevisionRepository:
         if row is None:
             return None
         return _to_domain(row)
+
+    def confirmed_question_changes(
+        self, subject_id: str, *, through: datetime, limit: int, after: datetime | None = None,
+        question_id: str | None = None,
+        before_version: int | None = None,
+    ) -> tuple[CandidateThesisRevision, ...]:
+        candidate = CandidateThesisRevisionRow
+        reviewed = func.julianday(candidate.reviewed_at)
+        stmt = select(candidate).where(
+            candidate.subject_id == subject_id,
+            candidate.kind == CandidateKind.OPEN_QUESTION.value,
+            candidate.status == CandidateStatus.CONFIRMED.value,
+            reviewed <= func.julianday(dt_to_db(through)),
+        ).order_by(reviewed.desc(), candidate.candidate_id.asc())
+        if after is not None:
+            stmt = stmt.where(reviewed >= func.julianday(dt_to_db(after)))
+        if question_id is not None or before_version is not None:
+            payload = case(
+                (func.json_valid(candidate.payload_json) == 1, candidate.payload_json), else_="{}",
+            )
+            if question_id is not None:
+                stmt = stmt.where(func.json_extract(payload, "$.question_id") == question_id)
+            if before_version is not None:
+                stmt = stmt.where(
+                    func.json_type(payload, "$.expected_version") == "integer",
+                    func.json_extract(payload, "$.expected_version") < before_version,
+                )
+        result = []
+        with self._session.scalars(stmt.execution_options(yield_per=100)) as rows:
+            for row in rows:
+                item = _to_domain(row)
+                if (item.reviewed_at is not None and item.reviewed_at <= through
+                    and (after is None or item.reviewed_at > after)):
+                    result.append(item)
+                    if len(result) == limit:
+                        break
+        return tuple(result)
+
+    def confirmed_question_creations(
+        self, subject_id: str, question_ids: tuple[str, ...], *, through: datetime,
+    ) -> dict[str, CandidateThesisRevision]:
+        candidate = CandidateThesisRevisionRow
+        audit = SystemAuditLogRow
+        payload = case((func.json_valid(audit.payload_json) == 1, audit.payload_json), else_="{}")
+        question_id = func.json_extract(payload, "$.affected_entity_id")
+        proposal = case(
+            (func.json_valid(candidate.payload_json) == 1, candidate.payload_json), else_="{}",
+        )
+        stmt = select(question_id, candidate, audit.recorded_at).join(
+            audit, func.json_extract(payload, "$.candidate_id") == candidate.candidate_id,
+        ).where(
+            audit.event_type == "phase1b.candidate.confirmed",
+            func.json_extract(payload, "$.affected_entity_type") == "open_question",
+            candidate.subject_id == subject_id,
+            candidate.kind == CandidateKind.OPEN_QUESTION.value,
+            candidate.status == CandidateStatus.CONFIRMED.value,
+            func.json_extract(proposal, "$.action") == "create",
+            func.julianday(audit.recorded_at) <= func.julianday(dt_to_db(through)),
+        )
+        requested = set(question_ids)
+        question_counts: Counter[str] = Counter()
+        candidate_counts: Counter[str] = Counter()
+        matches: dict[str, CandidateThesisRevision] = {}
+        for identity, row, recorded_at in self._session.execute(stmt):
+            if dt_from_db(recorded_at, field_name="recorded_at") > through:
+                continue
+            candidate_counts[row.candidate_id] += 1
+            if identity in requested:
+                question_counts[identity] += 1
+                matches[identity] = _to_domain(row)
+        return {
+            identity: item for identity, item in matches.items()
+            if question_counts[identity] == candidate_counts[item.candidate_id] == 1
+        }
 
     def list(
         self,

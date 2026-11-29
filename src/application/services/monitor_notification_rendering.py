@@ -9,6 +9,7 @@ evaluation and message formatting evolve independently; contracts unchanged.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -36,6 +37,7 @@ from domain.monitoring.models import (
 )
 from domain.notifications.enums import NotificationChannel, NotificationSourceType
 from domain.notifications.models import NotificationMessage
+from domain.notifications.rendering import TELEGRAM_MAX_TEXT_LENGTH
 from domain.risk.enums import RiskOverallStatus
 from domain.trade_plan.enums import TradePlanFactType
 
@@ -332,16 +334,13 @@ def _data_interruption_message(
     )
 
 
-def _data_recovery_message(
+def _data_recovery_detail(
     *,
-    run_id: str,
     monitor: MonitorDefinition,
     observations: tuple[MonitorRunObservation, ...],
     recovered: tuple[MonitorRunObservation, ...],
     data_sources: tuple[str, ...],
-    id_generator: IdGenerator,
-    created_at: datetime,
-) -> NotificationMessage:
+) -> tuple[str, str]:
     context = _notification_price_context(monitor, recovered, {})
     symbol = _operational_symbols(monitor, recovered)
     lines = [
@@ -356,14 +355,39 @@ def _data_recovery_message(
         lines.append("其他规则仍有数据不可用；本次仅表示上述规则恢复。")
     if data_sources:
         lines.append(f"数据来源：{', '.join(data_sources)}")
-    lines.append("说明：这里只表示数据源恢复，不代表价格上涨或行情转好。")
+    return symbol, "\n".join(lines)
+
+
+def _data_recovery_message(
+    *,
+    run_id: str,
+    details: Sequence[tuple[str, str]],
+    id_generator: IdGenerator,
+    created_at: datetime,
+) -> NotificationMessage:
+    footer = "说明：这里只表示数据源恢复，不代表价格上涨或行情转好。"
+    title = (
+        f"🔵 {details[0][0]} · 数据恢复"
+        if len(details) == 1
+        else f"🔵 数据恢复 · {len(details)} 个 Monitor"
+    )
+    overflow = "其余恢复明细请在 Console 查看本次运行。"
+    body_parts: list[str] = []
+    available = TELEGRAM_MAX_TEXT_LENGTH - len(footer) - len(overflow) - 1
+    for _symbol, detail in details:
+        if len(detail) + 2 > available:
+            body_parts.append(overflow)
+            break
+        body_parts.append(detail)
+        available -= len(detail) + 2
+    body = "\n\n".join(body_parts) + "\n" + footer
     return NotificationMessage(
         notification_id=id_generator.new(EntityIdPrefix.MONITOR_NOTIFICATION),
         source_type=NotificationSourceType.MONITOR_RUN,
         source_id=run_id,
         channel=NotificationChannel.TELEGRAM,
-        title=f"🔵 {symbol} · 数据恢复",
-        body="\n".join(lines),
+        title=title,
+        body=body,
         created_at=created_at,
     )
 

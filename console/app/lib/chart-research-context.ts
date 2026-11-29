@@ -1,8 +1,18 @@
 import type { InteractiveTechnicalScene, TechnicalChartTimeframe } from "../components/interactive-technical-chart";
+import { historicalTime } from "./historical-trade-plan.ts";
 import { DATE_LABEL_TIME_LIMITATION, type ChartDisclosure } from "./technical-disclosures.ts";
+
+export function chartCutoffTime(value: string) {
+  return historicalTime(value.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/u, "$1:00$2"));
+}
 
 export function hasDateLabelTimes(timeframe: TechnicalChartTimeframe): boolean {
   return timeframe.smart_money?.limitations?.includes(DATE_LABEL_TIME_LIMITATION) ?? false;
+}
+
+export function chartZones(timeframe: TechnicalChartTimeframe) {
+  const smc = timeframe.smart_money;
+  return smc ? [...smc.value_zones, ...smc.order_blocks, ...smc.fair_value_gaps, ...(smc.breaker_blocks ?? [])] : [];
 }
 
 export type ChartStructure = { id: string; kind: string; occurred_at: string; confirmed_at: string; status: string; values: string; };
@@ -14,9 +24,18 @@ export function chartStructures(timeframe: TechnicalChartTimeframe, cutoff?: str
     ...(smc.swings ?? []).map((e, i) => ({ id: `swing-${i}`, kind: `${e.scope} ${e.label}`, occurred_at: e.occurred_at, confirmed_at: e.confirmed_at, status: "confirmed", values: e.price })),
     ...smc.structure_events.map((e, i) => ({ id: `event-${i}`, kind: `${e.scope} ${e.event} ${e.direction}`, occurred_at: e.occurred_at, confirmed_at: e.occurred_at, status: "confirmed", values: e.price })),
     ...smc.liquidity_levels.map((e, i) => ({ id: `liquidity-${i}`, kind: e.kind, occurred_at: e.second_swing_at, confirmed_at: e.confirmed_at, status: e.status, values: e.price })),
-    ...[...smc.value_zones, ...smc.order_blocks, ...smc.fair_value_gaps].map((e, i) => ({ id: `zone-${i}`, kind: `${e.scope} ${e.kind}`, occurred_at: e.created_at, confirmed_at: e.confirmed_at, status: e.status, values: `${e.low} – ${e.high}` })),
+    ...chartZones(timeframe).map((e, i) => ({ id: `zone-${i}`, kind: `${e.scope} ${e.kind}${e.kind === "breaker_block" ? ` ${e.direction}` : ""}`, occurred_at: e.created_at, confirmed_at: e.confirmed_at, status: e.status, values: `${e.low} – ${e.high}` })),
+    ...smc.liquidity_levels.flatMap((level, index) => (level.events ?? []).map((event, position) => ({
+      id: `liquidity-event-${index}-${position}`, kind: `${level.kind} ${event.kind}`,
+      occurred_at: event.bar_at, confirmed_at: event.bar_at, status: "observed",
+      values: `Level ${level.price} ± ${level.tolerance} · Open ${event.open_price} · Extreme ${event.extreme_price} · Close ${event.close_price}${event.breakout_at ? ` · Breakout ${event.breakout_at}` : ""}`,
+    }))),
   ];
-  return rows.filter((r) => Number.isFinite(Date.parse(r.confirmed_at)) && (!cutoff || Date.parse(r.confirmed_at) <= Date.parse(cutoff)));
+  const bound = cutoff ? chartCutoffTime(cutoff) : null;
+  return rows.filter(row => {
+    const confirmed = historicalTime(row.confirmed_at);
+    return confirmed !== null && (!cutoff || (bound !== null && confirmed <= bound));
+  });
 }
 export type ChartResearchContext = {
   version: 1; id: string; created_at: string; instrument_id: string; subject_id: string;
@@ -64,8 +83,11 @@ export function readChartResearchContext(storage: StorageLike, id: string, instr
       || !validDisclosures(value.disclosures)
       || (value.cutoff !== null && contextHasDateLabelTimes(value))
       || !["id", "kind", "occurred_at", "confirmed_at", "status", "values"].every((key) => typeof (value.structure as unknown as Record<string, unknown>)[key] === "string")
-      || !Number.isFinite(Date.parse(value.structure.confirmed_at))
-      || (value.cutoff !== null && (!Number.isFinite(Date.parse(value.cutoff)) || Date.parse(value.structure.confirmed_at) > Date.parse(value.cutoff)))) return null;
+      || historicalTime(value.structure.confirmed_at) === null) return null;
+    if (value.cutoff !== null) {
+      const bound = chartCutoffTime(value.cutoff);
+      if (bound === null || historicalTime(value.structure.confirmed_at)! > bound) return null;
+    }
     return value;
   } catch { return null; }
 }

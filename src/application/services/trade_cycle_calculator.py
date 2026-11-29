@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
+from domain.attribution.enums import LotDirection
+from domain.attribution.lot_matching import consume_lots
 from domain.attribution.models import PositionBasisCheckpoint
 from domain.common.enums import VendorId
 from domain.portfolio.enums import (
@@ -26,6 +28,7 @@ class _Lot:
     quantity: Decimal
     price: Decimal | None
     fee_per_unit: Decimal | None
+    direction: LotDirection = LotDirection.LONG
 
 
 @dataclass(slots=True)
@@ -38,6 +41,7 @@ class _Cycle:
     opened_at: datetime | None
     reentry_of_cycle_id: str | None
     activity_ids: list[str] = field(default_factory=list)
+    basis_checkpoint_ids: list[str] = field(default_factory=list)
     lots: deque[_Lot] = field(default_factory=deque)
     opening_count: int = 0
     add_count: int = 0
@@ -81,8 +85,8 @@ class TradeCycleCalculator:
         limit: int | None = 200,
         coverage_warning_codes: tuple[str, ...] = (),
     ) -> TradeCycleProjection:
-        groups: dict[tuple[str, str, str], _Cycle] = {}
-        last_cycle_ids: dict[tuple[str, str, str], str] = {}
+        groups: dict[tuple[VendorId, str, str, str], _Cycle] = {}
+        last_cycle_ids: dict[tuple[VendorId, str, str, str], str] = {}
         completed: list[TradeCycle] = []
         transaction_scopes = {
             (item.provider, item.account_ref, item.instrument_id, item.currency)
@@ -101,18 +105,28 @@ class TradeCycleCalculator:
             )
             in transaction_scopes
         )
-        replaced_activity_ids = {
-            item.replaces_activity_id
+        replacement_checkpoints = {
+            (item.provider, item.account_ref, item.instrument_id,
+             item.currency, item.replaces_activity_id): item
             for item in applicable_checkpoints
             if item.replaces_activity_id is not None
         }
+        def is_replaced(item: AccountTransaction) -> bool:
+            if item.instrument_id is None:
+                return False
+            checkpoint = replacement_checkpoints.get((
+                item.provider, item.account_ref, item.instrument_id,
+                item.currency, item.provider_transaction_id,
+            ))
+            return checkpoint is not None and checkpoint.replaces_position_import(item)
+
         events: list[
             tuple[datetime, int, str, AccountTransaction | PositionBasisCheckpoint]
         ] = [
             (item.occurred_at, 0, item.provider_transaction_id, item)
             for item in transactions
             if item.kind is AccountTransactionKind.TRADE
-            and item.provider_transaction_id not in replaced_activity_ids
+            and not is_replaced(item)
         ]
         events.extend(
             (item.effective_at, 1, item.checkpoint_id, item)
@@ -121,12 +135,11 @@ class TradeCycleCalculator:
         events.sort(key=lambda item: (item[0], item[1], item[2]))
         for _, _, _, event in events:
             if isinstance(event, PositionBasisCheckpoint):
-                key = (event.account_ref, event.instrument_id, event.currency)
+                key = (event.provider, event.account_ref, event.instrument_id, event.currency)
                 current = groups.get(key)
                 if current is None:
                     current = _Cycle(
                         cycle_id=self._cycle_id(
-                            event.provider,
                             *key,
                             event.checkpoint_id,
                         ),
@@ -151,17 +164,20 @@ class TradeCycleCalculator:
                 current.maximum_deployed = max(
                     current.maximum_deployed, event.total_cost_basis
                 )
+                current.warnings.add("CYCLE_COST_BASIS_REBASED")
+                current.basis_checkpoint_ids.append(event.checkpoint_id)
                 continue
             activity = event
             assert activity.instrument_id is not None
             assert activity.quantity is not None
-            key = (activity.account_ref, activity.instrument_id, activity.currency)
+            key = (
+                activity.provider, activity.account_ref, activity.instrument_id, activity.currency,
+            )
             current = groups.get(key)
             if activity.side is AccountTransactionSide.BUY:
                 if current is None:
                     current = _Cycle(
                         cycle_id=self._cycle_id(
-                            activity.provider,
                             *key,
                             activity.provider_transaction_id,
                         ),
@@ -182,7 +198,6 @@ class TradeCycleCalculator:
             if current is None:
                 unresolved = _Cycle(
                     cycle_id=self._cycle_id(
-                        activity.provider,
                         *key,
                         activity.provider_transaction_id,
                     ),
@@ -321,28 +336,19 @@ class TradeCycleCalculator:
         sell_fee_per_unit = (
             activity.fees / activity.quantity if activity.fees is not None else None
         )
-        remaining = activity.quantity
-        matched_total = Decimal(0)
-        while remaining > 0 and current.lots:
-            lot = current.lots[0]
-            matched = min(remaining, lot.quantity)
-            if activity.price is None or lot.price is None:
+        matches, remaining = consume_lots(current.lots, activity.quantity)
+        for match in matches:
+            gross, net = match.pnl(activity.price, sell_fee_per_unit)
+            if gross is None:
                 current.gross_complete = False
                 current.net_complete = False
             else:
-                gross = (activity.price - lot.price) * matched
                 current.gross_realized += gross
-                if lot.fee_per_unit is None or sell_fee_per_unit is None:
+                if net is None:
                     current.net_complete = False
                 else:
-                    current.net_realized += gross - (
-                        lot.fee_per_unit + sell_fee_per_unit
-                    ) * matched
-            lot.quantity -= matched
-            remaining -= matched
-            matched_total += matched
-            if lot.quantity == 0:
-                current.lots.popleft()
+                    current.net_realized += net
+        matched_total = activity.quantity - remaining
         current.quantity = max(Decimal(0), current.quantity - matched_total)
         if remaining > 0:
             current.unresolved = True
@@ -389,6 +395,7 @@ class TradeCycleCalculator:
             and deployed is not None
             else None
         )
+        original_basis = not current.basis_checkpoint_ids
         return TradeCycle(
             cycle_id=current.cycle_id,
             account_ref=current.account_ref,
@@ -410,17 +417,20 @@ class TradeCycleCalculator:
             ending_quantity=current.quantity,
             current_average_cost=current_average_cost,
             gross_realized_pnl=(
-                current.gross_realized if current.gross_complete else None
+                current.gross_realized if original_basis and current.gross_complete else None
             ),
-            net_realized_pnl=(current.net_realized if current.net_complete else None),
+            net_realized_pnl=(
+                current.net_realized if original_basis and current.net_complete else None
+            ),
             maximum_deployed_capital=(
-                current.maximum_deployed if current.deployed_complete else None
+                current.maximum_deployed if original_basis and current.deployed_complete else None
             ),
             holding_duration_seconds=duration,
             reentry_of_cycle_id=current.reentry_of_cycle_id,
             quality=quality,
             warning_codes=tuple(sorted(current.warnings)),
             algorithm_version=self.algorithm_version,
+            basis_checkpoint_ids=tuple(dict.fromkeys(current.basis_checkpoint_ids)),
         )
 
 

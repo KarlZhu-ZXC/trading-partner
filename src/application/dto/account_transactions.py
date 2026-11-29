@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from application.dto.market import DecimalWire
 from domain.common.enums import VendorId
@@ -89,6 +90,9 @@ class AccountTransactionDTO(_DTO):
     def from_domain(cls, value: AccountTransaction) -> AccountTransactionDTO:
         return cls.model_validate(value)
 
+    def to_domain(self) -> AccountTransaction:
+        return AccountTransaction(**self.model_dump())
+
 
 class AccountActivityCoverageReceiptDTO(_DTO):
     receipt_id: str
@@ -129,6 +133,17 @@ class AccountTransactionsDTO(_DTO):
 class AccountActivityCoverageDTO(_DTO):
     receipts: tuple[AccountActivityCoverageReceiptDTO, ...]
     overall_status: AccountActivityCoverageStatus
+
+
+type AccountCoverageGapReason = Literal[
+    "TIME_WINDOW", "ACTIVITY_TYPES", "SPLIT_ACTIVITY_TYPES", "RECEIPT_INCOMPLETE"
+]
+
+
+class AccountCoverageDiagnosisDTO(_DTO):
+    reason: AccountCoverageGapReason
+    receipt_warning_codes: tuple[str, ...] = ()
+    activity_kinds_without_continuous_coverage: tuple[AccountTransactionKind, ...] = ()
 
 
 class TradeCycleQueryInput(_DTO):
@@ -172,6 +187,16 @@ class TradeCycleQueryInput(_DTO):
         if self.start is not None and self.end is not None and self.start > self.end:
             raise ValueError("start must be <= end")
         return self
+
+
+class CycleExcursionQuery(_DTO):
+    cycle_id: str = Field(min_length=1, max_length=160)
+    provider: VendorId
+    account_ref: str = Field(min_length=1, max_length=128)
+    instrument_id: str = Field(min_length=1, max_length=200)
+    closed_at: AwareDatetime
+    activity_ids: tuple[str, ...] = Field(min_length=2, max_length=5000)
+    allow_pre_fee: bool = False
 
 
 class TradeCycleDTO(_DTO):

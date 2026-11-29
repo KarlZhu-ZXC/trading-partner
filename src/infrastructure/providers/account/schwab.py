@@ -12,8 +12,10 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -45,9 +47,11 @@ from domain.common.time import require_aware_datetime
 from domain.common.values import build_instrument_id, parse_instrument_id
 from domain.execution.models import (
     BrokerExecutionAccountState,
+    BrokerExecutionTime,
     BrokerOrderStatusObservation,
     BrokerOrderSubmission,
     BrokerQuoteObservation,
+    QuoteTimeBasis,
 )
 from domain.portfolio.enums import (
     AccountEnvironment,
@@ -58,6 +62,9 @@ from domain.portfolio.enums import (
     AccountTransactionSide,
 )
 from domain.portfolio.models import (
+    SCHWAB_BANK_SWEEP_MAPPING_VERSION,
+    SCHWAB_SUBACCOUNT_TRANSFER_MAPPING_VERSION,
+    SCHWAB_TRADE_FEE_MAPPING_VERSION,
     AccountActivityBatch,
     AccountOpenOrder,
     AccountPosition,
@@ -68,8 +75,27 @@ from domain.portfolio.models import (
 from infrastructure.system.clock import SystemClock
 
 _BASE_URL = "https://api.schwabapi.com"
+_READ_AUTH_FAILURES = {
+    "access_denied", "invalid_client", "invalid_grant", "invalid_token",
+    "missing_token", "token_expired", "token_invalid", "unauthorized_client",
+}
 _MAX_BROKER_QUOTE_CLOCK_SKEW = timedelta(seconds=5)
+_EXECUTION_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}:?\d{2})"
+)
 _DESCRIPTION_SYMBOL_TOKEN = re.compile(r"(?<![A-Z0-9.])[A-Z][A-Z0-9.]{1,9}(?![A-Z0-9.])")
+_BANK_SWEEP_DIRECTIONS = {
+    "BANK SWEEP FR BROKERAGE": 1,
+    "BANK SWEEP TO BROKERAGE": -1,
+    "BROKERAGE SWEEP FR BANK": 1,
+    "BROKERAGE SWEEP TO BANK": -1,
+}
+_SUBACCOUNT_TRANSFER_DIRECTIONS = {
+    ("CASH", "TRF FDS FRM TYPE 2"): 1,
+    ("CASH", "TRF FDS TO TYPE 2"): -1,
+    ("MARGIN", "TRF FDS FRM TYPE 1"): 1,
+    ("MARGIN", "TRF FDS TO TYPE 1"): -1,
+}
 
 _ACTIVE_ORDER_STATUSES = frozenset(
     {
@@ -95,6 +121,7 @@ class SchwabReadClient(Protocol):
     def account_numbers(self) -> object: ...
     def accounts_with_positions(self) -> object: ...
     def orders(self, account_hash: str, start: datetime, end: datetime) -> object: ...
+    def get_order(self, account_hash: str, broker_order_id: str) -> object: ...
     def quote(self, symbol: str) -> object: ...
     def transactions(
         self,
@@ -115,6 +142,22 @@ class SchwabOrderClient(Protocol):
     def place_order(self, account_hash: str, payload: Mapping[str, object]) -> str: ...
     def get_order(self, account_hash: str, broker_order_id: str) -> object: ...
     def cancel_order(self, account_hash: str, broker_order_id: str) -> None: ...
+
+
+def _schwab_read_authorization_failed(error: Exception) -> bool:
+    try:
+        from authlib.integrations.base_client.errors import OAuthError
+    except ImportError:
+        return False
+    if not isinstance(error, OAuthError):
+        return False
+    if isinstance(error.error, str) and error.error in _READ_AUTH_FAILURES:
+        return True
+    # Schwab can wrap invalid_grant in the token endpoint's description.
+    description = error.description
+    return isinstance(description, str) and bool(
+        re.search(r"\binvalid_grant\b", description, re.I)
+    )
 
 
 class SchwabPyReadClient:
@@ -170,6 +213,12 @@ class SchwabPyReadClient:
             operation="orders",
         )
 
+    def get_order(self, account_hash: str, broker_order_id: str) -> object:
+        return self._get(
+            f"/trader/v1/accounts/{account_hash}/orders/{broker_order_id}",
+            operation="order_detail",
+        )
+
     def quote(self, symbol: str) -> object:
         return self._get(
             "/marketdata/v1/quotes",
@@ -209,7 +258,12 @@ class SchwabPyReadClient:
             response = self._client.session.request(
                 "GET", f"{_BASE_URL}{path}", params=dict(params or {}) or None
             )
-        except Exception:
+        except Exception as error:
+            if _schwab_read_authorization_failed(error):
+                raise ProviderAuthenticationError(
+                    "Schwab authorization could not be verified",
+                    details={**base_details, "error_type": "oauth_rejected"},
+                ) from None
             raise ProviderUnavailableError(
                 "Schwab read request failed",
                 details={**base_details, "error_type": "transport_failure"},
@@ -420,7 +474,11 @@ class SchwabBrokerQuoteAdapter:
             root = _mapping(payload, "quote response")
             row = _mapping(root.get(symbol) or root.get(symbol.upper()), "quote instrument")
             quote = _mapping(row.get("quote"), "quote")
-            quote_millis = quote.get("quoteTime") or quote.get("tradeTime")
+            provider_quote_millis = quote.get("quoteTime")
+            quote_millis = provider_quote_millis or quote.get("tradeTime")
+            time_basis: QuoteTimeBasis = (
+                "provider_quote_time" if provider_quote_millis else "provider_trade_time"
+            )
             if not isinstance(quote_millis, int | float):
                 raise DataContractError(
                     "Schwab quote timestamp is missing",
@@ -439,6 +497,7 @@ class SchwabBrokerQuoteAdapter:
                 # of comparing against the pre-request ``as_of`` instant.
                 quote_at = retrieved_at
                 source = "schwab_retrieval_time"
+                time_basis = "local_retrieval_time"
             return BrokerQuoteObservation(
                 instrument_id=instrument_id,
                 symbol=symbol,
@@ -447,6 +506,7 @@ class SchwabBrokerQuoteAdapter:
                 ask=_decimal(quote.get("askPrice")),
                 last=_decimal(quote.get("lastPrice")),
                 source=source,
+                time_basis=time_basis,
             )
         except TradingPartnerError:
             raise
@@ -656,6 +716,12 @@ def _text(value: object) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _order_ref(value: object) -> str | None:
+    ref = str(value).strip() if type(value) in (int, str) else ""
+    valid = 0 < len(ref) <= 256 and ref.isascii() and ref.isdigit() and ref.lstrip("0")
+    return ref if valid else None
+
+
 def _decimal(value: object) -> Decimal | None:
     if value is None or value == "":
         return None
@@ -794,6 +860,64 @@ class SchwabAccountAdapter:
             limit,
             start is None,
         )
+
+    async def read_execution_time(self, fill: AccountTransaction) -> BrokerExecutionTime:
+        self._require_configured()
+        return await asyncio.to_thread(self._read_execution_time, fill)
+
+    def _read_execution_time(self, fill: AccountTransaction) -> BrokerExecutionTime:
+        account_hash = next((value for value in self._account_hashes if
+            _stable_ref("account", value, prefix="schwab_") == fill.account_ref), None)
+        order_id = _order_ref(fill.provider_order_id)
+        if (
+            account_hash is None or order_id is None or fill.provider is not VendorId.SCHWAB
+            or fill.kind is not AccountTransactionKind.TRADE or fill.currency != "USD"
+            or not fill.instrument_id or fill.side is None or fill.price is None
+            or fill.quantity is None
+        ):
+            raise DataContractError("A saved Schwab fill with an exact source order is required")
+        asset_type, market, _ = parse_instrument_id(fill.instrument_id)
+        if asset_type not in {AssetType.EQUITY, AssetType.ETF} or market is not Market.US:
+            raise DataContractError("Only US stock and ETF executions are supported")
+        order = _mapping(self._client().get_order(account_hash, order_id), "order")
+        legs = _sequence(order.get("orderLegCollection"), "order legs")
+        if _order_ref(order.get("orderId")) != order_id or len(legs) != 1:
+            raise DataContractError("Schwab returned a different or multi-leg order")
+        leg = _mapping(legs[0], "order leg")
+        instrument = _mapping(leg.get("instrument"), "order instrument")
+        leg_id = leg.get("legId")
+        if (
+            type(leg_id) is not int or leg.get("instruction") != fill.side.value.upper()
+            or _instrument_id(instrument) != fill.instrument_id
+        ):
+            raise DataContractError("Schwab order leg scope differs from the saved fill")
+        candidates = []
+        for raw_activity in _sequence(order.get("orderActivityCollection"), "order activities"):
+            activity = _mapping(raw_activity, "order activity")
+            if (activity.get("activityType"), activity.get("executionType")) != (
+                "EXECUTION", "FILL",
+            ):
+                continue
+            for raw in _sequence(activity.get("executionLegs"), "execution legs"):
+                item = _mapping(raw, "execution leg")
+                if (
+                    item.get("legId") != leg_id or _decimal(item.get("price")) != fill.price
+                    or _decimal(item.get("quantity")) != fill.quantity
+                ):
+                    continue
+                timestamp = _text(item.get("time"))
+                match = _EXECUTION_TIMESTAMP.fullmatch(timestamp or "")
+                if match is None:
+                    raise DataContractError("Matching Schwab execution has no verified timestamp")
+                at = _aware_datetime(timestamp, "execution time")
+                if at == fill.occurred_at or (
+                    fill.occurred_at.microsecond == 0
+                    and at.replace(microsecond=0) == fill.occurred_at
+                ):
+                    candidates.append(BrokerExecutionTime(at, len(match[1] or "")))
+        if len(candidates) != 1:
+            raise DataContractError("No unique Schwab execution leg matches the saved fill")
+        return candidates[0]
 
     def _require_configured(self) -> None:
         if not self.is_configured():
@@ -958,7 +1082,8 @@ class SchwabAccountAdapter:
                 warnings.add("SCHWAB_UNSUPPORTED_OPEN_ORDER_INSTRUCTION")
                 continue
             quantity = _decimal(row.get("quantity") or leg.get("quantity"))
-            filled_quantity = _decimal(row.get("filledQuantity")) or Decimal(0)
+            reported_filled = _decimal(row.get("filledQuantity"))
+            filled_quantity = reported_filled if reported_filled is not None else Decimal(0)
             if quantity is None or quantity <= 0 or filled_quantity > quantity:
                 warnings.add("SCHWAB_INVALID_OPEN_ORDER_QUANTITY")
                 continue
@@ -969,6 +1094,7 @@ class SchwabAccountAdapter:
                     submitted_at = _aware_datetime(entered_time, "order enteredTime")
                 except DataContractError:
                     warnings.add("SCHWAB_OPEN_ORDER_TIME_UNAVAILABLE")
+            price = _decimal(row.get("price"))
             values.append(
                 AccountOpenOrder(
                     provider_order_id=provider_order_id,
@@ -981,8 +1107,14 @@ class SchwabAccountAdapter:
                     ),
                     quantity=quantity,
                     filled_quantity=filled_quantity,
-                    limit_price=_decimal(row.get("price")),
+                    limit_price=price,
                     submitted_at=submitted_at,
+                    filled_quantity_reported=reported_filled is not None,
+                    single_limit_verified=(
+                        row.get("orderType") == "LIMIT" and row.get("orderStrategyType") == "SINGLE"
+                        and not row.get("childOrderStrategies") and instruction == "BUY"
+                        and price is not None and price > 0
+                    ),
                 )
             )
         return tuple(values)
@@ -1029,11 +1161,12 @@ class SchwabAccountAdapter:
         if len(windows) > 1:
             warnings.add("SCHWAB_TRANSACTION_WINDOW_PAGED")
         values: list[AccountTransaction] = []
-        account_refs: list[str] = []
+        warnings_by_account: dict[str, set[str]] = {}
         current_candidates = self._current_instrument_candidates(client, warnings)
         for account_hash in sorted(self._account_hashes):
             account_ref = _stable_ref("account", account_hash, prefix="schwab_")
-            account_refs.append(account_ref)
+            account_warnings: set[str] = set()
+            warnings_by_account[account_ref] = account_warnings
             raw_transactions: list[tuple[Mapping[str, object], datetime]] = []
             instrument_candidates = {
                 symbol: set(instrument_ids)
@@ -1068,6 +1201,8 @@ class SchwabAccountAdapter:
                                 instrument_id
                             )
 
+            account_activity_start = len(values)
+            subaccount_candidates: list[tuple[AccountTransaction, str]] = []
             for transaction, occurred_at in raw_transactions:
                 raw_kind = (_text(transaction.get("type")) or "").upper()
                 description = (_text(transaction.get("description")) or "").upper()
@@ -1075,12 +1210,12 @@ class SchwabAccountAdapter:
                     raw_kind=raw_kind,
                     description=description,
                     candidates=instrument_candidates,
-                    warnings=warnings,
+                    warnings=account_warnings,
                 )
                 if raw_kind in {"RECEIVE_AND_DELIVER", "CORPORATE_ACTION"}:
-                    warnings.add("SCHWAB_CORPORATE_ACTION_DETAILS_PARTIAL")
+                    account_warnings.add("SCHWAB_CORPORATE_ACTION_DETAILS_PARTIAL")
                 if "REVERS" in description or "CANCEL" in description:
-                    warnings.add("SCHWAB_REVERSAL_LINK_UNAVAILABLE")
+                    account_warnings.add("SCHWAB_REVERSAL_LINK_UNAVAILABLE")
                 items = _sequence(transaction.get("transferItems") or [], "transfer items")
                 transaction_value_count = len(values)
                 for index, raw_item in enumerate(items):
@@ -1100,8 +1235,19 @@ class SchwabAccountAdapter:
                             )
                             if normalized is not None:
                                 values.append(normalized)
+                                subaccount = _text(transaction.get("subAccount")) or ""
+                                direction = _SUBACCOUNT_TRANSFER_DIRECTIONS.get(
+                                    (subaccount, description), 0
+                                )
+                                if (
+                                    direction
+                                    and normalized.cash_amount is not None
+                                    and normalized.cash_amount * direction > 0
+                                    and self._verified_cash_journal(transaction, item)
+                                ):
+                                    subaccount_candidates.append((normalized, subaccount))
                         else:
-                            warnings.add("SCHWAB_TRANSACTION_ITEM_OMITTED")
+                            account_warnings.add("SCHWAB_TRANSACTION_ITEM_OMITTED")
                         continue
                     normalized, side_inferred = self._transaction(
                         account_hash,
@@ -1112,11 +1258,11 @@ class SchwabAccountAdapter:
                         occurred_at,
                     )
                     if side_inferred:
-                        warnings.add("SCHWAB_TRANSACTION_SIDE_INFERRED_FROM_SIGN")
+                        account_warnings.add("SCHWAB_TRANSACTION_SIDE_INFERRED_FROM_SIGN")
                     if normalized is not None:
                         values.append(normalized)
                     else:
-                        warnings.add("SCHWAB_TRANSACTION_ITEM_OMITTED")
+                        account_warnings.add("SCHWAB_TRANSACTION_ITEM_OMITTED")
                 if (
                     len(values) == transaction_value_count
                     and _decimal(transaction.get("netAmount")) is not None
@@ -1138,23 +1284,24 @@ class SchwabAccountAdapter:
                     )
                     if cash is not None:
                         values.append(cash)
+            internal_ids = self._paired_subaccount_transfers(subaccount_candidates)
+            for i in range(account_activity_start, len(values)):
+                if values[i].provider_transaction_id in internal_ids:
+                    values[i] = replace(
+                        values[i],
+                        kind=AccountTransactionKind.OTHER,
+                        mapping_version=SCHWAB_SUBACCOUNT_TRANSFER_MAPPING_VERSION,
+                    )
         values.sort(key=lambda item: (item.occurred_at, item.provider_transaction_id), reverse=True)
         truncated = len(values) > limit
         if truncated:
             warnings.add("PROVIDER_RESULT_TRUNCATED")
         fetched_at = self._clock.now()
-        gap_codes = tuple(
-            sorted(
-                warnings
-                - {
-                    "SCHWAB_TRANSACTION_WINDOW_DEFAULTED",
-                    "SCHWAB_TRANSACTION_WINDOW_PAGED",
-                    # This is an explainable normalization detail, not a
-                    # missing activity category or truncated coverage.
-                    "SCHWAB_TRANSACTION_SIDE_INFERRED_FROM_SIGN",
-                }
-            )
-        )
+        informational = {
+            "SCHWAB_TRANSACTION_WINDOW_DEFAULTED",
+            "SCHWAB_TRANSACTION_WINDOW_PAGED",
+            "SCHWAB_TRANSACTION_SIDE_INFERRED_FROM_SIGN",
+        }
         coverage = tuple(
             ProviderAccountActivityCoverage(
                 account_ref=account_ref,
@@ -1165,11 +1312,13 @@ class SchwabAccountAdapter:
                 mapping_version="schwab_activity_v1",
                 supported_kinds=tuple(AccountTransactionKind),
                 unavailable_kinds=(),
-                gap_codes=gap_codes,
+                gap_codes=tuple(sorted((warnings | account_warnings) - informational)),
                 truncated=truncated,
             )
-            for account_ref in account_refs
+            for account_ref, account_warnings in warnings_by_account.items()
         )
+        for account_warnings in warnings_by_account.values():
+            warnings.update(account_warnings)
         return ProviderSuccess(
             AccountActivityBatch(tuple(values[:limit]), coverage),
             self._meta(fetched_at, tuple(sorted(warnings))),
@@ -1251,6 +1400,49 @@ class SchwabAccountAdapter:
         return tuple(windows)
 
     @staticmethod
+    def _verified_cash_journal(
+        transaction: Mapping[str, object], item: Mapping[str, object]
+    ) -> bool:
+        instrument = _mapping(item.get("instrument"), "transaction instrument")
+        amount = _decimal(item.get("amount"))
+        return (
+            transaction.get("type") == "JOURNAL"
+            and transaction.get("status") == "VALID"
+            and transaction.get("transferItems") == [item]
+            and instrument.get("assetType") == "CURRENCY"
+            and instrument.get("symbol") == "CURRENCY_USD"
+            and amount is not None
+            and amount == _decimal(transaction.get("netAmount"))
+        )
+
+    @staticmethod
+    def _paired_subaccount_transfers(
+        candidates: list[tuple[AccountTransaction, str]],
+    ) -> set[str]:
+        groups: dict[tuple[str, datetime, Decimal], list[tuple[str, str, Decimal]]] = (
+            defaultdict(list)
+        )
+        for activity, subaccount in candidates:
+            amount = activity.cash_amount
+            assert amount is not None
+            groups[activity.account_ref, activity.occurred_at, amount.copy_abs()].append(
+                (activity.provider_transaction_id, subaccount, amount)
+            )
+        ids: set[str] = set()
+        for entries in groups.values():
+            if len(entries) != 2:
+                continue
+            left_id, left_subaccount, left_amount = entries[0]
+            right_id, right_subaccount, right_amount = entries[1]
+            if (
+                left_subaccount != right_subaccount
+                and left_id != right_id
+                and left_amount == right_amount.copy_negate()
+            ):
+                ids.update((left_id, right_id))
+        return ids
+
+    @staticmethod
     def _cash_transaction(
         account_hash: str,
         transaction: Mapping[str, object],
@@ -1301,6 +1493,17 @@ class SchwabAccountAdapter:
         symbol = _text(instrument.get("symbol")) or ""
         currency = symbol.removeprefix("CURRENCY_").upper() or "USD"
         fees = SchwabAccountAdapter._fees(transaction)
+        mapping_version = (
+            "schwab_activity_v2" if instrument_id is not None else "schwab_activity_v1"
+        )
+        direction = _BANK_SWEEP_DIRECTIONS.get(description, 0)
+        if (
+            direction and amount * direction > 0
+            and transaction.get("subAccount") == "CASH"
+            and SchwabAccountAdapter._verified_cash_journal(transaction, item)
+        ):
+            kind = AccountTransactionKind.OTHER
+            mapping_version = SCHWAB_BANK_SWEEP_MAPPING_VERSION
         return AccountTransaction(
             provider_transaction_id=_stable_ref(
                 "transaction", f"{account_hash}:{raw_id}:{index}:cash:{currency}"
@@ -1317,9 +1520,7 @@ class SchwabAccountAdapter:
             occurred_at=occurred_at,
             cash_amount=amount,
             source_type=raw_kind,
-            mapping_version=(
-                "schwab_activity_v2" if instrument_id is not None else "schwab_activity_v1"
-            ),
+            mapping_version=mapping_version,
         )
 
     @staticmethod
@@ -1393,7 +1594,15 @@ class SchwabAccountAdapter:
         else:
             kind, side = AccountTransactionKind.OTHER, None
             side_inferred = False
-        fees = SchwabAccountAdapter._fees(transaction) if index == 0 else Decimal(0)
+        price = _decimal(item.get("price"))
+        if kind is AccountTransactionKind.TRADE:
+            fees = SchwabAccountAdapter._trade_fees(transaction, item, instrument_id, side)
+            mapping_version = SCHWAB_TRADE_FEE_MAPPING_VERSION
+        else:
+            fees = SchwabAccountAdapter._fees(transaction) if index == 0 else Decimal(0)
+            mapping_version = "schwab_activity_v1"
+        raw_order = transaction.get("orderId")
+        order_id = _order_ref(raw_order)
         return (
             AccountTransaction(
                 provider_transaction_id=_stable_ref(
@@ -1405,16 +1614,72 @@ class SchwabAccountAdapter:
                 kind=kind,
                 side=side,
                 quantity=abs(amount),
-                price=_decimal(item.get("price")),
+                price=price,
                 fees=fees,
                 currency="USD",
                 occurred_at=occurred_at,
                 cash_amount=_decimal(transaction.get("netAmount")) if index == 0 else None,
                 source_type=raw_kind or "UNKNOWN",
-                mapping_version="schwab_activity_v1",
+                mapping_version=mapping_version,
+                provider_order_id=order_id if kind is AccountTransactionKind.TRADE else None,
             ),
             side_inferred,
         )
+
+    @staticmethod
+    def _trade_fees(
+        transaction: Mapping[str, object], item: Mapping[str, object], instrument_id: str,
+        side: AccountTransactionSide | None,
+    ) -> Decimal | None:
+        if side is None or not instrument_id.startswith(("equity:US:", "etf:US:")):
+            return None
+        items = _sequence(transaction.get("transferItems"), "transfer items")
+        if sum(raw == item for raw in items) != 1:
+            return None
+        stated = transaction.get("fees")
+        stated_total = None
+        if stated is not None:
+            if not isinstance(stated, Mapping) or not stated:
+                return None
+            components = [_decimal(value) for value in stated.values()]
+            if any(value is None for value in components):
+                return None
+            stated_total = sum(
+                (value.copy_abs() for value in components if value is not None), Decimal(0),
+            )
+        cash_components = []
+        for raw in items:
+            if raw == item:
+                continue
+            leg = _mapping(raw, "transfer item")
+            instrument = _mapping(leg.get("instrument"), "transaction instrument")
+            if (
+                instrument.get("assetType") != "CURRENCY"
+                or instrument.get("symbol") != "CURRENCY_USD"
+                or leg.get("feeType") not in {"COMMISSION", "SEC_FEE", "TAF_FEE"}
+            ):
+                return None
+            amount, cost = _decimal(leg.get("amount")), _decimal(leg.get("cost"))
+            if (leg.get("amount") is not None and amount is None) or (
+                leg.get("cost") is not None and cost is None
+            ):
+                return None
+            debit = cost if cost is not None else amount
+            if debit is None or debit > 0 or amount not in (None, Decimal(0), debit):
+                return None
+            cash_components.append(debit.copy_negate())
+        total = sum(cash_components, Decimal(0)) if cash_components else stated_total
+        if total is None or (stated_total is not None and stated_total != total):
+            return None
+        net = _decimal(transaction.get("netAmount"))
+        if net is None:
+            return total if transaction.get("netAmount") is None and not cash_components else None
+        price, quantity = _decimal(item.get("price")), _decimal(item.get("amount"))
+        if price is None or price <= 0 or quantity is None or not quantity:
+            return None
+        gross = Fraction(quantity.copy_abs()) * Fraction(price)
+        signed = -gross if side is AccountTransactionSide.BUY else gross
+        return total if signed - Fraction(total) == Fraction(net) else None
 
     @staticmethod
     def _fees(transaction: Mapping[str, object]) -> Decimal:

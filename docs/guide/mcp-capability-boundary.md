@@ -1,6 +1,6 @@
 # Trading Partner MCP 能力与使用边界
 
-> 适用版本：Phase 1–4D + MCP vNext Shadow（9 个首层接口、24 个业务能力）
+> 当前范围见[产品说明](../product.md#product-surfaces)；精确操作和 schema 以 capability discovery 为准。
 > 状态：可供 Codex 以本地 stdio MCP 方式使用
 
 ## 1. 它是什么
@@ -98,18 +98,25 @@ v13 增加可选的 `category`：`research`、`portfolio`、`market`、`monitori
 例如 `capability_discover(category="portfolio")` 只返回组合相关的 5 个业务能力，
 不增加发现轮次。无参数调用仍返回完整 24 项；已知能力与操作时继续直接获取精确 schema。
 `category` 不能与 `tool` / `operation` 混用；分类仅筛选目录，不改变可调用范围或授权。
-9 个首层入口保持不变；当前 v16 共 109 个操作。没有根据缺少调用记录删除操作。
 
 不知道操作名时，仅传 `tool` 获取操作列表。同一会话复用已有 schema，不重复发现。
 `capability_write` 另外要求 `confirmation` 等于原业务 capability 名称和用户明确授权；
 底层继续检查 actor、版本、幂等键与业务授权。两个路由均拒绝上述六个独立工具，
 查询入口拒绝任何写入，发现不触发任何业务操作。标的解析参数较短，直接完整发布。
 
-当前 schema 为 `mcp-vnext-shadow-v16`：9 个入口、24 个业务能力、109 个业务操作。
+当前 schema 为 `mcp-vnext-shadow-v19`，共有 9 个入口、24 个业务能力和 110 个业务操作。
 原业务名称不再全部是公开 MCP 工具；历史记录及 next-read 提示保留原能力名，调用前
 根据发现返回的 `call_tool` 路由。Console 和内置 Agent 仍使用完整 Registry。
 完整 schema 的 `$ref` 在同一结果内可解析，绝不为了压缩而截断 schema。
-重新连接 MCP 客户端获取 v16；不需要迁移数据库或改写历史记录。
+更新服务并重新连接 MCP 客户端即可获取 v19 的参数定义，无需迁移数据库。
+
+v18 新增只读 `portfolio_get/fill_cycle_review`。从笔记的已存成交行取得券商、账户和成交编号，按同一笔成交核对周期成员、费用后收益及覆盖回执。首次读取省略 `cursor`，有下一页就使用响应中的 `next_cursor`。证据变更时从第一页复核。既有操作仍保留原输入及权限。[日常用法](note-decision-workflow.md#从笔记旁的一笔成交核对收益)
+
+v17 为 `portfolio_get/behavior_summary` 增加可选的 `subject_ids`，最多 100 个精确研究标的编号。单标的旧请求可继续使用 `case_id`。两种选择器同时提供或编号重复时会拒绝请求。省略两个选择器时读取全部已录入的判断。输出的 `cohort.subject_ids` 和 `decision_subject_ids` 可用于核对范围和样本归属。该操作只读已保存的资料。
+
+v19 的行为汇总超过响应预算时保留指标、分子、分母、排除数以及原因，并标记 `metric_evidence_paged`。传入 `metric`（例如 `win_rate`）可查看该指标的样本编号、排除归属和相关依据。翻页时沿用原筛选及指标，并附上 `next_cursor`。游标固定首次证据页的截止时点，历史数据更正影响该指标时应从第一页重新读取。可用汇总的 `cohort.end` 将证据页对齐到同一时点。
+
+用证据行的 `key` 把逐条的 `pre_fill_decision` 和原 `pre_fill_evidence` 周期关联起来。同一周期的 `plan_coverage_evidence` 可分布于多页，每行的 `value` 列表可按原顺序连接。完整样本数以指标分母为准，`evidence_count` 统计所有证据行。
 
 v14 在现有 `research_judgment_propose/research_state` 中加入 `evidence_impact` 的
 create/revise/retract，以及 `open_question` 的 update_research/link_decision。
@@ -175,7 +182,7 @@ MCP annotation 只用于向 Host 描述 read-only、destructive、idempotent 和
 |---|---|
 | `view_get` (`inbox`) | 列出等待用户复核的 FULL Observation 修订、变化摘要和映射状态；不返回私人完整笔记正文，不访问 Provider，不确认判断 |
 | `view_get` (`review`) | 对照一个精确 Note Revision、模型草稿、当前 Thesis、Trade Plan、既有 Decision、持久化仓位和关联 Monitor；模型文本与确定性事实分开标记，只给出允许的下一步 |
-| `view_get` (`current`) | 从最新已采纳 Observation Review 与其精确 Decision 派生当前正式观点；不建立第二套可变观点真相，不刷新行情或账户 |
+| `view_get` (`current`) | 从已确认的 Observation Review、精确 Decision 和原笔记版本读取正式观点。历史记录缺少模型解读时仍可读回确认结果。只有原笔记和当前档案的标的一致时才附上当前 Thesis 和 Trade Plan。已存在的研究档案没有确认记录时，返回 `NO_CONFIRMED_VIEW` |
 | `research_workflow_run` (`evaluate_view`) | 经明确确认后调用配置的高级复核模型并追加非权威 review draft；不确认 Decision/Thesis/Plan、不激活 Monitor、不产生订单 |
 
 ### 3.3 标的研究档案与投资判断（Research Subject / Thesis，9）
@@ -269,9 +276,11 @@ Catalyst Agenda 把“未来已知事项”与“已经发生的事实”分开�
 durable Portfolio、Watchlist、Research Subject 与显式范围；无结果不等于无催化剂。
 用户事项保持 append-only、expected-version 和幂等门。显式
 `uv run trading-partner-catalyst-sync sync` 才会访问免费 Yahoo/yfinance 日历与调用方选择的
-FRED release IDs；日期漂移、部分失败和覆盖范围写入不可变 receipt，并进入 Data Quality
+FRED release IDs，也支持精确沪深 A 股的 CNINFO 定期报告预约日期；日期漂移、部分失败和覆盖范围写入不可变 receipt，并进入 Data Quality
 Center。Yahoo 日历是 current-only 聚合日期；FRED release date 是官方日期但不保证精确发布
-时刻。A 股预约披露与韩国日历尚未形成稳定免费契约，不抓网页猜日期。
+时刻。CNINFO 只覆盖官方页面当前提供的近期报告期，保留上海日期窗口与本机观察时间；
+改期追加版本，缺席或实际披露日期不自动取消事件，也不证明完整历史发布时间和修订链。
+其他 A 股未来事件及韩国日历保持未支持，不抓网页猜日期。
 
 事项发生后，`LINK_OUTCOME` 只接受在 as-of 时可见且归属一致的 ResearchEvent、Report 或
 Evidence；schema-v2 结果版本保存发生时间和人工 outcome note。Judgment Scorecard S1 锁定
@@ -423,12 +432,13 @@ Moomoo 路径只执行精确 ticker 相关性过滤、HTML
 |---|---|
 | `portfolio_get` (`positions`/`transactions`) | 只读取持久化账户快照与持仓，或标准化历史成交，不接触券商；快照保留原币种现金、净资产、购买力、融资、未成交订单、时点与数据质量警告 |
 | `external_state_sync` | 仅在明确要求时刷新 `accounts`、读取 `transactions` 或刷新 active `watchlist` upstream |
-| `portfolio_get` (`exposure`) | 按原生币种计算市场、币种和标的 gross exposure |
+| `portfolio_get` (`exposure`) | 用已保存的账户快照按原生币种计算市场、币种和标的 gross exposure。完全匹配的旧汇总沿用原编号，其余结果仅用于本次读取 |
 | `portfolio_get` (`coverage`) | 只读持久化的交易活动覆盖回执：窗口、去重、快照密度、缺失事件类型与 `COMPLETE/INCOMPLETE` |
 | `portfolio_get` (`performance_summary`) | 按账户与原币种重建 FIFO 或展示券商成本口径，分列已实现/未实现损益、股息、利息、费用和外部现金流，并可下钻到活动 ID 与期末快照 |
 | `portfolio_get` (`trade_cycles`) | 只读持久化 Transactions，按账户、Instrument、原币种确定性重建 long-only 建仓、加仓、减仓、清仓与 re-entry Cycle；不访问 Broker，不把 Fill 当完整交易，不推断 short；缺价格/费用、oversell、覆盖与截断显式降级 |
+| `portfolio_get` (`fill_cycle_review`) | 按单笔成交的券商、账户和编号核对其所属周期。结果包含费用后损益、最高投入本金、区间回报以及分批返回的原始成交和回执。缺项按指标保留。 |
 | `portfolio_get` (`performance_series`) | 只用持久化 Broker net-assets 与 external flow 计算原币种 TWR、MWR/XIRR 和最大回撤；缺现金流边界、多解或跨币种时不补估值、不隐式汇总 |
-| `portfolio_get` (`daily_equity`) | 读取 source-referenced Daily Equity 与 Journal Activation；equity 只来自 Broker net-assets，gross position value 不冒充 NAV |
+| `portfolio_get` (`daily_equity`) | 读取券商净资产来源与 Journal Activation。现金流小计按前一期来源、原币转账和覆盖回执核对，旧小计另列在 `recorded_external_cash_flow_since_previous` |
 | `portfolio_get` (`journal_timeline`) | 合并 durable Decision、可选 exact-linked Order Intent/Result 与 Broker Activity；缺链路时保留 INTENT_ONLY/EXECUTION_ONLY，不按时间猜测 |
 | `portfolio_get` (`trade_cycle_override_preview`) | 对 split/merge/relink 做无写入影响预览，保留 algorithm projection |
 | `portfolio_get` (`behavior_summary`) | 以完整 CLOSED active Cycle 为分母，返回分子、分母、排除项和 exact refs；无综合纪律分，不按 Fill 计算胜率 |
@@ -449,6 +459,11 @@ Codex 或 LLM：
 uv run trading-partner-account-transactions \
   --start-date 2026-01-01 --end-date 2026-07-31 --provider schwab
 ```
+
+CLI 默认按美东交易日解释日期。查询已配置账户的 A 股通成交时，可显式传
+`--provider moomoo --timezone Asia/Shanghai`。OpenD 按账户读取成交，再用请求的绝对时间筛选；
+覆盖截止到实际读取时点。A 股通费用接口缺币种，成交费用留空。若成交状态为取消、修改或无法
+核实，读取会提示用原始券商对账资料核对。[历史成交](https://openapi.moomoo.com/moomoo-api-doc/trade/get-history-order-fill-list.html) · [交易时区](https://openapi.moomoo.com/moomoo-api-doc/qa/trade.html) · [费用字段](https://openapi.moomoo.com/moomoo-api-doc/trade/order-fee-query.html)
 
 券商账户和交易标识会变成稳定哈希。系统不隐含假设 FX 汇率，不把不同币种直接相加，也不
 把持仓市值称为账户 NAV。Schwab 刷新读取余额、持仓与可规范化的 active 单腿 open
@@ -477,6 +492,7 @@ TRAILING_STOP、TRAILING_STOP_LIMIT 卖单。无界 BUY MARKET/STOP/TRAILING 被
 `performance_summary` 也不会隐式刷新券商或执行 FX 汇总；起始 lot 历史、公司行动变换、
 手续费、期末持仓勾稽或带时间估值任一未被持久化事实证明时，结果保持 `INCOMPLETE`，而不
 补造一个精确收益。
+外部现金流按账户和原币列示。连续回执须覆盖转账及其他现金活动。覆盖缺失、流水归属待核实或该币种下的转账金额缺失时，对应小计返回空值，并保留可独立核对的损益和股息。
 
 项目内置的 `trading-partner-sgov-plan` operational CLI 会显式刷新 Schwab 后复用同一计算：
 普通 XNYS 交易日 15:45 ET 生成全部 Schwab 账户的 Shadow 购买计划，提前收盘日改为收盘前
@@ -747,8 +763,9 @@ Order Block 波动过滤和 EQH/EQL 覆盖不足。
 
 两种输出都保留 provider、时间、新鲜度、复权口径和算法版本，并固定
 `historically_validated=false`。它们是可复现的派生事实，不是预测、买卖信号、仓位建议、
-回测结论或执行授权。分钟线、Breaker Block、displacement、inducement、killzone、相对强弱
-基准、参数优化和策略评分仍不在当前范围内。
+回测结论或执行授权。该 MCP 技术快照不包含分钟线、Breaker Block、displacement、
+inducement、killzone、参数优化或策略评分。Console 的同市场、同币种区间价格比较
+使用单独的显式入口，见[笔记分析指南](note-decision-workflow.md#技术比较与可选解释)。
 
 `technical_render_chart` 成功时同时返回标准 MCP `ImageContent` 和
 `chart_artifact.display_markdown`。若客户端没有把内存图片自动提升为会话附件，Host 必须将
@@ -758,7 +775,9 @@ Git 忽略。不得把原始 base64 写入聊天或日志。
 Console Market & Technical Lens 使用 Apache-2.0 KLineChart 10.x 渲染完整 bars，支持六种
 K线/线型、EMA/MA/BOLL/VOL/MACD/RSI/KDJ、常用画线、SMC 锁定层和本地 PNG 导出。
 KLineChart 内置指标仅是图上辅助显示；MCP technical snapshot 仍是带来源和算法版本的权威
-技术事实。用户画线在当前图表会话内有效，切换标的或周期后清空，不写入 Research 或订单。
+技术事实。Capabilities 工作台画线保留在当前会话；独立 Charts 支持显式保存不可变绘图
+版本及原始行情快照，历史回放不重新取行情、不覆盖价格口径，也不写入研究判断或订单。
+具体步骤见[图表指南](research-chart-valuation.md)。
 
 ## 4. Tool Envelope：如何判断结果能不能信
 
@@ -953,10 +972,10 @@ token wrapper 的稳定 `creation_timestamp` 计算；access token 自动刷新�
 研究状态、研究记忆、账户快照、Challenge Review、workflow receipt、Trade Plan 和 Monitor
 使用本地 SQLite 持久化；Watchlist Hub 另行保存完整分组、成员历史和幂等 mutation receipt。
 数据库结构通过 Alembic 管理，当前 migration head 是
-`0072_external_note_review_drafts`。当前链覆盖 append-only Trade Plan、Risk v2、Monitoring、
+`0077_transaction_order_source`。当前链覆盖 append-only Trade Plan、Risk v2、Monitoring、
 通知 Outbox、Provider 路由回执、Shared Agent Runtime、ReviewItem、Trade Retro、Catalyst
 Agenda、Judgment Scorecard、Journal/Decision、Trade Cycle override、Daily Equity、外部
-Observation revision 与账户 Instrument identity 修复。`0069`/`0070` 属于显式不可逆的数据
+Observation revision、账户 Instrument identity 修复、证据关联与来源定位、账户资金明细和成交订单来源。`0069`/`0070` 属于显式不可逆的数据
 修复；CI 验证 forward upgrade 幂等、数据不变量和隔离 Wheel，不把空 downgrade 冒充回滚能力。
 
 ### Telegram 通知 Outbox（可选）
@@ -1005,7 +1024,7 @@ explicitly authorized and has no order effect.
 命令与回执不会显示 Bot Token、Chat ID、代理凭据或完整 Telegram 请求 URL。Telegram
 送达不等于 Monitor event 已确认或解决，也没有任何交易执行效果。
 
-### Phase 3D 判断到计划控制链
+### 判断到计划控制链
 
 - `research_judgment_propose(request={"operation":"research_state",...})` 且
   `payload.kind="trade_plan"` 只创建候选；仍需用户或获授权
@@ -1037,12 +1056,12 @@ identity，并拒绝覆盖已有恢复目标。它目前是内部 Python service
 当前实现不包含：
 
 - 历史数据平台、本地/自动回测和策略执行引擎；
-- 自动/无人值守下单、改单、期权或复杂订单、卖空、Schwab API 夜盘、交易解锁；
-  仅提供上述逐笔确认的单腿美股/ETF preview-submit-status-cancel 边界；
+- SGOV 专用已安装调度以外的自动/无人值守下单、改单、期权或复杂订单、卖空、Schwab API 夜盘、交易解锁；
+  普通订单仅提供上述逐笔确认的单腿美股/ETF preview-submit-status-cancel 边界；
 - 自动仓位调整和自动 Thesis 确认；
 - 自动 Evidence ingestion；
-- 通用或自主的第二个 LLM、TradingAgents 或 LangGraph；运行时模型仅限启用的复合
-  Monitor 判断和显式 Trade Retro 叙述，并且都没有状态修改或订单端口；
+- 第二套 Agent 框架、TradingAgents 或 LangGraph 运行时，以及超出明确范围的自主模型综合；
+  现有笔记解释、Copilot、复合 Monitor 判断和可选 Trade Retro 叙述各自保留授权与写入限制；
 - 对任何投资结果、数据完整性或 Provider 永久在线作保证。
 
 它提供的是可追溯的研究事实、长期状态和质询机制，不构成投资建议或收益承诺。
@@ -1084,4 +1103,4 @@ identity，并拒绝覆盖已有恢复目标。它目前是内部 Python service
 这些是精确来源窗口，不证明连续覆盖或全历史；`history_coverage` 仍为 `UNVERIFIED`。
 未来回执被排除，查询失败不抹掉持仓/成交；回执变化也会使旧上下文游标失效。
 应先读完相关账户页再询问用户已知成交。传输超限会明确返回 context unavailable，
-不允许通过截断页继续推进游标。操作总数仍为 109，无数据库迁移。
+金融明细页只能按实际已返回的记录推进游标。v16 引入这项笔记读取行为时沿用原数据库结构。

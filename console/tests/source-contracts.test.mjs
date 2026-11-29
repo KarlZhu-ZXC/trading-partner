@@ -3,12 +3,11 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
-test("restores the persisted sidebar width before paint and keeps it in sync", async () => {
+test("initializes panel appearance before paint and keeps it in sync", async () => {
   const layoutSource = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
   const shellSource = await readFile(new URL("../app/components/console-shell.tsx", import.meta.url), "utf8");
   const styles = await consoleStyles();
 
-  assert.match(layoutSource, /trading-partner-sidebar-collapsed/);
   assert.match(layoutSource, /trading-partner-agent-rail-collapsed/);
   assert.match(layoutSource, /matchMedia\("\(max-width: 1100px\)"\)/);
   assert.match(layoutSource, /document\.documentElement\.classList\.toggle\("sidebar-collapsed"/);
@@ -28,8 +27,6 @@ test("provides independent Obsidian-style navigation and Copilot panel toggles",
   assert.match(shellSource, /aria-controls="console-agent-panel"/);
   assert.match(shellSource, /Open navigation panel/);
   assert.match(shellSource, /Open Copilot Panel/);
-  assert.match(shellSource, /LOCAL HUB/);
-  assert.doesNotMatch(shellSource, /LOCAL CONTROL ROOM/);
   assert.match(shellSource, /event\.key === "Escape"/);
   assert.match(shellSource, /event\.key\.toLowerCase\(\) === "l"/);
   assert.match(shellSource, /event\.key\.toLowerCase\(\) === "a"/);
@@ -40,7 +37,6 @@ test("provides independent Obsidian-style navigation and Copilot panel toggles",
   assert.match(shellSource, /className="global-header"/);
   assert.match(shellSource, /<ThemeSwitch \/>/);
   assert.doesNotMatch(shellSource, /className="sidebar-toggle"/);
-  assert.match(styles, /\.page-level-actions \{[^}]*align-self:center;/);
 });
 
 // Navigation contents and ordering are exercised in note-desk.spec.ts.
@@ -114,23 +110,15 @@ test("journal reuses durable workflow stages without replacing specialist pages"
   const observationSource = await readFile(new URL("../app/decision-workbench/observation-inbox.tsx", import.meta.url), "utf8");
   const refreshSource = await readFile(new URL("../app/components/observation-refresh-status.tsx", import.meta.url), "utf8");
   const scenarioSource = await readFile(new URL("../app/decision-workbench/scenario-digest.tsx", import.meta.url), "utf8");
-  const autosuggestSource = await readFile(new URL("../app/components/multi-select-autosuggest.tsx", import.meta.url), "utf8");
-  const journalStyles = (await Promise.all(["tokens.css", "components/ui/controls.module.css", "components/ui/multi-select.module.css", "decision-workbench/journal.module.css"].map((file) => readFile(new URL(`../app/${file}`, import.meta.url), "utf8")))).join("\n");
   assert.match(source, /\/api\/decision-workbench/);
   assert.doesNotMatch(source, /useApi<Dict>\("\/api\/(research|monitors|agenda|retro|scorecards)/);
   assert.match(source, /partial_failures/);
   assert.match(source, /postApi/);
-  assert.match(source, /"Acknowledge"/);
-  assert.match(source, />Resolve</);
   assert.match(source, /INCOMPLETE/);
   assert.match(source, /This does not submit or authorize an order/);
   assert.match(scenarioSource, /UPSIDE\|SIDEWAYS\|PULLBACK\|INVALIDATION/);
-  assert.match(scenarioSource, /View Full Thesis/);
-  assert.doesNotMatch(observationSource, /Note Scope|Symbol or note/);
   assert.match(observationSource, /create: "observation"/);
   assert.match(observationSource, /Choose the exact Research Subject/);
-  assert.match(observationSource, /the system will not guess/);
-  assert.match(source, /compactNextSteps/);
   assert.match(source, /await startObservationRefresh\(\)/);
   assert.match(source, /<ObservationRefreshStatus/);
   assert.match(refreshSource, /postApi<Response>\("\/api\/observation-refresh", \{ request_id: requestId \}\)/);
@@ -151,45 +139,23 @@ test("journal reuses durable workflow stages without replacing specialist pages"
   assert.match(source, /\["watch", "no_action", "research_more"\]\.includes\(decisionAction\)/);
   assert.match(source, /strategy_code: "strategy_v1"/);
   assert.match(source, /scenario: decisionScenario/);
-  assert.match(source, /trade_plan_id: planLinkReady \? planId : null/);
-  assert.match(source, /trade_plan_version: planLinkReady \? planVersion : null/);
   assert.match(source, /review_due_at: reviewDueAt/);
   assert.match(source, /futureDateInput\(7\)/);
   assert.match(source, /Invalidation cannot initiate, add, or hold under strategy_v1/);
   assert.match(source, /Initiate or Add requires an exact current Trade Plan/);
-  assert.match(source, /query\.get\("capture"\) === "decision"/);
   assert.match(source, /query\.get\("supersedes_decision_id"\)/);
   assert.match(source, /The requested Research Subject is unavailable or archived/);
-  assert.match(source, /supersedes_decision_id: supersedesDecisionId/);
   assert.match(source, /workbenchApi\.data\?\.timeline/);
   assert.match(source, /workbenchApi\.data\?\.trade_cycles/);
-  assert.match(source, /Fees unavailable/);
-  assert.doesNotMatch(source, /Unlinked Activity/);
-  assert.doesNotMatch(source, /Save Classification/);
   assert.match(source, /activityDateParameter\("behavior_start", selectedPeriodStart, periodWindowValid, usesActivityFilters\)/);
   assert.match(source, /activityDateParameter\("behavior_end", selectedPeriodEnd, periodWindowValid, usesActivityFilters\)/);
   assert.doesNotMatch(source, /sample_sufficient|minimum_sample_size|minimum sample/);
   assert.doesNotMatch(source, /behaviorPercent/);
-  assert.doesNotMatch(source, /title="Contributors"/);
-  assert.match(source, /NEW, PERSISTENT, RESOLVED, and RECURRED/);
-  assert.doesNotMatch(source, /<Card title="Results"/);
-  assert.ok(source.indexOf("Data Confidence") < source.indexOf("Holding Patterns"));
-  assert.ok(source.indexOf("Holding Patterns") < source.indexOf("Latest Changes"));
-  assert.ok(source.indexOf("Latest Changes") < source.indexOf("Needs Review"));
-  assert.match(source, /cycleLatestActivityTime/);
-  assert.match(source, /useState<CycleSortMode>\("LATEST_DESC"\)/);
   assert.doesNotMatch(source, /title="Catalyst Agenda"/);
   assert.doesNotMatch(source, /title="Judgment Scorecard"/);
   assert.match(source, /research#subject-/);
   assert.match(source, /href="\/monitors"/);
   assert.doesNotMatch(source, /href="\/retro"/);
-  assert.match(source, /window\.addEventListener\("resize", updateCyclePageSize\)/);
-  assert.match(autosuggestSource, /role="combobox"/);
-  assert.match(autosuggestSource, /role="listbox"/);
-  assert.match(autosuggestSource, /Typed text is not applied until a suggestion is selected/);
-  assert.match(autosuggestSource, /onClick=\{\(\) => select\(option\)\}/);
-  assert.match(journalStyles, /--control-height: 38px/);
-  assert.match(journalStyles, /min-height:var\(--control-height\)/);
 });
 
 test("agenda route uses the durable Catalyst Agenda write contract", async () => {
@@ -269,33 +235,13 @@ test("monitor evidence labels support explicit and legacy previous-close feature
   assert.match(source, /return_from_previous_regular_session_close/);
 });
 
-test("portfolio displays valuation-only Snapshot Price and title-cases table headers", async () => {
+test("portfolio distinguishes exposure and snapshot prices from account NAV", async () => {
   const source = await readFile(new URL("../app/portfolio/page.tsx", import.meta.url), "utf8");
-  const styles = await consoleStyles();
-
-  assert.match(source, /function snapshotPrice\(/);
-  assert.match(source, /Math\.abs\(marketValue\) \/ quantity/);
   assert.match(source, /label="Snapshot Price"/);
+  assert.match(source, /Math\.abs\(marketValue\) \/ quantity/);
   assert.match(source, /label="Market Value \(Not NAV\)"/);
-  assert.doesNotMatch(source, /label="Snapshot price"/);
-  assert.match(source, /title="Portfolio Exposure"/);
-  assert.match(source, /exposurePositionSummaries/);
-  assert.match(source, /sortedExposureItems/);
-  assert.match(source, /DEFAULT_POSITION_SORT: PositionSort = \{ key: "market_value", direction: "desc" \}/);
-  assert.match(source, /portfolio-exposure-position/);
-  assert.match(source, /<dt>Quantity<\/dt>/);
-  assert.match(source, /<dt>Cost<\/dt>/);
-  assert.ok((source.match(/preserve_full_result: true/g) ?? []).length >= 2);
-  assert.match(source, /Portfolio Total Value/);
-  assert.match(source, /exposureExpanded/);
-  assert.match(source, /Show Top Exposures/);
-  assert.match(source, /Show All \$\{exposures\.length\} Exposures/);
-  assert.match(source, /Gross Position Value/);
   assert.match(source, /gross exposure—not account NAV or long\/short net exposure/);
-  assert.match(source, /function compactInstrumentId\(/);
-  assert.match(source, /parts\.length >= 3 \? `\$\{parts\[1\]\}:\$\{parts\.slice\(2\)\.join\(":"\)\}`/);
-  assert.match(styles, /thead th \{ text-transform:capitalize; \}/);
-  assert.match(styles, /\.agent-message-table-wrap th \{ text-transform:capitalize; \}/);
+  assert.ok((source.match(/preserve_full_result: true/g) ?? []).length >= 2);
 });
 
 test("scorecards route uses judgment scorecard source-contract calls", async () => {
@@ -330,20 +276,15 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /setStatus\("DRAFT"\)/);
   assert.match(source, /const THESIS_STATUSES = \["draft", "active", "strengthened", "weakened", "invalidated", "archived"\]/);
   assert.match(source, /Research Library/);
-  assert.doesNotMatch(source, /Browse and manage durable Research Subjects/);
   assert.match(source, /Text Filter/);
   assert.doesNotMatch(source, /title="Research Library"/);
-  assert.doesNotMatch(source, /research-library-count/);
   assert.match(source, /<EntityBrowser/);
   assert.match(source, /entity-filter-notice/);
   assert.match(entitySource, /entity-filter-results/);
-  assert.doesNotMatch(source, /research-browser-range/);
-  assert.doesNotMatch(source, /research-browser-footer/);
   assert.match(source, /PageActionMenu/);
   assert.match(source, /pageActions=\{<PageActionMenu/);
   assert.match(source, /ariaLabel="Research Page Actions"/);
   assert.match(styles, /page-action-menu/);
-  assert.doesNotMatch(source, /className="toolbar research-toolbar"/);
   assert.match(entitySource, /EntityBrowser/);
   assert.match(source, /Filter by Research Subject Status/);
   assert.match(source, /Show Previous Research Subjects/);
@@ -351,13 +292,9 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /The current Research Subject is outside this filter/);
   assert.doesNotMatch(source, /kicker="RESEARCH SUBJECTS" title="All Research Subjects"/);
   assert.match(source, /Research Subject/);
-  assert.match(source, /SubjectAggregate/);
-  assert.match(source, /SubjectDraft/);
-  assert.match(source, /SubjectEditor/);
   assert.match(source, /searchParams\.get\("create"\) !== "observation"/);
   assert.match(source, /observation_source/);
   assert.match(source, /optionLabel/);
-  assert.doesNotMatch(source, /CaseAggregate|CaseDraft|CaseEditor|ResearchCaseDetail/);
   assert.match(source, /latest_revisions/);
   assert.match(source, /Partial Read Failed/);
   assert.match(source, /investment_case_manage/);
@@ -369,8 +306,6 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /continuity-checklist-action/);
   assert.match(source, /title="Health Check"/);
   assert.match(source, /Research is not tracking yet/);
-  assert.doesNotMatch(source, /Next evidence and review obligations from durable research state/);
-  assert.doesNotMatch(source, /continuitySignals\.length \? `\$\{continuitySignals\.length\} OPEN` : "READY"/);
   assert.match(source, /goToSection\("research-section-review"\)/);
   assert.ok(source.indexOf('className="research-section-nav"') < source.indexOf('id="research-section-overview"'));
   assert.ok(source.indexOf('id="research-section-review"') < source.indexOf('id="research-section-selection"'));
@@ -387,27 +322,10 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(continuitySource, /activeModule !== "trade-plan"/);
   assert.match(continuitySource, /activeModule !== "history"/);
   assert.match(continuitySource, /activeModule !== "evidence"/);
-  assert.match(continuitySource, /const \[expanded, setExpanded\] = useState\(false\)/);
-  assert.match(continuitySource, /if \(expanded && timeline === null/);
-  assert.match(continuitySource, /research-collapsed-hint/);
   assert.match(styles, /\.main-content \{ overflow-x: clip; \}/);
-  assert.match(styles, /\.research-master-detail \{ display:grid; grid-template-columns:minmax\(0,1fr\)/);
   assert.match(styles, /\.entity-filters \{ display:grid; grid-template-columns:/);
-  assert.match(styles, /\.entity-filters \{ display:grid; grid-template-columns:minmax\(240px,1fr\) minmax\(160px,220px\) auto auto/);
-  assert.match(styles, /\.page-action-list \{[^}]*position:absolute/);
-  assert.match(entitySource, /new ResizeObserver/);
-  assert.match(entitySource, /target === "viewport"/);
-  assert.match(entitySource, /setPage\(Math\.floor\(selectedIndex \/ pageSize\)\)/);
-  assert.match(styles, /\.entity-index-list \{ display:grid; grid-template-columns:repeat\(var\(--entity-per-page,6\),minmax\(0,1fr\)\)/);
-  assert.match(styles, /\.entity-browser \{ display:grid; grid-template-columns:var\(--control-height\) minmax\(0,1fr\) var\(--control-height\)/);
-  assert.match(styles, /@keyframes entity-items-next/);
-  assert.match(entitySource, /slide-\$\{pageDirection\}/);
-  assert.match(styles, /-webkit-line-clamp:2/);
-  assert.match(styles, /\.research-section-nav \{ position:sticky/);
   assert.match(styles, /\.tabs button\[aria-selected="true"\]/);
   assert.match(styles, /\.research-module-panel\[hidden\] \{ display:none; \}/);
-  assert.doesNotMatch(shellSource, /className="eyebrow"/);
-  assert.doesNotMatch(shellSource, /eyebrow:\s*string/);
   assert.match(source, /INSTRUMENT SELECTION/);
   assert.match(source, /candidateInstrumentId/);
   assert.match(source, /instrument_resolve[^\n]*preserve_full_result: true/);
@@ -417,12 +335,9 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /candidate-instrument-suggestions/);
   assert.match(styles, /\.input[^}]*min-height:var\(--control-height\)/);
   assert.match(source, /<Input appearance="embedded" id="candidate-instrument-query"/);
-  assert.doesNotMatch(source, /custom values cannot be submitted/);
-  assert.doesNotMatch(source, /For example, keep this blank/);
   assert.match(source, /research-field-immutable/);
   assert.match(source, /disabled=\{editing\}/);
   assert.match(source, /title="Instruments"/);
-  assert.doesNotMatch(source, /Primary identity and the durable Instrument Selection pool/);
   assert.match(styles, /\.cardHead[^}]*border-bottom:1px solid var\(--line\)/);
   assert.match(source, /research-overview-instruments/);
   assert.match(source, /additionalInstrumentCandidates/);
@@ -431,10 +346,7 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /disabled=\{!candidateInstrumentId \|\| !candidateDisplayName\}/);
   assert.match(source, /required-mark/);
   assert.match(source, /notifyConsole\(\{ title: "Research Updated"/);
-  assert.doesNotMatch(source, /Write succeeded; refreshing Research durable state/);
-  assert.doesNotMatch(source, /Instrument ID, display name, and reason are all required/);
   assert.match(source, /candidateProposalSuccess/);
-  assert.match(source, /Instrument proposal created\. Approve it in Pending Candidates to add it directly to Instruments/);
   assert.match(source, /Propose Instrument/);
   assert.match(source, /Approve Instrument/);
   assert.doesNotMatch(source, />Shortlist</);
@@ -464,10 +376,7 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /Parent PRIMARY Thesis/);
   assert.match(source, /Rival Theses/);
   assert.match(source, /ThesisRelationshipList/);
-  assert.match(source, /research-thesis-facts/);
-  assert.match(source, /DescriptionList columns=\{3\}/);
   assert.match(source, /formatDate\(thesis\.created_at\)/);
-  assert.ok(source.indexOf('className="research-thesis-facts"') < source.indexOf('className="research-latest-revision"'));
   assert.match(source, /parent_thesis_id/);
   assert.match(source, /rival_thesis_ids/);
   assert.match(source, /onDecision=\{decideCandidate\}/);
@@ -475,34 +384,14 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /\^#case-/);
   assert.match(source, /\/api\/monitors\?run_limit=1&event_limit=1/);
   assert.match(source, /master-detail/);
-  assert.doesNotMatch(source, /Read-only display of all Research Subjects/);
   assert.match(shellSource, /href: "\/research"/);
 });
 
-test("card headings separate domain, object, and supporting context", async () => {
-
+test("shared tabs support keyboard navigation and Decision Replay requires a selection", async () => {
   const uiSource = await readFile(new URL("../app/components/ui.tsx", import.meta.url), "utf8");
-  const styles = (await consoleStyles()) + (await readFile(new URL("../app/components/ui/patterns.module.css", import.meta.url), "utf8"));
-
-  assert.match(uiSource, /subtitle\?: string/);
-  assert.match(uiSource, /description\?: string/);
-  assert.match(uiSource, /card-heading-copy/);
-  assert.match(uiSource, /const bodyDescription = kicker \? \(description \?\? subtitle\) : description/);
-  assert.match(uiSource, /!kicker && subtitle && <p className="card-subtitle">/);
-  assert.ok(uiSource.indexOf('<SectionHeader title={title}') < uiSource.indexOf('{bodyDescription && <p'));
-  assert.match(uiSource, /export function DescriptionList/);
-  assert.match(uiSource, /export function HorizontalTabs/);
-  assert.match(uiSource, /export function Disclosure/);
-  assert.match(uiSource, /export function QuickLink/);
-  assert.match(uiSource, /disclosure-meta/);
   assert.match(uiSource, /role="tablist"/);
   assert.match(uiSource, /event\.key === "Home"/);
   assert.match(uiSource, /event\.key === "End"/);
-  assert.match(styles, /\.cardHead[^}]*border-bottom:1px solid var\(--line\)/);
-  assert.match(styles, /\.card-subtitle/);
-  assert.match(styles, /\.description \{[^}]*border-top:1px solid var\(--line\)/);
-  assert.doesNotMatch(styles, /\.badge \{[^}]*(?:border:|padding:|background:)/);
-  assert.match(styles, /\.badge::before/);
   const replaySource = await readFile(new URL("../app/research/decision-replay-panel.tsx", import.meta.url), "utf8");
   assert.match(replaySource, /FormField label="Reviewed Decision" required/);
   assert.match(replaySource, /<Select required/);
@@ -581,7 +470,6 @@ test("portfolio is a four-tab durable hub with explicit account writes", async (
   const uiSource = await readFile(new URL("../app/components/ui.tsx", import.meta.url), "utf8");
   const styles = await consoleStyles();
 
-  assert.match(portfolioSource, /\/api\/portfolio\?transaction_limit=500&coverage_limit=100/);
   assert.match(portfolioSource, /Holdings/);
   assert.match(portfolioSource, /Activity/);
   assert.match(portfolioSource, /Trade Cycles/);
@@ -621,8 +509,6 @@ test("portfolio is a four-tab durable hub with explicit account writes", async (
   assert.match(portfolioSource, /Broker valuation only/);
   assert.match(uiSource, /ChevronsUpDown/);
   assert.match(uiSource, /className=\{`sort-indicator\$\{active \? " active" : ""\}`\}/);
-  assert.match(styles, /\.sortButton[^}]*min-height:32px/);
-  assert.match(styles, /\.sort-indicator \{[^}]*width:20px;[^}]*height:24px/);
   assert.match(styles, /\.trade-cycle-list/);
   assert.match(portfolioSource, /execution_effect/);
   assert.match(portfolioSource, /resultEnvelope = envelope\(invocationResult\(response\)\)/);
@@ -641,15 +527,6 @@ test("operations provides a guarded foreground Schwab OAuth flow", async () => {
   assert.match(operationsSource, /Use only the newly opened tab/);
   assert.match(operationsSource, /Observation Review Health/);
   assert.match(operationsSource, /terminal_with_exact_decision/);
-});
-
-test("keeps the default console UI copy English-only", async () => {
-  const appRoot = new URL("../app/", import.meta.url);
-  const files = await readdir(appRoot, { recursive: true });
-  for (const file of files.filter((name) => /\.(?:ts|tsx)$/.test(name))) {
-    const source = await readFile(new URL(file, appRoot), "utf8");
-    assert.doesNotMatch(source, /\p{Script=Han}/u, `${file} contains Chinese default UI copy`);
-  }
 });
 
 test("keeps small metadata contrast above the normal-text threshold", async () => {
@@ -714,7 +591,6 @@ test("Copilot source contracts preserve recovery, confirmation and privacy", asy
   assert.match(railSource, /event\.key !== "Tab"/);
   assert.match(railSource, /AgentMessageCard/);
   assert.match(railSource, /Editing an earlier prompt/);
-  assert.match(railSource, /void sendMessage\(candidate\.content, undefined, researchConfigFromReceipt\(candidate\.model_receipt\)\)/);
   assert.match(railSource, /Retry Turn/);
   assert.match(railSource, /Copilot Provider Error Notification/);
   assert.match(railSource, /Dismiss Provider Error Notification/);

@@ -245,7 +245,8 @@ def test_sql_repository_lists_unresolved_actions_without_mutating_them(tmp_path:
     unresolved = repository.list_unresolved(now=now, limit=10)
 
     assert [item.action_id for item in unresolved] == ["action_stale", "action_unknown"]
-    assert repository.get("action_stale").status is AgentPendingActionStatus.EXECUTING
+    stale = repository.get_pending_action("action_stale")
+    assert stale is not None and stale.status is AgentPendingActionStatus.EXECUTING
 
 
 def test_sql_repository_reissue_rotates_digest_with_exact_cas(tmp_path: Any) -> None:

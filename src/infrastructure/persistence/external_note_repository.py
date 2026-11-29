@@ -6,11 +6,13 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 
-from sqlalchemy import Engine, and_, func, or_, select
+from sqlalchemy import Engine, Select, and_, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from application.ports.external_note_repository import NoteHistoryMetadata
 from domain.external_note.enums import NoteCoverage, NoteSpeakerKind
+from domain.external_note.instrument_scope import moomoo_code_for_instrument
 from domain.external_note.models import (
     AttributedNoteBlock,
     ExternalNoteIdentity,
@@ -59,6 +61,13 @@ class SqlAlchemyExternalNoteRepository:
         with Session(self._engine) as session:
             row = session.get(ExternalNoteRevisionRow, note_revision_id)
             return _revision(row) if row is not None else None
+
+    def revision_metadata(self, note_revision_id: str) -> NoteHistoryMetadata | None:
+        with Session(self._engine) as session:
+            row = session.execute(_metadata_read().where(
+                ExternalNoteRevisionRow.note_revision_id == note_revision_id,
+            )).one_or_none()
+            return _metadata(*row._tuple()) if row is not None else None
 
     def previous_revision(self, note_id: str, before_version: int) -> ExternalNoteRevision | None:
         with Session(self._engine) as session:
@@ -215,13 +224,20 @@ class SqlAlchemyExternalNoteRepository:
     def interpretation_for_revision(
         self, note_revision_id: str
     ) -> ExternalNoteInterpretation | None:
+        return self.interpretations_for_revisions((note_revision_id,)).get(note_revision_id)
+
+    def interpretations_for_revisions(
+        self, note_revision_ids: tuple[str, ...]
+    ) -> dict[str, ExternalNoteInterpretation]:
+        if not note_revision_ids:
+            return {}
         with Session(self._engine) as session:
-            row = session.scalar(
+            rows = session.scalars(
                 select(ExternalNoteInterpretationRow).where(
-                    ExternalNoteInterpretationRow.note_revision_id == note_revision_id
+                    ExternalNoteInterpretationRow.note_revision_id.in_(note_revision_ids)
                 )
             )
-            return _interpretation(row) if row is not None else None
+            return {row.note_revision_id: _interpretation(row) for row in rows}
 
     def append_sync_receipt(self, value: ExternalNoteSyncReceipt) -> None:
         with Session(self._engine) as session, session.begin():
@@ -251,28 +267,25 @@ class SqlAlchemyExternalNoteRepository:
         observed_after: datetime | None = None,
         observed_through: datetime | None = None,
     ) -> tuple[ExternalNoteRevision, ...]:
-        """Complete instrument scope; filter aware times after decoding ISO offsets."""
+        """Read candidate revisions for exact scope resolution by the caller."""
         statement = (
             select(ExternalNoteRevisionRow)
             .join(
                 ExternalNoteIdentityRow,
                 ExternalNoteIdentityRow.note_id == ExternalNoteRevisionRow.note_id,
             )
-            .where(ExternalNoteIdentityRow.primary_instrument_id == instrument_id)
+            .where(_instrument_candidates(instrument_id))
         )
         with Session(self._engine) as session:
-            revisions = (_revision(row) for row in session.scalars(statement))
-            return tuple(
-                sorted(
-                    (
-                        item
-                        for item in revisions
-                        if (observed_after is None or item.observed_at > observed_after)
-                        and (observed_through is None or item.observed_at <= observed_through)
-                    ),
-                    key=lambda item: (item.observed_at, item.note_revision_id),
-                )
-            )
+            revisions = []
+            for row in session.scalars(statement):
+                observed = datetime.fromisoformat(row.observed_at)
+                if (observed_after is None or observed > observed_after) and (
+                    observed_through is None or observed <= observed_through
+                ):
+                    revisions.append(_revision(row))
+            revisions.sort(key=lambda item: (item.observed_at, item.note_revision_id))
+            return tuple(revisions)
 
     def list_latest(
         self, limit: int = 100
@@ -327,6 +340,7 @@ class SqlAlchemyExternalNoteRepository:
                 ExternalNoteRevisionRow.observed_at,
                 ExternalNoteRevisionRow.title,
                 ExternalNoteIdentityRow.primary_instrument_id,
+                ExternalNoteRevisionRow.related_codes,
             ).join(latest, and_(
                 ExternalNoteRevisionRow.note_id == latest.c.note_id,
                 ExternalNoteRevisionRow.version == latest.c.version,
@@ -339,7 +353,8 @@ class SqlAlchemyExternalNoteRepository:
                  for row in index
                  if datetime.fromisoformat(row.observed_at) <= observed_through
                  and (not needle or needle in row.title.casefold()
-                      or needle in (row.primary_instrument_id or "").casefold())),
+                      or needle in (row.primary_instrument_id or "").casefold()
+                      or any(needle in code.casefold() for code in row.related_codes))),
                 reverse=True,
             )
             ids = [revision_id for _, revision_id in eligible[offset:offset + limit]]
@@ -358,23 +373,16 @@ class SqlAlchemyExternalNoteRepository:
         self, *, note_id: str, instrument_id: str | None,
         observed_through: datetime, limit: int,
     ) -> tuple[tuple[NoteHistoryMetadata, ...], bool]:
-        revision, identity = ExternalNoteRevisionRow, ExternalNoteIdentityRow
+        identity = ExternalNoteIdentityRow
+        condition = identity.note_id == note_id
+        if instrument_id:
+            condition = or_(condition, _instrument_candidates(instrument_id))
         with Session(self._engine) as session:
-            rows = session.execute(select(
-                revision.note_id, revision.note_revision_id, revision.version,
-                revision.title, revision.coverage, revision.observed_at, revision.source_timestamp,
-            ).join(identity, identity.note_id == revision.note_id).where(
-                identity.source == "MOOMOO_NOTE",
-                identity.primary_instrument_id == instrument_id
-                if instrument_id else identity.note_id == note_id,
-            ))
+            rows = session.execute(_metadata_read().where(condition))
             # No private bodies are decoded for the historical index. Aware sorting
             # retains exact microseconds across legacy ISO timezone offsets.
-            items = [NoteHistoryMetadata(
-                row.note_id, row.note_revision_id, row.version, row.title,
-                NoteCoverage(row.coverage), datetime.fromisoformat(row.observed_at),
-                datetime.fromisoformat(row.source_timestamp) if row.source_timestamp else None,
-            ) for row in rows if datetime.fromisoformat(row.observed_at) <= observed_through]
+            items = [_metadata(*row._tuple()) for row in rows
+                     if datetime.fromisoformat(row.observed_at) <= observed_through]
         items.sort(key=lambda row: (row.observed_at, row.note_revision_id), reverse=True)
         return tuple(items[:limit]), len(items) > limit
 
@@ -388,6 +396,44 @@ class SqlAlchemyExternalNoteRepository:
                 .limit(bounded)
             ).all()
             return tuple(_revision(row) for row in rows)
+
+
+def _instrument_candidates(instrument_id: str) -> ColumnElement[bool]:
+    identity = ExternalNoteIdentityRow
+    current = identity.primary_instrument_id == instrument_id
+    code = moomoo_code_for_instrument(instrument_id)
+    if code is None:
+        return current
+    related = ExternalNoteRevisionRow.related_codes
+    return or_(current, and_(
+        identity.source == "MOOMOO_NOTE",
+        func.json_array_length(related) == 1,
+        func.upper(func.trim(func.json_extract(related, "$[0]"))) == code,
+    ))
+
+
+def _metadata_read() -> Select[
+    tuple[str, str, int, str, str, str, str | None, tuple[str, ...], str | None]
+]:
+    revision, identity = ExternalNoteRevisionRow, ExternalNoteIdentityRow
+    return select(
+        revision.note_id, revision.note_revision_id, revision.version, revision.title,
+        revision.coverage, revision.observed_at, revision.source_timestamp,
+        revision.related_codes, identity.primary_instrument_id,
+    ).join(identity, identity.note_id == revision.note_id).where(identity.source == "MOOMOO_NOTE")
+
+
+def _metadata(
+    note_id: str, revision_id: str, version: int, title: str, coverage: str,
+    observed_at: str, source_timestamp: str | None,
+    related_provider_codes: tuple[str, ...], current_instrument_id: str | None,
+) -> NoteHistoryMetadata:
+    return NoteHistoryMetadata(
+        note_id, revision_id, version, title, NoteCoverage(coverage),
+        datetime.fromisoformat(observed_at),
+        datetime.fromisoformat(source_timestamp) if source_timestamp else None,
+        related_provider_codes, current_instrument_id,
+    )
 
 
 def _identity(row: ExternalNoteIdentityRow) -> ExternalNoteIdentity:

@@ -941,7 +941,7 @@ def test_chat_authorized_confirm_persists_user_decision_and_relay_provenance(
 
 
 def test_confirm_advances_revision_no(harness) -> None:  # type: ignore[no-untyped-def]
-    subjects, thesis, *_ = harness
+    subjects, thesis, factory, *_ = harness
     subject_id = _create_subject(subjects, thesis)
     p1 = thesis.propose_revision(
         subject_id=subject_id,
@@ -957,6 +957,15 @@ def test_confirm_advances_revision_no(harness) -> None:  # type: ignore[no-untyp
     assert c1.ok and c1.data is not None
     thesis_id = c1.data.research_state.theses[0].thesis_id  # type: ignore[union-attr]
 
+    stale = thesis.propose_revision(
+        subject_id=subject_id,
+        thesis_id=thesis_id,
+        payload=_revision_payload().model_copy(update={"replaces_revision_no": 1}),
+        proposed_by="user",
+        proposed_by_rationale="Edited the first revision before another proposal was confirmed.",
+        idempotency_key="rev-older-draft",
+    )
+    assert stale.data is not None
     p2 = thesis.propose_revision(
         subject_id=subject_id,
         thesis_id=thesis_id,
@@ -971,6 +980,13 @@ def test_confirm_advances_revision_no(harness) -> None:  # type: ignore[no-untyp
     assert c2.ok and c2.data is not None
     assert c2.data.research_state is not None
     assert c2.data.research_state.theses[0].current_revision_no == 2
+
+    conflict = thesis.confirm_candidate(stale.data.candidate_id, reviewed_by="user")
+    assert not conflict.ok and conflict.errors[0].code == "RESEARCH_STATE_CONFLICT"
+    with factory() as uow:
+        assert uow.theses.get(thesis_id).current_revision_no == 2
+        assert len(uow.revisions.list_by_thesis(thesis_id)) == 2
+        assert uow.candidates.get(stale.data.candidate_id).status is CandidateStatus.PROPOSED
 
 
 def test_reject_does_not_write_formal_rows(harness) -> None:  # type: ignore[no-untyped-def]

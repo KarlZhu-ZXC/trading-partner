@@ -145,7 +145,14 @@ test("question templates require an explicit replacement and do not write a Cand
   await panel.getByRole("button", { name: "Replace Draft with Template", exact: true }).click();
   await expect(panel.getByRole("textbox", { name: "Question", exact: true })).toHaveValue("What did the latest earnings report change about the assumptions behind the active Thesis?");
   await expect(panel.getByLabel("Evidence Requirements")).toContainText("Latest reported revenue");
-  await expect(panel.getByLabel("Deadline")).toHaveValue("");
+  await expect(panel.getByLabel("Deadline", { exact: true })).toHaveValue("");
+  await panel.locator("summary").filter({ hasText: "Prepare a Probability Question" }).click();
+  await panel.getByLabel("Event to Observe").fill("Synthetic filing published");
+  await panel.getByLabel("Prior Probability (%)").fill("60");
+  await panel.getByLabel("Observation Deadline (UTC)").fill("2099-12-31");
+  await panel.getByLabel("Rule for Resolving the Event").fill("Use the regulator's filing timestamp");
+  await panel.getByRole("button", { name: "Replace Draft Question, Evidence Requirements and Deadline" }).click();
+  await expect(panel.getByRole("textbox", { name: "Question", exact: true })).toHaveValue(/Prior probability: 60%/);
   await expect(panel.getByRole("button", { name: "Propose Candidate", exact: true })).toBeVisible();
   expect(writes).toEqual([]);
 });

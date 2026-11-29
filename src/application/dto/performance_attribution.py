@@ -90,7 +90,7 @@ class AccountPerformanceDTO(_DTO):
     interest: DecimalWire
     known_fees: DecimalWire
     fees_complete: bool
-    net_external_cash_flow: DecimalWire
+    net_external_cash_flow: DecimalWire | None
     instruments: tuple[InstrumentPerformanceDTO, ...]
     status: AttributionStatus
     warning_codes: tuple[str, ...]

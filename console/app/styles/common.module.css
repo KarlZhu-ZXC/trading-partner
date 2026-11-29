@@ -118,12 +118,11 @@
 @media (max-width:900px) { .root :global(.review-metrics) { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media (max-width:700px) {.root :global(.review-item-actions) { padding:0 10px 10px 34px; } }
 @media (max-width:700px) {.root :global(.review-metrics) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-.root :global(.workflow-card-actions) { display:flex; align-items:center; gap:9px; }
 .root :global(.workflow-card-actions > a) { color:var(--green); font:650 var(--text-label) var(--font-geist-mono); text-decoration:none; white-space:nowrap; }
 .root :global(.workflow-support-line) { display:grid; grid-template-columns:auto auto minmax(0,1fr); align-items:center; gap:8px; min-height:38px; margin:0 0 9px; padding:8px 9px; border:1px solid var(--line); background:var(--surface-subtle); }
 .root :global(.workflow-support-line > span) { color:var(--muted); font:600 var(--text-label) var(--font-geist-mono); text-transform:uppercase; letter-spacing:.07em; }
 .root :global(.workflow-support-line > strong) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink-soft); font-size:var(--text-label); }
-@media (max-width:700px) { .root :global(.workflow-card-actions) { align-items:flex-start; flex-direction:column; } }
+@media (max-width:700px) { }
 @media (max-width:700px) {.root :global(.workflow-support-line) { grid-template-columns:auto auto; } }
 @media (max-width:700px) {.root :global(.workflow-support-line > strong) { grid-column:1/-1; white-space:normal; } }
 .root :global(.trade-plan-condition-editor) { display:grid; grid-template-columns:1.2fr .75fr .85fr .7fr 2fr; gap:7px; align-items:start; padding:10px 0; border-top:1px solid var(--line); }

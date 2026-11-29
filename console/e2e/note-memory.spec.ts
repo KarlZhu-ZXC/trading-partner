@@ -4,13 +4,14 @@ const revision = "external_note_revision_00000000-0000-7000-8000-000000000001";
 const olderRevision = "external_note_revision_00000000-0000-7000-8000-000000000002";
 const item = { note_id: "synthetic", note_revision_id: revision, version: 2, title: "Synthetic thinking", instrument_id: "equity:US:SYNM", coverage: "FULL", observed_at: "2026-10-10T00:00:00Z", change: "NEW_USER_NOTE" };
 
-async function setup(page: Page) {
+async function setup(page: Page, withAccounts = false) {
   const writes: Record<string, unknown>[] = [];
   const privateReads: string[] = [];
   const historyReads: string[] = [];
   let saved = false;
   let failures = 0;
   let savedBody = "";
+  let savedTags: string[] = [];
   await page.route("**/api/console/**", async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.replace("/api/console", "");
     if (path === "/api/session") return route.fulfill({ json: { token: "synthetic-note-memory-session-token" } });
@@ -18,7 +19,7 @@ async function setup(page: Page) {
       expect(path).toBe("/api/tools/invoke");
       const body = req.postDataJSON(); writes.push(body);
       if (failures > 0) { failures--; return route.fulfill({ status: 500, json: { detail: "Synthetic save failure" } }); }
-      saved = true; savedBody = body.arguments.request.body_markdown;
+      saved = true; savedBody = body.arguments.request.body_markdown; savedTags = body.arguments.request.topic_tags;
       // Simulate a committed write followed by a lost HTTP response.
       return route.abort("failed");
     }
@@ -34,9 +35,9 @@ async function setup(page: Page) {
         cursor: null, next_cursor: null, journals_status: "AVAILABLE", coverage: "COMPLETE",
         window_start: "2026-10-01T00:00:00Z", window_end: "2026-10-10T00:00:00Z",
         items: [
-          { ...item, event_id: revision, kind: "NOTE_REVISION", at: item.observed_at },
+          { ...item, observed_at: undefined, event_id: revision, kind: "NOTE_REVISION", at: item.observed_at },
           { event_id: "journal_synthetic", kind: "PERSONAL_CONCLUSION", journal_id: "journal_synthetic", note_revision_id: olderRevision, title: "Earlier personal conclusion", at: "2026-10-03T00:00:00Z" },
-          { ...item, note_id: "another_note", note_revision_id: olderRevision, event_id: olderRevision, title: "Earlier separate note", kind: "NOTE_REVISION", version: 1, at: "2026-10-01T00:00:00Z" },
+          { ...item, observed_at: undefined, note_id: "another_note", note_revision_id: olderRevision, event_id: olderRevision, title: "Earlier separate note", kind: "NOTE_REVISION", version: 1, at: "2026-10-01T00:00:00Z" },
         ],
       } } });
     }
@@ -52,8 +53,11 @@ async function setup(page: Page) {
       return route.fulfill({ json: { data: { ...item, note_revision_id: selected,
         blocks: [{ index: 0, speaker_kind: "USER", speaker_label: "USER" }],
         content: include && !url.searchParams.has("journal_id") ? { block_index: 0, text_offset: 0, speaker_kind: "USER", text: "Exact historical private source" } : null,
-        discussion_content: url.searchParams.has("journal_id") ? { journal_id: "journal_synthetic", note_revision_id: selected, text_offset: 0, next_text_offset: null, text: savedBody || "Earlier personal conclusion body" } : null,
-        portfolio_context: { status: "UNMAPPED", items: [] },
+        discussion_content: url.searchParams.has("journal_id") ? { journal_id: "journal_synthetic", note_revision_id: selected, text_offset: 0, next_text_offset: null, topic_tags: savedTags, text: savedBody || "Earlier personal conclusion body" } : null,
+        portfolio_context: withAccounts ? { status: "AVAILABLE", cursor: null, positions_status: "AVAILABLE", transactions_status: "AVAILABLE", history_coverage: "UNVERIFIED", items: [{
+          kind: "POSITION", provider: "schwab", account_ref: "synthetic-account", fetched_at: item.observed_at,
+          position: { instrument_id: item.instrument_id, quantity: "20", average_cost: "180.00", market_value: "4200.00", currency: "USD" },
+        }] } : { status: "UNMAPPED", items: [] },
       } } });
     }
     if (path === "/api/overview") return route.fulfill({ json: { scope: "notes", partial_failures: [], facts: [], priorities: [], exceptions: [] } });
@@ -63,10 +67,33 @@ async function setup(page: Page) {
 }
 
 async function openComposer(page: Page) {
-  await page.getByRole("button", { name: "Open Note", exact: true }).click();
+  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  return openConclusion(page);
+}
+
+async function openConclusion(page: Page) {
   await page.getByText("My Conclusion", { exact: true }).first().click();
   return page.getByRole("region", { name: "Personal Conclusion" });
 }
+
+test("one sentence and optional reflection tags stay with the original note through receipt recovery", async ({ page }) => {
+  const state = await setup(page);
+  await page.goto("/");
+  const composer = await openComposer(page);
+  await composer.locator("summary").filter({ hasText: "Optional Reflection Prompts" }).click();
+  await composer.getByLabel("复盘问题").selectOption("reflection_next_change");
+  await composer.getByLabel("情境标签").selectOption("review_without_trade");
+  await composer.getByRole("textbox", { name: "My Conclusion" }).fill("等下一份季报验证这个假设。");
+  expect(state.writes).toEqual([]);
+  await composer.getByRole("button", { name: "Save My Conclusion" }).click();
+  await expect(composer.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  expect(state.writes).toHaveLength(1);
+  expect(state.writes[0]).toMatchObject({ arguments: { request: { case_id: null, entry_type: "note", authored_by: "user", related_entity_id: revision,
+    body_markdown: "等下一份季报验证这个假设。", topic_tags: ["personal_conclusion_v1", "reflection_next_change", "review_without_trade"] } } });
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
+  await composer.getByRole("button", { name: "Read Saved Conclusion" }).click();
+  await expect(composer.getByRole("region", { name: "Saved Conclusion Text" })).toContainText("下次准备改变什么？ · 没有交易");
+});
 
 test("personal conclusion has an explicit save and recovers a lost response and reload without private storage", async ({ page }) => {
   const state = await setup(page);
@@ -82,15 +109,48 @@ test("personal conclusion has an explicit save and recovers a lost response and 
     related_entity_type: "external_note_revision", related_entity_id: revision, topic_tags: ["personal_conclusion_v1"],
   } } });
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("Synthetic personal");
-  expect(state.privateReads).toEqual([]);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
   await page.reload();
-  const restored = await openComposer(page);
+  const restored = await openConclusion(page);
   await expect(restored.getByText("Your conclusion is saved for this note version.")).toBeVisible();
   expect(state.writes).toHaveLength(1);
-  expect(state.privateReads).toEqual([]);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
   await restored.getByRole("button", { name: "Read Saved Conclusion", exact: true }).click();
   await expect(restored.getByRole("region", { name: "Saved Conclusion Text" })).toContainText("Synthetic personal uncertainty");
-  expect(state.privateReads).toHaveLength(1);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toHaveLength(1);
+  await restored.getByRole("link", { name: "Review Conclusion as Decision", exact: true }).click();
+  await expect(page).toHaveURL(`/decision-workbench?note_revision_id=${revision}&conclusion_id=journal_synthetic#notes`);
+  expect(page.url()).not.toContain("Synthetic personal");
+  expect(state.writes).toHaveLength(1);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toHaveLength(1);
+});
+
+test("blocked browser storage does not prevent saving and recovering a personal conclusion in place", async ({ page }) => {
+  await page.addInitScript(() => {
+    const keyBlocked = (key: string) => {
+      if (key.startsWith("note-conclusion-request:")) throw new DOMException("Storage unavailable", "SecurityError");
+    };
+    const original = window.sessionStorage;
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem(key: string) { keyBlocked(key); return original.getItem(key); },
+        setItem(key: string, value: string) { keyBlocked(key); original.setItem(key, value); },
+        removeItem(key: string) { keyBlocked(key); original.removeItem(key); },
+      },
+    });
+  });
+  const state = await setup(page);
+  await page.goto("/");
+  const composer = await openComposer(page);
+  await expect(composer.getByText(/Browser recovery storage is unavailable/)).toBeVisible();
+  await composer.getByRole("textbox", { name: "My Conclusion" }).fill("An unsent response can still have a saved receipt.");
+  await composer.getByRole("button", { name: "Save My Conclusion", exact: true }).click();
+  await expect(composer.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  expect(state.writes).toHaveLength(1);
+  await composer.getByRole("button", { name: "Write Another Conclusion" }).click();
+  await expect(composer.getByRole("textbox", { name: "My Conclusion" })).toBeEditable();
+  expect(state.writes).toHaveLength(1);
 });
 
 test("unconfirmed personal save locks the draft and retries the same request", async ({ page }) => {
@@ -103,7 +163,7 @@ test("unconfirmed personal save locks the draft and retries the same request", a
   await expect(composer.getByLabel("My Conclusion")).toHaveValue("Keep this exact draft.");
   await expect(composer.getByLabel("My Conclusion")).toBeDisabled();
   await page.reload();
-  const restored = await openComposer(page);
+  const restored = await openConclusion(page);
   await expect(restored.getByText(/No saved receipt found yet/)).toBeVisible();
   expect(state.writes).toHaveLength(1);
   await restored.getByLabel("My Conclusion").fill("A different conclusion.");
@@ -121,17 +181,20 @@ test("thinking history joins exact notes and records with independently requeste
   await page.setViewportSize({ width: 390, height: 900 });
   const state = await setup(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Open Note", exact: true }).click();
+  await page.getByRole("button", { name: /^Open Note ·/ }).click();
   expect(state.historyReads).toEqual([]);
   await page.getByText("Thinking History", { exact: true }).click();
   const history = page.getByRole("region", { name: "Thinking History" });
   await expect(history.getByText("Earlier separate note", { exact: true })).toBeVisible();
-  expect(state.privateReads).toEqual([]);
-  await history.getByRole("button", { name: "Read Saved Record", exact: true }).click();
+  const diary = history.getByRole("region", { name: "Note Diary", exact: true });
+  await expect(diary.getByRole("listitem")).toHaveCount(3);
+  await expect(diary.getByRole("heading", { level: 3 })).toHaveText(["10 Oct 2026", "3 Oct 2026", "1 Oct 2026"]);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
+  await history.getByRole("button", { name: /^Read Saved Record ·/ }).click();
   await expect(history.getByRole("region", { name: "Saved Conclusion Text" })).toContainText("Earlier personal conclusion body");
-  expect(state.privateReads[0]).toContain(olderRevision);
-  await history.getByRole("button", { name: "Open Note Version", exact: true }).last().click();
-  await history.getByRole("button", { name: "Read Private Note Text", exact: true }).click();
+  expect(state.privateReads.find(url => new URL(url).searchParams.has("journal_id"))).toContain(olderRevision);
+  await history.getByRole("button", { name: /^Open Note Version ·/ }).last().click();
+  await expect(history.getByRole("region", { name: "Note Context", exact: true })).toContainText(/Revision 1 · Edited 10\/01,/);
   await expect(history.getByText("Exact historical private source", { exact: true })).toBeVisible();
   expect(state.privateReads.at(-1)).toContain(olderRevision);
   await history.getByRole("button", { name: "Show Transactions in This Period", exact: true }).click();
@@ -141,4 +204,64 @@ test("thinking history joins exact notes and records with independently requeste
   await expect(trades).toContainText("UNVERIFIED");
   expect(state.writes).toEqual([]);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("historical account facts stay inside the diary when desktop side panels reduce reading width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const state = await setup(page, true);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open navigation panel", exact: true }).click();
+  await page.getByRole("button", { name: "Open Copilot Panel", exact: true }).click();
+  await expect(page.getByRole("separator", { name: "Resize Copilot Panel" })).toBeVisible();
+  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByText("Thinking History", { exact: true }).click();
+  const diary = page.getByRole("region", { name: "Note Diary", exact: true });
+  await diary.getByRole("button", { name: /^Open Note Version ·/ }).first().click();
+  const accounts = diary.getByRole("region", { name: "Saved Trades and Holdings", exact: true });
+  await expect(accounts).toContainText("4200.00");
+  await expect.poll(() => accounts.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(() => diary.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Expand Copilot Focus View", exact: true }).click();
+  await expect(page.locator("html")).toHaveClass(/agent-focus-mode/);
+  await expect.poll(() => diary.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await expect(accounts).toContainText("4200.00");
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
+  expect(state.writes).toEqual([]);
+});
+
+test("diary pagination clears an open private entry and reload restores the newest dates", async ({ page }, testInfo) => {
+  const state = await setup(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.route("**/api/console/api/note-desk/*/history{,?*}", route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    return route.fulfill({ json: { data: {
+      note_revision_id: revision, cursor, next_cursor: cursor ? null : "older-synthetic", scope: "INSTRUMENT", journals_status: "AVAILABLE",
+      items: cursor ? [{ ...item, event_id: olderRevision, kind: "NOTE_REVISION", note_revision_id: olderRevision, title: "Older synthetic diary page", at: "2026-10-01T00:00:00Z" }] : [
+        { ...item, event_id: revision, kind: "NOTE_REVISION", at: item.observed_at },
+        { event_id: "journal_synthetic", kind: "PERSONAL_CONCLUSION", journal_id: "journal_synthetic", note_revision_id: olderRevision, title: "Earlier personal conclusion", at: "2026-10-03T00:00:00Z" },
+      ],
+    } } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByText("Thinking History", { exact: true }).click();
+  const history = page.getByRole("region", { name: "Thinking History", exact: true });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
+  await history.getByRole("button", { name: /^Read Saved Record ·/ }).click();
+  await expect(history.getByRole("region", { name: "Saved Conclusion Text" })).toBeVisible();
+  await history.getByRole("button", { name: "Older Thinking", exact: true }).click();
+  await expect(history.getByRole("button", { name: "Open Note Version · Older synthetic diary page", exact: true })).toBeVisible();
+  await expect(history.getByRole("region", { name: "Saved Conclusion Text" })).toHaveCount(0);
+  await history.getByRole("button", { name: "Reload First History Page", exact: true }).click();
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history.getByRole("button", { name: "Open Note Version · Older synthetic diary page", exact: true })).toHaveCount(0);
+  expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toHaveLength(1);
+  expect(state.writes).toEqual([]);
+  for (const theme of ["Dark", "Light"]) {
+    await page.getByRole("button", { name: `${theme} Theme`, exact: true }).click();
+    await history.scrollIntoViewIfNeeded();
+    await testInfo.attach(`diary-${theme.toLowerCase()}`, { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
+  }
 });

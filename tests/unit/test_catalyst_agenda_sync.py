@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -29,6 +30,7 @@ from domain.catalyst_agenda.enums import (
     AgendaDateCertainty,
     AgendaItemKind,
     AgendaScopeReason,
+    AgendaSourceType,
     AgendaSyncProviderStatus,
     AgendaSyncStatus,
 )
@@ -43,7 +45,11 @@ from domain.common.enums import (
     TradingSession,
     VendorId,
 )
-from domain.common.errors import ProviderNotConfigured, ProviderUnavailableError
+from domain.common.errors import (
+    InputValidationError,
+    ProviderNotConfigured,
+    ProviderUnavailableError,
+)
 from domain.instruments.models import Instrument
 from infrastructure.providers.us.catalyst_calendar_codecs import catalyst_calendar_codec
 from infrastructure.providers.us.fred import FredMacroAdapter
@@ -312,6 +318,13 @@ class _AgendaRepository:
         matches = [value for value in self.values if value.agenda_item_id == item_id]
         return max(matches, key=lambda value: value.version) if matches else None
 
+    def get_version(self, item_id: str, version: int) -> object | None:
+        return next(
+            (row for row in self.values
+             if row.agenda_item_id == item_id and row.version == version),
+            None,
+        )
+
     def append_initial(self, identity: object, value: object) -> object:
         self.logical[identity.logical_key] = identity.agenda_item_id
         self.values.append(value)
@@ -390,6 +403,35 @@ def _service(
         clock=FixedClock(NOW),
         id_generator=SequentialIdGenerator(),
     )
+
+
+@pytest.mark.asyncio
+async def test_saved_meeting_review_uses_original_pdf_for_a_revised_item(monkeypatch) -> None:
+    agenda = _AgendaRepository()
+    instrument = "equity:A_SHARE:600123.SH"
+    common = {
+        "agenda_item_id": "agenda_synthetic",
+        "kind": AgendaItemKind.INVESTOR_EVENT,
+        "source_type": AgendaSourceType.USER_CONFIRMED,
+        "instrument_id": instrument,
+        "upstream_event_key": f"cninfo-meeting:{instrument}:123",
+    }
+    agenda.values.extend((
+        SimpleNamespace(**common, version=1,
+                        source_reference="https://static.cninfo.com.cn/finalpage/2026-03-21/123.PDF"),
+        SimpleNamespace(**common, version=2,
+                        source_reference="https://static.cninfo.com.cn/finalpage/2026-03-31/124.PDF"),
+    ))
+    service = _service(_Router(), agenda, _ReceiptRepository())
+    read = AsyncMock()
+    monkeypatch.setattr(service, "meeting_notices", read)
+    await service.review_saved_meeting("agenda_synthetic", 2)
+    read.assert_awaited_once_with(
+        instrument, start=date(2026, 3, 21), end=NOW.date(), original_id="123",
+    )
+    with pytest.raises(InputValidationError):
+        await service.review_saved_meeting("agenda_synthetic", 3)
+    read.assert_awaited_once()
 
 
 @pytest.mark.asyncio

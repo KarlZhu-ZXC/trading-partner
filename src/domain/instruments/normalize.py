@@ -9,6 +9,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 from domain.common.enums import AssetType, Market
 from domain.common.errors import InvalidInstrument
@@ -51,6 +52,7 @@ _US_EXCHANGE_SUFFIXES = frozenset(
 
 # Root (1–6 alnum/.) + YYMMDD + C/P + 8-digit strike*1000
 _OCC_RE = re.compile(r"^([A-Z0-9.]{1,6})(\d{6})([CP])(\d{8})$")
+_COMPACT_LEDGER_OPTION_RE = re.compile(r"^([A-Z.]+)(\d{6})([CP])(\d{1,8})$")
 
 _US_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]+$")
 _YAHOO_CONTINUOUS_FUTURE_RE = re.compile(r"^[A-Z0-9]{1,8}=F$")
@@ -412,45 +414,67 @@ def _looks_like_occ(s: str) -> bool:
     return _OCC_RE.fullmatch(s) is not None
 
 
+@dataclass(frozen=True, slots=True)
+class USOptionSeries:
+    root: str
+    expiration: date
+    option_type: str
+    strike: Decimal
+
+
+def read_us_option_series(
+    occ: str,
+    *,
+    raw: str | None = None,
+    allow_compact_ledger: bool = False,
+) -> USOptionSeries:
+    """Read encoded series fields. An adjusted root does not identify its deliverable."""
+    match = _OCC_RE.fullmatch(occ)
+    if match is None and allow_compact_ledger:
+        match = _COMPACT_LEDGER_OPTION_RE.fullmatch(occ)
+    if match is None:
+        raise InvalidInstrument(
+            "US option OCC symbol is invalid",
+            details={
+                "raw": occ if raw is None else raw,
+                "market": Market.US.value,
+                "reason": "occ_format",
+            },
+        )
+    root, yymmdd, right, strike = match.groups()
+    try:
+        yy = int(yymmdd[0:2])
+        mm = int(yymmdd[2:4])
+        dd = int(yymmdd[4:6])
+        # OCC uses 2-digit year; interpret as 2000–2099 for format validation.
+        expiration = date(2000 + yy, mm, dd)
+    except ValueError as exc:
+        raise InvalidInstrument(
+            "US option OCC expiry date segment is invalid",
+            details={
+                "raw": occ if raw is None else raw,
+                "market": Market.US.value,
+                "reason": "occ_format",
+                "yymmdd": yymmdd,
+            },
+        ) from exc
+    return USOptionSeries(
+        root, expiration, "call" if right == "C" else "put", Decimal(strike) / 1000,
+    )
+
+
 def _normalize_us_occ(
     occ: str,
     *,
     raw: str,
     asset_type_hint: AssetType | None,
 ) -> NormalizedSymbol:
-    match = _OCC_RE.fullmatch(occ)
-    if match is None:
-        raise InvalidInstrument(
-            "US option OCC symbol is invalid",
-            details={
-                "raw": raw,
-                "market": Market.US.value,
-                "reason": "occ_format",
-            },
-        )
-    root, yymmdd, _cp, _strike = match.groups()
-    try:
-        yy = int(yymmdd[0:2])
-        mm = int(yymmdd[2:4])
-        dd = int(yymmdd[4:6])
-        # OCC uses 2-digit year; interpret as 2000–2099 for format validation.
-        date(2000 + yy, mm, dd)
-    except ValueError as exc:
-        raise InvalidInstrument(
-            "US option OCC expiry date segment is invalid",
-            details={
-                "raw": raw,
-                "market": Market.US.value,
-                "reason": "occ_format",
-                "yymmdd": yymmdd,
-            },
-        ) from exc
-
+    series = read_us_option_series(occ, raw=raw)
     return NormalizedSymbol(
         market=Market.US,
         asset_type_hint=asset_type_hint or AssetType.OPTION,
         canonical_candidate=occ,
-        local_code=root,
+        local_code=series.root,
         exchange_hint=None,
         display_symbol=occ,
         warnings=(),

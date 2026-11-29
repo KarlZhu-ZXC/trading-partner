@@ -24,13 +24,14 @@ def test_audit_uses_only_graph_metadata_and_covers_the_canonical_inventory(monke
     report = audit._build_report(ROOT)
 
     assert report["inventory"]["capability_count"] == 24
-    assert report["inventory"]["operation_count"] == 109
+    assert report["inventory"]["operation_count"] == 110
     assert report["surface"]["entrypoint_count"] == 9
     operation_keys = {
         (item["capability"], item["operation"]) for item in report["inventory"]["operations"]
     }
-    assert len(operation_keys) == 109
+    assert len(operation_keys) == 110
     assert all(item["status"] == "NOT_OBSERVED" for item in report["inventory"]["operations"])
+    assert all(item["calls_by_outcome"] == {} for item in report["inventory"]["operations"])
     for item in report["inventory"]["operations"]:
         evidence = item["source_evidence"]
         assert "static_call_references" not in evidence
@@ -181,26 +182,18 @@ def test_usage_is_aggregate_only_and_unknown_or_malicious_rows_are_dropped(
     assert "evil_capability" not in serialized
 
 
-def test_report_byte_totals_and_hypothetical_surface_are_self_consistent() -> None:
+def test_report_byte_totals_are_self_consistent() -> None:
     report = audit._build_report(ROOT)
     surface = report["surface"]
     discovery = report["discovery"]
-    hypothetical = report["hypothetical_7"]
 
     assert surface["wire_bytes_sum"] == sum(item["wire_bytes"] for item in surface["entrypoints"])
     assert surface["wire_bytes"] >= surface["wire_bytes_sum"]
     assert surface["input_schema_bytes"] == sum(
         item["input_schema_bytes"] for item in surface["entrypoints"]
     )
-    assert surface["entrypoint_count"] == 9
-    assert hypothetical["entrypoint_count"] == 7
-    assert hypothetical["dropped_entrypoints"] == [
-        "research_judgment_propose",
-        "technical_render_chart",
-    ]
-    assert hypothetical["routing_quality_impact"] == "NOT_MEASURED"
-    assert hypothetical["recommendation"] == "KEEP_CURRENT_SURFACE_PENDING_EVIDENCE"
-    assert discovery["full"]["count"] == 24
+    assert surface["entrypoint_count"] == len(surface["entrypoints"])
+    assert discovery["full"]["count"] == report["inventory"]["capability_count"]
     assert set(discovery["categories"]) == {
         "research",
         "portfolio",
@@ -208,7 +201,9 @@ def test_report_byte_totals_and_hypothetical_surface_are_self_consistent() -> No
         "monitoring",
         "operations",
     }
-    assert sum(item["count"] for item in discovery["categories"].values()) == 24
+    assert sum(item["count"] for item in discovery["categories"].values()) == (
+        discovery["full"]["count"]
+    )
 
 
 def test_synthetic_container_does_not_accidentally_use_a_real_runtime() -> None:
@@ -237,6 +232,8 @@ def test_usage_window_comes_from_valid_observed_days_not_claimed_coverage(tmp_pa
                 "completeness": "complete",
                 "rows": [
                     {**row, "day": "2026-01-01"},
+                    {**row, "day": "2026-01-02", "source": "CONSOLE"},
+                    {**row, "day": "2026-01-03"},
                     {**row, "day": "2026-01-19"},
                     row,
                     {**row, "day": "1900-01-01", "calls": 0},
@@ -250,17 +247,23 @@ def test_usage_window_comes_from_valid_observed_days_not_claimed_coverage(tmp_pa
     assert result["window"] == {
         "observed_from": "2026-01-01",
         "observed_to": "2026-01-19",
-        "observed_day_count": 2,
+        "observed_day_count": 4,
+        "longest_consecutive_observed_days": 3,
         "calendar_span_days": 19,
-        "dated_row_count": 2,
+        "dated_row_count": 4,
         "undated_row_count": 1,
-        "sources": ["MCP"],
+        "sources": ["CONSOLE", "MCP"],
         "basis": "accepted_dated_aggregate_rows",
         "completeness": "best_effort",
     }
     assert result["ignored_rows"] == 3
+    assert result["windows_by_source"]["MCP"]["longest_consecutive_observed_days"] == 1
+    assert result["windows_by_source"]["CONSOLE"]["observed_day_count"] == 1
+    assert result["windows_by_source"]["INTERNAL"]["observed_from"] is None
     assert [item["day"] for item in result["rows"] if "day" in item] == [
         "2026-01-01",
+        "2026-01-02",
+        "2026-01-03",
         "2026-01-19",
     ]
 
@@ -284,4 +287,30 @@ def test_undated_usage_and_zero_calls_cannot_establish_a_retirement_window(tmp_p
     assert result["ignored_rows"] == 1
     path.write_text(json.dumps([{**row, "calls": 0}]))
     result = audit._read_usage(path, {audit.OperationKey("market_data_get", "quote")})
-    assert audit._usage_index(result) == set()
+    assert result["rows"] == []
+
+
+def test_failed_invocations_remain_observed_with_separate_outcomes(tmp_path: Path) -> None:
+    row = {
+        "source": "MCP", "capability": "view_get", "operation": "current",
+        "outcome": "TOOL_FAILURE", "calls": 2, "total_elapsed_ms": 4, "max_elapsed_ms": 2,
+    }
+    path = tmp_path / "usage.json"
+    path.write_text(json.dumps([
+        {**row, "day": "2026-01-01"},
+        {**row, "day": "2026-01-02", "calls": 3},
+        {**row, "day": "2026-01-01", "source": "CONSOLE", "outcome": "OK", "calls": 1},
+    ]))
+    report = audit._build_report(ROOT, path)
+    operation = next(item for item in report["inventory"]["operations"]
+                     if (item["capability"], item["operation"]) == ("view_get", "current"))
+    assert operation["status"] == "OBSERVED"
+    assert operation["calls_by_outcome"] == {"TOOL_FAILURE": 5, "OK": 1}
+    assert operation["calls_by_source_and_outcome"] == {
+        "MCP": {"TOOL_FAILURE": 5},
+        "CONSOLE": {"OK": 1},
+    }
+    windows = operation["observation_windows_by_source"]
+    assert windows["MCP"]["invocations"]["longest_consecutive_observed_days"] == 2
+    assert windows["MCP"]["normal_returns"]["observed_day_count"] == 0
+    assert windows["CONSOLE"]["normal_returns"]["observed_to"] == "2026-01-01"

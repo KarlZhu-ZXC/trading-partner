@@ -8,7 +8,6 @@ from application.services.instrument_master_service import (
     InstrumentResolveOutcome,
 )
 from application.services.instrument_resolve_service import InstrumentResolveService
-from application.services.open_question_service import OpenQuestionService
 from application.services.provider_router import ProviderRouter
 from application.services.research_state_query_service import ResearchStateQueryService
 from application.services.research_subject_service import ResearchSubjectService
@@ -23,7 +22,6 @@ __all__ = [
     "InstrumentResolveOutcome",
     "InstrumentResolveService",
     "ResearchSubjectService",
-    "OpenQuestionService",
     "ProviderRouter",
     "ResearchStateQueryService",
     "ThesisRevisionService",

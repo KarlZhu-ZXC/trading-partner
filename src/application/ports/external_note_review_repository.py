@@ -20,6 +20,10 @@ class ExternalNoteReviewRepository(Protocol):
 
     def latest_for_revision(self, note_revision_id: str) -> ExternalNoteReview | None: ...
 
+    def latest_for_revisions(
+        self, note_revision_ids: tuple[str, ...]
+    ) -> dict[str, ExternalNoteReview]: ...
+
     def get_by_idempotency_key(self, idempotency_key: str) -> ExternalNoteReview | None: ...
 
     def list_latest(

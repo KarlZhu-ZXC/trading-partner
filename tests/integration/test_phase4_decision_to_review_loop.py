@@ -55,6 +55,8 @@ from domain.portfolio.models import (
     AccountTransaction,
 )
 from domain.research.models import DecisionRecord
+from domain.review_item.enums import ReviewItemSeverity, ReviewItemSourceType, ReviewItemStatus
+from domain.review_item.models import ReviewItemProjection
 from infrastructure.persistence.account_snapshot_repository import (
     SqlAlchemyAccountSnapshotRepository,
 )
@@ -74,6 +76,7 @@ from infrastructure.persistence.daily_equity_repository import (
     SqlAlchemyDailyEquityRepository,
 )
 from infrastructure.persistence.metadata import Base
+from infrastructure.persistence.review_item_repository import SqlAlchemyReviewItemRepository
 from infrastructure.persistence.trade_cycle_override_repository import (
     SqlAlchemyTradeCycleOverrideRepository,
 )
@@ -186,11 +189,20 @@ class _ResearchUow:
         self.decisions = SimpleNamespace(
             get=lambda _decision_id: decision,
             list_by_subject=lambda _subject_id: (decision,),
+            list_for_behavior=lambda *, subject_ids, instrument_ids, recorded_by: (
+                (decision,) if (not subject_ids or decision.subject_id in subject_ids)
+                and (not instrument_ids or decision.primary_instrument_id in instrument_ids)
+                and decision.recorded_at <= recorded_by else ()
+            ),
         )
         self.trade_plans = SimpleNamespace(
             get_version=lambda _plan_id, _version: SimpleNamespace(
+                plan_id=PLAN_ID,
+                version=1,
                 subject_id=SUBJECT_ID,
                 instrument_id=INSTRUMENT_ID,
+                created_at=decision.recorded_at,
+                reference_price_at=decision.recorded_at,
             )
         )
 
@@ -310,6 +322,7 @@ async def test_decision_order_fill_cycle_performance_and_review_close_the_loop()
         (buy, preview.data.order_intent_id, "phase4-link-buy"),
         (sell, None, "phase4-link-sell"),
     ):
+        clock.value = transaction.occurred_at
         annotation_service.append_revision(
             ActivityAnnotationAppendInput(
                 provider=VendorId.SCHWAB,
@@ -429,15 +442,38 @@ async def test_decision_order_fill_cycle_performance_and_review_close_the_loop()
     assert behavior.ok and behavior.data is not None
     assert behavior.data.closed_active_trade_cycles.numerator == 1
     assert behavior.data.plan_coverage.value == Decimal(1)
+    plans = behavior.data.plan_coverage.plan_coverage_evidence
+    assert plans is not None
+    assert [(ref.activity_id, ref.annotation_version, ref.plan_id, ref.plan_version)
+            for ref in plans[cycle.cycle_id]] == [
+        ("fill-buy", 1, PLAN_ID, 1), ("fill-sell", 1, PLAN_ID, 1),
+    ]
+    assert {ref.decision_id for ref in plans[cycle.cycle_id]} == {DECISION_ID}
     assert behavior.data.pre_fill_decision_coverage.value == Decimal(1)
+    assert behavior.data.recorded_pre_fill_decision_coverage.value == Decimal(1)
+    evidence = behavior.data.recorded_pre_fill_decision_coverage.pre_fill_evidence
+    assert evidence is not None
+    source = evidence[cycle.cycle_id]
+    assert source.opening_fill_at == cycle.opened_at
+    assert [(item.decision_id, item.subject_id, item.contributes) for item in source.decisions] == [
+        (DECISION_ID, SUBJECT_ID, True),
+    ]
 
+    review_items = SqlAlchemyReviewItemRepository(engine)
     behavior_reviews = BehaviorReviewService(
-        SqlAlchemyBehaviorReviewRepository(engine), clock, ids
+        SqlAlchemyBehaviorReviewRepository(engine), clock, ids, review_items,
+    )
+    source = ReviewItemProjection(
+        source_key="synthetic-queue-source", source_type=ReviewItemSourceType.TRADE_RETRO,
+        source_ref="synthetic-retro", subject_id=SUBJECT_ID, title="Synthetic Review Item",
+        detail="Exact action source", severity=ReviewItemSeverity.ATTENTION,
+        recommended_action="REVIEW", href="/retro",
     )
     action = BehaviorActionInputDTO(
         action_text="Keep the next entry bound to an exact pre-fill Decision.",
         cycle_ids=(cycle.cycle_id,),
         decision_ids=(DECISION_ID,),
+        review_item_source_keys=(source.source_key,),
     )
     first_review = behavior_reviews.run(
         BehaviorReviewRunInput(
@@ -453,6 +489,13 @@ async def test_decision_order_fill_cycle_performance_and_review_close_the_loop()
             idempotency_key="phase4-review-week-1",
         )
     )
+    review_items.reconcile(
+        projections=(source,), observed_source_types=frozenset({source.source_type}),
+        observed_at=clock.value + timedelta(microseconds=1),
+        new_ids={source.source_key: "review_item_synthetic_source"},
+    )
+    first = first_review.action_observations[0]
+    assert behavior_reviews.review_item_source(first.observation_id, 0) is None
     clock.value = PERIOD_END + timedelta(days=7)
     second_review = behavior_reviews.run(
         BehaviorReviewRunInput(
@@ -467,6 +510,41 @@ async def test_decision_order_fill_cycle_performance_and_review_close_the_loop()
     )
     assert first_review.action_observations[0].status is BehaviorActionStatus.NEW
     assert second_review.action_observations[0].status is BehaviorActionStatus.PERSISTENT
+    second = second_review.action_observations[0]
+    closed_at = second.observed_at + timedelta(microseconds=1)
+    review_items.reconcile(
+        projections=(), observed_source_types=frozenset({source.source_type}),
+        fully_observed_source_types=frozenset({source.source_type}),
+        observed_at=closed_at, new_ids={},
+    )
+    review_items.reconcile(
+        projections=(source,), observed_source_types=frozenset({source.source_type}),
+        observed_at=closed_at + timedelta(days=1), new_ids={},
+    )
+    at, item, observed_status = behavior_reviews.review_item_source(second.observation_id, 0)
+    assert at == second.observed_at and item.source_key == source.source_key
+    assert (item.occurrence_count, observed_status) == (2, ReviewItemStatus.OPEN)
+    assert review_items.read_source(source.source_key, as_of=closed_at)[1] is (
+        ReviewItemStatus.AUTO_RESOLVED
+    )
+    acknowledged_at = closed_at + timedelta(days=2)
+    review_items.transition(
+        review_item_id=item.review_item_id, status=ReviewItemStatus.ACKNOWLEDGED,
+        expected_version=item.version, actor="test-reviewer",
+        authorization_note="Test acknowledgment",
+        resolution_note=None, resolution_ref=None, due_at=None,
+        idempotency_key="test-source-ack", now=acknowledged_at,
+    )
+    assert review_items.read_source(source.source_key, as_of=acknowledged_at)[1] is (
+        ReviewItemStatus.ACKNOWLEDGED
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "DELETE FROM review_item_occurrences WHERE review_item_id = ? AND occurrence_no = 1",
+            (item.review_item_id,),
+        )
+    assert behavior_reviews.review_item_source(second.observation_id, 0)[2] is None
+    assert behavior_reviews.review_item_source(second.observation_id, 1) is None
 
     research_timeline = SimpleNamespace(
         get_timeline=lambda **_kwargs: SimpleNamespace(

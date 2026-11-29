@@ -2,7 +2,8 @@
 
 本指南用于第一次安装核心 MCP，并把它接入 Codex 或其他支持本地 stdio 的
 MCP 客户端。Trading Partner 是研究、事实和长期记忆服务；仅 Schwab 单腿美股/ETF
-提供短时效预览后逐笔确认的下单/状态/撤单接口，不提供自动交易。
+提供短时效预览后逐笔确认的下单/状态/撤单接口。已安装的 SGOV 专用现金管理调度有独立
+授权边界，见[当前产品说明](../product.md#orders-and-unattended-work)。
 
 ## 1. 安装
 
@@ -10,7 +11,7 @@ MCP 客户端。Trading Partner 是研究、事实和长期记忆服务；仅 Sc
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.8.0"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.10.0"
 trading-partner-init --json
 ```
 
@@ -98,7 +99,8 @@ Research Subject（研究标的/研究档案）保存长期研究对象或研究
 计划直接复制成研究标的标题。
 
 新建研究标的、确认 Thesis 或 Trade Plan 等持久化动作都需要明确的用户授权。
-Trading Partner 不提供真实订单、模拟订单或自动成交接口。
+研究确认不授权订单；Schwab 下单或撤单另需精确、未过期的预览及该动作的明确授权。
+项目不提供模拟交易引擎，也不因研究或仓位计划自动执行交易。
 
 ## 6. 升级与卸载
 

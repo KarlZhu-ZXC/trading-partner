@@ -49,6 +49,7 @@ def test_xnys_historical_early_close_retains_pre_1993_two_pm_rule(
 
     assert session is not None
     assert session.close_at == datetime(day.year, day.month, day.day, utc_hour, 0, tzinfo=UTC)
+    assert session.open_at == datetime(day.year, day.month, day.day, 9, 30, tzinfo=NY)
 
 
 @pytest.mark.parametrize("day", [11, 12, 13, 14, 15, 16])

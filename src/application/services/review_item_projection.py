@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from application.services.attention_projection import (
     console_attention_payload,
@@ -18,7 +19,7 @@ from application.services.attention_projection import (
     project_unresolved_broker,
 )
 from domain.review_item.enums import ReviewItemSeverity, ReviewItemSourceType
-from domain.review_item.models import ReviewItemProjection
+from domain.review_item.models import ReviewItem, ReviewItemProjection
 
 
 def console_row(item: Any, *, href: str) -> dict[str, Any]:
@@ -101,6 +102,31 @@ def workflow_attention_items(
     return items
 
 
+def decision_review_href(
+    subject_id: str, decision_id: str, *, observed_at: datetime | None = None,
+) -> str:
+    return "/decision-workbench?" + urlencode(
+        {
+            "subject_id": subject_id,
+            "capture": "decision",
+            "supersedes_decision_id": decision_id,
+            **({"reminder_observed_at": observed_at.isoformat()} if observed_at else {}),
+        }
+    )
+
+
+def question_review_href(subject_id: str, question_id: str) -> str:
+    return "/research?" + urlencode({
+        "subject_id": subject_id, "section": "thesis", "question_id": question_id,
+    })
+
+
+def saved_review_href(item: ReviewItem) -> str:
+    if item.source_type == ReviewItemSourceType.OPEN_QUESTION_DUE and item.subject_id:
+        return question_review_href(item.subject_id, item.source_ref)
+    return item.href
+
+
 def decision_review_attention_items(decisions: tuple[Any, ...]) -> list[dict[str, Any]]:
     """Project due Decisions into stable ReviewItem source rows.
 
@@ -130,10 +156,7 @@ def decision_review_attention_items(decisions: tuple[Any, ...]) -> list[dict[str
                 ),
                 "severity": "ATTENTION",
                 "recommended_action": "REVIEW_DECISION",
-                "href": (
-                    f"/decision-workbench?subject_id={subject_id}"
-                    f"&capture=decision&supersedes_decision_id={decision_id}"
-                ),
+                "href": decision_review_href(subject_id, decision_id),
                 "due_at": due_at.isoformat(),
             }
         )

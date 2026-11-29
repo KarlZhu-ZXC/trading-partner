@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from application.dto.behavior_review import (
+    BehaviorActionObservationDTO,
+    BehaviorReviewCohortDTO,
     BehaviorReviewRunDTO,
     BehaviorReviewRunInput,
+    PreviousBehaviorObservationDTO,
 )
+from application.dto.review_item import ReviewItemDTO
 from application.ports.behavior_review_repository import BehaviorReviewRepository
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
+from application.ports.review_item_repository import ReviewItemRepository
 from domain.behavior_review.calculator import BehaviorReviewRunCalculator
 from domain.behavior_review.enums import BehaviorActionStatus
 from domain.common.errors import IdempotencyConflict
 from domain.common.ids import EntityIdPrefix
+from domain.review_item.enums import ReviewItemStatus
 
 
 class BehaviorReviewService:
@@ -21,10 +29,12 @@ class BehaviorReviewService:
         repository: BehaviorReviewRepository,
         clock: Clock,
         id_generator: IdGenerator,
+        review_items: ReviewItemRepository,
     ) -> None:
         self._repository = repository
         self._clock = clock
         self._ids = id_generator
+        self._review_items = review_items
         self._calculator = BehaviorReviewRunCalculator()
 
     def run(self, request: BehaviorReviewRunInput) -> BehaviorReviewRunDTO:
@@ -59,6 +69,29 @@ class BehaviorReviewService:
             BehaviorReviewRunDTO.from_domain(item)
             for item in self._repository.list_runs(limit=limit)
         )
+
+    def previous_observation(self, observation_id: str) -> PreviousBehaviorObservationDTO | None:
+        source = self._repository.previous_observation(observation_id)
+        if source is None:
+            return None
+        cohort, observation = source
+        return PreviousBehaviorObservationDTO(
+            cohort=BehaviorReviewCohortDTO.from_domain(cohort),
+            observation=BehaviorActionObservationDTO.from_domain(observation),
+        )
+
+    def review_item_source(
+        self, observation_id: str, source_index: int,
+    ) -> tuple[datetime, ReviewItemDTO, ReviewItemStatus | None] | None:
+        observation = self._repository.get_observation(observation_id)
+        if observation is None or not 0 <= source_index < len(observation.review_item_source_keys):
+            return None
+        source_key = observation.review_item_source_keys[source_index]
+        source = self._review_items.read_source(source_key, as_of=observation.observed_at)
+        if source is None:
+            return None
+        item, observed_status = source
+        return observation.observed_at, ReviewItemDTO.from_domain(item), observed_status
 
     @staticmethod
     def _same_request(value: object, request: BehaviorReviewRunInput) -> bool:

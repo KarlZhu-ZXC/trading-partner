@@ -53,7 +53,10 @@
   display string such as `note_id@vN`, and never treat the link as Thesis, Plan, or
   order confirmation.
 - External observation sources share one adapter contract and immutable revision
-  store. Summary-only source text cannot reach the model or Decision adoption.
+  store. Summary-only text remains ineligible for Decision adoption. An explicit
+  owner request to analyze cached excerpts may use CLI `--include-excerpts`; its
+  `note_excerpt_v1` results retain a missing-full-text disclosure. Ordinary analysis
+  and escalated research review require FULL text.
   Moomoo, future TradingView capture, and the local full-text JSON bridge must reuse
   this path instead of creating source-specific research workflows.
 - Never control the Moomoo desktop UI to retrieve notes. Optional authenticated

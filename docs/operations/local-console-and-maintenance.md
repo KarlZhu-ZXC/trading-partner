@@ -6,7 +6,8 @@
 Provider 或 LLM；只有用户显式运行 Agent、启用复合判断的 Monitor、Observation 分析等入口
 才调用配置好的服务端模型。它不是只读看板：用户可以主动运行到期 Monitor、账户/交易同步、收盘后任务、通知、
 备份和缓存清理，也可以从 MCP 工作台调用全部 24 个业务能力（MCP 首层为 9 个工具）。它不会在页面加载时隐式
-访问 Provider，也不提供订单能力。
+访问 Provider 或自动下单；订单边界见[产品说明](../product.md#orders-and-unattended-work)，
+内置 Copilot 不提供订单执行权限。
 
 终端一：
 
@@ -29,6 +30,16 @@ npm run dev
 `http://127.0.0.1:3000`，不要接受开发服务器自动换用其他端口。直接编写脚本调用写接口时，
 需先读取 `GET /api/session`，再把返回的令牌放入
 `X-Trading-Partner-Console-Token` 请求头；只读 GET 不需要该请求头。
+
+Schwab 授权在 macOS 上由独立 SDK 进程执行：优先保留已配置的 HTTP/HTTPS/ALL 代理，
+没有这些代理时使用系统 SOCKS 代理；本机 callback 始终绕过代理。`accounts-schwab`
+依赖组包含 SOCKS 支持。浏览器显示收到 callback 仅表示收到重定向，最终以 Console 的
+`SUCCEEDED` 和新 token 创建时间为准。失败信息只保留封闭原因码，不包含授权码、OAuth
+state 或原始响应；关闭旧标签后再显式确认新流程，不自动重试。
+
+在 Operations 的 **Authorization Health** 查看当前状态。显示 **Action required** 时，点
+**Reauthorize Manually**，再点 **Open Authorization**。若页面保留上一次成功的流程，
+当前状态仍以 Authorization Health 为准。页面菜单的 **Refresh** 会重新读取当前状态。
 
 ### 能力调用统计
 
@@ -103,13 +114,37 @@ uv run trading-partner-agent eval
 fingerprint。真实 Provider smoke 由操作者单独以有界只读请求执行；`--live` 当前 fail closed，
 不会意外联网或调用 LLM。
 
+### 本机更新与回退
+
+1. 核对 Console 两个 launchd 作业实际使用的源码目录。在 `/api/runtime-identity` 查看启动及磁盘源码指纹、运行库迁移头和 Web 构建编号。API 从提供自身模块的检出目录读取源码及配套 Web 构建身份。对照运行中 API 的 `/openapi.json` 查入口，查 `/api/capabilities` 核对变更的参数。同一应用版本可以对应不同源码和构建。
+2. 在仅所有者可访问的目录保留 SQLite 在线备份、原 Web 构建与配套后端源码或安装包。把备份恢复到新的临时路径，检查完整性、外键和迁移头。在独立回环端口用恢复副本启动回退版本，经 Web 代理取得会话，再读一条本次发布涉及的原记录，确认回退后仍可使用哪些入口。
+3. 从固定的源码副本构建候选版本，记录源码指纹和 Web 构建编号。用合成数据验证依赖前后端配合的交互。例如为三个研究档案各记一条 NO_ACTION，从单档案进入 Journal 应读到一条，选两个应读到两条，清空筛选后应读到三条。核对页面所示样本及其原判断。运行库已经是目标迁移头时跳过迁移。
+4. 获得本机更新授权后，将已验的构建和配套后端切到日常入口，核对 Journal 页面、静态资源和新接口。需要回退时切回已验过的组合。确需恢复旧库时，先停用写入、保全当前数据并核对备份后新增的记录，再单独决定恢复范围。
+
+从 Web 请求 `GET /api/console/api/runtime-identity` 时，响应头 `X-Trading-Partner-Web-Build` 是提供该响应的生产 Web 进程在启动时读取的构建编号。对照响应正文中 API 读到的 `next_build_id`，再读取 `/_next/static/<build-id>/_buildManifest.js` 核对静态资源。开发服务器和早期 Web 构建可能没有该响应头。
+
+SQLite 备份和恢复在发布目标文件前检查完整性、外键及迁移记录。Alembic 必须只有一条非空迁移头，版本台账也须包含有效记录。回退版本能否使用该迁移头，仍由启动时的版本检查核对。目标路径及同名的 `-wal`、`-shm`、`-journal` 文件须为空缺，即使主文件已移走也应另选干净路径。残留文件会保留供核查。用源码副本启动回环服务时，随源码保留交易日历、CNInfo 映射等仓库内配置，并单独配置恢复库路径。
+
+备份目录位于外部卷时，先复制并校验旧 Web 构建。做隔离回退演练时，把归档的构建实际复制到演练 Console 的 `.next`，使服务端模块可以从该目录向上找到 `node_modules`。切换用的候选构建和回退构建放在与日常构建相同的文件系统，以便用目录重命名完成切换。
+
+运维页先显示运行版本、数据库和调度状态。需要查看备份数量及最近一份备份时，在 **Data Protection** 点 **Read Backup Inventory**。库存包含正式备份目录中的日常 `.db` 和发布回退包中的 `.sqlite3`。外盘目录扫描可继续在后台运行。
+
+若已有 Alpaca 历史 SIP 权限，可在当前运行配置中填写 `ALPACA_QUOTE_KEY_ID` 和
+`ALPACA_QUOTE_SECRET_KEY`。两个值均填写并重启 Console API 后，精确 Schwab 成交可显式读取 SIP 对照。
+
+launchd 直接运行源码时，数值和图表模块会在首次请求时延迟加载。候选 Python 修改应先保存在隔离源码副本中，核验后与 API 重启一并切换，以保证同一进程内的数据模型和计算模块属于同一版本。增加存档结果字段时，回退包一并保留兼容读取契约，实测回退组合能打开新增前后的记录。
+
+估值回退包须能读取使用较新方法保存的 `valuation_v1` 记录。若当前版本缺少对应计算方法，**Saved History** 仍显示保存的每股结果、原始来源、假设及敏感度。恢复假设只适用于当前版本支持的方法。
+
+Console 更新不会重载对话宿主已经建立的 MCP 进程。使用 Codex 时，在 Settings → MCP servers 对 Trading Partner 选择 Restart，再重新发现本次变更的精确操作 schema；不要仅凭网页更新或安装包版本判断当前会话已更新。[Codex MCP 设置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+
+日净值 v2 沿用现有数据库。旧记录可直接按原始转账流水核对，无需批量重算。若曾为同一来源快照显式生成 v1 和 v2，当前列表优先显示 v2，两个原始编号都保留。回退验证时按来源快照编号核对：旧版列表会列出两个版本，不能把它们计作两个估值时点。
+
 ### Copilot 研究模型选择
 
-当前 Go 合成证据实测支持日常 Research 优先使用 `deepseek-v4.1-flash` 的 `high` 档；
-重要判断可手动选择 `grok-4.6` 的 `high` 档复核，`qwen3.8-flash` 的 `max` 档作为备选。
-这不是自动跨模型复核或故障切换配置。Grok 的 `max` 在探测中返回请求拒绝，
-模型目录列出的档位不代表当前路由一定接受。这个选择基于字段与解释交付，
-不代表投资预测准确率。使用 Composer 的 Provider、Model、Reasoning Effort 选择器；
+使用 Composer 的 Provider、Model、Reasoning Effort 选择器，按后端返回的目录选择。
+目录可见、实际请求可用和解释质量分别核对；通过一次合成场景不构成通用模型排名。
+需要比较时使用下文的显式验收，记录模型、档位、协议、时间预算和人工语义结果。
 模型与档位按浏览器保存，不会更改 Monitor 或私人笔记分析的共享服务配置。
 Research 事实由程序按字段引用生成，解释保持推断；精确数值和日期由引用对应的字段呈现。
 
@@ -135,13 +170,23 @@ uv run python scripts/evaluate_copilot_research_live.py --live --reasoning-effor
 可用 `--output` 指定本地位置；报告保留合成回答、调用/用量信息与代码指纹。
 报告还区分每次调用的耗时、工具调用、返回或中断状态；中断调用的用量仍为未知。
 `--reasoning-effort` 只选择本次验收的推理强度，不修改配置或用户偏好。
-DeepSeek Flash 在显式 `high` 下已通过这四个合成场景；继承配置的 `max` 曾在最终
-回答前耗尽默认预算。该小样本只能说明所测场景的完成情况，不代表通用模型质量排名。
+推理档位可能影响能否在预算内完成，预算停止必须保留为未完成，不能算作通过。
+实际结果随本次模型、配置和来源记录，不沿用历史小样本作为当前质量证明。
 
 自动通过只表示必需字段与解释保留、引用检查通过且流程完成。仍需人工核对回答是否
 混淆标的、币种、时点、费前/净收益及年度/单季口径；报告不会把这些语义标成自动验证。
-失败案例保留安全错误码，不记录 Provider 原始错误内容。它是小样本验收，不是研究
+失败案例保留封闭的错误类别、有效的 HTTP 错误状态及研究停止原因；鉴权、限流、请求拒绝、超时与研究预算停止可分别核对。Provider 自定义错误码、原始错误内容及其他详情不会进入报告。它是小样本验收，不是研究
 质量排名或投资效果证明。
+
+针对投资过程的五道冻结题可用同一个隔离的 Copilot Research 运行环境收集答案。下例中的模型和档位应与本次授权一致，输出目录必须是源码目录以外的新路径。先省略 `--live` 核对任务范围。取得本次模型调用授权后才追加该参数。
+
+```sh
+uv run python scripts/evaluate_copilot_research_live.py \
+  --workflow-holdout "$review_dir/capture" --expected-model opencode_go/deepseek-v4.1-flash \
+  --reasoning-effort max --run-id "$run_id"
+```
+
+每题使用独立的内存会话，只能读取本题的合成事实。题目与来源各有固定指纹，逐项判读标准留给评审人。每题最多五次顶层模型调用，五题总计最多 25 次。工具读取、协议诊断和人工结论分开计数。结果写入权限为 0600 的 `answers.json`；同目录的逐题运行记录保留可见的合成草稿和封闭诊断，用于定位被拦下的回答，不保存传输原文、凭据或隐藏推理。若提供商返回的模型不匹配，后续题目保留待处理。中断时，已完成的回答可继续评阅，在途题标为 `OUTCOME_UNKNOWN`，再次执行会保留原目录。用[独立判读流程](../guide/architecture-and-performance.md#workflow-acceptance-scope)核对各题。
 
 ### OpenCode Zen / Go Provider（可选）
 
@@ -153,12 +198,14 @@ OpenCode Zen 与 Go 在 Console 中是两个独立 Provider，拥有不同的模
 ```dotenv
 OPENCODE_API_KEY=
 OPENCODE_GO_BASE_URL=https://opencode.ai/zen/go/v1
-OPENCODE_GO_MODEL=deepseek-flash
-EXTERNAL_NOTE_ANALYSIS_MODEL=deepseek-flash
+OPENCODE_GO_MODEL=deepseek-v4.1-flash
+EXTERNAL_NOTE_ANALYSIS_MODEL=deepseek-v4.1-flash
 EXTERNAL_NOTE_ANALYSIS_TIMEOUT_SECONDS=300
 OPENCODE_ZEN_BASE_URL=https://opencode.ai/zen/v1
 OPENCODE_ZEN_MODEL=gpt-5.6-luna
 ```
+
+Go 当前默认使用目录中的 `deepseek-v4.1-flash`，与[官方模型清单](https://dev.opencode.ai/docs/console/go/#endpoints)一致。旧的 `deepseek-flash` 名称在本次最小请求中返回 HTTP 400，而确切的 V4.1 名称返回成功。升级源码不会覆盖显式保存的模型选择；遇到同类问题时，先核对目录及最小合成请求，再由所有者决定更新相应模型字段，避免把服务拒绝请求误判为笔记或研究答案质量问题。
 
 配置公共 key 后，Console Agent 下拉框同时显示 `opencode_go` 与 `opencode_zen`，并从
 各自服务端短时缓存 `/models` 目录。`OPENCODE_GO_API_KEY` 与
@@ -192,29 +239,47 @@ entitlement、地域限制与上游故障会保留为 typed Provider error，
 
 Journal 的 `Refresh Sources` 是另行授权的解释流程：扫描本机 Moomoo 缓存并快速返回；
 在已有私人正文处理授权下，新 revision 的正文会在
-后台发送给单独配置的 OpenCode Go `deepseek-flash`（DeepSeek V4.1 Flash），使用 `max` 推理强度与
-300 秒单次超时。该授权只覆盖笔记结构化草稿，关闭 Web Search，且不能确认 Research 状态、
+后台发送给单独配置的 OpenCode Go 模型，默认 `deepseek-v4.1-flash / max`，使用
+300 秒单次超时；首次解读模型和推理档可按下文独立配置。该授权只覆盖笔记结构化草稿，关闭 Web Search，且不能确认 Research 状态、
 创建 Monitor 或授权订单。未署名段落确定性视为本人观点，明确姓名前缀保留为外部观点。
 
-当前主调用统一使用 `deepseek-flash / max`：两层笔记处理、Monitor 综合判断和事件解释、
-Trade Retro，以及 Console Agent 默认模型。设置 `LLM_PROVIDER=opencode_go` 后，Monitor、
+默认主调用使用 `deepseek-v4.1-flash / max`。设置 `LLM_PROVIDER=opencode_go` 后，Monitor、
 事件解释、复盘与 Agent 复用 `OPENCODE_GO_MODEL`；笔记的两个模型字段独立配置。
+复合 Monitor 持续记录 `PROVIDER_REQUEST_REJECTED` 时，可先用完全合成的请求核对当前模型
+标识。旧的 `deepseek-flash` 在本机 Go 端点返回 400，改用 `deepseek-v4.1-flash` 后
+同一端点可返回有效判断。改动共享配置后重启 Console API，再查看下一次 Monitor 定时运行的回执。
+[OpenCode Go 模型目录](https://opencode.ai/docs/console/go/)
 
-笔记首次意图解读可显式启用官方 OpenCode CLI 备用路径：
+首次笔记解读另有 `EXTERNAL_NOTE_ANALYSIS_REASONING_EFFORT`，留空沿用 `max`；
+该值同时用于实际请求和结果回执。例如显式配置 GPT6 Luna high 与 Beam 免费备用：
+
+```dotenv
+EXTERNAL_NOTE_ANALYSIS_MODEL=gpt-6-luna
+EXTERNAL_NOTE_ANALYSIS_REASONING_EFFORT=high
+```
+
+笔记首次意图解读可显式启用官方 OpenCode CLI 备用路径，Beam 示例：
 
 ```dotenv
 EXTERNAL_NOTE_CLI_FALLBACK_ENABLED=true
-EXTERNAL_NOTE_CLI_FALLBACK_MODEL=space-bunny-free
+EXTERNAL_NOTE_CLI_FALLBACK_MODEL=beam-free
+EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL=deepseek-v4.1-flash-free
 EXTERNAL_NOTE_CLI_EXECUTABLE=/opt/homebrew/bin/opencode
 ```
 
 需要本机安装 OpenCode 1.18.0 或更新版本；升级 Homebrew 安装可运行
 `brew upgrade opencode`。模型仅允许 Space Bunny、Cat Jam、LongCat 2.5 Preview、
 Step 5 Preview、DeepSeek V4.1 Flash（`deepseek-v4.1-flash-free`）、
-GLM-5.3-Flash（`glm-5.3-flash-free`）的免费 ID，
-默认 Space Bunny。主模型限流、超时、服务不可用、额度或
+GLM-5.3-Flash（`glm-5.3-flash-free`）、MiniMax M3.1 Flash Free
+（`minimax-m3.1-flash-free`）、Beam Free（`beam-free`）的免费 ID，
+默认 Space Bunny。Beam 不用于训练、保留 30 天，使用前需核对账户及实际使用地区是否受支持。
+主模型限流、超时、服务不可用、额度或
 本地排队失败，以及一次格式修复后仍未通过校验，才进入备用路径；鉴权、配置、
 授权失败和取消不触发切换。升级复核草稿与 Monitor 使用各自已有配置。
+`EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL` 留空不启用第三级；上面的配置按
+Luna → Beam CLI → DeepSeek Flash Free CLI 顺序切换。每一级使用同一份原始笔记、
+上一版解释和澄清上下文，各自保留最多一次结构修复；不会把失败输出传给下一级。
+任一级成功即停止，鉴权/配置错误或取消也立即停止；两级 CLI 都受总开关控制。
 
 CLI 通过标准输入接收文本，使用所有者临时目录隔离配置、会话、缓存和日志，结束或
 取消后清理；不会复用个人 OpenCode 会话。官方客户端保留工具声明，所有操作均要求
@@ -229,7 +294,7 @@ CLI 同样使用 `PROVIDER_PROXY_URL`：显式代理覆盖桌面继承的代理�
 失败诊断区分 TLS 校验、上游 HTTP 错误、工具操作拒绝、子进程退出、输出超限和响应未完成，
 只记录封闭类别、HTTP 状态及是否已有部分输出；不保存错误正文、请求头或代理地址。
 证书校验失败、截断或未知结局不通过自动重试隐藏；先检查代理路由和本机信任配置。
-Cat Jam、DeepSeek、GLM-5.3-Flash 与 LongCat 免费 CLI 模型的推理与最终 JSON 共用输出预算；
+Cat Jam、DeepSeek、GLM-5.3-Flash、LongCat、MiniMax 与 Beam 免费 CLI 模型的推理与最终 JSON 共用输出预算；
 为它们预留 32,000 token，
 其他 CLI 模型仍为 8,000。原有单次超时、正文大小、schema、作者归属和一次格式修复
 上限保持有效。客户端因 `length` 结束时记录 `token_limit` 并拒绝未完成结果，
@@ -238,12 +303,12 @@ Go 的 Chat Completions 与 Responses 请求不发送客户端输出 token 上�
 384/5000/8000 预算；普通调用、流式和重试策略一致。平台自身限制、超时与输出结构校验保留。
 Messages 协议仍保留其必需的 `max_tokens`；Zen 和其他 Provider 的预算不变。
 Console 会保留浏览器中主动选择的 Provider/模型；默认值更新不覆盖已有选择，需在模型菜单
-选择 `opencode_go` → `deepseek-flash` 才会改变该浏览器的既有选择。
+选择 `opencode_go` → `deepseek-v4.1-flash` 才会改变该浏览器的既有选择。
 
 升级复核默认配置：
 
 ```dotenv
-EXTERNAL_NOTE_REVIEW_MODEL=deepseek-flash
+EXTERNAL_NOTE_REVIEW_MODEL=deepseek-v4.1-flash
 EXTERNAL_NOTE_REVIEW_REASONING_EFFORT=max
 ```
 
@@ -255,10 +320,9 @@ EXTERNAL_NOTE_REVIEW_REASONING_EFFORT=high
 EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true
 ```
 
-`high` 是 Muse 1.3 的推荐档位。Muse 1.3 的模型菜单也提供 `xhigh`，选定档位原样发送到
+示例使用 `high`；Muse 1.3 的模型菜单也提供 `xhigh`，选定档位原样发送到
 Responses API。当前 Go 路由拒绝 `reasoning.effort=max`（HTTP 400），因此菜单不发布
 该档位，也不把它静默映射成 `xhigh`；待上游支持后再更新能力目录。
-早期单例比较中 `xhigh` 更慢且出现 PULLBACK/EXIT 分类差异，该结果不代表完整质量排名。
 OpenCode Go 的 `omen-alpha` 从实时模型目录发现，显式使用 Chat Completions 路由，
 可在 Agent 模型菜单选择，也可作为独立配置的 review model；接入本身不会切换生产模型。
 关闭 opt-in 或将其遗漏会在配置阶段 fail closed，不会静默把私人正文发送给 Contributor。
@@ -290,10 +354,16 @@ uv run trading-partner-moomoo-notes-cookie status
 uv run trading-partner-observation-sync --source MOOMOO_NOTE
 ```
 
+`MOOMOO_NOTES_PROXY_URL` 可单独指定笔记链路的 HTTP(S)/SOCKS 代理，留空继承
+`PROVIDER_PROXY_URL`；不会改动其他 Provider。SOCKS 支持随 `all` 安装，
+单独安装需 `httpx[socks]`。
+
 每个 HTTP 请求前都会在
 `MOOMOO_NOTES_REQUEST_DELAY_MIN_SECONDS`–`MOOMOO_NOTES_REQUEST_DELAY_MAX_SECONDS`
 之间重新抽取随机等待，全部串行执行，并受 stock/note 数量上限约束。缺少或过期 Cookie、429、
-网络错误或内部页面结构变化只产生闭合 warning 并回退缓存；摘要仍为 `SUMMARY_ONLY`。该接口
+网络错误或内部页面结构变化只产生闭合 warning 并回退缓存；缓存原文仍为 `SUMMARY_ONLY`，可通过 Open Note 或授权的 `view_get/note` 分页读取，
+不再隐藏为只有元数据。每次同步都刷新已知标的的远端列表并跟随分页，达到扫描上限
+会明确报缺口；后续认证失败保留此前成功读取的结果。该接口
 不是 Moomoo OpenAPI，可能随版本变化，不得用于写回、发帖或任何交易操作。
 Moomoo 桌面原生桥接注入的会话票据不会写入标准 CEF Cookie 数据库。禁止用 Computer Use、
 坐标点击或 UI 自动化读取 Moomoo；经用户明确授权，可只读分析进程元数据、本地 IPC 与网络协议
@@ -309,9 +379,11 @@ endpoint URL、响应正文、异常文本、请求体、headers 或 API key。
 通知固定显示在会话滚动区上方，关闭后会在本机保留最近 50 个 turn 的展示偏好；关闭
 通知不会删除失败 turn、错误码或 Provider 审计，新失败仍会自动出现。
 
-Zen 的 Ox Alpha Free 对应模型 ID `x-preview-f-free`。该模型支持 `low`、`high`、`max`
-三档 reasoning effort；选择 Auto 时不发送显式档位，由 Zen 使用默认推理配置，不表示关闭
-thinking。其他免费 Chat 模型仍按各自目录能力决定是否显示档位。
+曾配置的 Ox Alpha Free 使用模型 ID `x-preview-f-free`。11 月 15 日复核时该 ID 已不在
+Zen 公开目录中。选择备用模型前，先核对当前目录并用合成请求验证可用性和输出结构。
+[Zen 模型目录](https://opencode.ai/zen/v1/models)
+
+### 复合 Monitor 模型
 
 Composite Monitor 与 Agent 的默认模型分开配置。Monitor 默认使用：
 
@@ -332,6 +404,12 @@ function call 及其参数 JSON Schema，Responses 路由优先发送 strict JSO
 闭合枚举、必填字段、长度、数量与证据校验；不合约输出只允许一次 structure-only 修复，
 不能从自由文本猜测或补造判断。
 
+主模型输出通过结构校验后，若本地发现引用了不存在的证据等问题，已配置的备用模型会收到同一份输入。
+备用结果仍需通过本地证据校验。备用模型引用无效证据时，本次复合判断标为失败，确定性规则结果仍然可用。
+每个适配器最多做一次结构修复。百炼 Responses 的修复仅使用原材料。备用适配器返回失败时，
+Monitor 将该失败作为本轮结果。
+近期判断失败后，下一轮会重新判断，即使确定性特征回到先前成功时的状态。Monitor 或提示词版本变化时也会重新判断。
+
 ### 笔记解析的模型选择与忠实度
 
 Go 模型目录是可选模型清单，不代表每个模型都适合笔记解析或支持相同请求协议。
@@ -349,16 +427,10 @@ USER 的确认条件或风险边界；用户明确采纳时只保留其采纳的
 只有真正互斥的断言才列作矛盾，其余有效性疑问保留为缺失证据。
 模型草稿仍需原有校验与用户审阅，不保证完全正确。
 
-有界比较已覆盖合成边界样例及经用户授权的八篇完整笔记，统一最高推理档和每次
-300 秒超时，失败项有限重试。八篇比较中 GPT 6 Luna 返回八篇、DeepSeek Flash
-返回五篇；双方均返回的五篇核心语义大多一致，可用性差异不能直接当成准确率。
-TP/take profit 表示止盈卖出意图，不能把保留该意图误判为幻觉；未知成交状态也
-不能抹掉计划。Luna 曾把 USER 段落引用外部共识后接续的参与计划误归外部作者，
-因此已补充保留 USER 自述意图、限制采纳范围的规则。随后在同一新版提示下，对三篇
-难例进行四模型 high/max 及 Luna medium 的 27 项比较；成功返回的参与意图样例已
-保留 USER 自身计划，但其他日期、归属、数字与历史关系仍出现错误。超时、服务错误
-与无效结构均计失能；完整方法及有限结论见[笔记模型评测](note-model-evaluation.md)。
-保守输出也可能漏掉原意，不能据此宣称某模型全面更准确。
+TP/take profit 须结合上下文区分意图、挂单和成交，未知成交状态不能抹掉明确计划。
+保留 USER 自述意图并限制外部观点的采纳范围；更保守的输出也可能遗漏原意。
+超时、服务错误和无效结构分别记录，不从端到端分母中剔除。完整方法、回归集与恢复要求见
+[笔记模型评测](note-model-evaluation.md)，历史结果保留在所有者私有目录。
 现用模型配置不随比较自动改变；评测草稿不修改正式判断，不扩大 Contributor 授权。
 
 ### 受保护的局域网访问（可选）
@@ -573,6 +645,8 @@ uv run trading-partner-maintenance status
 uv run trading-partner-maintenance backup
 ```
 
+备份与恢复先在目标目录内的私有临时目录复制和核验，再以仅所有者可读写的单文件发布。目标文件或符号链接已存在时保留原目标。同名并发任务只有一个能成功。备份卷需要支持同目录硬链接，例如 APFS。
+
 缓存清理默认 dry-run，只有显式 `--apply` 才删除超过保留期的已过期 Provider/Reddit 缓存：
 
 ```bash
@@ -580,8 +654,80 @@ uv run trading-partner-maintenance prune-cache --retention-days 30
 uv run trading-partner-maintenance prune-cache --retention-days 30 --apply
 ```
 
-Monitor Run/observation/event、研究记录、交易和账户快照都不自动删除。数据库备份也由
-使用者显式管理，避免静默丢失审计历史。
+Monitor Run/observation/event、研究记录、交易和账户快照都不自动删除。
+
+### 备份自动保留
+
+自动清理须由所有者显式安装，可先预览。它只操作备份及发布暂存文件，不启动业务服务、
+刷新券商或执行迁移。数据库备份和带时间戳的发布回退包分别保留最近 3 份，再按
+`Asia/Shanghai` 的自然日、周、月各保留最近 7／4／3 个周期内的最新一份；同一份可同时
+满足多个周期，没有备份的周期不会补造历史恢复点。所有备份至少保留 1 小时。
+带时间戳的备份按文件名中的 UTC 创建时间归档，访问核验不会改变其日／周／月分组。
+
+网页 `.next-release-*` 和 `.next-design-preview` 保留最近 2 份；当前 `.next` 始终保留。
+显式配置的暂存目录中，`任务名.六位随机码` 及 `build-staging/` 下同格式的临时目录保留
+3 天。旧 `data/state/console-deploy-rollback/` 回退包纳入发布备份策略。未知名称的文件
+不自动删除，也不跟随备份内的符号链接。
+
+迁移前专用备份、`retained-*` 恢复点和手动标记的重要备份不自动过期。固定保留一个目录，
+在其内创建 `.keep`；固定保留数据库文件，创建同名的 `<filename>.keep`。执行回退或继续
+使用暂存目录前先标记 `.keep`，结束后可移除标记。正在被进程引用、存在打开文件、目录内
+近期仍有写入，或清理前发生变化的文件会跳过。每日备份和候选检查结束后，删除前再扫描一次文件占用。
+占用检查失败时整次停止删除。无法完整读取的目录单独报错并保留。
+
+```bash
+# 预览默认运行库的保留结果（不创建备份、不删除文件）
+uv run trading-partner-maintenance backup-retention preview
+
+# 安装每小时一次的本机任务；加载后即运行，休眠期间错过的执行在恢复后合并补跑
+uv run trading-partner-maintenance backup-retention install
+
+# 查看任务是否已加载及最近一次执行结果
+uv run trading-partner-maintenance backup-retention status
+
+# 立即执行一次，或撤销后续自动清理
+uv run trading-partner-maintenance backup-retention run
+uv run trading-partner-maintenance backup-retention uninstall
+```
+
+使用 `--staging-root <owner-only-path>` 显式纳入外置发布暂存目录；`--backup-root` 可指定
+备份位置。当前源码或运行库不在默认位置时，传入 `--source-root`、`--runtime-root` 和
+`--database-path`。安装任务会固定解析后的路径、当前 Python 解释器及全部保留参数，
+不依赖 launchd 的 shell、`uv` 查找或隐式环境加载。可通过 `--recent`、`--daily`、
+`--weekly`、`--monthly`、`--grace-hours`、`--staging-days`、`--web-recent` 和 `--timezone`
+调整后重新安装。
+
+回退演练、测试账本和带依赖的测试检出统一放在外置 `build-staging/`。先确认配置中的卷确实挂载，
+再在该目录用 `mktemp -d "$staging_root/build-staging/task.XXXXXX"` 创建工作目录。把 Playwright
+输出放入同一目录，并给会写入大缓存的子进程设置该目录为 `TMPDIR`。验证结束后删掉可重建的副本，
+正式回退点写入现有备份目录。外置卷不可用时推迟这些重型操作。
+
+每个当地自然日首次执行会先生成一份经过完整性、外键和迁移记录校验的 SQLite 在线备份；
+当日已有通过校验的普通数据库备份时复用。备份失败不删除。外接盘未挂载或备份根目录
+不存在时跳过。对 `/Volumes` 下的路径，任务会检查对应卷的挂载状态，即使系统盘还留有同名目录。
+独立暂存卷未挂载时跳过该卷，继续核对已挂载的备份目录。跨进程锁避免重复执行，最近一次结果仅覆盖写入
+owner-only 的 `data/state/backup-retention/last-run.json`，不累计任务日志或保存进程参数。
+
+### 补齐历史日净值
+
+`backfill-daily-equity` 按券商和 UTC 日期范围预览缺少日净值的实盘快照。命令从原快照读取券商净资产，只输出条数。预览范围确认后，备份正式账本再加 `--apply` 写入，重复执行会跳过已补齐的快照。
+
+```bash
+uv run trading-partner-maintenance backfill-daily-equity --provider schwab --start-date 2026-11-01 --end-date 2026-11-14
+```
+
+补录后重新读取 **Portfolio → Performance**。收益区间仍按原流水、覆盖回执和估值来源核验。
+
+### 核对 Schwab 账户内现金分类
+
+`reconcile-schwab-internal-cash` 按 UTC 日期显式读取 Schwab 历史交易，预览已保存流水中可核实的银行现金归集与同账户现金／融资子账户划拨。
+命令只输出计数。先预览并备份账本，需要更正时再加 `--apply`。应用时重新读取券商来源，按整批核对原金额、时间及身份，只更新已存在流水的分类和映射版本。证据冲突或批次截断时终止。重复执行会跳过已更正的记录。
+
+```bash
+uv run trading-partner-maintenance reconcile-schwab-internal-cash --start-date 2026-01-01 --end-date 2026-11-14
+```
+
+补齐日净值和更正分类后，可在 **Portfolio → Performance** 重新计算可验证的无转账区间。跨账户转账仍需双边入账证据。
 
 ### 券商对账草稿（owner-only）
 
@@ -678,12 +824,13 @@ context, not a point-in-time reconstruction of the portfolio on the note date.
 Revision history remains the source for old note text and differences. None of
 these reads confirms a judgment or invokes a model.
 
-Operations also shows `runtime_identity`: on-disk Git revision/dirty state, Next
-build ID, and actual/expected database revisions. On-disk identity does not prove
-which edits an already-running Python process has loaded; restart after verified
-changes. Non-test startup performs a read-only migration-head preflight before
-repository construction. Normal reads never run migrations. The expected head is
-centralized in `application.ports.database`.
+Operations shows the on-disk Git revision, working tree status, Next build ID,
+and actual and expected database revisions. **Python Source Check** compares
+the checkout's Python files at API startup and at the time of the read. A change
+calls for a verified API restart. The check measures file contents at those two
+times and is unavailable for installations without a source checkout. Non-test
+startup performs a read-only migration-head preflight before repository
+construction. The expected head is centralized in `application.ports.database`.
 
 Post-market completion markers derive from the same runtime configuration as child
 commands. An installed runtime without an explicit root fails closed rather than
@@ -704,3 +851,23 @@ for an exact revision, use its Analyze/Retry action.
 as `trading-partner-observation-sync --source MOOMOO_NOTE`. Existing analysis flags
 and receipt fields remain; the shared receipt additionally identifies source and
 source capabilities. The Moomoo command cannot override its source.
+
+### 持仓自选分组自动同步
+
+在 Moomoo 手动建立一个名称唯一的自定义分组后，在活动配置中设置
+`HOLDINGS_WATCHLIST_GROUP=<分组名称>` 即授权现有盘后任务管理该分组；留空关闭。
+每个美股交易日实际收盘十分钟后，账户刷新完成即按各账户非零股票/ETF 持仓并集
+添加新成员、移出已清仓成员，再回读验证。该分组应专用于持仓，手工加入的非持仓
+会在完整同步时被移出；其他分组保留。账户缺失、未知质量警告、不支持的证券、
+分组不可用或分页不完整时不修改，失败码记录在盘后回执中。
+操作通过既有确认/幂等流程，归属于该配置代表的用户授权，按交易日去重。
+移除仅使用 MOVE_OUT，不使用会影响其他分组的删除操作。
+源代码运行的已安装任务下次启动直接读取新配置，无需重装调度器。
+
+### 显式分析最新缓存片段
+
+所有者要求分析当前可见笔记原文时，可运行
+`trading-partner-observation-sync --source MOOMOO_NOTE --reanalyze-all --include-excerpts --analysis-limit 100`。
+此选项允许对尚未核验完整性的列表原文生成解释，并在结果中保存范围说明。
+当编辑器正文落后于列表内容时，新版本保留最新片段及完整性缺口。
+经所有者确认的短笔记可通过现有全文导入入口补齐。

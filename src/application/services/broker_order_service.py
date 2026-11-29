@@ -186,6 +186,9 @@ class BrokerOrderService:
                     "decision_id": persisted.decision_id,
                     "trade_plan_id": persisted.trade_plan_id,
                     "trade_plan_version": persisted.trade_plan_version,
+                    "quote_price_basis": reference_basis,
+                    "quote_time_basis": quote.time_basis,
+                    "quote_evidence_intent_id": intent.order_intent_id,
                 },
                 request_id=request_id,
             )

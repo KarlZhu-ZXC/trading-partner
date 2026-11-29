@@ -4,10 +4,13 @@ import { asObject as asDict, textTrimmed as text, numberOrZero as number } from 
 
 import { Button, Select, SelectableRow, Tag } from "../components/ui/controls";
 
+import { ObservationVerification } from "./observation-verification";
 import { ObservationContext } from "./observation-context";
+import { InvestmentProcessEntry } from "../components/investment-process-entry";
+import { NoteProviderReference, savedProviderCodes } from "../components/note-provider-reference";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import {
+import { ActionGroup,
   ActionButton,
   Badge,
   Card,
@@ -45,6 +48,7 @@ export type ManualNoteDecisionHandler = (
 ) => void | Promise<void>;
 
 export type ObservationInboxProps = {
+  returnTo?: {kind: "note"; note_revision_id: string} | null;
   items: Dict[];
   sources: Dict[];
   activeSubjects: SubjectAggregate[];
@@ -224,7 +228,7 @@ function HistoryContent({
           >
             <header>
               <strong>v{version}</strong>
-              <div className="page-actions">
+              <ActionGroup className="page-actions">
                 <Badge value={text(historyRevision.coverage, "UNKNOWN")} />
                 <Badge
                   value={text(
@@ -234,7 +238,7 @@ function HistoryContent({
                       : "UNCLASSIFIED",
                   )}
                 />
-              </div>
+              </ActionGroup>
             </header>
             <small>
               Observed {formatDate(historyRevision.observed_at)}
@@ -264,6 +268,7 @@ function HistoryContent({
 }
 
 export function ObservationInbox({
+  returnTo,
   items,
   sources,
   activeSubjects,
@@ -307,6 +312,14 @@ export function ObservationInbox({
     (item, index) => noteKey(item, index) === selectedNoteKey,
   );
   const selected = visible[selectedIndex >= 0 ? selectedIndex : 0] ?? null;
+  const [returned, setReturned] = useState<typeof returnTo>(null);
+  useEffect(() => {
+    if (!returnTo || returned === returnTo) return;
+    const index = visible.findIndex(row => asDict(row.revision).note_revision_id === returnTo.note_revision_id);
+    if (index < 0) return;
+    setSelectedNoteKey(noteKey(visible[index], index)); setReturned(returnTo);
+    Array.from(document.querySelectorAll<HTMLElement>("[data-review-note]")).find(node => node.dataset.reviewNote === returnTo.note_revision_id)?.focus();
+  }, [visible, returnTo, returned]);
 
   async function loadHistory(noteId: string) {
     if (!noteId || historyByNote[noteId] || historyBusy === noteId) return;
@@ -345,7 +358,10 @@ export function ObservationInbox({
   const selectedHasFullText = selectedCoverage === "FULL";
   const selectedReady =
     selectedHasFullText && selectedInterpretationStatus === "SUCCEEDED";
-  // Interpretation payload is intentionally ignored for summary-only notes.
+  const excerptPayload = !selectedHasFullText && selectedInterpretationStatus === "SUCCEEDED"
+    && selectedInterpretation.schema_version === "note_excerpt_v1"
+    ? asDict(selectedInterpretation.payload) : null;
+  // Full-source controls require a verified full revision.
   const selectedPayload = selectedReady
     ? asDict(selectedInterpretation.payload)
     : {};
@@ -409,19 +425,18 @@ export function ObservationInbox({
       className="notes-card"
       title="Latest Thinking"
       action={
-        <div className="page-actions">
+        <ActionGroup className="page-actions">
           <Tag>{sources.length} SOURCES</Tag>
           <Tag>{items.length} NOTES</Tag>
           <ActionButton busy={busy} onClick={onRefresh}>
             Refresh Sources
           </ActionButton>
-        </div>
+        </ActionGroup>
       }
     >
       <p className="card-note">
-        Each source note is retained as immutable revisions. Unprefixed text is
-        your view; explicitly named prefixes remain external. Full-text notes
-        can be reviewed directly; model interpretations are optional drafts.
+        Unprefixed text is your view; named prefixes remain external.
+        Compare the saved source, draft and current judgment. Model interpretation is optional.
       </p>
 
       {visible.length === 0 ? (
@@ -432,18 +447,11 @@ export function ObservationInbox({
       ) : (
         <div className="notes-master-detail">
           <aside className="notes-master" aria-label="Notes List">
-            <div className="notes-master-heading">
-              <div>
-                <strong>Source Notes</strong>
-              </div>
-              <small>
-                {visible.length} {visible.length === 1 ? "note" : "notes"}
-              </small>
-            </div>
             <div
               className="notes-list"
               role="listbox"
               aria-label="Filtered Notes"
+              aria-orientation="horizontal"
               aria-busy={busy}
             >
               {visible.map((item, index) => {
@@ -453,12 +461,7 @@ export function ObservationInbox({
                 const review = asDict(item.review);
                 const key = noteKey(item, index);
                 const isSelected = key === selectedNoteKey;
-                const coverage = upper(revision.coverage, "UNKNOWN");
                 const status = upper(interpretation.status, "PENDING");
-                const summary = text(
-                  revision.summary,
-                  "No summary available.",
-                );
                 return (
                   <SelectableRow
                     selected={isSelected}
@@ -466,34 +469,23 @@ export function ObservationInbox({
                     className={`notes-cell${isSelected ? " selected" : ""}`}
                     type="button"
                     role="option"
+                    data-review-note={text(revision.note_revision_id, "")}
                     aria-selected={isSelected}
                     onClick={() => setSelectedNoteKey(key)}
                   >
                     <span className="notes-cell-heading">
                       <strong>{text(identity.title, "Untitled Note")}</strong>
-                      <time>{formatDate(revision.observed_at)}</time>
                     </span>
                     <small>
-                      {text(identity.source, "EXTERNAL")} ·{" "}
-                      {shortId(identity.primary_instrument_id)} · v
-                      {number(revision.version) || 1}
+                      {shortId(identity.primary_instrument_id)} · v{number(revision.version) || 1} · <time>{formatDate(revision.observed_at)}</time>
                     </small>
-                    <span className="notes-cell-summary">{summary}</span>
                     <span className="notes-cell-badges">
-                      <Badge value={`TEXT · ${coverage}`} />
-                      <Badge value={`ANALYSIS · ${status}`} tone={status === "FAILED" ? "bad" : status === "SUCCEEDED" ? "good" : "neutral"} />
-                      {review.status ? <Badge value={`REVIEW · ${upper(review.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(review.status)) ? "good" : "warn"} /> : null}
+                      {review.status ? <Badge value={`REVIEW · ${upper(review.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(review.status)) ? "good" : "warn"} /> : <Badge value={`ANALYSIS · ${status}`} tone={status === "FAILED" ? "bad" : status === "SUCCEEDED" ? "good" : "neutral"} />}
                     </span>
                   </SelectableRow>
                 );
               })}
             </div>
-            {visible.length > 0 ? (
-              <small className="notes-list-footnote">
-                Select a note to inspect its latest revision and decision-safe
-                analysis.
-              </small>
-            ) : null}
           </aside>
 
           <section
@@ -514,18 +506,52 @@ export function ObservationInbox({
                       {formatDate(selectedRevision.observed_at)}
                     </p>
                   </div>
-                  <div className="page-actions">
+                  <ActionGroup className="page-actions">
                     <Badge value={`TEXT · ${selectedCoverage}`} />
                     <Badge value={`ANALYSIS · ${selectedInterpretationStatus}`} tone={selectedInterpretationStatus === "FAILED" ? "bad" : selectedInterpretationStatus === "SUCCEEDED" ? "good" : "neutral"} />
                     {selectedReview.status ? <Badge value={`REVIEW · ${upper(selectedReview.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? "good" : "warn"} /> : null}
-                  </div>
+                  </ActionGroup>
                 </header>
+
+                <Disclosure key={`source-${selectedRevisionId}`} title="Source & Attribution" variant="compact" defaultOpen>
+                  {selectedHasFullText ? (
+                    selectedAttributionSections.length > 0 ? (
+                      <div className="notes-attribution-sections">
+                        {selectedAttributionSections.map((section, sectionIndex) => <section key={`${section.dateLabel ?? "undated"}-${sectionIndex}`}>
+                          <header><span>Date</span><strong>{section.dateLabel ?? "Undated"}</strong></header>
+                          <div className="journal-timeline-list">{section.blocks.map((block, blockIndex) => <article key={`${block.speakerLabel}-${blockIndex}`}><Badge value={block.speakerLabel} /><div><p>{block.body}</p></div></article>)}</div>
+                        </section>)}
+                      </div>
+                    ) : (
+                      <p className="card-note">
+                        Full source text is not present in this revision.
+                      </p>
+                    )
+                  ) : (
+                    <p className="notes-safety">
+                      This revision contains a saved excerpt. See Revision Summary below.
+                    </p>
+                  )}
+                  <NoteProviderReference codes={savedProviderCodes(selectedRevision.related_provider_codes)} />
+                </Disclosure>
+
+                {(selectedMatchingSubjects.length > 1 || (selectedHasFullText && manualSubjectReady && onManualDecision)) &&
+                  <ActionGroup className="portfolio-form-actions notes-actions">
+                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Research Subject</span><Select required aria-label="Research Subject for This Note" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">Choose the exact Research Subject</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "Untitled Research Subject")} · {upper(candidate.status)}</option>; })}</Select><small>More than one Research Subject uses this Instrument. Selection is required; the system will not guess.</small></label> : null}
+                    {selectedHasFullText && manualSubjectReady && onManualDecision && (
+                      <ActionButton disabled={manualDecisionDisabled}
+                        onClick={() => { void onManualDecision(selected, selectedMatchingSubjectId); }}>
+                        Record Independent Decision
+                      </ActionButton>
+                    )}
+                  </ActionGroup>}
 
                 {!selectedInstrumentIdForContext ? <div className="inline-error">Canonical Instrument unresolved. Position and Trade Cycle absence cannot be verified, and Decision review remains unavailable until identity is attached.</div> : null}
 
                 {selectedInterpretationStatus === "FAILED" ? <div className="notes-recovery"><strong>Analysis failed</strong><span>{text(selectedInterpretation.error_code, "The durable draft could not be produced.")}</span>{selectedRevisionId ? <ActionButton busy={analysisBusyId === selectedRevisionId} onClick={() => onAnalyzeRevision(selectedRevisionId)}>Retry Analysis</ActionButton> : null}</div> : null}
 
-                <section className="notes-section">
+                <Disclosure key={`summary-${selectedRevisionId}`} title="Revision Summary" variant="compact" defaultOpen={!selectedReady}>
+                <section className="notes-summary">
                   <header className="notes-section-heading">
                     <div>
                       <span className="card-kicker">REVISION SUMMARY</span>
@@ -549,6 +575,18 @@ export function ObservationInbox({
                     </small>
                   ) : null}
                 </section>
+                </Disclosure>
+
+                {excerptPayload && <section className="notes-section" aria-label="Cached Excerpt Analysis">
+                  <h3>Cached Excerpt Analysis</h3>
+                  <p>{text(excerptPayload.material_change_summary)}</p>
+                  <p>Coverage is limited to the latest cached text. Full-note review requires the complete source.</p>
+                  <ul>{listOf<string>(excerptPayload, "missing_evidence").map((gap, index) => <li key={index}>{gap}</li>)}</ul>
+                </section>}
+                <ObservationVerification key={`verification-${selectedRevisionId}`} revision={selectedRevision}
+                  interpretation={selectedInterpretation} instrumentId={selectedInstrumentIdForContext}
+                  subjectId={selectedMatchingSubjectId} />
+                <InvestmentProcessEntry key={`process-${selectedRevisionId}`} anchor={{ kind: "note", note_revision_id: selectedRevisionId }} />
 
                 <section className="notes-section">
                   <header className="notes-section-heading">
@@ -576,12 +614,26 @@ export function ObservationInbox({
                   ) : (
                     <p className="notes-safety">
                       {!selectedHasFullText
-                        ? "SUMMARY_ONLY: full source text is unavailable. Analysis and Decision review remain disabled."
+                        ? "Full-note analysis and Decision review require the complete source."
                         : selectedInterpretationStatus === "FAILED"
                           ? "Analysis failed for this full-text revision. Retry analysis to produce the four-scenario view."
                           : "Analysis is not ready for this full-text revision. Analyze the note to produce the four-scenario view."}
                     </p>
                   )}
+                  {selectedReady && selectedViewpoints.length > 0 ? (
+                    <div className="notes-viewpoints">
+                      <span className="card-kicker">INTERPRETATION ATTRIBUTION</span>
+                      {selectedViewpoints.map((viewpoint, index) => (
+                        <article key={`${text(viewpoint.speaker_label)}-${index}`}>
+                          <header>
+                            <strong>{text(viewpoint.speaker_label, "USER")}</strong>
+                            <Badge value={upper(viewpoint.direction)} />
+                          </header>
+                          <p>{text(viewpoint.summary)}</p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : null}
                 </section>
 
                 <section className="notes-section notes-context">
@@ -613,49 +665,6 @@ export function ObservationInbox({
                   )}
                 </section>
 
-                <section className="notes-section">
-                  <header className="notes-section-heading">
-                    <div>
-                      <span className="card-kicker">SOURCE RECORD</span>
-                      <h4>Source &amp; Attribution</h4>
-                    </div>
-                    <Badge value={selectedCoverage} />
-                  </header>
-                  {selectedHasFullText ? (
-                    selectedAttributionSections.length > 0 ? (
-                      <div className="notes-attribution-sections">
-                        {selectedAttributionSections.map((section, sectionIndex) => <section key={`${section.dateLabel ?? "undated"}-${sectionIndex}`}>
-                          <header><span>Date</span><strong>{section.dateLabel ?? "Undated"}</strong></header>
-                          <div className="journal-timeline-list">{section.blocks.map((block, blockIndex) => <article key={`${block.speakerLabel}-${blockIndex}`}><Badge value={block.speakerLabel} /><div><p>{block.body}</p></div></article>)}</div>
-                        </section>)}
-                      </div>
-                    ) : (
-                      <p className="card-note">
-                        Full source text is not present in this revision.
-                      </p>
-                    )
-                  ) : (
-                    <p className="notes-safety">
-                      SUMMARY_ONLY source text is intentionally withheld. The
-                      stored summary remains visible for change detection only.
-                    </p>
-                  )}
-                  {selectedReady && selectedViewpoints.length > 0 ? (
-                    <div className="notes-viewpoints">
-                      <span className="card-kicker">INTERPRETATION ATTRIBUTION</span>
-                      {selectedViewpoints.map((viewpoint, index) => (
-                        <article key={`${text(viewpoint.speaker_label)}-${index}`}>
-                          <header>
-                            <strong>{text(viewpoint.speaker_label, "USER")}</strong>
-                            <Badge value={upper(viewpoint.direction)} />
-                          </header>
-                          <p>{text(viewpoint.summary)}</p>
-                        </article>
-                      ))}
-                    </div>
-                  ) : null}
-                </section>
-
                 <section className="notes-section notes-history">
                   <Disclosure
                     onToggle={(open) => {
@@ -673,10 +682,10 @@ export function ObservationInbox({
                   </Disclosure>
                 </section>
 
-                {selectedReady && selectedReview.status ? <ObservationContext key={selectedRevisionId} revisionId={selectedRevisionId} /> : null}
+                {selectedReady && selectedReview.status ? <ObservationContext key={`review-context-${selectedRevisionId}`} revisionId={selectedRevisionId} /> : null}
 
-                <div className="portfolio-form-actions notes-actions">
-                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Research Subject</span><Select required aria-label="Research Subject for This Note" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">Choose the exact Research Subject</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "Untitled Research Subject")} · {upper(candidate.status)}</option>; })}</Select><small>More than one Research Subject uses this Instrument. Selection is required; the system will not guess.</small></label> : null}
+                <ActionGroup className="portfolio-form-actions notes-actions">
+
                   <LinkButton
                     href={selectedResearchHref}
                     onClick={() => {
@@ -687,7 +696,7 @@ export function ObservationInbox({
                   >
                     Open Research
                   </LinkButton>
-                  {selectedReady && selectedMatchingSubjectId ? (
+                  {selectedReady && selectedMatchingSubjectId && !["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? (
                     <ActionButton
                       busy={reviewBusyId === text(selectedRevision.note_revision_id, "")}
                       busyLabel="Preparing Deep Review…"
@@ -695,21 +704,6 @@ export function ObservationInbox({
                     >
                       Review View Change
                     </ActionButton>
-                  ) : null}
-                  {selectedHasFullText && manualSubjectReady && onManualDecision ? (
-                    <ActionButton
-                      disabled={manualDecisionDisabled}
-                      onClick={() => { void onManualDecision(selected, selectedMatchingSubjectId); }}
-                    >
-                      Record Independent Decision
-                    </ActionButton>
-                  ) : null}
-                  {selectedHasFullText && selectedMatchingSubjectId && !selectedReady ? (
-                    <small>
-                      Manual Source Review records an independent Decision from
-                      this exact FULL revision; the Observation review keeps its
-                      current status.
-                    </small>
                   ) : null}
                   {selectedReady && !["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status, "PENDING")) ? (
                     <Button type="button" onClick={() => { void onDeferReview(selected, selectedMatchingSubjectId); }}>
@@ -730,11 +724,10 @@ export function ObservationInbox({
                   ) : null}
                   {!selectedHasFullText ? (
                     <small>
-                      Awaiting full source text; interpretation and adoption are
-                      disabled.
+                      Full-note analysis and adoption require the complete source.
                     </small>
                   ) : null}
-                </div>
+                </ActionGroup>
               </>
             ) : (
               <p className="observation-empty-inline">

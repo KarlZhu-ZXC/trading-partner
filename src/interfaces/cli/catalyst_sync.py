@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import json
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 
 from application.dto.catalyst_agenda_sync import CatalystAgendaSyncInput
 from domain.common.errors import TradingPartnerError
@@ -16,6 +16,13 @@ from interfaces.cli._lifecycle import application_container
 async def _run(args: argparse.Namespace) -> int:
     async with application_container() as container:
         try:
+            if args.command == "meeting-notices":
+                index = await container.operations.catalyst_agenda_sync.meeting_notices(
+                    args.instrument_id, start=args.start, end=args.end,
+                    original_id=args.original_id, publication_cutoff=args.as_of,
+                )
+                print(json.dumps({"ok": True, **index.model_dump(mode="json")}, ensure_ascii=False))
+                return 0
             if args.command == "status":
                 receipt = container.operations.catalyst_agenda_sync.latest()
                 print(
@@ -24,9 +31,7 @@ async def _run(args: argparse.Namespace) -> int:
                             "ok": receipt is not None,
                             "receipt": receipt.model_dump(mode="json") if receipt else None,
                             "error_codes": (
-                                []
-                                if receipt
-                                else ["CATALYST_AGENDA_SYNC_RECEIPT_MISSING"]
+                                [] if receipt else ["CATALYST_AGENDA_SYNC_RECEIPT_MISSING"]
                             ),
                         },
                         ensure_ascii=False,
@@ -76,7 +81,7 @@ async def _run(args: argparse.Namespace) -> int:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="trading-partner-catalyst-sync",
-        description="Refresh current-only Yahoo and selected FRED Catalyst Agenda dates.",
+        description="Refresh Catalyst Agenda dates or look up official A-share meeting notices.",
     )
     subcommands = parser.add_subparsers(dest="command")
     sync = subcommands.add_parser("sync", help="Run one explicit Provider synchronization.")
@@ -108,6 +113,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     subcommands.add_parser(
         "status", help="Read the latest durable receipt without Provider access."
+    )
+    notices = subcommands.add_parser(
+        "meeting-notices", help="Look up CNINFO meeting documents by Shanghai disclosure date."
+    )
+    notices.add_argument("--instrument-id", required=True)
+    notices.add_argument("--start", type=date.fromisoformat, required=True)
+    notices.add_argument("--end", type=date.fromisoformat, required=True)
+    notices.add_argument("--as-of", type=datetime.fromisoformat, help="Aware publication cutoff.")
+    notices.add_argument(
+        "--original-id", help="Verify postponement or cancellation against this PDF.",
     )
     return parser
 

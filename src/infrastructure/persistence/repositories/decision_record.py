@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from heapq import nlargest
 
-from sqlalchemy import exists, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from domain.common.enums import ConfirmationMode, DecisionScenario, DecisionType
@@ -140,6 +141,7 @@ class SqlAlchemyDecisionRecordRepository:
             subject_id=decision.subject_id,
             external_note_revision_id=decision.external_note_revision_id,
             visible_at=decision.decided_at,
+            decision_instrument_id=decision.primary_instrument_id,
         )
         if decision.supersedes_decision_id is not None:
             old = self._session.get(DecisionRecordRow, decision.supersedes_decision_id)
@@ -191,14 +193,101 @@ class SqlAlchemyDecisionRecordRepository:
     def list_by_subject(
         self, subject_id: str, *, as_of: datetime | None = None
     ) -> tuple[DecisionRecord, ...]:
-        stmt = select(DecisionRecordRow).where(DecisionRecordRow.subject_id == subject_id)
+        row = DecisionRecordRow
+        stmt = select(row).where(row.subject_id == subject_id).order_by(row.decision_id)
         if as_of is not None:
-            stmt = stmt.where(DecisionRecordRow.recorded_at <= dt_to_db(as_of))
-        stmt = stmt.order_by(
-            DecisionRecordRow.recorded_at.desc(),
-            DecisionRecordRow.decision_id.asc(),
+            stmt = stmt.where(func.julianday(row.recorded_at) <= func.julianday(dt_to_db(as_of)))
+        decisions = (
+            _to_domain(item)
+            for item in self._session.scalars(stmt)
+            if as_of is None or dt_from_db(item.recorded_at, field_name="recorded_at") <= as_of
         )
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+        return tuple(sorted(decisions, key=lambda item: item.recorded_at, reverse=True))
+
+    def list_for_behavior(
+        self,
+        *,
+        subject_ids: tuple[str, ...],
+        instrument_ids: tuple[str, ...],
+        recorded_by: datetime,
+    ) -> tuple[DecisionRecord, ...]:
+        """Read the cohort and exact successors needed to verify NO_ACTION reviews."""
+        row = DecisionRecordRow
+        stmt = select(row).where(
+            func.julianday(row.recorded_at) <= func.julianday(dt_to_db(recorded_by))
+        )
+        if subject_ids:
+            stmt = stmt.where(row.subject_id.in_(subject_ids))
+        if instrument_ids:
+            prior = row.__table__.alias("reviewed_decision")
+            reviewed = select(prior.c.decision_id).where(
+                prior.c.decision_id == row.supersedes_decision_id,
+                prior.c.case_id == row.subject_id,
+                prior.c.primary_instrument_id.in_(instrument_ids),
+                prior.c.decision_type == DecisionType.NO_ACTION.value,
+                prior.c.review_due_at.is_not(None),
+            )
+            stmt = stmt.where(or_(row.primary_instrument_id.in_(instrument_ids), reviewed.exists()))
+        # Stored ISO timestamps can have different offsets. Compare aware instants
+        # before rendering a row, keeping microseconds at the inclusion boundary.
+        return tuple(
+            _to_domain(row)
+            for row in self._session.scalars(stmt)
+            if dt_from_db(row.recorded_at, field_name="decision.recorded_at") <= recorded_by
+        )
+
+    def list_for_note(
+        self, revision_id: str, *, as_of: datetime, limit: int,
+    ) -> tuple[DecisionRecord, ...]:
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise ValueError("limit must be an int in [1, 101]")
+        row = DecisionRecordRow
+        statement = select(row.decision_id, row.recorded_at).where(
+            row.external_note_revision_id == revision_id,
+        )
+        return self._visible_decisions(statement, as_of=as_of, limit=limit)
+
+    def list_follow_ups(
+        self, subject_id: str, decision_id: str, *, as_of: datetime, limit: int,
+        offset: int = 0, recorded_from: datetime | None = None,
+    ) -> tuple[DecisionRecord, ...]:
+        row = DecisionRecordRow
+        statement = select(row.decision_id, row.recorded_at).where(
+            row.subject_id == subject_id,
+            row.supersedes_decision_id == decision_id,
+            row.decision_id != decision_id,
+        )
+        return self._visible_decisions(
+            statement, as_of=as_of, limit=limit, offset=offset, recorded_from=recorded_from,
+        )
+
+    def list_for_instrument(
+        self, subject_id: str, instrument_id: str, *, as_of: datetime, limit: int
+    ) -> tuple[DecisionRecord, ...]:
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise ValueError("limit must be an int in [1, 101]")
+        row = DecisionRecordRow
+        statement = select(row.decision_id, row.recorded_at).where(
+            row.subject_id == subject_id,
+            row.primary_instrument_id == instrument_id,
+        )
+        return self._visible_decisions(statement, as_of=as_of, limit=limit)
+
+    def _visible_decisions(
+        self, statement: Select[tuple[str, str]], *, as_of: datetime, limit: int,
+        offset: int = 0, recorded_from: datetime | None = None,
+    ) -> tuple[DecisionRecord, ...]:
+        row = DecisionRecordRow
+        statement = statement.where(
+            func.julianday(row.recorded_at) <= func.julianday(dt_to_db(as_of)),
+        ).execution_options(yield_per=256)
+        visible = (
+            (when, key) for key, raw in self._session.execute(statement)
+            if (when := dt_from_db(raw, field_name="recorded_at")) <= as_of
+            and (recorded_from is None or when >= recorded_from)
+        )
+        page = nlargest(offset + limit, visible)
+        return self._ordered_decisions([key for _, key in page[offset:]])
 
     def list_review_due(
         self,
@@ -222,22 +311,52 @@ class SqlAlchemyDecisionRecordRepository:
             raise ValueError("limit must be an int in [1, 500]")
         if type(offset) is not int or offset < 0:
             raise ValueError("offset must be a non-negative int")
-        successor = DecisionRecordRow.__table__.alias("decision_successor")
-        statement = select(DecisionRecordRow).where(
-            DecisionRecordRow.review_due_at.is_not(None),
-            DecisionRecordRow.review_due_at <= dt_to_db(now),
-            ~exists(
-                select(1).where(
-                    successor.c.supersedes_decision_id == DecisionRecordRow.decision_id,
-                    successor.c.recorded_at > DecisionRecordRow.recorded_at,
-                )
+        row = DecisionRecordRow
+        successor = row.__table__.alias("decision_successor")
+        cutoff = func.julianday(dt_to_db(now))
+        statement = select(
+            row.decision_id, row.review_due_at, row.recorded_at, successor.c.recorded_at,
+        ).outerjoin(
+            successor,
+            and_(
+                successor.c.supersedes_decision_id == row.decision_id,
+                successor.c.decision_id != row.decision_id,
+                successor.c.case_id == row.subject_id,
+                func.julianday(successor.c.recorded_at) <= cutoff,
+                func.julianday(successor.c.recorded_at) >= func.julianday(row.recorded_at),
             ),
+        ).where(
+            func.julianday(row.review_due_at) <= cutoff,
+            func.julianday(row.recorded_at) <= cutoff,
         )
         if subject_id is not None:
-            statement = statement.where(DecisionRecordRow.subject_id == subject_id)
-        statement = statement.order_by(
-            DecisionRecordRow.review_due_at.asc(),
-            DecisionRecordRow.recorded_at.asc(),
-            DecisionRecordRow.decision_id.asc(),
-        ).offset(offset).limit(limit)
-        return tuple(_to_domain(row) for row in self._session.scalars(statement).all())
+            statement = statement.where(row.subject_id == subject_id)
+        # Compare aware times before pagination. SQLite's date precision is coarser.
+        eligible: dict[str, tuple[datetime, datetime, str]] = {}
+        superseded: set[str] = set()
+        for key, raw_due, raw_recorded, raw_successor in self._session.execute(
+            statement.execution_options(yield_per=256)
+        ):
+            due = dt_from_db(raw_due, field_name="review_due_at")
+            recorded = dt_from_db(raw_recorded, field_name="recorded_at")
+            if due > now or recorded > now:
+                continue
+            if raw_successor and recorded <= dt_from_db(
+                raw_successor, field_name="successor.recorded_at",
+            ) <= now:
+                superseded.add(key)
+            eligible[key] = (due, recorded, key)
+        page = sorted(value for key, value in eligible.items() if key not in superseded)[
+            offset : offset + limit
+        ]
+        return self._ordered_decisions([key for _, _, key in page])
+
+    def _ordered_decisions(self, keys: list[str]) -> tuple[DecisionRecord, ...]:
+        if not keys:
+            return ()
+        row = DecisionRecordRow
+        rows = {
+            item.decision_id: _to_domain(item)
+            for item in self._session.scalars(select(row).where(row.decision_id.in_(keys)))
+        }
+        return tuple(rows[key] for key in keys)

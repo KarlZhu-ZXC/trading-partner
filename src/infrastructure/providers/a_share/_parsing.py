@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from domain.common.enums import AssetType, Market
 from domain.common.errors import DataContractError
+from domain.common.time import require_exact_date as require_exact_date
 from domain.common.values import build_instrument_id, parse_instrument_id
 from domain.instruments.models import Instrument
 
@@ -482,16 +483,6 @@ def parse_tencent_composite_turnover(text: str, *, field: str) -> Decimal | None
             details={"field": field, "rule": "composite_shape"},
         )
     return require_decimal(parts[2], field=field)
-
-
-def require_exact_date(value: object, *, field: str) -> date:
-    """Require a real ``date`` (not datetime subclass)."""
-    if type(value) is not date:
-        raise DataContractError(
-            f"{field} must be a date (not datetime)",
-            details={"field": field, "rule": "exact_date_type"},
-        )
-    return value
 
 
 def content_type_matches(headers: object, *, allowed_substrings: tuple[str, ...]) -> bool:

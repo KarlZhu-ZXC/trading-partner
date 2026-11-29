@@ -231,6 +231,15 @@ def _split_inline_sections(line: str) -> tuple[str, ...]:
     return tuple(result)
 
 
+def summary_matches_body(body: str, summary: str) -> bool:
+    """A list excerpt must occur in the saved body before that body can stand in for it."""
+    def normalized(value: str) -> str:
+        return re.sub(r"[\s，。；:：、]", "", value)
+
+    excerpt = normalized(summary.rstrip(". …"))
+    return not excerpt or excerpt in normalized(body)
+
+
 def prefer_proven_complete_text(editor_body: str, list_text: str) -> str:
     """Preserve editor boundaries while adding a proven prefix and/or suffix."""
 

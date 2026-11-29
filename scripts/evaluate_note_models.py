@@ -82,6 +82,14 @@ def safe_failure_details(error: TradingPartnerError) -> dict:
         result["transport_error"] = (
             kind if isinstance(kind, str) and kind in TRANSPORT_ERRORS else "OTHER"
         )
+    if details.get("access_reason") in {
+        "FREE_TIER_RESTRICTION",
+        "REGION_RESTRICTION",
+        "MODEL_UNAVAILABLE",
+        "TOOLS_UNSUPPORTED",
+        "PARAMETER_UNSUPPORTED",
+    }:
+        result["access_reason"] = details["access_reason"]
     return result
 
 
@@ -291,6 +299,7 @@ def error_ledger(path: Path) -> dict:
                     "http_status",
                     "transport_attempts",
                     "transport_error",
+                    "access_reason",
                 )
                 if key in failure
             }
@@ -497,6 +506,7 @@ async def evaluate(args) -> None:
             ROOT / "src/application/services/external_note_interpretation_service.py",
             ROOT / "src/infrastructure/providers/llm/opencode_cli.py",
             ROOT / "src/infrastructure/providers/llm/note_evaluation_protocol.py",
+            ROOT / "src/infrastructure/providers/llm/note_output_compat.py",
             ROOT / "src/domain/external_note/attribution.py",
         ):
             target = snapshot / source.name
@@ -548,11 +558,9 @@ async def evaluate(args) -> None:
         )
     semaphore = asyncio.Semaphore(args.concurrency)
     rate_limited = asyncio.Event()
-    stopped_models: set[str] = (
-        {path.stem.removeprefix("stopped-") for path in args.run_dir.glob("stopped-*.json")}
-        if documented
-        else set()
-    )
+    stopped_models: set[str] = {
+        path.stem.removeprefix("stopped-") for path in args.run_dir.glob("stopped-*.json")
+    }
     shared_client = httpx.AsyncClient(
         proxy=proxy_url,
         trust_env=not direct,
@@ -673,11 +681,13 @@ async def evaluate(args) -> None:
                 request_snapshots=observed.request_snapshots,
                 response_snapshots=observed.response_snapshots,
                 wire_request_snapshots=getattr(provider, "wire_request_snapshots", []),
+                output_adaptations=getattr(provider, "output_adaptations", []),
             )
             write_json(args.run_dir / f"result-{job_id}-{attempt:03d}.json", record)
-            if documented and record.get("error_code") in {
+            if record.get("error_code") in {
                 "PROVIDER_AUTHENTICATION_ERROR",
                 "PROVIDER_REQUEST_REJECTED",
+                "PROVIDER_NOT_CONFIGURED",
             }:
                 stopped_models.add(model)
                 write_json(

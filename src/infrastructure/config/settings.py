@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, NoDecode, SettingsConfigDict
 
 from domain.common.enums import AppEnvironment, DataCategory, LogLevel
@@ -34,6 +34,8 @@ PACKAGED_CNINFO_ORG_MAP_PATH = Path(__file__).resolve().parent / "cninfo_org_map
 _SECRET_FIELD_NAMES = frozenset(
     {
         "alpha_vantage_api_keys",
+        "alpaca_quote_key_id",
+        "alpaca_quote_secret_key",
         "fred_api_key",
         "iwencai_api_key",
         "schwab_client_id",
@@ -42,6 +44,7 @@ _SECRET_FIELD_NAMES = frozenset(
         "schwab_token_path",
         "account_basis_checkpoints_path",
         "provider_proxy_url",
+        "moomoo_notes_proxy_url",
         "apify_api_token",
         "dukascopy_api_key",
         "telegram_bot_token",
@@ -286,6 +289,7 @@ class AppSettings(BaseSettings):
     watchlist_source: Literal["MOOMOO", "MANUAL_CSV"] = "MOOMOO"
     watchlist_default_group: str = Field(default="Favorites", min_length=1)
     manual_watchlist_csv_path: Path | None = None
+    holdings_watchlist_group: str | None = None
     post_market_sync_delay_minutes: int = Field(default=10, ge=0, le=120)
     post_market_sync_lock_path: Path = Path("data/locks/post_market_sync.lock")
 
@@ -427,7 +431,7 @@ class AppSettings(BaseSettings):
         ),
     )
     opencode_go_model: str = Field(
-        default="deepseek-flash",
+        default="deepseek-v4.1-flash",
         validation_alias=AliasChoices(
             "opencode_go_model",
             "OPENCODE_GO_MODEL",
@@ -435,12 +439,15 @@ class AppSettings(BaseSettings):
     )
     external_note_analysis_enabled: bool = True
     external_note_analysis_model: str = Field(
-        default="deepseek-flash",
+        default="deepseek-v4.1-flash",
         validation_alias=AliasChoices(
             "external_note_analysis_model",
             "EXTERNAL_NOTE_ANALYSIS_MODEL",
         ),
     )
+    external_note_analysis_reasoning_effort: (
+        Literal["low", "medium", "high", "xhigh", "max"] | None
+    ) = None
     external_note_analysis_timeout_seconds: float = Field(default=300.0, gt=0, le=300)
     external_note_analysis_max_output_tokens: int = Field(default=5000, ge=512, le=8000)
     external_note_cli_fallback_enabled: bool = False
@@ -451,10 +458,13 @@ class AppSettings(BaseSettings):
         "step-5-preview-free",
         "deepseek-v4.1-flash-free",
         "glm-5.3-flash-free",
+        "minimax-m3.1-flash-free",
+        "beam-free",
     ] = "space-bunny-free"
+    external_note_cli_secondary_fallback_model: Literal["deepseek-v4.1-flash-free"] | None = None
     external_note_cli_executable: str = Field(default="opencode", min_length=1)
     external_note_review_model: str = Field(
-        default="deepseek-flash",
+        default="deepseek-v4.1-flash",
         validation_alias=AliasChoices(
             "external_note_review_model",
             "EXTERNAL_NOTE_REVIEW_MODEL",
@@ -468,6 +478,7 @@ class AppSettings(BaseSettings):
     external_note_contributor_training_opt_in: bool = False
     observation_review_workflow_enabled: bool = True
     observation_inbox_dir: Path = Path("data/observations/inbox")
+    moomoo_notes_proxy_url: str | None = None
     moomoo_notes_remote_enabled: bool = True
     moomoo_notes_cookie_path: Path = Path("data/secrets/moomoo_notes_cookie.txt")
     account_basis_checkpoints_path: Path | None = None
@@ -522,6 +533,8 @@ class AppSettings(BaseSettings):
     # Optional provider secrets — not required for Phase 1A mock providers.
     # Environment value is a comma-separated string. Order defines failover priority.
     alpha_vantage_api_keys: Annotated[tuple[str, ...], NoDecode] = Field(default=(), max_length=8)
+    alpaca_quote_key_id: str | None = None
+    alpaca_quote_secret_key: str | None = None
     fred_api_key: str | None = None
 
     @field_validator(
@@ -551,12 +564,15 @@ class AppSettings(BaseSettings):
         return value
 
     @field_validator(
+        "alpaca_quote_key_id",
+        "alpaca_quote_secret_key",
         "fred_api_key",
         "iwencai_api_key",
         "sec_user_agent",
         "schwab_client_id",
         "schwab_client_secret",
         "provider_proxy_url",
+        "moomoo_notes_proxy_url",
         "apify_api_token",
         "dukascopy_api_key",
         "telegram_bot_token",
@@ -579,7 +595,9 @@ class AppSettings(BaseSettings):
             return None
         return value
 
-    @field_validator("llm_base_url", "llm_model", mode="before")
+    @field_validator(
+        "llm_base_url", "llm_model", "external_note_cli_secondary_fallback_model", mode="before"
+    )
     @classmethod
     def _empty_generic_llm_value_to_none(cls, value: object) -> object:
         if value is None:
@@ -591,6 +609,7 @@ class AppSettings(BaseSettings):
 
     @field_validator(
         "llm_reasoning_effort",
+        "external_note_analysis_reasoning_effort",
         "external_note_review_reasoning_effort",
         mode="before",
     )
@@ -639,14 +658,19 @@ class AppSettings(BaseSettings):
                 normalized.append(key)
         return tuple(normalized)
 
-    @field_validator("provider_proxy_url")
+    @field_validator("provider_proxy_url", "moomoo_notes_proxy_url")
     @classmethod
-    def _validate_proxy_url(cls, value: str | None) -> str | None:
+    def _validate_proxy_url(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None:
             return None
         parsed = urlsplit(value)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("proxy URL must be an HTTP(S) proxy URL")
+        schemes = (
+            {"http", "https", "socks5", "socks5h"}
+            if info.field_name == "moomoo_notes_proxy_url"
+            else {"http", "https"}
+        )
+        if parsed.scheme not in schemes or not parsed.hostname:
+            raise ValueError("proxy URL has an unsupported scheme or missing host")
         return value
 
     @field_validator(
@@ -677,6 +701,11 @@ class AppSettings(BaseSettings):
         if len(value) != len(set(value)):
             raise ValueError("holdings_sources entries must be unique")
         return value
+
+    @field_validator("holdings_watchlist_group", mode="before")
+    @classmethod
+    def _normalize_holdings_watchlist_group(cls, value: object) -> object:
+        return (value.strip() or None) if isinstance(value, str) else value
 
     @field_validator("watchlist_default_group", mode="before")
     @classmethod
@@ -1020,7 +1049,7 @@ class AppSettings(BaseSettings):
             api_key=api_key,
             model=self.external_note_analysis_model,
             reasoning_mode="thinking",
-            reasoning_effort="max",
+            reasoning_effort=self.external_note_analysis_reasoning_effort or "max",
             native_web_search="disabled",
             native_web_extractor="disabled",
             timeout_seconds=self.external_note_analysis_timeout_seconds,

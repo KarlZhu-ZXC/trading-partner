@@ -1,10 +1,15 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { listOf, useApi } from "../lib/api";
 import { asObject, textStringified as text } from "../lib/coerce";
 import { Button, Disclosure, ErrorNote, formatDate } from "./ui";
+import { NoteOptionFacts } from "./note-account-context";
 import { SavedNoteEntry } from "./note-conversation";
+import { ActivityTimeline } from "./activity-timeline";
+
+import type { AnalysisSource } from "./note-analysis-context";
+import { confirmNoteDraftDiscard, NoteDraftScope } from "../lib/note-draft-guard";
 
 type Dict = Record<string, unknown>;
 
@@ -31,7 +36,7 @@ function HistoryTrades({ revision, start, end }: { revision: string; start: stri
         <p>{formatDate(row.occurred_at)} · {text(row.provider)} · {text(row.account_ref)}</p>
         <p>Quantity {text(row.quantity, "Unavailable")} · Price {text(row.price, "Unavailable")} · Fees {text(row.fees, "Unavailable")} · {text(row.currency)}</p>
         <p>Source: {text(row.source_type, "Unavailable")}</p>
-        {entry.option != null && <p>{text(option.option_type, "Type unavailable")} · Expiry {text(option.expiration_date, "Unavailable")} · Strike {text(option.strike, "Unavailable")} · Recorded multiplier {text(option.multiplier, "Unavailable")}. {option.identity_basis === "DURABLE_INSTRUMENT_MASTER" ? "Saved instrument relation; complete contract terms remain unverified." : "Symbol-derived relation; contract terms are unverified."}</p>}
+        {entry.option != null && <NoteOptionFacts option={option} />}
       </article>;
     })}
     {current && <>
@@ -51,7 +56,8 @@ function HistoryTrades({ revision, start, end }: { revision: string; start: stri
   </section>;
 }
 
-export function NoteHistory({ revision, renderReader }: { revision: string; renderReader: (item: Dict) => ReactNode }) {
+export function NoteHistory({ revision, renderReader, onSource }: { revision: string; renderReader: (item: Dict) => ReactNode; onSource?: (source: AnalysisSource) => void }) {
+  const draftScope = useRef(Symbol("history-draft"));
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [showTrades, setShowTrades] = useState(false);
@@ -66,18 +72,20 @@ export function NoteHistory({ revision, renderReader }: { revision: string; rend
     {current && data?.has_older_revisions === true && <p>This view includes the latest 1,000 source revisions; older revisions are outside its coverage.</p>}
     {current && data?.journals_status !== "AVAILABLE" && <p>Saved conclusions and discussions have {text(data?.journals_status).toLowerCase()} coverage. Missing rows do not mean no records were saved.</p>}
     {current && items.length === 0 && <p>No history found in the available records.</p>}
-    {items.map(row => {
+    <ActivityTimeline label="Note Diary" entries={items.map(row => {
       const id = text(row.event_id), note = row.kind === "NOTE_REVISION", personal = row.kind === "PERSONAL_CONCLUSION";
-      return <article key={id}>
-        <strong>{note ? `Note · Version ${text(row.version)}` : personal ? "Personal Conclusion" : "Saved Discussion"}</strong>
-        <h4>{text(row.title)}</h4><p>{note ? "Synced " : "Recorded "}{formatDate(row.at)}{note ? ` · ${text(row.coverage)} · Source time ${formatDate(row.source_timestamp)}` : " · Explicitly saved record"}</p>
-        {row.supersedes_journal_id != null && <p>Supersedes an earlier saved record.</p>}
-        <Button onClick={() => setSelected(selected === id ? null : id)}>{selected === id ? "Close History Entry" : note ? "Open Note Version" : "Read Saved Record"}</Button>
-        {selected === id && (note ? renderReader(row) : <SavedNoteEntry key={id} revision={text(row.note_revision_id)} journal={row} label={personal ? "Conclusion" : "Discussion"} />)}
-      </article>;
-    })}
-    <Button disabled={request.loading} onClick={() => { setCursor(null); setSelected(null); setShowTrades(false); request.refresh(); }}>Reload First History Page</Button>{" "}
-    {current && typeof data?.next_cursor === "string" && <Button onClick={() => { setCursor(text(data.next_cursor)); setSelected(null); setShowTrades(false); }}>Older Thinking</Button>}
+      return { key: `${text(row.kind)}-${id}`, kind: text(row.kind), title: text(row.title), occurredAt: row.at,
+        expanded: selected === id,
+        actionLabel: `${selected === id ? "Close History Entry" : note ? "Open Note Version" : "Read Saved Record"} · ${text(row.title)}`,
+        onToggle: () => { if (confirmNoteDraftDiscard(draftScope.current)) setSelected(selected === id ? null : id); },
+        summary: <><strong>{note ? `Note · Version ${text(row.version)}` : personal ? "Personal Conclusion" : "Saved Discussion"}</strong>
+          <small>{note ? `Synced revision · ${text(row.coverage)} · Source time ${formatDate(row.source_timestamp)}` : "Explicitly saved record"}</small>
+          {row.supersedes_journal_id != null && <small>Supersedes an earlier saved record.</small>}</>,
+        content: selected === id && <NoteDraftScope.Provider value={draftScope.current}>{note ? renderReader(row) : <SavedNoteEntry key={id} revision={text(row.note_revision_id)} journal={row} label={personal ? "Conclusion" : "Discussion"} onSource={onSource} />}</NoteDraftScope.Provider>,
+      };
+    })} />
+    <Button disabled={request.loading} onClick={() => { if (!confirmNoteDraftDiscard(draftScope.current)) return; setCursor(null); setSelected(null); setShowTrades(false); request.refresh(); }}>Reload First History Page</Button>{" "}
+    {current && typeof data?.next_cursor === "string" && <Button onClick={() => { if (!confirmNoteDraftDiscard(draftScope.current)) return; setCursor(text(data.next_cursor)); setSelected(null); setShowTrades(false); }}>Older Thinking</Button>}
     {current && typeof data?.instrument_id === "string" && typeof data.window_start === "string" && typeof data.window_end === "string" && <>
       <Button onClick={() => setShowTrades(value => !value)}>{showTrades ? "Hide Period Transactions" : "Show Transactions in This Period"}</Button>
       {showTrades && <HistoryTrades key={`${data.window_start}:${data.window_end}`} revision={revision} start={data.window_start} end={data.window_end} />}

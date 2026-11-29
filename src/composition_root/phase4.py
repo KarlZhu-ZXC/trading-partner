@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from application.ports.account_transaction_provider import AccountTransactionProvider
 from application.ports.clock import Clock
@@ -17,9 +18,9 @@ from application.services.daily_equity_materialization_service import (
 )
 from application.services.review_item_service import ReviewItemService
 from application.services.trade_cycle_override_service import TradeCycleOverrideService
-from domain.attribution.models import PositionBasisCheckpoint
 from domain.common.enums import VendorId
 from infrastructure.composition.persistence import PersistenceInfrastructure
+from infrastructure.config.account_basis_checkpoints import load_account_basis_checkpoints
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,8 +40,11 @@ def build_phase4_services(
     id_generator: IdGenerator,
     secret_redactor: SecretRedactor,
     review_items: ReviewItemService,
-    basis_checkpoints: tuple[PositionBasisCheckpoint, ...] = (),
+    basis_checkpoints_path: Path | None = None,
 ) -> Phase4ServiceBundle:
+    basis_checkpoints = (
+        load_account_basis_checkpoints(basis_checkpoints_path) if basis_checkpoints_path else ()
+    )
     return Phase4ServiceBundle(
         account_transactions=AccountTransactionCoordinator(
             providers,
@@ -68,11 +72,13 @@ def build_phase4_services(
             persistence.trade_cycle_overrides, clock, id_generator
         ),
         behavior_reviews=BehaviorReviewService(
-            persistence.behavior_reviews, clock, id_generator
+            persistence.behavior_reviews, clock, id_generator, persistence.review_items
         ),
         daily_equity=DailyEquityMaterializationService(
             persistence.daily_equity,
             activation_repository=persistence.journal_activation,
+            activity_repository=persistence.account_transactions,
+            snapshot_repository=persistence.account_snapshots,
             clock=clock,
         ),
     )

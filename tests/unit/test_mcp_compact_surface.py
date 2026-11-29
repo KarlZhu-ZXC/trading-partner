@@ -229,7 +229,7 @@ async def test_discovery_covers_all_109_exact_operations_without_invoking_servic
     server = create_mcp_server(container)
     container.services.reset_mock()
     descriptors = registry.operation_descriptors()
-    assert len(descriptors) == 109
+    assert len(descriptors) == 110
     for descriptor in descriptors:
         arguments = {"tool": descriptor.capability}
         if descriptor.operation is not None:
@@ -626,7 +626,7 @@ async def test_console_catalog_lists_all_merged_query_operations() -> None:
     tools = registry.list_tools()
     catalog = {item["name"]: item for item in capability_catalog(tools, registry.policies)}
     assert "capability_discover" not in catalog
-    for name, count in (("research_get", 11), ("portfolio_get", 15), ("us_get_facts", 10)):
+    for name, count in (("research_get", 11), ("portfolio_get", 16), ("us_get_facts", 10)):
         expected = {
             descriptor.operation
             for descriptor in registry.operation_descriptors()
@@ -869,7 +869,7 @@ async def test_system_health_discloses_the_active_surface_profile() -> None:
         },
         "mcp_surface_profile": "mcp_vnext_shadow",
         "public_tool_count": len(PUBLIC_TOOL_NAMES),
-        "surface_schema_version": "mcp-vnext-shadow-v16",
+        "surface_schema_version": "mcp-vnext-shadow-v19",
         "attention_summary": {
             "generated_at": "2026-08-17T12:00:00+00:00",
             "basis": "materialized_review_items",
@@ -983,6 +983,7 @@ async def test_behavior_summary_routes_aware_date_window_to_durable_calculator()
         {
             "request": {
                 "operation": "behavior_summary",
+                "subject_ids": ["case_one", "case_two"],
                 "start": "2026-07-01T00:00:00Z",
                 "end": "2026-07-31T23:59:59Z",
             }
@@ -991,6 +992,7 @@ async def test_behavior_summary_routes_aware_date_window_to_durable_calculator()
 
     assert result["ok"] is True
     request = container.services.account_transactions.get_behavior_summary.call_args.args[0]
+    assert request.selected_subject_ids == ("case_one", "case_two")
     assert request.start == datetime(2026, 7, 1, tzinfo=UTC)
     assert request.end == datetime(2026, 7, 31, 23, 59, 59, tzinfo=UTC)
 

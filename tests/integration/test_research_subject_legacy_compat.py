@@ -13,12 +13,42 @@ from application.dto.research import (
     candidate_payload_to_json,
     parse_candidate_payload,
 )
+from application.services.research_state_query_service import ResearchStateQueryService
+from application.services.research_subject_service import ResearchSubjectService
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import CandidateKind, ResearchReportType, ResearchSubjectType
 from domain.research.models import compute_report_content_sha256
 from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
+
+
+def test_subject_creation_receipt_recovers_the_original_creation() -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    clock = FixedClock(datetime(2026, 7, 16, 12, tzinfo=UTC))
+    ids = SequentialIdGenerator()
+    redactor = DefaultSecretRedactor()
+
+    def uow() -> SqlAlchemyResearchUnitOfWork:
+        return SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor)
+
+    write = ResearchSubjectService(uow, clock, ids, redactor)
+    read = ResearchStateQueryService(uow, clock, ids, redactor)
+    key = "console-subject-create-" + "a" * 32
+    assert read.subject_creation_receipt(key) is None
+    payload = dict(subject_type=ResearchSubjectType.THEME, title="Synthetic theme",
+                   summary="A synthetic research scope.", primary_instrument_id=None,
+                   topic_tags=(), linked_subject_ids=(), confirmed_by="user", idempotency_key=key)
+    result = write.create_subject(**payload)
+    assert result.ok and result.data is not None
+    assert read.subject_creation_receipt(key) == {
+        "case_id": result.data.subject_id, "primary_instrument_id": None,
+    }
+    assert write.create_subject(**payload).data == result.data
+    with uow() as transaction:
+        assert len(transaction.subjects.list(limit=10)) == 1
+    engine.dispose()
 
 
 def test_repository_reads_historical_investment_cases_row(tmp_path) -> None:  # type: ignore[no-untyped-def]

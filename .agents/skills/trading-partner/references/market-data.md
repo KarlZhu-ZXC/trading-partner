@@ -29,7 +29,7 @@ OTC `XAUUSD`/`XAGUSD` and rolling CFDs are broker observations, not licensed spo
 benchmarks or exchange futures. A midpoint is not a trade. Weekend proxy sources
 must retain their token/perpetual/CFD identity and basis warnings.
 
-Technical snapshots use `tp_technical_v3`. Its `smart_money` member is deterministic
+Current technical snapshots use `tp_technical_v4`, adding signed latest-bar body divided by the preceding ATR(14). Its `smart_money` member is deterministic
 `tp_smc_v1`: confirmed internal/swing structure, BOS/CHoCH, Order Blocks, FVGs,
 EQH/EQL liquidity, and value zones. Preserve each swing's occurrence and confirmation
 time, each zone's status, source-bar basis, and `historically_validated=false`. The

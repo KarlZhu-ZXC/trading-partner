@@ -76,6 +76,20 @@ def test_latest_observed_at_is_max_last_seen_including_resolved(
     assert subject.list_open() == ()
 
 
+def test_saved_question_reminder_opens_exact_question_without_rewriting_history(service) -> None:
+    subject, _ = service
+    kind = ReviewItemSourceType.OPEN_QUESTION_DUE
+    legacy = "/research?subject_id=case_1&section=thesis#research-section-questions"
+    question = replace(
+        _projection(), source_key="open-question-due-rev_2", source_type=kind,
+        source_ref="rev_2", href=legacy,
+    )
+    subject.reconcile((question,), observed_source_types=frozenset({kind}))
+    exact = "/research?subject_id=case_1&section=thesis&question_id=rev_2"
+    assert subject.list_open()[0].href == subject.list_recent()[0].href == exact
+    assert subject._repository.list(limit=1)[0].href == legacy
+
+
 def test_review_item_parent_is_flushed_before_fk_occurrence() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
 

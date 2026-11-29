@@ -1,8 +1,7 @@
 # Trading Partner current product specification
 
-This document describes the product that exists now. It replaces the former
-Phase 1–4 design ledgers, which mixed implementation history, acceptance notes,
-and current contracts. Version-specific changes remain in `releases/`; exact MCP
+This document describes the product that exists now. Version-specific changes
+remain in `releases/`; exact MCP
 schemas and operating procedures remain in their dedicated guides.
 
 ## Product loop
@@ -57,9 +56,9 @@ No new table, migration, reminder scheduler or autonomous judgment is introduced
 
 ## Note conversation context and default loading
 
-The three daily Console entries are Notes, Portfolio and System. Advanced Workspace
-keeps Journal, Research, Monitors, Capabilities, Charts, Agenda, Retro and Scorecards
-reachable at their original URLs. Risk and unresolved operational actions remain visible.
+Console's primary navigation contains Notes, Journal, Research and Portfolio.
+Charts, Monitors, Agenda, Retro, Scorecards, Capabilities and System remain available
+in the specialist navigation. Risk and unresolved operational actions remain visible.
 Copilot defaults to closed for new preferences, is loaded on explicit opening, and
 stays mounted after first use so collapsing does not discard a draft or active turn.
 Existing explicit open preferences and `?agent=open` are respected. Question Research
@@ -88,8 +87,9 @@ Saved discussion text is read only after an explicit selection, with paginated t
 revision. Reloading does not reopen private discussion text or record another entry.
 FULL notes also link directly to the exact revision in Journal, independent of the
 latest inbox window and without requiring a Subject to read it. Journal's Notes scope
-loads Subject choices, selected judgment and saved positions; switching to other tabs
-loads the full Journal. Unloaded trade cycles are labeled, never reported as empty.
+loads Subject choices, selected judgment and saved positions. Execution loads saved fills
+and their review context. Other sections load the full Journal. Unloaded trade cycles
+are labeled separately.
 Missing or mismatched
 revisions never fall back to the latest note. Record Independent Decision still
 requires an exact matching active Subject, the owner's rationale and confirmation;
@@ -99,8 +99,12 @@ Metadata reads of `view_get/note` include `portfolio_context`: exact-Instrument
 positions across saved accounts and symbol-related US option positions/transactions.
 Saved Instrument Master relations take precedence over symbol hints. Recorded positive
 multipliers retain their metadata version; they do not verify the complete deliverable.
-Registered adjusted contracts may be included with unknown expiry/type/strike; explicit
-conflicting underlying relations are excluded. A master lookup over its 500-row bound
+The saved option code supplies its class, expiration, call/put and strike when it can be
+decoded. Numeric-root US series require the fixed-width strike, plus an exact note
+Instrument or a saved underlying relation for inclusion. An option-specific note
+reads the exact contract's holdings and transactions. Broker P/L stays on its reported
+basis. Share and cash deliverables, exercise and settlement require separate evidence.
+Explicit conflicting underlying relations are excluded. A master lookup over its 500-row bound
 withholds option associations rather than guessing across omitted metadata. Canonical
 symbols are unverified fallback hints; Greeks are never invented. Other unmatched
 option positions are disclosed. Broker cost/P&L mismatches remain warnings; no FX,
@@ -120,6 +124,94 @@ configured credentials are not proof of current cloud access. Technical indicato
 adapters defer numerical imports until first use. Installed extras and public operations
 are preserved; this does not disable Monitor, broker, or scheduled-operation resources.
 
+## Note analysis and position preview
+
+FULL note readers offer optional C1 manual assumptions (at most three), B1 explicitly
+requested daily/weekly technical facts, and A1 a single-account target-weight preview.
+No Subject, Thesis, active Plan, interpretation or conversation is required. C1 retains
+manual source attribution; B1 preserves source times, price basis, independent periods
+and incomplete weekly boundaries. Neither promotes a formal judgment or fills trade prices.
+
+A2 retains at most three independent previews on the same exact note, Instrument and
+account snapshot. Each scenario keeps its own assumed price and revalued NAV; the user
+chooses a preference or keeps the decision open. Numbered labels disambiguate repeated
+names. Scenarios are alternatives, not sequential trades. Optional G responsibilities
+record the user's long-term/tactical holding, adjustment and exit rationale as prose;
+they do not split actual positions into a separate ledger.
+
+A3 separately simulates one to three ordered stages on the original saved account.
+Each stage revalues carried hypothetical shares and carries cash forward; conditions
+are user prose, not evaluated triggers. Newly bought shares never replenish original
+known sellability. An unknown action unit stops dependent stages. Source facts remain
+immutable and all calculations use bounded high-precision Decimal contexts.
+
+B2 explicitly compares a user-selected local stock/ETF benchmark in the same market
+and currency. The last 20/60 completed session intervals require all 21/61 closes on
+both sides; no filling, skipped sessions or shorter fallback window is allowed.
+Fixed cutoff, endpoints, adjustments, source times and gaps remain visible. B3 only
+offers selected B1/B2 text to an editable Copilot draft; a separate Send is required.
+Occupied drafts and in-flight actions are preserved. No raw notes, account facts or
+incidental page selection are attached. Existing conversation history still applies.
+The supplied text is user context, not verified current-turn evidence or authority.
+
+Portfolio → Budget previews one to three simultaneous buys from an exact saved account,
+aggregates duplicate Instruments at one price, revalues selected holdings once and
+debits total cash once. It shows residual book cash and same-NAV before/after weights;
+unselected holdings retain snapshot values. Missing coverage, valuation or incompatible
+currency/short holdings block dependent results. Book cash is not executable buying
+power or a full portfolio risk verdict. The preview is ephemeral, with no broker read
+or business-record write; A-share action units remain explicitly theoretical.
+
+An explicit Budget calculation also compares the saved current risk-policy thresholds
+before and after the buys. Single-security concentration uses each side's total
+security market value, excluding cash; it is distinct from the existing NAV weights.
+Gross security value and book cash use the common revalued NAV. Exact Decimal comparisons
+precede display rounding; equality is within the threshold. Policy version, confirmation
+state and times remain visible. Missing policy or inputs leave dependent comparisons
+unavailable without discarding independent budget values. Pending orders and other
+portfolio risks are outside this comparison; there is no overall risk pass or policy write.
+
+Each Budget result shows the selected snapshot’s cash basis, reported buying power and financing usage.
+Only book cash funds the scenario. Working buys for the same account and exact Instrument show
+their recorded order price and remaining quantity. An unverified zero fill leaves the remainder unknown.
+Settlement and order-level reserves require independent source facts.
+
+An explicit reference-currency read displays the single-account scenario amounts in EUR, USD, CNY or HKD using dated ECB reference rates. The public request contains no portfolio inputs. The original funding verdict and native figures remain visible. [Budget workflow](guide/note-decision-workflow.md)
+
+Budget also supports two to three explicitly selected same-currency REAL accounts
+and one to three account-assigned buys. The same Instrument uses one assumed price
+across every selected account, including accounts with no buy. Duplicate versions of
+the same provider/environment/account identity are rejected. Each account funds only
+its own buys; a known deficit takes precedence over other accounts' surplus or unknown
+cash. Incomplete NAV/holdings block aggregate valuation while reliable account funding
+remains visible. Original account/receipt times and their ranges remain explicit.
+The single saved policy version applies to account checks and aggregate concentration
+and gross exposure; minimum cash remains an account-level check. These selected
+accounts are not represented as a complete portfolio or a simultaneous source snapshot.
+
+Portfolio → Opportunities compares one fixed allocation across cash and two to three
+explicitly selected candidates. All candidate holdings are revalued once using one
+price vector, then each independent alternative buys only its candidate against the
+same NAV. US whole shares round down; A-share figures remain theoretical where action
+units are unknown. Rationale, invalidation, horizon, opportunity cost and preference
+are user input, retained in memory and an explicitly copied summary. There is no
+ranking, return forecast, implicit broker refresh or saved judgment.
+
+A1 reads complete durable account snapshots and uses Decimal to revalue the selected
+spot holding and NAV at the user's assumed price before comparing hold versus adjustment.
+It covers A-share/US stocks and ETFs in the account's native currency. US ordinary
+whole-share simulation is explicit; unknown action-specific A-share units leave rounded
+quantities unavailable. Missing coverage/NAV/valuation, shorts and currency mismatch
+stop dependent calculations. Cash, sellable quantity, open orders, options and fees
+retain separate limitations; there is no financing assumption or execution/risk pass.
+No broker refresh, new public MCP tool, model call, entity/table or order path is added.
+
+Drafts stay in memory, survive accordion collapse and separate chart tabs, and retain
+unsaved-change protection. Explicit append adds an editable, source-pinned summary to
+My Conclusion; existing Journal save/receipt recovery remains authoritative. In-flight
+results are scoped to their exact note, instrument, snapshot and inputs. Saved historical
+values are never automatically recalculated. See the [workflow and calculation guide](guide/note-decision-workflow.md).
+
 ## Personal conclusions and thinking history
 
 A FULL note offers **My Conclusion** directly in its reader. Explicit Save appends
@@ -129,10 +221,12 @@ conversation, interpretation or Research Subject is required. It is a personal
 record, not a Decision, Observation adoption, Thesis change or order. Source notes
 remain authored in Moomoo; this UI does not edit the source.
 
+A one-sentence personal reflection may include a chosen question and a holding, earnings, contrary-evidence or no-trade tag. Its Journal entry retains the original words, author and note revision.
+
 Save recovery uses the existing Journal idempotency contract and a read-only
 exact-key receipt. An unconfirmed request retains its original key; edits are locked
 while its submitted draft is retained. Across reload, session storage retains only
-the request ID and a SHA-256 equality fingerprint. Re-entered text must match that
+the request ID and a SHA-256 equality fingerprint. Re-entered text and selected tags must match that
 fingerprint before retrying. A reload checks the receipt without saving again or
 opening private text. Private title/body text is never persisted in browser storage.
 A verified save offers a separate private read and an explicit new-conclusion action.
@@ -153,6 +247,52 @@ time window and existing durable account context rules, without current-position
 reads or broker refresh. Fees, native currencies, option identity limits and source
 coverage remain explicit. Period overlap is not evidence that a trade executed a
 note or a plan; no relationship is automatically written.
+
+## Decision and execution continuity
+
+After saving a personal note conclusion, **Review Conclusion as Decision** carries
+only its exact note revision and Journal identity to Journal. The owner selects the
+matching active Research Subject and opens the existing independent Decision review.
+**Read Conclusion for Decision** explicitly reads all bounded, redacted pages; only a
+complete user-authored entry from that exact revision can be imported into an empty
+reason. Existing text is never replaced. Import retains the source identities in the
+editable rationale and does not adopt the Observation, change a Plan or place an order.
+An uncertain Decision submission retains its original payload, timestamp and request
+key in mounted memory; retry reuses that request rather than creating a duplicate.
+
+Journal's **Execution** tab reviews saved fills in the selected scope. It deduplicates
+activity by provider/account/transaction identity, reads the selected original Decision
+and its exact historical Plan, then explicitly appends an activity annotation. No
+Decision is inferred from symbol/time proximity and no current Plan is substituted.
+Decision/Plan links require the transaction's exact Instrument at the application
+boundary. Missing identity, stale annotation versions and unavailable/bounded reads
+block dependent writes. Later-recorded Decisions remain visibly retrospective links,
+not proof of pre-trade discipline. Explicit unplanned/cash-management/correction
+classifications remain available without a Decision.
+
+Save receipts must match the exact activity, request, version, actor and relationship.
+An uncertain annotation retains the original reviewed request for an explicit retry;
+private draft text stays in memory. On reload Journal checks the original Decision or execution receipt against its request ID and scope fingerprint. An unavailable receipt can be checked again. Tab-storage failures fall back to manual history inspection.
+Cross-page links and browser history prompt before discarding drafts; Journal tab
+changes retain them. Uncertain Decisions disable dismiss controls, and retry their
+original Plan context even if a concurrent durable refresh changes the current Plan.
+Confirmed saves link onward to existing Reviews and the Portfolio Performance tab. No new
+ledger, migration, broker refresh, model call, scheduler or order path is introduced.
+
+**View Investment Process** opens the same on-demand read from Notes, a Journal
+note, a reviewed Decision in Research, a saved fill, or an exact activity in a Trade Cycle. It connects an immutable
+note revision and the selected Decision to its historical Plan, currently linked
+activities, and period reviews whose original pre-period snapshot includes that
+Decision. Source coverage is independent for each section. Private note passages
+require a separate read. Per-fill direction and original Plan validity are evaluated independently. Observed units retain exact account, instrument, currency and side. Later Plan versions and their confirmed proposals are a separate explicit read. Journal supports a bounded, expiring continuous-reading list and a tab-scoped return position. [Workflow guide](guide/note-decision-workflow.md#投资过程详情)
+
+The Decision-time view uses the original cutoff, including when the owner recorded a Decision later. The full process can independently read subsequent human-confirmed impacts and retractions on the originally visible assumptions. Saved chart comparisons use immutable bars, drawing versions and price basis from the selected Subject or instrument-only library. Unambiguous exchange-day labels and native fill prices are displayed separately. [Replay guide](guide/note-decision-workflow.md#回到决策当天)
+
+Behavior summary v5 projects exact Research Subject membership, including a multi-Subject union and Decisions without a fill. Reported pre-fill Decision time and durable pre-fill recording have separate Cycle coverage metrics. Method, version and horizon require the same linked Decision recorded by the opening fill. A period cutoff constrains Decision recording, annotation revisions and Cycle overrides. Account, native-currency and classification filters apply to execution. Decision-only metrics disclose the scope gap under those filters. [Journal guide](guide/note-decision-workflow.md#带着问题看统计)
+
+Investment-process discussion materials contain individually selected record references and timestamps. The owner can copy the preview or prefill an editable Copilot draft. Sending a process draft opens a fresh conversation without ephemeral navigation or page selection. An unavailable model leaves the local manual workflow accessible. [Discussion guide](guide/note-decision-workflow.md#准备一次有出处的讨论)
+
+Decision review and the current Trade Plan can explicitly recall up to three personally accepted period actions matched by exact Subject and Instrument. Each action retains its review/version and the Decisions present in its pre-period snapshot. The owner can append a disposition to an editable Decision rationale or prepare a Plan-change proposal. Plan amendments retain the edited base version, original fact instruments and untouched source times. [Workflow guide](guide/note-decision-workflow.md#把上次复盘带到这次判断)
 
 ## Core records
 
@@ -184,8 +324,8 @@ workspace. The chart supports six candle/bar styles, common overlay and pane
 indicators, zoom/crosshair interaction, SMC overlays, drawing tools, and PNG export.
 Console reads complete local results and does not implicitly refresh a broker.
 
-The public `mcp_vnext_shadow` v16 surface has nine entry tools over 24 business
-capabilities. `capability_discover` reveals operations and exact schemas on demand;
+The public `mcp_vnext_shadow` v19 surface has nine entry tools over 24 business
+capabilities and 110 operations. `capability_discover` reveals operations and exact schemas on demand;
 read and write gateways preserve the original capability validation. Identity,
 judgment confirmation, sync, broker-order, and chart operations keep dedicated
 entry tools. The tool count may change through an explicit compatibility migration.
@@ -207,7 +347,10 @@ fact.
 
 The optional Changes and Risks tab contains Today Review: durable note reviews, Monitor transitions,
 Agenda and due Decisions are grouped by exact Instrument. Multiple Research
-Subjects keep separate links and judgments. Unmapped sources and broker/Agent
+Subjects keep separate links and judgments.
+Each Decision retains its own follow-up deadline until explicitly superseded.
+Reminder links select the exact original Decision for a reviewed follow-up.
+Unmapped sources and broker/Agent
 pending actions stay explicit rather than inheriting another Subject's decision.
 Deferred and previously reviewed reasons are folded by default; new evidence
 reopens attention. This is a presentation grouping, not resolution of source records.
@@ -384,14 +527,38 @@ invalidation status. Session-only drawings reset with Instrument, period, basis 
 version. Matching ACTIVE Plan conditions remain separate. An explicit reviewed
 session handoff may prefill a DRAFT Thesis or Plan notes, never execution thresholds.
 
-Valuation is a Console-only, deterministic annual diluted-EPS/P/E scenario method for
-positive-earnings US ordinary operating companies. SEC filing identity/time and USD
+Console valuation supports annual diluted EPS × P/E and a five-year equity cash-flow scenario for positive-earnings US ordinary operating companies. The cash-flow method requires matched SEC operating cash, capital spending and fiscal year-end shares, user-attested equity eligibility and assumptions, and a nine-cell discount-rate/terminal-growth sensitivity. SEC filing identity/time and USD
 per-share basis are required; unsupported companies or missing data are gaps. User
 normalization and P/E assumptions remain separate from facts and produce a nine-cell
 sensitivity grid. No enterprise/aggregate equity value or current split adjustment is
 inferred. Explicitly reviewed saves append immutable Journal versions with existing
 idempotency/audit gates; they never confirm judgment. Source tokens expire after one
 hour or API restart; calculation and save never refresh Providers.
+
+Journal Cycles offers an explicit Alpha Vantage regular-session excursion read for closed USD US equities and ETFs. It shares the fill-cycle review proof for exact ordered, fee-inclusive executions and continuous ledger coverage. It reports every receipt used to cover the selected Cycle. `cycle_excursions_v2` bounds adverse and favorable amounts across the portfolio states possible at regular-session daily highs and lows. Extended-session executions contribute their own prices and fees. Missing sessions, incompatible prices, split or dividend windows and unresolved ledger history retain their gaps. [Execution review guide](guide/note-decision-workflow.md#核对持仓期间的最大不利及有利波动)
+
+Probability Calibration reads explicit prospective question terms and confirmed binary
+answers for one Research Subject. Five 20-point bins retain counts, original windows,
+dated sources and exclusion reasons. Non-occurrence requires a source dated at or
+after the original window end. Available passages can be read at answer confirmation.
+Empty frequencies remain unavailable. The
+bounded local projection is available without a Decision. [Question workflow](guide/evidence-links-and-research-questions.md#事前概率问题)
+
+The optional Playbook library saves owner-reviewed global Journal rule versions with
+applicability, optional Instrument scope and explicit revision links. Decision drafting
+can review a checklist and pin the exact method/version in its existing metadata.
+Historical process reads resolve that saved version at the original Decision time.
+Library pagination, retired versions and save-receipt recovery retain their identities.
+[Playbook workflow](guide/note-decision-workflow.md#保存并复用-playbook)
+
+Portfolio → Sleeves allocates saved real-account US/A-share stock and ETF shares
+among Long Term, Tactical and Unassigned through owner-reviewed Journal versions.
+The owner-selected LIFO policy matches sales and internal moves to newest purchase
+lots. Moves retain original book cost and fees. Exact account, Instrument, currency,
+snapshot, activity coverage, opening basis and predecessor identities accompany each
+version. Missing monetary basis stays unknown, and unreconciled shares block saves.
+An opening checkpoint is explicitly one aggregate lot. Source reads and previews use
+local durable facts. [Sleeve workflow](guide/note-decision-workflow.md#核对并保存实际持仓职责)
 
 Judgment Calibration pins a user Decision and its exact Thesis/Plan references,
 separately showing factual outcomes, matched Plan observations, adherence records and
@@ -404,6 +571,15 @@ See [the workflow guide](guide/research-chart-valuation.md) for supported inputs
 continuous navigation/recovery rules.
 
 ## Review evidence and follow-through
+
+Reviewed evidence impacts can retain one exact original Observation block, stored
+Evidence text/scalar field, or saved Monitor fact alongside their source identity.
+Explicit reading and selection pin a content/attribution fingerprint and reviewed
+cutoff, revalidated at proposal and confirmation. Existing links remain whole-source;
+revisions preserve old locations and retractions inherit them even if a source becomes
+unavailable. No body text is copied into location metadata or sent to a model. Reads
+resolve the original location before redaction; display offsets never become durable
+anchors. Field existence does not establish that an investment assumption is true.
 
 New Scorecards disclose two exact-revision cohorts at the run cutoff: latest
 EvidenceAssessments per Evidence, and active reviewed Evidence Impact links. Link
@@ -457,6 +633,12 @@ Plan creation versus the latest revision. Confirmation-time ordering is disclose
 it does not assert that a historical review occurred. Old Monitor bindings remain
 unchanged. Keeping/defer choices are view-local; durable review and reminders use
 existing explicit workflows. Monitor read failures leave the confirmed Plan intact.
+
+The Monitor overview can explicitly read its exact bound historical Plan version and
+compare its identity with the current version. The saved Monitor/Subject/Plan tuple
+is revalidated; missing historical versions never fall back to current. Execution
+Instrument and Monitor observation Instrument remain distinct. The separate current
+Research link is navigation, not a retargeted binding or Plan edit.
 
 Plan coverage and new Scorecards share one exact-version calculation: active,
 unexpired rules must match the condition semantics; usable observations must belong
@@ -512,6 +694,17 @@ Confirmed links append immutable versions; revise/retract retain history, and a
 missing source never removes an existing link. Duplicate active source/assumption
 pairs and stale versions are rejected.
 
+An optional association-suggestion flow sends one explicitly selected stored field
+and one to three current assumptions through the existing Copilot turn lifecycle.
+The owner first reviews the complete bounded, redacted material, then selects a
+specific Provider/model and authorizes the private send; Contributor training
+requires separate consent. This turn has no tools, external search, chat history,
+automatic Provider fallback or summary call. Its private messages are excluded from
+later model history and summaries. Closed suggestions bind only to host-selected
+targets, remain interpretations, and recover from owned durable messages. Explicit
+single-item import revalidates source/target and the active pair before filling an
+editable create/revise draft. Candidate proposal and confirmation remain separate.
+
 The Evidence Comparison workspace places Supports, Contradicts and Uncertain links
 beside their exact targets and original source metadata. Local, versioned question
 templates prefill editable drafts only and require explicit replacement of existing
@@ -522,6 +715,11 @@ its recorded time and excludes later facts and assumptions. Only pinned revision
 and historically scoped sources participate. Old question text/creation can be
 shown, but unavailable historical mutable state is never reconstructed from today's
 answers. This is a passive Console read, not a historical trading simulator.
+An explicitly pinned Trade Plan is read by its exact version, with independent
+coverage. Its creation and reference-price timestamps must be at or before the Decision
+cutoff; future validity dates remain recorded intent. Historical status and
+conditions do not assert current validity or that a condition was satisfied.
+Unbound Decisions, missing versions and excluded versions remain distinguishable.
 
 Research → Thesis extends existing OpenQuestions with evidence requirements, due
 at, progress notes, cited sources and explicit links to later same-Subject Decisions.
@@ -578,6 +776,9 @@ advances it after a completed review. User drafts are not auto-submitted on relo
 - Cross-asset: selected Yahoo continuous metal futures, formal CME metals, DCE
   live-hog EOD facts, Dukascopy precious-metal spot feeds and rolling copper/light-oil
   CFDs. Every proxy retains its venue, units, adjustment, roll, and basis warnings.
+  WTI `CLmain` daily bars use Moomoo first. When unavailable, the bars tool can
+  return a Yahoo NYMEX monthly contract identified by matching dated OHLC to Yahoo
+  `CL=F` across the returned window, with its actual contract and source disclosed.
 
 Provider output keeps source, observation time, freshness, basis, typed warnings,
 and typed failures. Missing data is never silently estimated. Ordinary durable reads
@@ -589,21 +790,32 @@ do not contact a Provider; explicit sync operations own upstream refresh.
 index, futures, and OTC identities where daily bars exist. The engine derives `1d`
 and ISO-week `1w` views from one sourced daily series.
 
-The current `tp_technical_v3` output contains:
+The current `tp_technical_v6` output retains signed latest-bar body displacement relative to the preceding ATR(14) and close-confirmed breaker zones, and records liquidity breach history. Source bar times and partial-week limitations apply. Saved charts retain their own algorithm version. The output contains:
 
 - EMA 10/20, SMA 50/200, RSI 14, MACD, ATR 14, Bollinger Bands;
 - ADX/+DI/-DI, Stochastic, ROC 20, MFI, VWMA 20, OBV, and relative volume;
 - deterministic trend, momentum, volatility, and volume states;
 - nearby support/resistance from five-bar swing points clustered within 0.75 ATR;
 - recent engulfing, hammer, shooting-star, and doji recognition.
-- `tp_smc_v1` internal and swing HH/HL/LH/LL structure, close-confirmed BOS/CHoCH,
+- `tp_smc_v3` internal and swing HH/HL/LH/LL structure, close-confirmed BOS/CHoCH,
   Order Blocks, Fair Value Gaps, equal-high/equal-low liquidity, and
   premium/equilibrium/discount zones.
+- `tp_breaker_close_v1` reverses an originally valid order block after the first later close through its far boundary. A later close through the opposite boundary invalidates it. Up to four recent zones retain original formation, flip confirmation and snapshot status. Chart overlays begin at flip confirmation. Legacy snapshots retain their original algorithms and an unavailable breaker result.
+
+- `tp_liquidity_history_v1` retains each displayed EQH/EQL level's first breach,
+  classifies its open/close position, and follows the first close break through its
+  first wick retest or failed close. Up to three dated events retain source open,
+  extreme, close and exact prior breakout reference. Legacy event history is unknown.
 
 MCP/Agent chart artifacts render auditable PNG candlesticks, EMA20, SMA50, structure
 levels, volume, and RSI14. Console can request source bars with the same validated
 technical read and render an interactive KLineChart workspace. Server-derived SMC
-overlays are locked; user drawings remain editable for the current chart session.
+overlays are locked; user drawings remain editable. Charts explicitly saves immutable
+Journal-backed versions with original server-held bars, provenance, price basis and
+cutoff. Saved versions reopen without Provider access and may branch or preserve an
+empty cleared canvas. Preparation tokens, confirmation, exact scope and idempotent
+receipts protect saves; generic Journal writes cannot use the reserved drawing tag.
+The capability workbench's drawing controls remain session-only.
 All outputs disclose source, bar time, price-adjustment basis, algorithm version,
 and `historically_validated=false`.
 
@@ -637,6 +849,13 @@ portfolio reads preserve native currency, snapshot time, coverage, open orders, 
 quality warnings. Exact fees remain required for Net P/L; unavailable fees do not
 discard transactions or become estimates.
 
+The optional `HOLDINGS_WATCHLIST_GROUP` setting authorizes the post-market job to
+reconcile one existing Moomoo custom group against all refreshed nonzero stock/ETF
+holdings. It is disabled by default. Incomplete accounts or group reads block
+writes; scoped MOVE_OUT removals preserve other groups, and mutations retain
+confirmation, idempotency, and verification receipts. See the
+[operating guide](operations/local-console-and-maintenance.md#持仓自选分组自动同步).
+
 Risk and Position Sizing are deterministic. They evaluate the exact portfolio,
 policy, Plan, price, and Instrument inputs they receive. They do not reserve capital,
 change a position, or create an order.
@@ -646,10 +865,53 @@ inputs become `NOT_EVALUATED`. Optional model commentary cannot change determini
 rule results. Due, post-market, and notification jobs retain idempotency, leases, and
 durable receipts.
 
+An exact saved fill can be reviewed from a note’s account facts or the Console investment process. The optional discussion preview carries only the selected broker, account reference and transaction ID into a copyable question or an editable Copilot draft. MCP exposes the same calculation through `portfolio_get/fill_cycle_review`. Its cursor binds the evidence pages to the selected broker, account, fill, membership, amounts and source receipts. Its effective cycle, member fills, recorded fees and source-window receipts are read on demand. Closed-cycle return uses net realized trading P/L over maximum deployed capital. The review preserves open positions, fee gaps, separately booked charges and unresolved corporate actions. It requires no formal Decision. [Fill-to-cycle review](guide/note-decision-workflow.md#从笔记旁的一笔成交核对收益)
+
+Performance series v3 verifies requested endpoints and native transfer coverage per broker, account and currency. A separate covered window reports the latest consecutive eligible valuations, exact source IDs, transfer IDs and the receipts spanning that interval. Stored Daily Equity quality remains visible. Recognized position or timestamp caveats permit use of an independently matched broker NAV. Unverified receipts, ambiguous identity, duplicate instants and unrecognized quality gaps break a window. Missing valuations at transfers withhold TWR and its drawdown. Dated transfers can still support annualized XIRR. A transfer without an amount in the valuation currency keeps both returns and its interval subtotal unknown. [Return windows](guide/note-decision-workflow.md#核对账户的区间收益)
+
+Console can page every saved transfer in a covered window using its exact digest. Each page reports the source type and mapping version from the ledger. A changed window requires a fresh return read.
+
+A separate, explicit reference-currency read pins the native covered window and revalues each NAV and signed transfer in EUR, USD, CNY or HKD. Each public rate is traced to its dated Official Journal file. A missing intermediate valuation rate can withhold TWR and drawdown while the endpoints and all dated transfers still support XIRR. The original figures, dates and coverage remain visible beside the converted result. [Historical reference-currency returns](guide/note-decision-workflow.md#核对账户的区间收益)
+
+Daily Equity v2 stores the observed NAV and its source. Daily history reconciles signed
+transfers over the preceding same-account, same-currency valuation interval on read, with
+the exact transfer and coverage references. Archived v1 subtotals remain separately
+identified as originally recorded. A covered zero is distinct from missing flow coverage.
+A history read can return its original valuation when cash-flow evidence is unavailable.
+
 Journal connects reviewed Decisions to durable broker activity without copying the
 underlying facts. It exposes Trade Cycles, Daily Equity, TWR, MWR/XIRR, drawdown,
 behavior cohorts, review items, and exact Timeline links only when the required data
 coverage exists.
+
+Agenda reads saved versions. Explicit calendar sync can add Yahoo US dates, selected
+FRED releases and CNINFO periodic-report appointments for exact Shanghai/Shenzhen
+A-share stocks. CNINFO covers only recent report periods exposed by the official
+page, with Shanghai date-only windows, source links and local observation times.
+Observed rescheduling creates a new version under the same stock/report identity;
+current rows cannot establish historical publication times or complete revision
+history. Missing rows or reported actual dates do not automatically cancel or close
+an event. Other A-share future-event coverage remains unavailable.
+
+Agenda outcome-impact reviews explicitly bind an immutable OCCURRED event version and
+optionally a same-Subject saved valuation. A confirmed personal Journal note retains
+those snapshots, user interpretation, cutoff and exact-request recovery; it changes
+no event outcome, Thesis, Plan, alert or position. The reserved catalyst impact tag
+cannot be supplied through ordinary Journal append.
+
+Journal Reviews exposes up to 50 returned Behavior Review runs with original cohorts,
+action text, lifecycle and source references. Observation counts measure recorded
+appearances, not mistakes or independent cycles; RESOLVED is absence from a complete
+source read, not proof of improvement. Exact historical Retro reviews and Decisions
+never fall back to latest versions. Review Item state is explicitly current, and
+missing/bounded history remains unknown.
+
+Decision-due Review Items offer explicit reading of their original Decision and pinned
+historical Thesis assumptions through the existing replay service. Exact item/source
+identity, original observation time, replay cutoff and nested scopes are validated.
+The same replay includes the exact pinned historical Trade Plan when available;
+current Plan state is never substituted.
+Reading neither acknowledges the reminder nor opens or changes a Decision draft.
 
 ## Orders and unattended work
 
@@ -675,6 +937,26 @@ the authenticated web process and is not public hosting. SQLite production uses 
 bounded busy handling, and explicit maintenance. Ordinary startup verifies the exact
 migration head but never migrates as a side effect of a read.
 
+## Operational limits
+
+- Research runs have bounded time and call budgets. A reasoning setting can exhaust
+  that budget before delivering an answer; an incomplete run is not a passing result.
+  Field checks verify exact references, not qualitative or causal interpretation.
+  Use the [explicit model acceptance workflow](operations/local-console-and-maintenance.md#copilot-真实模型验收显式执行)
+  to assess a selected model and effort on the intended tasks.
+- Trusted-LAN Console is authenticated HTTP, not public hosting. Keep the API
+  loopback-only and use private TLS/device identity across untrusted links.
+- Exact Moomoo Watchlist synchronization is bounded by OpenD group request limits.
+  Private-note enrichment uses an unofficial read-only Web surface and can fall
+  back to local cache after authentication, throttling or page-shape failures.
+  Summary-only content never becomes full-text analysis or Decision material.
+- Free public Reddit RSS, CME, DCE, Dukascopy and Polymarket sources are best effort;
+  failures remain typed and fallbacks must be explicitly configured and bounded.
+- Performance stays within its native-currency, fee, corporate-action and cost-basis
+  coverage. Missing inputs are not estimated into complete results.
+- Migrations `0069` and `0070` are forward-only data repairs. Recovery uses a verified
+  database backup rather than an empty downgrade; see [data maintenance](operations/local-console-and-maintenance.md#数据维护).
+
 ## Deliberate exclusions
 
 - local or automated backtesting and parameter optimization;
@@ -691,6 +973,6 @@ migration head but never migrates as a side effect of a read.
 - [MCP capability and trust boundary](guide/mcp-capability-boundary.md)
 - [Console design system](guide/console-design-system.md)
 - [Local Console and maintenance](operations/local-console-and-maintenance.md)
-- [Known operational constraints](operations/known-issues.md)
-- [Product roadmap](roadmap/global-roadmap-cn-us.md)
+- [Operational limits](#operational-limits)
+- [Project roadmap](roadmap/project-evolution.md)
 - [Current unreleased changes](releases/unreleased.md)

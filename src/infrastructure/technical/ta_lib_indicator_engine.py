@@ -66,10 +66,7 @@ def _cluster_levels(
             (
                 cluster
                 for cluster in clusters
-                if abs(
-                    price - sum(cluster, Decimal("0")) / Decimal(len(cluster))
-                )
-                <= tolerance
+                if abs(price - sum(cluster, Decimal("0")) / Decimal(len(cluster))) <= tolerance
             ),
             None,
         )
@@ -209,7 +206,17 @@ class TALibIndicatorEngine:
         volatility_state = _state(float(atr_pct[-1]), upper=4, lower=1.5)
         volume_state = _state(float(relative_volume[-1]), upper=1.5, lower=0.7)
 
+        # The reference window ends before the candle being reviewed.
+        previous_atr = atr[-2] if len(atr) >= 2 else np.nan
+        signed_body = _decimal((close[-1] - open_[-1]) / previous_atr) if previous_atr > 0 else None
         metrics = (
+            TechnicalMetric(
+                "signed_body_prior_atr_14",
+                signed_body,
+                "ratio",
+                "Latest available close minus open, divided by preceding Wilder ATR(14); "
+                "positive is upward. Partial bar and date-label limitations still apply.",
+            ),
             _metric("volume", volume, "shares_or_contracts", "latest provider bar volume"),
             _metric("ema_10", ema10, "price", "TA-Lib EMA(10)"),
             _metric("ema_20", ema20, "price", "TA-Lib EMA(20)"),

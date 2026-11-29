@@ -66,6 +66,10 @@ async function proxyRequest(request: Request, context: RouteContext): Promise<Re
       if (value) responseHeaders.set(name, value);
     }
     responseHeaders.set("Cache-Control", "no-store");
+    const buildId = process.env.TRADING_PARTNER_WEB_BUILD_ID;
+    if (buildId && upstreamPath === "api/runtime-identity") {
+      responseHeaders.set("X-Trading-Partner-Web-Build", buildId);
+    }
     return new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,

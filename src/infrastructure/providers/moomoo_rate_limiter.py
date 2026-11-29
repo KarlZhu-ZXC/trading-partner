@@ -17,6 +17,9 @@ from typing import Protocol, TextIO
 class MoomooOpenDOperation(StrEnum):
     MARKET_SNAPSHOT = "market_snapshot"
     MARKET_STATE = "market_state"
+    ORDER_BOOK = "order_book"
+    HISTORY_KLINE = "history_kline"
+    ADJUSTMENT_FACTORS = "adjustment_factors"
     WATCHLIST_GROUPS = "watchlist_groups"
     WATCHLIST_MEMBERS = "watchlist_members"
     WATCHLIST_MODIFY = "watchlist_modify"
@@ -55,6 +58,10 @@ DEFAULT_MOOMOO_POLICIES: Mapping[MoomooOpenDOperation, SlidingWindowPolicy] = {
     # request of headroom and share it with concurrent MCP/monitor processes.
     MoomooOpenDOperation.MARKET_SNAPSHOT: SlidingWindowPolicy(59, 30.0),
     MoomooOpenDOperation.MARKET_STATE: SlidingWindowPolicy(59, 30.0),
+    # Closing a quote context can take up to a minute to release its subscription.
+    MoomooOpenDOperation.ORDER_BOOK: SlidingWindowPolicy(10, 61.0),
+    MoomooOpenDOperation.HISTORY_KLINE: SlidingWindowPolicy(59, 30.0),
+    MoomooOpenDOperation.ADJUSTMENT_FACTORS: SlidingWindowPolicy(59, 30.0),
     MoomooOpenDOperation.WATCHLIST_GROUPS: SlidingWindowPolicy(10, 30.0),
     # Admission is recorded immediately before the SDK call, while OpenD starts
     # its server-side window only after the request arrives. Full Watchlist

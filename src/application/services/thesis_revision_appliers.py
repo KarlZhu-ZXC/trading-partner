@@ -414,6 +414,17 @@ class ThesisRevisionAppliers:
                         "thesis_subject_id": thesis.subject_id,
                     },
                 )
+            base_revision = payload.replaces_revision_no
+            if base_revision is not None and base_revision != thesis.current_revision_no:
+                raise ResearchStateConflict(
+                    f"This proposal uses Thesis v{base_revision}. The current Thesis is "
+                    f"v{thesis.current_revision_no}. Review it before proposing another revision.",
+                    details={
+                        "thesis_id": thesis_id,
+                        "expected_revision_no": base_revision,
+                        "current_revision_no": thesis.current_revision_no,
+                    },
+                )
             thesis_status = (
                 ThesisStatus(payload.thesis_status)
                 if payload.thesis_status is not None

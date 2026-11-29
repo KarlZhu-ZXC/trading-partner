@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import httpx
+
 from application.dto.schwab_oauth import (
     SchwabOAuthHealthDTO,
     SchwabOAuthHealthState,
@@ -25,6 +27,42 @@ from infrastructure.system.process_file_lock import ProcessFileLock
 _REAUTHORIZATION_LIFETIME = timedelta(days=7)
 _EARLY_WARNING_AGE = timedelta(days=5)
 _FOREGROUND_BROWSER = "trading-partner-schwab-foreground"
+_PROVIDER_FAILURE_CODES = {
+    "mismatching_state": "SCHWAB_OAUTH_STATE_MISMATCH",
+    "invalid_grant": "SCHWAB_OAUTH_CODE_REJECTED",
+    "invalid_client": "SCHWAB_OAUTH_CLIENT_REJECTED",
+    "unauthorized_client": "SCHWAB_OAUTH_CLIENT_REJECTED",
+    "access_denied": "SCHWAB_OAUTH_ACCESS_DENIED",
+    "missing_code": "SCHWAB_OAUTH_CODE_MISSING",
+}
+_FAILURE_CODES = frozenset(_PROVIDER_FAILURE_CODES.values()) | {
+    "SCHWAB_OAUTH_BROWSER_OPEN_FAILED",
+    "SCHWAB_OAUTH_FLOW_CANCELLED",
+    "SCHWAB_OAUTH_DEPENDENCY_UNAVAILABLE",
+    "SCHWAB_OAUTH_PROXY_FAILED",
+    "SCHWAB_OAUTH_NETWORK_TIMEOUT",
+    "SCHWAB_OAUTH_NETWORK_FAILED",
+    "SCHWAB_OAUTH_LOCAL_PERMISSION_DENIED",
+    "SCHWAB_OAUTH_LOCAL_IO_FAILED",
+    "SCHWAB_OAUTH_CALLBACK_TIMEOUT",
+    "SCHWAB_OAUTH_CALLBACK_SERVER_EXITED",
+    "SCHWAB_OAUTH_PROVIDER_REJECTED",
+    "SCHWAB_OAUTH_BROWSER_FLOW_FAILED",
+}
+
+
+class _LoginFlowError(Exception):
+    def __init__(self, code: object) -> None:
+        self.code = (
+            code
+            if isinstance(code, str) and code in _FAILURE_CODES
+            else "SCHWAB_OAUTH_BROWSER_FLOW_FAILED"
+        )
+        super().__init__(self.code)
+
+
+class _BrowserOpenError(RuntimeError):
+    pass
 
 
 class _ForegroundBrowser(webbrowser.BaseBrowser):
@@ -44,8 +82,46 @@ class _ForegroundBrowser(webbrowser.BaseBrowser):
         except (OSError, subprocess.TimeoutExpired):
             # The SDK ignores a False browser result and would wait five minutes.
             # Do not expose the command/authorization URL in the error.
-            raise RuntimeError("Schwab authorization browser could not be opened") from None
+            raise _BrowserOpenError("Schwab authorization browser could not be opened") from None
         return True
+
+
+def _flow_failure_code(error: BaseException) -> str:
+    """Keep only closed diagnostic codes, never exception text or OAuth payloads."""
+    if isinstance(error, _LoginFlowError):
+        return error.code
+    if isinstance(error, _BrowserOpenError):
+        return "SCHWAB_OAUTH_BROWSER_OPEN_FAILED"
+    if isinstance(error, KeyboardInterrupt):
+        return "SCHWAB_OAUTH_FLOW_CANCELLED"
+    if isinstance(error, ImportError):
+        return "SCHWAB_OAUTH_DEPENDENCY_UNAVAILABLE"
+    if isinstance(error, httpx.ProxyError):
+        return "SCHWAB_OAUTH_PROXY_FAILED"
+    if isinstance(error, httpx.TimeoutException):
+        return "SCHWAB_OAUTH_NETWORK_TIMEOUT"
+    if isinstance(error, httpx.RequestError):
+        return "SCHWAB_OAUTH_NETWORK_FAILED"
+    if isinstance(error, PermissionError):
+        return "SCHWAB_OAUTH_LOCAL_PERMISSION_DENIED"
+    if isinstance(error, OSError):
+        return "SCHWAB_OAUTH_LOCAL_IO_FAILED"
+
+    # Schwab dependencies remain optional outside the configured account feature.
+    try:
+        from authlib.common.errors import AuthlibBaseError
+        from schwab.auth import RedirectServerExitedError, RedirectTimeoutError
+    except ImportError:
+        return "SCHWAB_OAUTH_BROWSER_FLOW_FAILED"
+
+    if isinstance(error, RedirectTimeoutError):
+        return "SCHWAB_OAUTH_CALLBACK_TIMEOUT"
+    if isinstance(error, RedirectServerExitedError):
+        return "SCHWAB_OAUTH_CALLBACK_SERVER_EXITED"
+    if isinstance(error, AuthlibBaseError):
+        provider_code = error.error if isinstance(error.error, str) else ""
+        return _PROVIDER_FAILURE_CODES.get(provider_code, "SCHWAB_OAUTH_PROVIDER_REJECTED")
+    return "SCHWAB_OAUTH_BROWSER_FLOW_FAILED"
 
 
 class SchwabOAuthFlowState(StrEnum):
@@ -93,9 +169,7 @@ class SchwabOAuthTokenInspector:
             if not isinstance(wrapped, dict):
                 raise ValueError("token wrapper is not an object")
             raw_created_at = wrapped.get("creation_timestamp")
-            if isinstance(raw_created_at, bool) or not isinstance(
-                raw_created_at, (int, float)
-            ):
+            if isinstance(raw_created_at, bool) or not isinstance(raw_created_at, (int, float)):
                 raise ValueError("creation timestamp is missing")
             created_at = datetime.fromtimestamp(raw_created_at, tz=UTC)
             age = checked_at - created_at
@@ -192,8 +266,7 @@ class SchwabOAuthFlowManager:
         if previous.state is SchwabOAuthFlowState.ACTIVE:
             return previous
         if (
-            previous.state
-            in {SchwabOAuthFlowState.FAILED, SchwabOAuthFlowState.INTERRUPTED}
+            previous.state in {SchwabOAuthFlowState.FAILED, SchwabOAuthFlowState.INTERRUPTED}
             and not confirm_retry_after_failure
         ):
             return SchwabOAuthFlowStatus(
@@ -222,9 +295,14 @@ class SchwabOAuthFlowManager:
             self._token_path.parent.chmod(0o700)
             login_flow = self._login_flow
             if login_flow is None:
-                from schwab.auth import client_from_login_flow
+                if sys.platform == "darwin":
+                    from infrastructure.providers.account.schwab_oauth_worker import run_login_flow
 
-                login_flow = client_from_login_flow
+                    login_flow = run_login_flow
+                else:
+                    from schwab.auth import client_from_login_flow
+
+                    login_flow = client_from_login_flow
             browser_options: dict[str, str] = {}
             if sys.platform == "darwin":
                 webbrowser.register(_FOREGROUND_BROWSER, None, _ForegroundBrowser())
@@ -243,13 +321,13 @@ class SchwabOAuthFlowManager:
                     **browser_options,
                 )
             self._token_path.chmod(0o600)
-        except (Exception, KeyboardInterrupt):
+        except (Exception, KeyboardInterrupt) as error:
             failed = SchwabOAuthFlowStatus(
                 state=SchwabOAuthFlowState.FAILED,
                 flow_id=flow_id,
                 started_at=started_at,
                 finished_at=datetime.now(tz=UTC).isoformat(),
-                message_code="SCHWAB_OAUTH_BROWSER_FLOW_FAILED",
+                message_code=_flow_failure_code(error),
                 retry_requires_confirmation=True,
             )
             self._write_status(failed)
@@ -278,9 +356,7 @@ class SchwabOAuthFlowManager:
                 started_at=_optional_string(raw.get("started_at")),
                 finished_at=_optional_string(raw.get("finished_at")),
                 message_code=_optional_string(raw.get("message_code")),
-                retry_requires_confirmation=bool(
-                    raw.get("retry_requires_confirmation", False)
-                ),
+                retry_requires_confirmation=bool(raw.get("retry_requires_confirmation", False)),
             )
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
             return SchwabOAuthFlowStatus(

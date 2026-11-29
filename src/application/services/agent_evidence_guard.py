@@ -35,7 +35,6 @@ _ISO_DATE_TIME_RE = re.compile(
 _ACTION_RE = re.compile(
     r"(?:买入|卖出|加仓|减仓|成交|已成交|下单|已下单|撤单|已撤单|执行|已执行|买进|卖出)",
 )
-_PENDING_ACTION_WORDS = frozenset({"买入", "卖出", "加仓", "减仓", "下单", "撤单", "执行"})
 _QUALITY_DISCLOSURE_RE = re.compile(
     r"(?:降级|陈旧|过期|延迟|不可用|不完整|新鲜度|数据质量|stale|delayed|degraded|unavailable|freshness)",
     re.IGNORECASE,

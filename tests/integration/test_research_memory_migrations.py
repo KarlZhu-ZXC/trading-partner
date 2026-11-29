@@ -18,7 +18,7 @@ from sqlalchemy import create_engine, inspect, text
 
 _PHASE1C_REVISION = "0004_phase1c_research_memory"
 _PHASE1D_REVISION = "0003_phase1d_instrument_provider"
-_HEAD_REVISIONS = frozenset({"0073_research_evidence_links"})
+_HEAD_REVISIONS = frozenset({"0077_transaction_order_source"})
 
 _PHASE1C_BUSINESS_TABLES = {
     "research_evidence",

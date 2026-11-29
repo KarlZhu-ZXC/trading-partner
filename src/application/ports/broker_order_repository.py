@@ -5,12 +5,21 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from domain.execution.models import BrokerOrderIntent, BrokerOrderIntentStatus
+from domain.execution.models import (
+    BrokerOrderIntent,
+    BrokerOrderIntentStatus,
+    BrokerPreviewQuoteAudit,
+)
 
 
 class BrokerOrderRepository(Protocol):
     def create_preview(self, value: BrokerOrderIntent) -> BrokerOrderIntent: ...
     def get(self, order_intent_id: str) -> BrokerOrderIntent | None: ...
+    def read_preview_quotes(
+        self, keys: tuple[tuple[str, str], ...],
+    ) -> tuple[tuple[BrokerOrderIntent, BrokerPreviewQuoteAudit | None], ...]:
+        """Read unique, decodable receipts and their optional preview audits."""
+        ...
     def get_by_preview_idempotency_key(self, key: str) -> BrokerOrderIntent | None: ...
     def claim_submit(
         self,

@@ -50,6 +50,10 @@ def test_source_config_examples_and_migrations_are_allowed(tmp_path: Path, kind:
         "config/vendor_chains.default.yaml",
         "migrations/versions/0073_research_evidence_links.py",
         "trading_partner_migrations/versions/0073_research_evidence_links.py",
+        "migrations/versions/0074_account_transaction_instrument_index.py",
+        "trading_partner_migrations/versions/0074_account_transaction_instrument_index.py",
+        "migrations/versions/0075_research_source_locators.py",
+        "trading_partner_migrations/versions/0075_research_source_locators.py",
         "infrastructure/config/a_share_trading_calendar.v1.json",
         "trading_partner-1.0.dist-info/METADATA",
         "scripts/check_distribution_contents.py",
@@ -178,6 +182,7 @@ def test_sdist_without_package_root_is_rejected(tmp_path: Path) -> None:
         ("config/account_basis_checkpoints.example.yaml", False),
         ("config/vendor_chains.default.yaml", False),
         ("migrations/versions/0073_research_evidence_links.py", False),
+        ("migrations/versions/0074_account_transaction_instrument_index.py", False),
     ],
 )
 def test_sdist_exclusions_override_vcs_file_negations(name: str, excluded: bool) -> None:

@@ -2,27 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from application.dto.error_mapper import to_error_info, to_error_info_from_exception
-from application.dto.provider_routing import (
-    ProviderResultMeta,
-    RouterExecutionResult,
-)
+from application.dto.provider_routing import RouterExecutionResult
 from application.dto.technical import (
     TechnicalAnalysisDTO,
     TechnicalAnalysisInput,
     TechnicalChartInput,
 )
-from application.dto.tool_envelope import SourceReference, ToolEnvelope, WarningInfo
+from application.dto.tool_envelope import ToolEnvelope, WarningInfo
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.ports.technical_chart_renderer import TechnicalChartRenderer
 from application.ports.technical_indicator_engine import TechnicalIndicatorEngine
+from application.services._router_envelope_support import provider_sources
 from application.services.a_share_market_structure_service import AShareMarketStructureService
 from application.services.commodity_spot_service import CommoditySpotService
 from application.services.instrument_access_service import InstrumentAccessService
@@ -52,6 +51,9 @@ _SEOUL = ZoneInfo("Asia/Seoul")
 _WEEKLY_BOUNDARY_LIMITATION = "SMC_CALENDAR_WEEK_BOUNDARIES_MAY_BE_PARTIAL"
 _DATE_LABEL_LIMITATION = "SMC_FUTURES_DATE_LABEL_CONFIRMATION_TIME_UNKNOWN"
 
+type TechnicalDailyBars = tuple[RouterExecutionResult[object], tuple[MarketBar, ...], str]
+type LoadTechnicalDailyBars = Callable[[Instrument, datetime, int], Awaitable[TechnicalDailyBars]]
+
 
 @dataclass(frozen=True, slots=True)
 class TechnicalChartArtifact:
@@ -79,19 +81,6 @@ def _weekly_bars(daily: tuple[MarketBar, ...]) -> tuple[MarketBar, ...]:
             volume=sum((bar.volume for bar in group), Decimal("0")),
         )
         for group in groups
-    )
-
-
-def _source(meta: ProviderResultMeta | None) -> tuple[SourceReference, ...]:
-    if meta is None:
-        return ()
-    return (
-        SourceReference(
-            name=meta.vendor.value,
-            role=meta.role,
-            retrieved_at=meta.fetched_at,
-            data_delay_seconds=meta.data_delay_seconds,
-        ),
     )
 
 
@@ -248,14 +237,14 @@ class TechnicalToolCoordinator:
         self._commodity_spot = commodity_spot_service
 
     async def get_snapshot(
-        self, request: TechnicalAnalysisInput
+        self, request: TechnicalAnalysisInput, *, load_daily: LoadTechnicalDailyBars | None = None,
     ) -> ToolEnvelope[TechnicalAnalysisDTO]:
         request_id = self._id_generator.new(EntityIdPrefix.REQ)
         as_of = request.as_of or self._clock.now()
         try:
             instrument = await self._instrument_access.get(request.instrument_id, as_of=as_of)
-            result, bars, basis = await self._load_daily_bars(
-                instrument, as_of=as_of, lookback=request.lookback_sessions
+            result, bars, basis = await (load_daily or self._load_daily_bars)(
+                instrument, as_of, request.lookback_sessions
             )
             if not result.ok or result.meta is None:
                 return self._provider_failure(request_id, as_of, instrument.market, result)
@@ -283,7 +272,7 @@ class TechnicalToolCoordinator:
                 as_of=as_of,
                 fetched_at=result.meta.fetched_at,
                 freshness=result.meta.freshness,
-                sources=_source(result.meta),
+                sources=provider_sources(result.meta),
                 data=TechnicalAnalysisDTO.from_domain(
                     analysis,
                     bars=chart_bars,
@@ -329,7 +318,7 @@ class TechnicalToolCoordinator:
                 as_of=as_of,
                 fetched_at=result.meta.fetched_at,
                 freshness=result.meta.freshness,
-                sources=_source(result.meta),
+                sources=provider_sources(result.meta),
                 data=TechnicalAnalysisDTO.from_domain(domain),
                 degraded=result.meta.freshness is not Freshness.FRESH or bool(warnings),
                 warnings=warnings,
@@ -359,8 +348,8 @@ class TechnicalToolCoordinator:
         return tuple(out)
 
     async def _load_daily_bars(
-        self, instrument: Instrument, *, as_of: datetime, lookback: int
-    ) -> tuple[RouterExecutionResult[object], tuple[MarketBar, ...], str]:
+        self, instrument: Instrument, as_of: datetime, lookback: int
+    ) -> TechnicalDailyBars:
         if instrument.market is Market.DCE:
             error = NoMarketData(
                 "DCE futures have no OHLCV path in Phase 3A; technical analysis is unavailable",
@@ -556,7 +545,7 @@ class TechnicalToolCoordinator:
             as_of=as_of,
             fetched_at=result.meta.fetched_at if result.meta else self._clock.now(),
             freshness=result.meta.freshness if result.meta else Freshness.UNKNOWN,
-            sources=_source(result.meta),
+            sources=provider_sources(result.meta),
             errors=[
                 to_error_info(error, self._secret_redactor)
                 if isinstance(error, TradingPartnerError)

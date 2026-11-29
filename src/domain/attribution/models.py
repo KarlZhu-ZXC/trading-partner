@@ -11,6 +11,8 @@ from domain.common.enums import VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.common.values import parse_instrument_id
+from domain.portfolio.enums import AccountTransactionKind, AccountTransactionSide
+from domain.portfolio.models import AccountTransaction
 
 
 def _decimal(value: Decimal | None, field: str) -> None:
@@ -63,6 +65,21 @@ class PositionBasisCheckpoint:
                 raise DataContractError("basis checkpoint document hash is invalid")
         if self.replaces_activity_id is not None and not self.replaces_activity_id.strip():
             raise DataContractError("basis checkpoint replacement activity is invalid")
+
+    def replaces_position_import(self, activity: AccountTransaction) -> bool:
+        return (
+            activity.provider_transaction_id == self.replaces_activity_id
+            and activity.provider is self.provider
+            and activity.account_ref == self.account_ref
+            and activity.instrument_id == self.instrument_id
+            and activity.currency == self.currency
+            and activity.occurred_at == self.effective_at
+            and activity.kind is AccountTransactionKind.TRADE
+            and activity.side is AccountTransactionSide.BUY
+            and activity.quantity == self.quantity
+            and activity.cash_amount in (None, Decimal(0))
+            and activity.fees in (None, Decimal(0))
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +147,7 @@ class AccountPerformance:
     interest: Decimal
     known_fees: Decimal
     fees_complete: bool
-    net_external_cash_flow: Decimal
+    net_external_cash_flow: Decimal | None
     instruments: tuple[InstrumentPerformance, ...]
     status: AttributionStatus
     warning_codes: tuple[str, ...]
@@ -171,7 +188,7 @@ class PerformanceAttribution:
     accounts: tuple[AccountPerformance, ...]
     status: AttributionStatus
     warning_codes: tuple[str, ...]
-    algorithm_version: str = "performance_attribution_v2"
+    algorithm_version: str = "performance_attribution_v3"
 
     def __post_init__(self) -> None:
         require_aware_datetime(self.start, field_name="start")

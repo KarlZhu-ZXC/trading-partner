@@ -51,7 +51,7 @@ class _WatchlistContext(Protocol):
 
 ContextFactory = Callable[[str, int], _WatchlistContext]
 
-_WRITE_OPERATIONS = {"ADD", "DEL"}
+_WRITE_OPERATIONS = {"ADD", "MOVE_OUT"}
 
 
 class _SdkWatchlistContext:
@@ -315,7 +315,7 @@ class MoomooWatchlistAdapter(WatchlistSourceProvider):
             self._add_remove_membership,
             group_name=group_name,
             provider_code=provider_code,
-            op="DEL",
+            op="MOVE_OUT",
         )
 
     @staticmethod

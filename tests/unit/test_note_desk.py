@@ -1,8 +1,13 @@
-from datetime import UTC, datetime
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, text
+from test_investment_process import decision
 
 from application.services.journal_service import JournalService
 from application.services.note_desk_service import NoteDeskService
@@ -22,6 +27,8 @@ from interfaces.agent.capability_gateway import (
     AgentCapabilityAccessDeniedError,
     AgentCapabilityGateway,
 )
+from interfaces.console.note_position_api import router as position_router
+from interfaces.console.research_links_api import router
 from interfaces.mcp.tools.view_review import build_view_review_adapters
 
 NOW = datetime(2026, 10, 10, tzinfo=UTC)
@@ -99,7 +106,11 @@ def test_summary_only_and_bounded_histories_never_claim_complete_content():
         revision(), coverage=NoteCoverage.SUMMARY_ONLY, full_body=None, blocks=()
     )
     result = service.note(REV, include_content=True, private_content_authorized=True)
-    assert result["content"] is None and result["blocks"] == []
+    assert result["content"]["text"] == "Private summary"
+    assert result["content"]["content_basis"] == "CACHED_LIST_TEXT"
+    assert result["content"]["speaker_kind"] == "UNATTRIBUTED"
+    assert result["coverage"] == "SUMMARY_ONLY"
+    assert service.note(REV)["content"] is None
     assert result["recording_hint"] is None
     notes.list_latest.return_value *= 500
     assert service.inbox()["coverage"] == "PARTIAL"
@@ -148,9 +159,133 @@ def test_discussion_is_linked_to_exact_note_without_creating_research_state(migr
     )
     assert restored["discussion_content"]["text"] == "Reta"
     assert restored["discussion_content"]["next_text_offset"] == 4
+    assert restored["discussion_content"]["authored_by"] == "codex"
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM investment_cases")) == 0
         assert connection.scalar(text("SELECT count(*) FROM decision_records")) == 0
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_saved_conclusions_filter_exact_revision_and_cutoff_before_the_limit(
+    migrated_sqlite_url,
+):
+    engine = create_engine(migrated_sqlite_url)
+    notes = SqlAlchemyExternalNoteRepository(engine)
+    notes.append_identity(
+        ExternalNoteIdentity(NOTE, "MOOMOO_NOTE", "synthetic", "Synthetic", None, NOW, NOW)
+    )
+    notes.append_revision(revision())
+    clock, ids, redactor = FixedClock(NOW), SequentialIdGenerator(), DefaultSecretRedactor()
+    cutoff = NOW + timedelta(seconds=1)
+    original = decision(external_note_revision_id=REV, decided_at=cutoff, recorded_at=cutoff)
+    decisions = {original.decision_id: original}
+
+    def factory():
+        return SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor)
+
+    @contextmanager
+    def read_uow():
+        with factory() as uow:
+            yield SimpleNamespace(journal=uow.journal, decisions=decisions)
+
+    service = JournalService(factory, clock, ids, redactor, external_notes=notes)
+
+    def save(index, *, tags=("personal_conclusion_v1",)):
+        result = service.append(
+            subject_id=None, entry_type=JournalEntryType.NOTE,
+            title=f"Synthetic {index}", body_markdown=(
+                f"Position scenario {index}\n\n"
+                "A3 顺序分阶段仓位假设（个人可编辑记录，未执行）\n"
+                f"笔记版本：{REV}；标的：equity:US:AAPL\n"
+                "原始账户：schwab / 环境：real / synthetic / USD\n"
+                f"原始快照：snapshot-{index}；截至：{NOW.isoformat()}；"
+                f"读取时间：{NOW.isoformat()}；持仓覆盖：COMPLETE"
+            ),
+            authored_by="user", confirmed_by="user", instrument_ids=(), topic_tags=tags,
+            related_entity_type="external_note_revision", related_entity_id=REV,
+            supersedes_journal_id=None, idempotency_key=f"conclusion-cutoff-{index}",
+        )
+        assert result.ok, result.errors
+        return result.data.journal_id
+
+    clock.set(cutoff)
+    early = save(0)
+    discussion = save(1, tags=())
+    clock.set(cutoff + timedelta(microseconds=1))
+    later = [save(index) for index in range(2, 14)]
+    desk = NoteDeskService(notes, read_uow, clock, redactor)
+
+    def read(decision_id, journal_id=None, authorize=False):
+        return desk.saved_conclusions(
+            REV, decision_id=decision_id, journal_id=journal_id,
+            private_content_authorized=authorize, text_offset=0,
+        )
+
+    current = read(None)
+    assert current["discussion_coverage"] == "PARTIAL"
+    assert {row["journal_id"] for row in current["discussion_history"]}.issubset(later)
+    historical = read(original.decision_id)
+    assert historical["discussion_coverage"] == "COMPLETE"
+    assert historical["cutoff"] == cutoff
+    assert [row["journal_id"] for row in historical["discussion_history"]] == [early]
+    assert historical["discussion_history"][0]["body_preview"] is None
+    def historical_passage(authorize=True):
+        return desk.note(REV, include_content=True, private_content_authorized=authorize,
+                         cutoff_decision_id=original.decision_id)
+
+    passage = historical_passage()
+    assert passage["cutoff"] == cutoff and passage["cutoff_decision_id"] == original.decision_id
+    assert passage["content"]["text"] == desk.note(
+        REV, include_content=True, private_content_authorized=True,
+    )["content"]["text"]
+    assert "portfolio_context" not in passage and "discussion_history" not in passage
+    with pytest.raises(DataContractError):
+        historical_passage(False)
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(position_router)
+    position = MagicMock()
+    position.saved_source.return_value = {"snapshot_id": "snapshot-0"}
+    app.state.container = SimpleNamespace(services=SimpleNamespace(
+        note_desk=desk, note_position_preview=position,
+    ))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        params = {"cutoff_decision_id": original.decision_id, "include_content": "true"}
+        response = await client.get(f"/api/note-desk/{REV}", params=params)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert response.json()["data"]["content"]["text"] == passage["content"]["text"]
+        response = await client.get(f"/api/note-desk/{REV}", params={
+            **params, "include_content": "false",
+        })
+        assert response.status_code == 422
+        snapshot_params = {
+            "cutoff_decision_id": original.decision_id, "journal_id": early,
+            "snapshot_id": "snapshot-0",
+        }
+        path = f"/api/note-desk/{REV}/conclusion-snapshot"
+        response = await client.get(path, params=snapshot_params)
+        assert response.status_code == 200
+        assert response.json()["data"]["account"]["snapshot_id"] == "snapshot-0"
+        assert "Position scenario 0" not in response.text
+        position.saved_source.assert_called_once()
+        assert (await client.get(path, params={
+            **snapshot_params, "journal_id": later[0], "snapshot_id": "snapshot-2",
+        })).status_code == 409
+        position.saved_source.assert_called_once()
+    assert read(original.decision_id, early, True)["discussion_content"]["text"].startswith(
+        "Position scenario 0\n"
+    )
+    for rejected in (later[0], discussion):
+        with pytest.raises(DataContractError):
+            read(original.decision_id, rejected, True)
+    with pytest.raises(DataContractError):
+        read(original.decision_id, early)
+    decisions[original.decision_id] = decision(decided_at=cutoff, recorded_at=cutoff)
+    with pytest.raises(DataContractError):
+        read(original.decision_id)
+    with pytest.raises(DataContractError):
+        historical_passage()
     engine.dispose()
 
 
@@ -252,6 +387,20 @@ def test_mcp_note_pages_survive_compaction_without_losing_cursor_text(max_bytes)
     assert "".join(chunks) == body
 
 
+def test_current_view_reports_absence_without_a_tool_failure():
+    subject_id = "case_00000000-0000-7000-8000-000000000001"
+    container = MagicMock()
+    container.context.clock = FixedClock(NOW)
+    container.context.id_generator = SequentialIdGenerator()
+    container.services.view_reviews.current.return_value = None
+    result = build_view_review_adapters(container).current_view_get(subject_id)
+    assert result["ok"] and result["errors"] == []
+    assert result["data"] == {"subject_id": subject_id, "status": "NO_CONFIRMED_VIEW"}
+    view = {"subject_id": subject_id, "decision": {"decision_id": "decision_synthetic"}}
+    container.services.view_reviews.current.return_value = view
+    assert build_view_review_adapters(container).current_view_get(subject_id)["data"] == view
+
+
 def test_discussion_read_failure_does_not_block_note_or_claim_no_prior_discussion():
     _, uow, service = setup()
     uow.journal.list_related.side_effect = RuntimeError("private database details")
@@ -285,12 +434,17 @@ def test_saved_discussion_must_belong_to_same_visible_full_note(mismatch):
         body_markdown="Must never display this mismatched discussion",
     )
     with pytest.raises(DataContractError, match="Discussion does not belong"):
-        service.note(REV, journal_id="journal_synthetic", include_content=True,
-                     private_content_authorized=True)
+        service.note(
+            REV,
+            journal_id="journal_synthetic",
+            include_content=True,
+            private_content_authorized=True,
+        )
     uow.commit.assert_not_called()
 
 
-def test_saved_discussion_pages_redact_before_slicing_and_keep_original_revision():
+@pytest.mark.parametrize("authored_by", ["user", "agent", "codex"])
+def test_saved_discussion_pages_redact_before_slicing_and_keep_original_revision(authored_by):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -299,24 +453,40 @@ def test_saved_discussion_pages_redact_before_slicing_and_keep_original_revision
     linked = replace(revision(), note_revision_id=linked_id)
     notes.revision_by_id.side_effect = lambda key: revision() if key == REV else linked
     uow.journal.get.return_value = SimpleNamespace(
-        related_entity_type="external_note_revision", related_entity_id=linked_id,
-        created_at=NOW, body_markdown="Saved source https://synthetic.invalid/private End",
-        journal_id="journal_synthetic", title="Saved discussion", confirmed_by="user",
-        authored_by="codex", topic_tags=(),
+        related_entity_type="external_note_revision",
+        related_entity_id=linked_id,
+        created_at=NOW,
+        body_markdown="Saved source https://synthetic.invalid/private End",
+        journal_id="journal_synthetic",
+        title="Saved discussion",
+        confirmed_by="user",
+        authored_by=authored_by,
+        topic_tags=(),
         supersedes_journal_id=None,
     )
     with pytest.raises(DataContractError, match="Explicit owner authorization"):
         service.note(REV, journal_id="journal_synthetic", include_content=True)
     uow.journal.get.assert_not_called()
+    metadata = service.note(REV, journal_id="journal_synthetic")
+    assert metadata["discussion_content"] is None
     uow.journal.list_related.return_value = (uow.journal.get.return_value,)
     chunks, offset = [], 0
     while True:
-        result = service.note(REV, journal_id="journal_synthetic", include_content=True,
-                              private_content_authorized=True, text_offset=offset, max_chars=7)
+        result = service.note(
+            REV,
+            journal_id="journal_synthetic",
+            include_content=True,
+            private_content_authorized=True,
+            text_offset=offset,
+            max_chars=7,
+        )
         page = result["discussion_content"]
         assert result["content"] is None
         assert result["discussion_history"][0]["body_preview"] is None
+        assert page["journal_id"] == "journal_synthetic"
         assert page["note_revision_id"] == linked_id
+        assert page["authored_by"] == authored_by
+        assert page["text_offset"] == offset
         chunks.append(page["text"])
         if page["next_text_offset"] is None:
             break
@@ -329,12 +499,21 @@ def test_note_reads_can_skip_history_and_history_reads_can_skip_portfolio():
     notes, uow, service = setup()
     context = MagicMock()
     service._portfolio_context = context
-    service.note(REV, include_discussions=False)
-    service.note(REV, include_content=True, private_content_authorized=True,
-                 include_discussions=False)
+    context.get.return_value = {"items": [], "status": "AVAILABLE", "next_cursor": "next"}
+    baseline = service.note(REV, include_discussions=False, context_cursor="first")
+    projection = service.account_context(REV, cursor="first")
+    assert projection == {key: baseline[key] for key in (
+        "note_revision_id", "instrument_id", "portfolio_context",
+    )}
+    service.note(
+        REV, include_content=True, private_content_authorized=True, include_discussions=False
+    )
     notes.list_revisions.assert_not_called()
     uow.journal.list_related.assert_not_called()
-    context.get.assert_called_once()
+    assert context.get.call_count == 2
+    assert [call.kwargs for call in context.get.call_args_list] == [
+        {"now": NOW, "cursor": "first"}, {"now": NOW, "cursor": "first"},
+    ]
     context.reset_mock()
     result = service.note(REV, include_discussions=True, include_portfolio=False)
     assert result["discussion_history"] == []

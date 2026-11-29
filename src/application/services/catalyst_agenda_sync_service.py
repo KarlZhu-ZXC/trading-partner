@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from application.dto.catalyst_agenda_sync import (
     CatalystAgendaSyncInput,
     CatalystAgendaSyncReceiptDTO,
+    MeetingNoticeIndexDTO,
 )
 from application.dto.provider_routing import ProviderSuccess, RouterExecutionResult, ToolDataPolicy
 from application.ports.catalyst_agenda_repository import CatalystAgendaRepository
 from application.ports.catalyst_agenda_scope_reader import CatalystAgendaScopeReader
 from application.ports.catalyst_agenda_sync_repository import CatalystAgendaSyncRepository
-from application.ports.catalyst_calendar_provider import CatalystCalendarProvider
+from application.ports.catalyst_calendar_provider import (
+    CatalystCalendarProvider,
+    MeetingNoticeProvider,
+)
 from application.ports.category_provider import CategoryProvider
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
@@ -29,6 +35,7 @@ from domain.catalyst_agenda.calendar import (
     CatalystCalendarCandidate,
 )
 from domain.catalyst_agenda.enums import (
+    AgendaItemKind,
     AgendaItemStatus,
     AgendaSourceType,
     AgendaSyncProviderStatus,
@@ -39,7 +46,14 @@ from domain.catalyst_agenda.models import (
     CatalystAgendaVersion,
     agenda_request_fingerprint,
 )
-from domain.common.enums import AssetType, DataCategory, Market, VendorId
+from domain.common.enums import (
+    AssetType,
+    CacheDisposition,
+    DataCategory,
+    DataCriticality,
+    Market,
+    VendorId,
+)
 from domain.common.errors import DataContractError, IdempotencyConflict, InputValidationError
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
@@ -57,9 +71,26 @@ _FRED_POLICY = ToolDataPolicy(
     optional_categories=(),
     category_chain_overrides={DataCategory.MACRO: (VendorId.FRED,)},
 )
+_CNINFO_POLICY = ToolDataPolicy(
+    tool_name="trading-partner-catalyst-sync",
+    required_categories=(DataCategory.CORPORATE_ACTIONS,),
+    optional_categories=(),
+    category_chain_overrides={DataCategory.CORPORATE_ACTIONS: (VendorId.CNINFO,)},
+)
+_MEETING_NOTICE_POLICY = ToolDataPolicy(
+    tool_name="trading-partner-catalyst-sync",
+    required_categories=(DataCategory.ANNOUNCEMENTS,),
+    optional_categories=(),
+    category_chain_overrides={DataCategory.ANNOUNCEMENTS: (VendorId.CNINFO,)},
+)
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
 _DATE_MATCH_WINDOW = timedelta(days=45)
 _REVERIFY_AFTER = timedelta(days=7)
 _MAX_CONCURRENCY = 4
+_CNINFO_MEETING_PDF = re.compile(
+    r"https://static\.cninfo\.com\.cn/finalpage/(\d{4}-\d{2}-\d{2})/([0-9]{1,24})\.[Pp][Dd][Ff]",
+    re.ASCII,
+)
 
 InstrumentUowFactory = Callable[[], InstrumentUnitOfWork]
 
@@ -76,7 +107,10 @@ class CatalystAgendaSyncService:
         calendar_codec: ProviderCacheCodec[CatalystCalendarBatch],
         clock: Clock,
         id_generator: IdGenerator,
+        cninfo_current_window_seconds: int = 300,
     ) -> None:
+        if type(cninfo_current_window_seconds) is not int or cninfo_current_window_seconds < 0:
+            raise DataContractError("CNINFO current window must be a non-negative integer")
         self._router = router
         self._agenda = agenda_repository
         self._receipts = sync_repository
@@ -85,6 +119,93 @@ class CatalystAgendaSyncService:
         self._codec = calendar_codec
         self._clock = clock
         self._ids = id_generator
+        self._cninfo_current_window_seconds = cninfo_current_window_seconds
+
+    async def review_saved_meeting(
+        self, agenda_item_id: str, version: int,
+    ) -> MeetingNoticeIndexDTO:
+        selected = self._agenda.get_version(agenda_item_id, version)
+        if selected is None or selected.kind is not AgendaItemKind.INVESTOR_EVENT:
+            raise InputValidationError("The selected Agenda version cannot be reviewed.")
+        original = selected if version == 1 else self._agenda.get_version(agenda_item_id, 1)
+        reference = original.source_reference if original else None
+        source = _CNINFO_MEETING_PDF.fullmatch(reference or "")
+        if (
+            original is None or source is None or original.instrument_id is None
+            or original.kind is not AgendaItemKind.INVESTOR_EVENT
+            or original.source_type is not AgendaSourceType.USER_CONFIRMED
+            or original.instrument_id != selected.instrument_id
+        ):
+            raise InputValidationError("The Agenda item has no matching original CNINFO PDF.")
+        original_id = source[2]
+        key = f"cninfo-meeting:{original.instrument_id}:{original_id}"
+        if any(item.upstream_event_key not in (None, key) for item in (original, selected)):
+            raise InputValidationError("The Agenda item has no matching original CNINFO PDF.")
+        try:
+            start = date.fromisoformat(source[1])
+        except ValueError:
+            raise InputValidationError("The original CNINFO disclosure date is invalid.") from None
+        today = self._clock.now().astimezone(_SHANGHAI).date()
+        return await self.meeting_notices(
+            original.instrument_id, start=start, end=min(today, start + timedelta(days=179)),
+            original_id=original_id,
+        )
+
+    async def meeting_notices(
+        self, instrument_id: str, *, start: date, end: date, original_id: str | None = None,
+        publication_cutoff: datetime | None = None,
+    ) -> MeetingNoticeIndexDTO:
+        as_of = self._clock.now()
+        if publication_cutoff is not None:
+            require_aware_datetime(publication_cutoff, field_name="publication_cutoff")
+            if publication_cutoff > as_of:
+                raise InputValidationError("Meeting notice cutoff cannot be in the future")
+        cutoff_day = (publication_cutoff or as_of).astimezone(_SHANGHAI).date()
+        if not 0 <= (end - start).days < 180 or end > cutoff_day:
+            raise InputValidationError(
+                "Meeting notice window must cover up to 180 days through the cutoff date"
+            )
+        instruments, _ = self._instruments((instrument_id,))
+        if not instruments or not self._cninfo_eligible(instruments[0]):
+            raise InputValidationError("Meeting notices require a durable SH/SZ A-share equity")
+        instrument = instruments[0]
+        if original_id is not None and (
+            not original_id.isascii() or not original_id.isdecimal() or len(original_id) > 24
+        ):
+            raise InputValidationError("Original notice ID must be a CNINFO announcement number")
+
+        async def call(adapter: CategoryProvider) -> ProviderSuccess[MeetingNoticeIndexDTO]:
+            if not isinstance(adapter, MeetingNoticeProvider):
+                raise DataContractError("adapter does not implement MeetingNoticeProvider")
+            return await adapter.get_meeting_notices(
+                instrument, start=start, end=end, as_of=as_of, original_id=original_id,
+                publication_cutoff=publication_cutoff,
+            )
+
+        result = await self._router.execute(
+            market=Market.A_SHARE,
+            category=DataCategory.ANNOUNCEMENTS,
+            call=call,
+            operation_name="catalyst.cninfo_meeting_notices.v1",
+            request_fingerprint=agenda_request_fingerprint(
+                {
+                    "instrument_id": instrument_id, "start": str(start), "end": str(end),
+                    "original_id": original_id,
+                    "publication_cutoff": (
+                        publication_cutoff.isoformat() if publication_cutoff is not None else None
+                    ),
+                }
+            ),
+            instrument=instrument,
+            as_of=as_of,
+            tool_policy=_MEETING_NOTICE_POLICY,
+            bypass_cache=True,
+        )
+        if result.error is not None:
+            raise result.error
+        if not result.ok or result.value is None:
+            raise DataContractError("Meeting notice index unavailable")
+        return result.value
 
     async def sync(self, request: CatalystAgendaSyncInput) -> CatalystAgendaSyncReceiptDTO:
         started_at = self._clock.now()
@@ -112,24 +233,63 @@ class CatalystAgendaSyncService:
         instruments, skipped = self._instruments(instrument_ids)
         start_day = as_of.date()
         end_day = start_day + timedelta(days=request.window_days)
+        cn_start_day = as_of.astimezone(_SHANGHAI).date()
+        cn_end_day = cn_start_day + timedelta(days=request.window_days)
+        windows = []
+        if any(item.market is Market.A_SHARE for item in instruments):
+            windows.append(
+                (
+                    datetime.combine(cn_start_day, time.min, tzinfo=_SHANGHAI),
+                    datetime.combine(cn_end_day, time.max, tzinfo=_SHANGHAI),
+                )
+            )
+        if (
+            request.fred_release_ids
+            or any(item.market is Market.US for item in instruments)
+            or not windows
+        ):
+            windows.append(
+                (
+                    datetime.combine(start_day, time.min, tzinfo=as_of.tzinfo),
+                    datetime.combine(end_day, time.max, tzinfo=as_of.tzinfo),
+                )
+            )
         semaphore = asyncio.Semaphore(_MAX_CONCURRENCY)
 
-        async def yahoo(
+        async def company(
             instrument: Instrument,
-        ) -> tuple[str, RouterExecutionResult[CatalystCalendarBatch]]:
+        ) -> tuple[str, VendorId, RouterExecutionResult[CatalystCalendarBatch]]:
             async with semaphore:
-                return instrument.instrument_id, await self._route_yahoo(
-                    instrument, start_day=start_day, end_day=end_day, as_of=as_of
+                if instrument.market is Market.A_SHARE:
+                    return (
+                        instrument.instrument_id,
+                        VendorId.CNINFO,
+                        await self._route_cninfo(
+                            instrument, start_day=cn_start_day, end_day=cn_end_day, as_of=as_of
+                        ),
+                    )
+                return (
+                    instrument.instrument_id,
+                    VendorId.YFINANCE,
+                    await self._route_yahoo(
+                        instrument, start_day=start_day, end_day=end_day, as_of=as_of
+                    ),
                 )
 
-        async def fred(release_id: int) -> tuple[str, RouterExecutionResult[CatalystCalendarBatch]]:
+        async def fred(
+            release_id: int,
+        ) -> tuple[str, VendorId, RouterExecutionResult[CatalystCalendarBatch]]:
             async with semaphore:
-                return f"fred:{release_id}", await self._route_fred(
-                    release_id, start_day=start_day, end_day=end_day, as_of=as_of
+                return (
+                    f"fred:{release_id}",
+                    VendorId.FRED,
+                    await self._route_fred(
+                        release_id, start_day=start_day, end_day=end_day, as_of=as_of
+                    ),
                 )
 
         routed = await asyncio.gather(
-            *(yahoo(instrument) for instrument in instruments),
+            *(company(instrument) for instrument in instruments),
             *(fred(release_id) for release_id in request.fred_release_ids),
         )
         provider_results: list[CatalystAgendaProviderSyncResult] = list(skipped)
@@ -151,7 +311,7 @@ class CatalystAgendaSyncService:
             limitation_codes.add("AGENDA_SYNC_SCOPE_EMPTY")
         succeeded = 0
         failed = 0
-        for scope_ref, result in routed:
+        for scope_ref, vendor, result in routed:
             if result.ok and result.value is not None and result.meta is not None:
                 succeeded += 1
                 candidates.extend(result.value.candidates)
@@ -180,7 +340,6 @@ class CatalystAgendaSyncService:
                     result.error.code if result.error is not None else "PROVIDER_UNAVAILABLE_ERROR"
                 )
                 limitation_codes.add(error_code)
-                vendor = VendorId.FRED if scope_ref.startswith("fred:") else VendorId.YFINANCE
                 provider_results.append(
                     CatalystAgendaProviderSyncResult(
                         vendor=vendor,
@@ -215,12 +374,21 @@ class CatalystAgendaSyncService:
                 revised += 1
             else:
                 unchanged += 1
+                if outcome == "older_observation":
+                    limitation_codes.add("CNINFO_OLDER_OBSERVATION_IGNORED")
+                elif outcome == "observation_conflict":
+                    limitation_codes.add("CNINFO_OBSERVATION_CONFLICT")
 
         completed_at = self._clock.now()
         attempted = len(routed)
         if attempted == 0 or (failed and not succeeded):
             status = AgendaSyncStatus.FAILED
-        elif failed or skipped or not request.fred_release_ids:
+        elif (
+            failed
+            or skipped
+            or not request.fred_release_ids
+            or "CNINFO_OBSERVATION_CONFLICT" in limitation_codes
+        ):
             status = AgendaSyncStatus.PARTIAL
         else:
             status = AgendaSyncStatus.COMPLETE
@@ -230,8 +398,8 @@ class CatalystAgendaSyncService:
             request_fingerprint=fingerprint,
             status=status,
             as_of=as_of,
-            window_start=datetime.combine(start_day, time.min, tzinfo=as_of.tzinfo),
-            window_end=datetime.combine(end_day, time.max, tzinfo=as_of.tzinfo),
+            window_start=min(start for start, _end in windows),
+            window_end=max(end for _start, end in windows),
             scope_count=len(instrument_ids) + len(request.fred_release_ids),
             eligible_instrument_count=len(instruments),
             succeeded_scope_count=succeeded,
@@ -276,15 +444,23 @@ class CatalystAgendaSyncService:
                         "instrument_id does not identify a durable Instrument",
                         details={"instrument_id": instrument_id},
                     )
-                if instrument.market is Market.US and instrument.asset_type in {
-                    AssetType.EQUITY,
-                    AssetType.ETF,
-                }:
+                if (
+                    instrument.market is Market.US
+                    and instrument.asset_type
+                    in {
+                        AssetType.EQUITY,
+                        AssetType.ETF,
+                    }
+                ) or self._cninfo_eligible(instrument):
                     values.append(instrument)
                 else:
                     skipped.append(
                         CatalystAgendaProviderSyncResult(
-                            vendor=VendorId.YFINANCE,
+                            vendor=(
+                                VendorId.CNINFO
+                                if instrument.market is Market.A_SHARE
+                                else VendorId.YFINANCE
+                            ),
                             scope_ref=instrument_id,
                             status=AgendaSyncProviderStatus.SKIPPED,
                             candidate_count=0,
@@ -292,6 +468,101 @@ class CatalystAgendaSyncService:
                         )
                     )
         return tuple(values), tuple(skipped)
+
+    @staticmethod
+    def _cninfo_eligible(instrument: Instrument) -> bool:
+        match = re.fullmatch(r"[0-9]{6}\.(SH|SZ)", instrument.symbol)
+        return (
+            instrument.market is Market.A_SHARE
+            and instrument.asset_type is AssetType.EQUITY
+            and match is not None
+            and instrument.exchange == {"SH": "SSE", "SZ": "SZSE"}[match.group(1)]
+            and instrument.currency == "CNY"
+            and instrument.timezone == "Asia/Shanghai"
+        )
+
+    async def _route_cninfo(
+        self,
+        instrument: Instrument,
+        *,
+        start_day: date,
+        end_day: date,
+        as_of: datetime,
+    ) -> RouterExecutionResult[CatalystCalendarBatch]:
+        now = self._clock.now()
+        if as_of > now or (now - as_of).total_seconds() > self._cninfo_current_window_seconds:
+            # Guard before Router/cache: today's table cannot backfill a historical request.
+            return RouterExecutionResult(
+                value=None,
+                ok=False,
+                criticality=DataCriticality.CORE,
+                meta=None,
+                attempts=(),
+                warnings=(),
+                error=DataContractError("CNINFO reservations are unavailable for historical as_of"),
+            )
+
+        async def call(adapter: CategoryProvider) -> ProviderSuccess[CatalystCalendarBatch]:
+            if not isinstance(adapter, CatalystCalendarProvider):
+                raise DataContractError("adapter does not implement CatalystCalendarProvider")
+            return await adapter.get_catalyst_calendar(
+                instrument, start=start_day, end=end_day, as_of=as_of
+            )
+
+        return await self._router.execute(
+            market=Market.A_SHARE,
+            category=DataCategory.CORPORATE_ACTIONS,
+            call=call,
+            operation_name="catalyst.cninfo_reservation_calendar.v1",
+            request_fingerprint=agenda_request_fingerprint(
+                {
+                    "instrument_id": instrument.instrument_id,
+                    "start": str(start_day),
+                    "end": str(end_day),
+                }
+            ),
+            instrument=instrument,
+            as_of=as_of,
+            tool_policy=_CNINFO_POLICY,
+            cache_codec=self._codec,
+            result_validator=lambda success: self._validate_cninfo_batch(
+                success, instrument=instrument, start_day=start_day, end_day=end_day, as_of=as_of
+            ),
+        )
+
+    def _validate_cninfo_batch(
+        self,
+        success: ProviderSuccess[CatalystCalendarBatch],
+        *,
+        instrument: Instrument,
+        start_day: date,
+        end_day: date,
+        as_of: datetime,
+    ) -> None:
+        self._validate_batch(
+            success, vendor=VendorId.CNINFO, category=DataCategory.CORPORATE_ACTIONS
+        )
+        batch = success.value
+        if batch.start != start_day or batch.end != end_day:
+            raise DataContractError("CNINFO calendar batch does not match requested window")
+        if success.meta.fetched_at > self._clock.now() or (
+            success.meta.cache_disposition in {CacheDisposition.HIT, CacheDisposition.STALE_HIT}
+            and success.meta.fetched_at > as_of
+        ):
+            raise DataContractError("CNINFO calendar observation is after the permitted cutoff")
+        start = datetime.combine(start_day, time.min, tzinfo=_SHANGHAI)
+        end = datetime.combine(end_day, time.max, tzinfo=_SHANGHAI)
+        keys: set[str] = set()
+        for candidate in batch.candidates:
+            if (
+                candidate.instrument_id != instrument.instrument_id
+                or not start <= candidate.window_start <= candidate.window_end <= end
+                or candidate.source_visible_at != success.meta.fetched_at
+                or candidate.last_verified_at != success.meta.fetched_at
+                or candidate.upstream_event_key in keys
+            ):
+                raise DataContractError("CNINFO calendar candidate scope or observation is invalid")
+            keys.add(candidate.upstream_event_key)
 
     async def _route_yahoo(
         self,
@@ -405,7 +676,7 @@ class CatalystAgendaSyncService:
         logical_key = self._logical_key(candidate)
         existing = self._agenda.get_current_by_logical_key(logical_key)
         uncertain = False
-        if existing is None:
+        if existing is None and candidate.vendor is not VendorId.CNINFO:
             neighbors = self._neighbor_candidates(candidate, tuple(current.values()))
             if len(neighbors) == 1:
                 existing = neighbors[0]
@@ -429,8 +700,24 @@ class CatalystAgendaSyncService:
             )
             current[agenda_item_id] = value
             return "appended", uncertain
+        if candidate.vendor is VendorId.CNINFO and existing.status is not AgendaItemStatus.UPCOMING:
+            # An observed schedule cannot reopen an explicitly closed Agenda item.
+            return "unchanged", False
+        if (
+            candidate.vendor is VendorId.CNINFO
+            and candidate.last_verified_at < existing.last_verified_at
+        ):
+            # A slower sync may deliver an older observation after a newer one was saved.
+            return "older_observation", False
         date_changed = self._date_changed(existing, candidate)
         metadata_changed = self._metadata_changed(existing, candidate)
+        if (
+            candidate.vendor is VendorId.CNINFO
+            and candidate.last_verified_at == existing.last_verified_at
+            and (date_changed or metadata_changed)
+        ):
+            # Equal observation times cannot establish which conflicting schedule came later.
+            return "observation_conflict", False
         if (
             not date_changed
             and not metadata_changed
@@ -506,14 +793,16 @@ class CatalystAgendaSyncService:
 
     @staticmethod
     def _logical_key(candidate: CatalystCalendarCandidate) -> str:
-        return ":".join(
-            (
-                AgendaSourceType.PROVIDER.value,
-                candidate.vendor.value,
-                candidate.kind.value,
-                candidate.upstream_event_key,
-            )
+        parts: tuple[str, ...] = (
+            AgendaSourceType.PROVIDER.value,
+            candidate.vendor.value,
+            candidate.kind.value,
         )
+        if candidate.vendor is VendorId.CNINFO:
+            if candidate.instrument_id is None:
+                raise DataContractError("CNINFO calendar identity requires an Instrument")
+            parts += (candidate.instrument_id,)
+        return ":".join((*parts, candidate.upstream_event_key))
 
     @staticmethod
     def _date_changed(current: CatalystAgendaVersion, candidate: CatalystCalendarCandidate) -> bool:

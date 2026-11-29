@@ -13,6 +13,15 @@ from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 
 
+def reject_future_as_of(as_of: datetime, now: datetime) -> None:
+    """Compare the cutoff and clock sample after the caller validates them."""
+    if as_of > now:
+        raise DataContractError(
+            "as_of must not be in the future relative to clock",
+            details={"field": "as_of", "rule": "not_future"},
+        )
+
+
 def ensure_not_after_as_of(event_time: datetime, as_of: datetime) -> None:
     """Require aware times; ``event_time > as_of`` is a contract error.
 

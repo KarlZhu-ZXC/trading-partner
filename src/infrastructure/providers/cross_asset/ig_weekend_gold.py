@@ -10,11 +10,12 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from time import monotonic
+from typing import Literal
 
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
 from application.ports.clock import Clock
 from application.ports.commodity_spot_provider import CommoditySpotProvider
-from application.ports.http_transport import HttpRequest, HttpResponse, HttpTransport
+from application.ports.http_transport import HttpResponse, HttpTransport
 from domain.common.enums import (
     AdjustmentMethod,
     CacheDisposition,
@@ -29,7 +30,6 @@ from domain.common.errors import (
     DataContractError,
     NoMarketData,
     ProviderNotConfigured,
-    ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     TradingPartnerError,
@@ -40,13 +40,16 @@ from domain.cross_asset.spot_models import CommoditySpotBarSeries, SpotObservati
 from domain.cross_asset.weekend_gold_hours import ig_weekend_gold_window
 from domain.instruments.models import Instrument
 from domain.us_market.enums import USBarInterval
+from infrastructure.providers.common.apify import (
+    TERMINAL_RUN_STATUSES,
+    apify_request,
+    apify_run_data,
+)
 
-_API_ROOT = "https://api.apify.com/v2"
 _ACTOR_ID = "apify/web-scraper"
 _ACTOR_PATH_ID = "apify~web-scraper"
 _PAGE_URL = "https://www.ig.com/en/indices/markets-indices/weekend-gold"
 _XAUUSD = "commodity_spot:OTC:XAUUSD"
-_TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"})
 _DECIMAL_RE = re.compile(r"^[0-9][0-9,]*(?:\.[0-9]+)?$")
 _WARNINGS = (
     "IG_WEEKEND_GOLD_CFD_FALLBACK",
@@ -55,23 +58,6 @@ _WARNINGS = (
     "PRICE_TIME_IS_SCRAPE_TIME",
     "IG_WEEKEND_PRICE_SEPARATE_FROM_WEEKDAY_SPOT",
 )
-
-
-def _json_object(response: HttpResponse, *, operation: str) -> Mapping[str, object]:
-    try:
-        value = json.loads(response.body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise DataContractError(f"Apify {operation} response is not valid JSON") from None
-    if not isinstance(value, Mapping):
-        raise DataContractError(f"Apify {operation} response must be an object")
-    return value
-
-
-def _data_object(response: HttpResponse, *, operation: str) -> Mapping[str, object]:
-    value = _json_object(response, operation=operation).get("data")
-    if not isinstance(value, Mapping):
-        raise DataContractError(f"Apify {operation} response is missing data")
-    return value
 
 
 def _decimal(value: object, *, field: str) -> Decimal:
@@ -160,35 +146,20 @@ class IGWeekendGoldApifyAdapter:
             raise NoMarketData("IG Weekend Gold market is closed")
         return now
 
-    def _request(
+    async def _request(
         self,
-        method: str,
-        url: str,
+        method: Literal["GET", "POST"],
+        path: str,
         *,
+        operation: str,
         params: Mapping[str, str] | None = None,
         body: bytes | None = None,
-    ) -> HttpRequest:
+    ) -> HttpResponse:
         assert self._api_token is not None
-        return HttpRequest(
-            method=method,  # type: ignore[arg-type]
-            url=url,
-            params=params or {},
-            headers={
-                "Accept": "application/json",
-                "Authorization": f"Bearer {self._api_token}",
-                "Content-Type": "application/json",
-            },
-            body=body,
-            timeout_seconds=min(30.0, self._timeout),
+        return await apify_request(
+            self._transport, self._api_token, self._timeout, method, path,
+            operation=operation, params=params, body=body,
         )
-
-    async def _send(self, request: HttpRequest, *, operation: str) -> HttpResponse:
-        response = await self._transport.send(request)
-        if response.status_code == 429:
-            raise ProviderRateLimitError(f"Apify {operation} rate limited")
-        if response.status_code < 200 or response.status_code >= 300:
-            raise ProviderUnavailableError(f"Apify {operation} HTTP failure")
-        return response
 
     @staticmethod
     def _payload() -> bytes:
@@ -235,34 +206,30 @@ class IGWeekendGoldApifyAdapter:
         return json.dumps(value, separators=(",", ":")).encode()
 
     async def _run_actor(self) -> Mapping[str, object]:
-        started = await self._send(
-            self._request(
-                "POST",
-                f"{_API_ROOT}/acts/{_ACTOR_PATH_ID}/runs",
-                params={
-                    "build": "version-3",
-                    "memory": "2048",
-                    "timeout": "120",
-                    "maxTotalChargeUsd": format(self._max_charge, "f"),
-                },
-                body=self._payload(),
-            ),
+        started = await self._request(
+            "POST", f"acts/{_ACTOR_PATH_ID}/runs",
+            params={
+                "build": "version-3",
+                "memory": "2048",
+                "timeout": "120",
+                "maxTotalChargeUsd": format(self._max_charge, "f"),
+            },
+            body=self._payload(),
             operation="IG Weekend Gold run start",
         )
-        run = _data_object(started, operation="run start")
+        run = apify_run_data(started, operation="run start")
         run_id = run.get("id")
         if not isinstance(run_id, str) or not run_id:
             raise DataContractError("Apify run start response is missing id")
         deadline = monotonic() + self._timeout
-        while run.get("status") not in _TERMINAL_STATUSES:
+        while run.get("status") not in TERMINAL_RUN_STATUSES:
             if monotonic() >= deadline:
                 raise ProviderTimeoutError("Apify IG Weekend Gold Actor timed out")
             await self._sleep(self._poll_interval)
-            polled = await self._send(
-                self._request("GET", f"{_API_ROOT}/actor-runs/{run_id}"),
-                operation="IG Weekend Gold run poll",
+            polled = await self._request(
+                "GET", f"actor-runs/{run_id}", operation="IG Weekend Gold run poll",
             )
-            run = _data_object(polled, operation="run poll")
+            run = apify_run_data(polled, operation="run poll")
         if run.get("status") == "TIMED-OUT":
             raise ProviderTimeoutError("Apify IG Weekend Gold Actor timed out")
         if run.get("status") != "SUCCEEDED":
@@ -270,12 +237,9 @@ class IGWeekendGoldApifyAdapter:
         dataset_id = run.get("defaultDatasetId")
         if not isinstance(dataset_id, str) or not dataset_id:
             raise DataContractError("Apify successful run is missing dataset id")
-        dataset = await self._send(
-            self._request(
-                "GET",
-                f"{_API_ROOT}/datasets/{dataset_id}/items",
-                params={"clean": "true", "format": "json", "limit": "1"},
-            ),
+        dataset = await self._request(
+            "GET", f"datasets/{dataset_id}/items",
+            params={"clean": "true", "format": "json", "limit": "1"},
             operation="IG Weekend Gold dataset read",
         )
         try:

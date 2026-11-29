@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from application.ports.clock import Clock
+from application.ports.thesis_repository import ThesisBrowseSummary
 from domain.common.enums import ThesisRole, ThesisStatus
 from domain.common.errors import DataContractError, ThesisNotFound
 from domain.research.models import Thesis
@@ -69,12 +71,41 @@ class SqlAlchemyThesisRepository:
         return _to_domain(row)
 
     def list_by_subject(self, subject_id: str) -> tuple[Thesis, ...]:
+        return self.list_by_subjects((subject_id,)).get(subject_id, ())
+
+    def list_by_subjects(self, subject_ids: tuple[str, ...]) -> dict[str, tuple[Thesis, ...]]:
         stmt = (
             select(ThesisRow)
-            .where(ThesisRow.subject_id == subject_id)
+            .where(ThesisRow.subject_id.in_(subject_ids))
             .order_by(ThesisRow.created_at.asc())
         )
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+        by_subject: dict[str, list[Thesis]] = defaultdict(list)
+        for row in self._session.scalars(stmt):
+            by_subject[row.subject_id].append(_to_domain(row))
+        return {subject_id: tuple(theses) for subject_id, theses in by_subject.items()}
+
+    def browse_summaries(self, subject_ids: tuple[str, ...]) -> tuple[ThesisBrowseSummary, ...]:
+        if not subject_ids:
+            return ()
+        statement = (
+            select(
+                ThesisRow.subject_id, ThesisRow.title, ThesisRow.role, ThesisRow.status,
+                ThesisRevisionRow.statement, ThesisRevisionRow.rating,
+                ThesisRevisionRow.confidence_band,
+                ThesisRevisionRow.revision_id.is_not(None).label("revision_available"),
+            )
+            .outerjoin(ThesisRevisionRow, (
+                (ThesisRevisionRow.revision_id == ThesisRow.latest_revision_id)
+                & (ThesisRevisionRow.thesis_id == ThesisRow.thesis_id)
+                & (ThesisRevisionRow.subject_id == ThesisRow.subject_id)
+                & (ThesisRevisionRow.revision_no == ThesisRow.current_revision_no)
+            ))
+            .where(ThesisRow.subject_id.in_(subject_ids))
+            .order_by(ThesisRow.created_at, ThesisRow.thesis_id)
+        )
+        return tuple(
+            ThesisBrowseSummary(**row) for row in self._session.execute(statement).mappings()
+        )
 
     def add(self, thesis: Thesis) -> None:
         self._session.add(_to_row(thesis))

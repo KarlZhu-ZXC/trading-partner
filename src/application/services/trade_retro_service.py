@@ -5,17 +5,26 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, date, datetime
+from itertools import batched
 from typing import Any
 
 from application.dto.error_mapper import to_error_info, to_error_info_from_exception
 from application.dto.tool_envelope import ToolEnvelope, WarningInfo
 from application.dto.trade_retro import (
+    RETRO_ACTION_FOLLOW_UP_TAG,
+    RetroActionDeadline,
+    RetroActionDeadlineInput,
+    RetroActionFollowUp,
+    RetroActionFollowUpInput,
+    RetroActionReference,
+    RetroReviewReference,
     TradeRetroExportReceiptDTO,
     TradeRetroHistoryDTO,
     TradeRetroHistoryInput,
     TradeRetroPlanSnapshotDTO,
     TradeRetroReviewInput,
+    TradeRetroReviewReceiptDTO,
     TradeRetroReviewRevisionDTO,
     TradeRetroRunDTO,
 )
@@ -31,8 +40,16 @@ from application.ports.trade_retro_narrative_provider import (
 )
 from application.ports.trade_retro_repository import TradeRetroRepository
 from application.services._research_support import UowFactory
+from application.services.journal_service import JournalService
+from application.services.retro_action_records import action_deadline, action_follow_up, action_tag
 from application.services.retro_workflow_query import retro_workflow
-from domain.common.enums import DecisionType, Freshness, ResearchSubjectStatus
+from domain.common.enums import (
+    DecisionType,
+    Freshness,
+    JournalEntryType,
+    ResearchSubjectStatus,
+    VendorId,
+)
 from domain.common.errors import (
     DataContractError,
     IdempotencyConflict,
@@ -41,12 +58,16 @@ from domain.common.errors import (
     TradingPartnerError,
 )
 from domain.common.ids import EntityIdPrefix
+from domain.common.time import require_aware_datetime
+from domain.common.values import parse_instrument_id
+from domain.market.session import market_local_date
 from domain.portfolio.enums import (
     AccountActivityCoverageStatus,
     AccountTransactionKind,
     AccountTransactionSide,
 )
 from domain.portfolio.models import AccountTransaction
+from domain.research.models import JournalEntry
 from domain.retro.enums import (
     TradeRetroFindingReviewStatus,
     TradeRetroReviewStatus,
@@ -54,7 +75,7 @@ from domain.retro.enums import (
     TradeRetroStatus,
 )
 from domain.retro.models import (
-    TRADE_RETRO_ALGORITHM_VERSION,
+    TRADE_RETRO_DETERMINISTIC_VERSIONS,
     TRADE_RETRO_LEGACY_MARKDOWN_IMPORT_VERSION,
     TradeRetroExportReceipt,
     TradeRetroFinding,
@@ -69,6 +90,10 @@ from domain.trade_plan.enums import TradePlanStatus
 
 _BUY_DECISIONS = {DecisionType.INITIATE_INTENT.value, DecisionType.ADD_INTENT.value}
 _SELL_DECISIONS = {DecisionType.REDUCE_INTENT.value, DecisionType.EXIT_INTENT.value}
+_ACTION_STATUSES = ("APPLIED", "REVISED", "RESOLVED", "UNRECORDED", "UNAVAILABLE")
+_ACTION_TOTALS = ("total", "known_due_count", "known_open_due_count", "unknown_due_date_count")
+_ACTION_PERIOD_LIMIT = 50
+_ACTION_HISTORY_LIMIT = 20
 
 
 def _llm_failure_warning_code(exc: BaseException) -> str:
@@ -89,6 +114,7 @@ class TradeRetroService:
         secret_redactor: SecretRedactor,
         narrative_provider: TradeRetroNarrativeProvider | None = None,
         annotations: ActivityAnnotationRepository | None = None,
+        journal: JournalService | None = None,
     ) -> None:
         self._repository = repository
         self._transactions = transactions
@@ -99,6 +125,7 @@ class TradeRetroService:
         self._redactor = secret_redactor
         self._narrative = narrative_provider
         self._annotations = annotations
+        self._journal = journal
 
     def workflow(self, run_id: str) -> dict[str, Any]:
         return retro_workflow(
@@ -407,7 +434,9 @@ class TradeRetroService:
                     )
                 )
             )
-            reviews = self._repository.list_reviews_for_runs(tuple(item.run_id for item in runs))
+            reviews = self._repository.list_reviews_for_runs(
+                tuple(item.run_id for item in runs), as_of=as_of,
+            )
             return self._success(
                 request_id,
                 as_of,
@@ -437,6 +466,229 @@ class TradeRetroService:
             raise TradeRetroRunNotFound("Trade Retro run was not found")
         return self._run_dto(run)
 
+    def review_version(
+        self, run_id: str, version: int, review_id: str, cutoff: datetime,
+    ) -> TradeRetroReviewRevisionDTO:
+        value = self._repository.get_review_version(run_id, version)
+        return self._review_at(value, review_id, cutoff)
+
+    def review_by_id(self, review_id: str, cutoff: datetime) -> TradeRetroReviewRevisionDTO:
+        return self._review_at(self._repository.get_review(review_id), review_id, cutoff)
+
+    def _review_at(
+        self, value: TradeRetroReviewRevision | None, review_id: str, cutoff: datetime,
+    ) -> TradeRetroReviewRevisionDTO:
+        cutoff = require_aware_datetime(cutoff, field_name="cutoff")
+        if cutoff > self._clock.now():
+            raise DataContractError("The review cutoff must be visible at this read")
+        if value is None or value.review_id != review_id or value.created_at > cutoff:
+            raise DataContractError("The exact review version is unavailable at this cutoff")
+        return TradeRetroReviewRevisionDTO.from_domain(value)
+
+    def _accepted_action_review(
+        self, source: RetroReviewReference, now: datetime,
+    ) -> TradeRetroReviewRevisionDTO:
+        review = self.review_version(source.run_id, source.version, source.review_id, now)
+        if review.status != "ACCEPTED" or review.reviewed_by != "user":
+            raise DataContractError("The exact accepted review is unavailable")
+        return review
+
+    def _action_scope(
+        self, source: RetroActionReference, now: datetime,
+    ) -> tuple[str, datetime]:
+        review = self._accepted_action_review(source, now)
+        if source.action > len(review.action_items):
+            raise DataContractError("The exact accepted review action is unavailable")
+        return action_tag(source.review_id, source.action), review.created_at
+
+    def action_follow_ups(
+        self, source: RetroActionReference, request_id: str | None = None,
+        *, before: str | None = None, through: datetime | None = None,
+    ) -> dict[str, Any]:
+        now = self._clock.now()
+        cutoff = now if through is None else require_aware_datetime(through, field_name="through")
+        if cutoff > now:
+            raise DataContractError("The action cutoff must be visible at this read")
+        scope, reviewed_at = self._action_scope(source, cutoff)
+        due_scope = f"{scope}:due"
+        with self._research_uow_factory() as uow:
+            boundary = None
+            if before is not None:
+                entry = uow.journal.get(before)
+                if (
+                    entry.subject_id is not None or entry.entry_type != JournalEntryType.NOTE
+                    or not reviewed_at <= entry.created_at <= cutoff
+                    or RETRO_ACTION_FOLLOW_UP_TAG not in entry.topic_tags
+                    or scope not in entry.topic_tags
+                ):
+                    raise DataContractError("The exact action history cursor is unavailable")
+                boundary = (entry.created_at, entry.journal_id)
+            entries = uow.journal.list_tagged_notes(
+                RETRO_ACTION_FOLLOW_UP_TAG, scope_tag=scope, limit=_ACTION_HISTORY_LIMIT + 1,
+                recorded_by=cutoff, recorded_from=reviewed_at, before=boundary,
+            )
+            receipt = uow.journal.get_by_idempotency_key(request_id) if request_id else None
+            deadline = uow.journal.latest_tagged_notes_by_scope(
+                RETRO_ACTION_FOLLOW_UP_TAG, (due_scope,), recorded_by=cutoff,
+            ).get(due_scope)
+        visible_receipt = (
+            receipt if receipt and reviewed_at <= receipt.created_at <= cutoff else None
+        )
+        has_more = len(entries) > _ACTION_HISTORY_LIMIT
+        return {
+            "source": source,
+            "as_of": cutoff,
+            "items": tuple(
+                event for row in entries[:_ACTION_HISTORY_LIMIT]
+                if (event := action_follow_up(row, scope))
+            ),
+            "has_more": has_more,
+            "next_before": entries[_ACTION_HISTORY_LIMIT - 1].journal_id if has_more else None,
+            "deadline": action_deadline(deadline, due_scope)
+            if deadline and deadline.created_at >= reviewed_at else None,
+            "request_id": request_id,
+            "receipt": action_follow_up(visible_receipt, scope)
+            or action_deadline(visible_receipt, due_scope),
+        }
+
+    def action_summary(
+        self, source: RetroReviewReference, *, through: datetime | None = None,
+    ) -> dict[str, Any]:
+        cutoff = self._clock.now() if through is None else through
+        review = self._accepted_action_review(source, cutoff)
+        scopes = self._action_scopes(review.review_id, len(review.action_items))
+        latest = self._latest_action_entries(scopes, cutoff)
+        return {
+            "source": source, "as_of": cutoff,
+            **self._summarize_actions(
+                scopes, latest, review.created_at, cutoff.astimezone(UTC).date(),
+            ),
+        }
+
+    def action_period_summary(
+        self, start: date, end: date, *, offset: int = 0, through: datetime | None = None,
+    ) -> dict[str, Any]:
+        if start > end:
+            raise DataContractError("The period end date range is reversed")
+        now = self._clock.now()
+        cutoff = now if through is None else require_aware_datetime(through, field_name="through")
+        if cutoff > now or offset < 0 or (offset and through is None):
+            raise DataContractError("The action period page is unavailable")
+        reviews = self._repository.list_accepted_reviews_by_period(start, end, cutoff=cutoff)
+        today = cutoff.astimezone(UTC).date()
+        counts = dict.fromkeys(_ACTION_STATUSES, 0)
+        totals = dict.fromkeys(_ACTION_TOTALS, 0)
+        rows = []
+        index = 0
+        for batch in batched(reviews, _ACTION_PERIOD_LIMIT, strict=False):
+            scopes = [
+                self._action_scopes(review.review_id, review.action_count) for review in batch
+            ]
+            latest = self._latest_action_entries(
+                tuple(scope for group in scopes for scope in group), cutoff,
+            )
+            for review, group in zip(batch, scopes, strict=True):
+                summary = self._summarize_actions(group, latest, review.created_at, today)
+                for status in counts:
+                    counts[status] += summary["counts"][status]
+                for name in totals:
+                    totals[name] += summary[name]
+                if offset <= index < offset + _ACTION_PERIOD_LIMIT:
+                    rows.append({
+                        "source": RetroReviewReference(
+                            run_id=review.run_id, review_id=review.review_id,
+                            version=review.version,
+                        ),
+                        "period_start": review.period_start.astimezone(UTC),
+                        "period_end": review.period_end.astimezone(UTC),
+                        "counts": summary["counts"],
+                        **{name: summary[name] for name in _ACTION_TOTALS},
+                    })
+                index += 1
+        return {
+            "start": start, "end": end, "as_of": cutoff, "offset": offset,
+            "has_more": offset + len(rows) < len(reviews), "runs": rows,
+            "total_runs": len(reviews), "counts": counts, **totals,
+        }
+
+    def _action_scopes(self, review_id: str, count: int) -> tuple[str, ...]:
+        return tuple(action_tag(review_id, action) for action in range(1, count + 1))
+
+    def _latest_action_entries(
+        self, scopes: tuple[str, ...], now: datetime,
+    ) -> dict[str, JournalEntry]:
+        with self._research_uow_factory() as uow:
+            return uow.journal.latest_tagged_notes_by_scope(
+                RETRO_ACTION_FOLLOW_UP_TAG,
+                (*scopes, *(f"{scope}:due" for scope in scopes)), recorded_by=now,
+            )
+
+    def _summarize_actions(
+        self, scopes: tuple[str, ...], latest: dict[str, JournalEntry],
+        reviewed_at: datetime, today: date,
+    ) -> dict[str, Any]:
+        actions = []
+        counts = dict.fromkeys(_ACTION_STATUSES, 0)
+        known_due, known_open_due, unknown_due_dates = 0, 0, 0
+        for number, scope in enumerate(scopes, start=1):
+            entry = latest.get(scope)
+            if entry is not None and entry.created_at < reviewed_at:
+                entry = None
+            record = action_follow_up(entry, scope)
+            status = record.status if record else (
+                "UNAVAILABLE" if entry is not None else "UNRECORDED"
+            )
+            counts[status] += 1
+            due_scope = f"{scope}:due"
+            due_entry = latest.get(due_scope)
+            deadline = (
+                action_deadline(due_entry, due_scope)
+                if due_entry and due_entry.created_at >= reviewed_at else None
+            )
+            due_on = deadline.due_on if deadline else None
+            is_due = due_on <= today if due_on is not None else None
+            if is_due:
+                known_due += 1
+                known_open_due += int(status not in {"RESOLVED", "UNAVAILABLE"})
+            if is_due is None:
+                unknown_due_dates += 1
+            actions.append({
+                "action": number, "status": status,
+                "recorded_at": record.created_at if record else None,
+                "due_on": due_on, "is_due": is_due,
+            })
+        return {
+            "total": len(scopes), "counts": counts,
+            "actions": actions, "due_count": known_due if unknown_due_dates == 0 else None,
+            "known_due_count": known_due, "known_open_due_count": known_open_due,
+            "unknown_due_date_count": unknown_due_dates,
+        }
+
+    def save_action_follow_up(
+        self, body: RetroActionFollowUpInput | RetroActionDeadlineInput,
+    ) -> RetroActionFollowUp | RetroActionDeadline:
+        if self._journal is None:
+            raise DataContractError("Period review action follow-up is unavailable")
+        scope, reviewed_at = self._action_scope(body.source, self._clock.now())
+        record: RetroActionFollowUp | RetroActionDeadline | None
+        if isinstance(body, RetroActionDeadlineInput):
+            due_scope = f"{scope}:due"
+            saved = self._journal.append_retro_action_follow_up(
+                scope=due_scope, status="deadline",
+                note=body.due_on.isoformat() if body.due_on else "null",
+                idempotency_key=body.idempotency_key,
+            )
+            record = action_deadline(saved.data, due_scope)
+        else:
+            saved = self._journal.append_retro_action_follow_up(
+                scope=scope, status=body.status, note=body.note,
+                idempotency_key=body.idempotency_key,
+            )
+            record = action_follow_up(saved.data, scope)
+        if not saved.ok or record is None or record.created_at < reviewed_at:
+            raise DataContractError("The exact follow-up request could not be saved")
+        return record
+
     def review_receipt(
         self,
         run_id: str,
@@ -449,7 +701,7 @@ class TradeRetroService:
             raise DataContractError("Review receipt does not belong to this run")
         return TradeRetroReviewRevisionDTO.from_domain(value)
 
-    def review(self, request: TradeRetroReviewInput) -> ToolEnvelope[TradeRetroReviewRevisionDTO]:
+    def review(self, request: TradeRetroReviewInput) -> ToolEnvelope[TradeRetroReviewReceiptDTO]:
         request_id = self._ids.new(EntityIdPrefix.REQ)
         as_of = self._clock.now()
         try:
@@ -460,7 +712,7 @@ class TradeRetroService:
                 return self._success(
                     request_id,
                     existing.created_at,
-                    TradeRetroReviewRevisionDTO.from_domain(existing),
+                    TradeRetroReviewReceiptDTO.from_domain(existing),
                     ("DUPLICATE_IDEMPOTENCY_KEY",),
                 )
             run = self._repository.get_run(request.run_id)
@@ -537,7 +789,7 @@ class TradeRetroService:
             return self._success(
                 request_id,
                 value.created_at,
-                TradeRetroReviewRevisionDTO.from_domain(value),
+                TradeRetroReviewReceiptDTO.from_domain(value),
                 (),
             )
         except Exception as exc:  # noqa: BLE001
@@ -593,12 +845,10 @@ class TradeRetroService:
         start: datetime,
         end: datetime,
     ) -> tuple[bool, tuple[str, ...]]:
-        receipts = self._transactions.list_coverage(
-            providers=tuple(dict.fromkeys(item.provider for item in trades)),
-            account_refs=tuple(dict.fromkeys(item.account_ref for item in trades)),
-            limit=500,
-        )
         required = {(item.provider, item.account_ref) for item in trades}
+        if not required:
+            return False, ("TRADE_ACTIVITY_COVERAGE_UNPROVEN",)
+        receipts = self._transactions.list_coverage(account_keys=tuple(sorted(required)), limit=500)
         complete = {
             (item.provider, item.account_ref)
             for item in receipts
@@ -606,8 +856,6 @@ class TradeRetroService:
             and item.effective_start <= start
             and item.effective_end >= end
         }
-        if not required:
-            return False, ("TRADE_ACTIVITY_COVERAGE_UNPROVEN",)
         missing = required - complete
         if missing:
             return False, ("TRADE_ACTIVITY_COVERAGE_INCOMPLETE",)
@@ -625,7 +873,7 @@ class TradeRetroService:
             for code in existing.warning_codes
         )
         return (
-            existing.algorithm_version == TRADE_RETRO_ALGORITHM_VERSION
+            existing.algorithm_version in TRADE_RETRO_DETERMINISTIC_VERSIONS
             and existing.period_start == start
             and existing.period_end == end
             and requested_llm is use_llm
@@ -773,25 +1021,34 @@ class TradeRetroService:
                         plan_id=plan.plan_id if plan else None,
                     )
                 )
-            reentries = tuple(
-                current.provider_transaction_id
-                for index, current in enumerate(ordered)
-                if current.side is AccountTransactionSide.BUY
-                and any(
-                    previous.side is AccountTransactionSide.SELL
-                    and previous.occurred_at.date() == current.occurred_at.date()
-                    for previous in ordered[:index]
-                )
-            )
+            _, market, _ = parse_instrument_id(instrument_id)
+            first_sale: dict[tuple[VendorId, str, str, date], datetime] = {}
+            reentries: list[str] = []
+            for item in ordered:
+                local_day = market_local_date(market, item.occurred_at)
+                if local_day is None:
+                    continue
+                key = (item.provider, item.account_ref, item.currency, local_day)
+                if item.side is AccountTransactionSide.SELL:
+                    first_sale.setdefault(key, item.occurred_at)
+                elif (
+                    item.side is AccountTransactionSide.BUY
+                    and (sold_at := first_sale.get(key)) is not None
+                    and sold_at < item.occurred_at
+                ):
+                    reentries.append(item.provider_transaction_id)
             if reentries:
                 findings.append(
                     TradeRetroFinding(
                         code="SAME_DAY_REENTRY",
                         severity=TradeRetroSeverity.MEDIUM,
                         title="卖出后同日重新买入",
-                        detail="同日反向再入场可能是计划执行，也可能是情绪性反复，需要人工复核。",
+                        detail=(
+                            "同一券商、账户及币种，在市场当地日历日先卖后买。"
+                            "请复核原因及当时计划。"
+                        ),
                         instrument_id=instrument_id,
-                        transaction_ids=reentries,
+                        transaction_ids=tuple(reentries),
                         plan_id=plan.plan_id if plan else None,
                     )
                 )

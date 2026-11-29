@@ -14,6 +14,25 @@ import { envelopeData, listOf, postApi, useApi } from "../lib/api";
 type Dict = Record<string, unknown>;
 type ConfirmationState = { title: string; description: string; confirmLabel?: string; tone?: "default" | "warning"; onConfirm: () => void };
 
+const oauthFailureReasons: Record<string, string> = {
+  SCHWAB_OAUTH_BROWSER_OPEN_FAILED: "The authorization browser could not be opened.",
+  SCHWAB_OAUTH_FLOW_CANCELLED: "The authorization flow was cancelled.",
+  SCHWAB_OAUTH_DEPENDENCY_UNAVAILABLE: "A required authorization dependency is unavailable.",
+  SCHWAB_OAUTH_PROXY_FAILED: "The authorization proxy connection failed.",
+  SCHWAB_OAUTH_NETWORK_TIMEOUT: "An authorization network request timed out.",
+  SCHWAB_OAUTH_NETWORK_FAILED: "An authorization network request failed.",
+  SCHWAB_OAUTH_LOCAL_PERMISSION_DENIED: "A local authorization file operation was denied.",
+  SCHWAB_OAUTH_LOCAL_IO_FAILED: "A local authorization file operation failed.",
+  SCHWAB_OAUTH_CALLBACK_TIMEOUT: "The local callback was not received within five minutes.",
+  SCHWAB_OAUTH_CALLBACK_SERVER_EXITED: "The local callback server stopped before authorization completed.",
+  SCHWAB_OAUTH_STATE_MISMATCH: "The callback did not match this authorization flow. It may belong to an older tab.",
+  SCHWAB_OAUTH_CODE_REJECTED: "Schwab rejected the authorization code. It may have expired or already been used.",
+  SCHWAB_OAUTH_CLIENT_REJECTED: "Schwab rejected the configured application's credentials or authorization.",
+  SCHWAB_OAUTH_ACCESS_DENIED: "Schwab authorization was denied.",
+  SCHWAB_OAUTH_CODE_MISSING: "The callback did not contain an authorization code.",
+  SCHWAB_OAUTH_PROVIDER_REJECTED: "Schwab rejected the authorization request.",
+};
+
 function durationLabel(value: unknown): string {
   const seconds = Number(value);
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
@@ -23,8 +42,11 @@ function durationLabel(value: unknown): string {
 }
 
 export default function OperationsPage() {
-  const result = useApi<Dict>("/api/operations");
+  const result = useApi<Dict>("/api/operations?include_backups=false");
   const oauthResult = useApi<Dict>("/api/schwab/oauth");
+  const [readBackups, setReadBackups] = useState(false);
+  const backupResult = useApi<Dict>("/api/maintenance/backups", { enabled: readBackups });
+  const backupInventory = envelopeData<Dict>(backupResult.data);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionResult, setActionResult] = useState<unknown>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -34,6 +56,7 @@ export default function OperationsPage() {
   const oauthFlow = oauthResult.data?.flow as Dict | undefined;
   const oauth = (oauthResult.data?.token_health as Dict | undefined)
     ?? (sync?.schwab_oauth as Dict | undefined);
+  const oauthHealthState = oauth?.state;
   const oauthFlowState = String(oauthFlow?.state ?? "IDLE");
   const oauthConfigured = oauthResult.data?.configured !== false;
   const oauthRetryRequiresConfirmation = oauthFlow?.retry_requires_confirmation === true;
@@ -70,6 +93,7 @@ export default function OperationsPage() {
       });
       setActionResult(value);
       result.refresh();
+      if (action === "database_backup" && readBackups) backupResult.refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Operation failed");
     } finally {
@@ -124,22 +148,24 @@ export default function OperationsPage() {
     });
   }
 
-  const oauthHealthLabel = oauth?.state === "EXPIRING"
+  const oauthHealthLabel = oauthHealthState === "EXPIRING"
     ? "Reauthorize soon"
-    : oauth?.action_required
+    : oauthHealthState === "REAUTH_REQUIRED" || oauth?.action_required
       ? "Action required"
       : "No action required";
   const oauthFlowMessage = oauthFlowState === "ACTIVE"
     ? "Waiting for the Schwab callback. Check the default browser on the Mac running Trading Partner; the authorization page may be in another window. Do not start another flow."
     : oauthFlowState === "SUCCEEDED"
-      ? "Reauthorization succeeded and the new token was stored securely."
+      ? oauthHealthState === "REAUTH_REQUIRED"
+        ? "Schwab requires reauthorization to resume API access."
+        : "The last reauthorization completed successfully."
       : oauthFlowState === "FAILED" || oauthFlowState === "INTERRUPTED"
-        ? "The previous authorization did not complete. Close the old tab before starting a new flow."
+        ? `${oauthFailureReasons[String(oauthFlow?.message_code ?? "")] ?? "The previous authorization did not complete; no specific failure reason was recorded."} Receiving a callback alone does not confirm that a new token was stored. Close the old tab before starting a new flow.`
         : "A manual start creates exactly one authorization flow.";
 
   return (
     <ConsoleShell active="operations" pageActions={<PageActionMenu ariaLabel="Operations Page Actions" items={[
-      { id: "refresh", label: result.loading ? "Refreshing…" : "Refresh", description: "Reload local operational state", icon: <RefreshCw aria-hidden="true" className={result.loading ? "spin" : undefined} />, disabled: result.loading, onSelect: result.refresh },
+      { id: "refresh", label: result.loading ? "Refreshing…" : "Refresh", description: "Reload local operational state", icon: <RefreshCw aria-hidden="true" className={result.loading ? "spin" : undefined} />, disabled: result.loading, onSelect: () => { result.refresh(); oauthResult.refresh(); } },
     ]} />}>
       <ObservationRefreshStatus />
       <DataBoundary loading={result.loading} error={result.error}>
@@ -169,7 +195,7 @@ export default function OperationsPage() {
             <dl className="detail-list"><div><dt>Accounts</dt><dd>{String(sync?.portfolio_status ?? "—")}</dd></div><div><dt>Watchlist</dt><dd>{String(sync?.watchlist_status ?? "—")}</dd></div><div><dt>Attempts</dt><dd>{String(sync?.attempt_count ?? 0)}</dd></div><div><dt>Scheduled For</dt><dd>{formatDate(sync?.expected_scheduled_for)}</dd></div></dl>
           </Card>
           <Card className="span-3" kicker="SCHWAB OAUTH" title="Authorization Health">
-            <div className="operation-hero compact"><Badge value={String(oauth?.state ?? "—")} /><strong>{oauthHealthLabel}</strong><span>Reauthorize By {formatDate(oauth?.reauthorization_due_at)}</span></div>
+            <div className="operation-hero compact"><Badge value={String(oauthHealthState ?? "—")} /><strong>{oauthHealthLabel}</strong><span>Reauthorize By {formatDate(oauth?.reauthorization_due_at)}</span></div>
             <div className="oauth-control">
               <div><span>Authorization Flow</span><Badge value={oauthConfigured ? oauthFlowState : "NOT CONFIGURED"} /></div>
               <p>{oauthFlowMessage}</p>
@@ -202,8 +228,17 @@ export default function OperationsPage() {
             <div className="big-number">{formatBytes(maintenance?.database_bytes)}</div><p className="mono muted">{String(maintenance?.database_filename ?? "—")}</p>
             <dl className="detail-list"><div><dt>Tables</dt><dd>{tableCounts.length}</dd></div><div><dt>Provider Cache</dt><dd>{String(maintenance?.provider_cache_total ?? 0)}</dd></div><div><dt>Expired</dt><dd>{String(maintenance?.provider_cache_expired ?? 0)}</dd></div></dl>
           </Card>
-          <Card className="span-4" kicker="BACKUPS & ARTIFACTS" title="Data Protection">
-            <div className="metric-pairs single"><MetricTile label="SQLite Backups" value={String(maintenance?.backup_files ?? 0)} detail={<>Latest {formatDate(maintenance?.latest_backup_at)}</>} /></div>
+          <Card className="span-4" kicker="BACKUPS & ARTIFACTS" title="Data Protection" action={
+            <ActionButton busy={readBackups && backupResult.loading} onClick={() => {
+              if (readBackups) backupResult.refresh();
+              else setReadBackups(true);
+            }}>Read Backup Inventory</ActionButton>
+          }>
+            {readBackups && backupResult.loading ? <p role="status">Reading backup inventory…</p>
+              : readBackups && backupResult.error ? <ErrorNote>Backup inventory is unavailable. Try again.</ErrorNote>
+              : readBackups && backupInventory ? <div className="metric-pairs single">
+                <MetricTile label="SQLite Backups" value={String(backupInventory.backup_files)} detail={<>Latest {formatDate(backupInventory.latest_backup_at)}</>} />
+              </div> : null}
             <code className="command-block">uv run trading-partner-maintenance backup</code>
           </Card>
           <Card className="span-4" kicker="RETENTION" title="Retention Policy">

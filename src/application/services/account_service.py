@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime, time
 
+from application.dto.portfolio_budget import PortfolioBudgetAccountInput
 from application.ports.account_provider import AccountProvider
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
 from application.ports.clock import Clock
@@ -18,6 +19,36 @@ from domain.common.errors import (
 )
 from domain.common.time import require_aware_datetime
 from domain.portfolio.models import AccountSnapshot
+
+
+def require_saved_account(
+    account: PortfolioBudgetAccountInput, snapshot: AccountSnapshot | None,
+) -> AccountSnapshot:
+    if snapshot is None or (
+        snapshot.snapshot_id, snapshot.provider, snapshot.environment, snapshot.account_ref,
+    ) != (account.snapshot_id, account.provider, account.environment, account.account_ref):
+        raise DataContractError("The exact saved account identity is unavailable")
+    return snapshot
+
+
+def resolve_saved_accounts(
+    repository: AccountSnapshotRepository, accounts: tuple[PortfolioBudgetAccountInput, ...],
+) -> tuple[AccountSnapshot, ...]:
+    saved = repository.get_accounts(tuple(account.snapshot_id for account in accounts))
+    return tuple(
+        require_saved_account(account, saved.get(account.snapshot_id)) for account in accounts
+    )
+
+
+def saved_accounts_at_date(
+    repository: AccountSnapshotRepository, through: date | None, now: datetime,
+) -> tuple[AccountSnapshot, ...]:
+    if through is None:
+        return repository.latest_accounts()
+    if through > now.astimezone(UTC).date():
+        raise DataContractError("Choose today or an earlier UTC snapshot date")
+    cutoff = min(now, datetime.combine(through, time.max, UTC))
+    return repository.latest_accounts(visible_through=cutoff)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,9 +134,10 @@ class AccountService:
             return latest
         if len(snapshot_ids) != len(set(snapshot_ids)):
             raise DataContractError("account snapshot ids must be unique")
+        saved = self._repository.get_accounts(snapshot_ids)
         resolved: list[AccountSnapshot] = []
         for snapshot_id in snapshot_ids:
-            snapshot = self._repository.get_account(snapshot_id)
+            snapshot = saved.get(snapshot_id)
             if snapshot is None:
                 raise AccountSnapshotNotFound(
                     "Account snapshot was not found", details={"snapshot_id": snapshot_id}

@@ -13,6 +13,8 @@ from domain.performance.enums import (
     DailyEquityMaterializationMode,
 )
 
+DAILY_EQUITY_NAV_VERSION = "daily_equity_v2"
+
 
 def _text(value: object, field: str, maximum: int) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > maximum:

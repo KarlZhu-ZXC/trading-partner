@@ -1,5 +1,7 @@
 """Single source of truth for the sole public MCP inventory."""
 
+SURFACE_SCHEMA_VERSION = "mcp-vnext-shadow-v19"
+
 # Stable internal business identities; only PUBLIC_TOOL_NAMES are MCP entry tools.
 MCP_VNEXT_TOOL_NAMES = frozenset(
     {

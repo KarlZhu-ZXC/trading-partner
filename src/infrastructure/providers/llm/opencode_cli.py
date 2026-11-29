@@ -28,6 +28,7 @@ from domain.common.errors import (
     ProviderUnavailableError,
     TradingPartnerError,
 )
+from infrastructure.providers.llm.note_output_compat import normalize_note_ordinals
 
 NOTE_CLI_MODELS = frozenset(
     {
@@ -37,6 +38,8 @@ NOTE_CLI_MODELS = frozenset(
         "step-5-preview-free",
         "deepseek-v4.1-flash-free",
         "glm-5.3-flash-free",
+        "minimax-m3.1-flash-free",
+        "beam-free",
     }
 )
 _LOGGER = logging.getLogger(__name__)
@@ -57,6 +60,8 @@ _REASONING_MODELS = frozenset(
         "deepseek-v4.1-flash-free",
         "glm-5.3-flash-free",
         "longcat-2.5-preview-free",
+        "minimax-m3.1-flash-free",
+        "beam-free",
     }
 )
 _ENV_KEYS = frozenset(
@@ -101,6 +106,7 @@ class OpenCodeCliNoteProvider:
                 raise DataContractError("Note CLI requires an HTTP(S) proxy URL")
         self._proxy_url = proxy_url
         self._semaphore = asyncio.Semaphore(1)
+        self.output_adaptations: list[dict[str, object]] = []
 
     async def aclose(self) -> None:
         """Each request owns and releases its process and temporary storage."""
@@ -340,6 +346,11 @@ class OpenCodeCliNoteProvider:
                 if status is not None and 100 <= status <= 599:
                     details["status_code"] = status
                 name = error.get("name") if isinstance(error, dict) else None
+                free_tier_restricted = name == "FreeTierError" or (
+                    isinstance(message, str) and "free tier can only be used" in message.lower()
+                )
+                if free_tier_restricted:
+                    details["access_reason"] = "FREE_TIER_RESTRICTION"
                 if isinstance(name, str) and name in {
                     "APIError",
                     "UnknownError",
@@ -350,6 +361,8 @@ class OpenCodeCliNoteProvider:
                 error_type: type[TradingPartnerError]
                 if name == "ProviderModelNotFoundError":
                     error_type = ProviderNotConfigured
+                elif free_tier_restricted:
+                    error_type = ProviderRequestRejectedError
                 elif status == 429:
                     error_type = ProviderRateLimitError
                 elif status in {401, 403}:
@@ -408,8 +421,12 @@ class OpenCodeCliNoteProvider:
             text = text[8:-4].strip()
         # The application still parses JSON and applies the authoritative
         # schema and attribution validator, including its one repair attempt.
-        return ModelResponse(
+        response = ModelResponse(
             tool_calls=(ModelToolCall(id="note_cli_result", name=_TOOL, arguments=text),),
             model=self.model,
             finish_reason="stop",
         )
+        if self.model == "minimax-m3.1-flash-free":
+            response, receipts = normalize_note_ordinals(response)
+            self.output_adaptations = (self.output_adaptations + receipts)[-2:]
+        return response

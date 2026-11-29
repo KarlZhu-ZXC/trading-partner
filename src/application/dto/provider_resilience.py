@@ -9,35 +9,10 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 
+from application.dto.provider_state import _require_nonnegative_int, _require_positive_int
 from domain.common.enums import DataCategory, VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
-
-
-def _require_positive_int(value: int, *, field_name: str) -> None:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise DataContractError(
-            f"{field_name} must be an int",
-            details={"field": field_name, "type": type(value).__name__},
-        )
-    if value <= 0:
-        raise DataContractError(
-            f"{field_name} must be positive",
-            details={"field": field_name},
-        )
-
-
-def _require_nonnegative_int(value: int, *, field_name: str) -> None:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise DataContractError(
-            f"{field_name} must be an int",
-            details={"field": field_name, "type": type(value).__name__},
-        )
-    if value < 0:
-        raise DataContractError(
-            f"{field_name} must be nonnegative",
-            details={"field": field_name},
-        )
 
 
 @dataclass(frozen=True, slots=True)

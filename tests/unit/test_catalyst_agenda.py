@@ -416,13 +416,23 @@ def test_cancel_appends_and_stale_writer_is_rejected() -> None:
             action=AgendaMutationAction.CANCEL,
             item_id=created.data.agenda_item_id,
             expected_version=1,
-            payload=AgendaCancelPayload(cancellation_reason="Company cancelled the event."),
+            payload=AgendaCancelPayload(
+                cancellation_reason="Company cancelled the event.",
+                source_reference="issuer notice 2026-021",
+            ),
             key="agenda-cancel-1",
         )
     )
     assert cancelled.ok and cancelled.data is not None
     assert cancelled.data.status is AgendaItemStatus.CANCELLED
+    assert cancelled.data.source_reference == "issuer notice 2026-021"
+    assert created.data.source_reference != cancelled.data.source_reference
     assert len(repository.values) == 2
+    exact = service.query(AgendaQueryInput(agenda_item_id=created.data.agenda_item_id))
+    assert exact.ok and exact.data is not None
+    assert [(item.version, item.status) for item in exact.data.items] == [
+        (2, AgendaItemStatus.CANCELLED)
+    ]
     stale = service.manage(
         _mutation(
             action=AgendaMutationAction.REVISE,
@@ -615,9 +625,7 @@ def test_query_returns_overdue_item_and_reverify_warning() -> None:
     clock = FixedClock(NOW)
     service = _service(repository, clock)
     old = NOW - timedelta(days=10)
-    created = service.manage(
-        _mutation(payload=_payload(start=old, end=old, verified_at=old))
-    )
+    created = service.manage(_mutation(payload=_payload(start=old, end=old, verified_at=old)))
     assert created.ok
     result = service.query(AgendaQueryInput())
     assert result.ok and result.data is not None
@@ -643,9 +651,7 @@ def test_no_visible_item_is_coverage_unavailable_not_no_catalysts() -> None:
         )
     )
     result = _service(repository).query(
-        AgendaQueryInput(
-            filters=AgendaQueryFilters(scopes=(AgendaScopeReason.PORTFOLIO,))
-        )
+        AgendaQueryInput(filters=AgendaQueryFilters(scopes=(AgendaScopeReason.PORTFOLIO,)))
     )
     assert result.ok and result.data is not None
     assert result.data.items == ()
@@ -779,10 +785,12 @@ def test_sql_repository_persists_versions_and_blocks_updates() -> None:
     repository.append_version(second, expected_version=1)
     assert [item.version for item in repository.list_visible(as_of=NOW)] == [1, 2]
     with Session(engine) as session:
-        row = session.scalar(select(CatalystAgendaVersionRow).where(
-            CatalystAgendaVersionRow.agenda_item_id == ITEM_ID,
-            CatalystAgendaVersionRow.version == 1,
-        ))
+        row = session.scalar(
+            select(CatalystAgendaVersionRow).where(
+                CatalystAgendaVersionRow.agenda_item_id == ITEM_ID,
+                CatalystAgendaVersionRow.version == 1,
+            )
+        )
         assert row is not None
         row.title = "Forbidden mutation"
         with pytest.raises(ImmutableResearchRecord, match="immutable"):

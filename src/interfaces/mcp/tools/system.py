@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from bootstrap import ApplicationContainer
+from interfaces.mcp.tool_inventory import SURFACE_SCHEMA_VERSION
 from interfaces.mcp.validation import unexpected_failure as _unexpected_failure
 
 
@@ -14,7 +15,7 @@ def build_system_adapters(
     *,
     surface_profile: str,
     public_tool_count: int,
-    surface_schema_version: str = "mcp-vnext-shadow-v14",
+    surface_schema_version: str = SURFACE_SCHEMA_VERSION,
 ) -> SimpleNamespace:
     """Build the compact system adapter."""
 

@@ -53,7 +53,7 @@ def test_ta_lib_engine_and_png_renderer() -> None:
     assert metrics["vwma_20"] is not None
     assert analysis.bar_count == 260
     assert analysis.smart_money is not None
-    assert analysis.smart_money.algorithm_version == "tp_smc_v1"
+    assert analysis.smart_money.algorithm_version == "tp_smc_v3"
     assert analysis.smart_money.atr_200_ready is True
     assert analysis.smart_money.limitations == ()
     assert all(level.basis == "five_bar_swing_cluster_within_0.75_atr" for level in analysis.levels)
@@ -78,10 +78,23 @@ def test_ta_lib_engine_and_png_renderer() -> None:
     assert dto.bar_as_of == analysis.bar_as_of
     assert dto.indicators.rsi_14 == metrics["rsi_14"]
     assert dto.indicators.vwma == metrics["vwma_20"]
-    assert dto.algorithm_version == "tp_technical_v3"
+    assert dto.algorithm_version == "tp_technical_v6"
     assert dto.timeframes[0].smart_money is not None
     assert dto.bars is None
     assert dto.bars_interval is None
+
+
+def test_signed_displacement_uses_the_previous_atr_even_for_a_wide_current_bar() -> None:
+    bars = tuple(
+        replace(bar, open=Decimal(100), high=Decimal(101), low=Decimal(99), close=Decimal(100))
+        for bar in _bars(30)
+    )
+    last = replace(
+        bars[-1], open=Decimal(100), high=Decimal(110), low=Decimal(90), close=Decimal(94)
+    )
+    frame = TALibIndicatorEngine().analyze((*bars[:-1], last), interval="1d")
+    metric = next(item for item in frame.metrics if item.name == "signed_body_prior_atr_14")
+    assert metric.value == Decimal(-3)  # -6 against the prior 2-point ATR
 
 
 def test_png_renderer_reports_missing_optional_chart_extra(
@@ -208,3 +221,26 @@ def test_png_carries_visible_smc_limitations_when_atr_is_ready(
     visible = " ".join(" ".join(footers).split())
     assert all(message in visible for message in expected)
     assert "has not been historically validated" in visible
+
+
+def test_breaker_png_zone_starts_at_flip_confirmation(monkeypatch):
+    from matplotlib.axes import Axes
+    from test_smart_money_engine import _bars as structure_bars
+
+    bars = structure_bars()[:131]
+    analysis = TALibIndicatorEngine().analyze(bars, interval="1d")
+    assert analysis.smart_money is not None
+    block, = analysis.smart_money.breaker_blocks
+    assert block.confirmed_at == bars[130].timestamp
+    anchors = []
+    annotate = Axes.annotate
+
+    def inspect(axis, text, xy, *args, **kwargs):
+        if text == "BB":
+            anchors.append(xy[0] == len(axis.lines[0].get_xdata()) - 1)
+        return annotate(axis, text, xy, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "annotate", inspect)
+    png = MatplotlibChartRenderer().render(instrument_id="equity:US:TEST", bars=bars,
+                                           analysis=analysis)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and anchors == [True]

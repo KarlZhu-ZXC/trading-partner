@@ -13,11 +13,10 @@ Discovered request shapes (runtime calls DCE directly; no AKShare dependency):
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -29,8 +28,13 @@ from domain.cross_asset.dce_identity import (
     parse_dce_lh_contract_code,
 )
 from domain.cross_asset.enums import SettlementStatus
+from infrastructure.providers.common.response_values import (
+    optional_exchange_decimal,
+    parse_json_decimal,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
+_DCE_EXTRA_DECIMAL_BLANKS = frozenset({"—", "－"})
 _YYYYMMDD_RE = re.compile(r"^\d{8}$")
 _SUMMARY_MARKERS = ("小计", "总计", "合计", "subtotal", "total")
 _MAX_JSON_BYTES = 8_000_000
@@ -86,27 +90,6 @@ def _contract(
     return DataContractError(message, details=details)
 
 
-def _reject_duplicate_object_pairs(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    out: dict[str, object] = {}
-    for key, value in pairs:
-        if key in out:
-            raise DataContractError(
-                "JSON object contains duplicate keys",
-                details={"field": "json", "rule": "duplicate_key"},
-            )
-        out[key] = value
-    return out
-
-
-def _reject_nonfinite_constant(name: str) -> None:
-    raise DataContractError(
-        "JSON non-finite constant is not allowed",
-        details={"field": "json", "rule": "no_nan_infinity", "constant": name},
-    )
-
-
 def loads_dce_json(body: bytes, *, operation: str) -> Any:
     if not isinstance(body, (bytes, bytearray)):
         raise _contract(
@@ -144,16 +127,8 @@ def loads_dce_json(body: bytes, *, operation: str) -> Any:
             rule="html_body",
         )
     try:
-        return json.loads(
-            text,
-            parse_float=Decimal,
-            parse_int=int,
-            parse_constant=_reject_nonfinite_constant,
-            object_pairs_hook=_reject_duplicate_object_pairs,
-        )
-    except DataContractError:
-        raise
-    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        return parse_json_decimal(text)
+    except (TypeError, ValueError) as exc:
         raise _contract(
             "DCE response body is not valid JSON",
             operation=operation,
@@ -161,83 +136,11 @@ def loads_dce_json(body: bytes, *, operation: str) -> Any:
         ) from exc
 
 
-def _as_decimal(value: object, *, field: str, operation: str) -> Decimal:
-    if value is None:
-        raise _contract(
-            f"{field} is required",
-            operation=operation,
-            rule="required",
-            field=field,
-        )
-    if type(value) is Decimal:
-        if not value.is_finite():
-            raise _contract(
-                f"{field} must be finite",
-                operation=operation,
-                rule="finite_decimal",
-                field=field,
-            )
-        return value
-    if type(value) is int and not isinstance(value, bool):
-        return Decimal(value)
-    if isinstance(value, str):
-        compact = value.strip().replace(",", "").replace("'", "")
-        if not compact or compact in {"-", "--", "N/A", "n/a", "—", "－"}:
-            raise _contract(
-                f"{field} is blank",
-                operation=operation,
-                rule="blank_decimal",
-                field=field,
-            )
-        try:
-            parsed = Decimal(compact)
-        except (InvalidOperation, ValueError) as exc:
-            raise _contract(
-                f"{field} is not a valid decimal",
-                operation=operation,
-                rule="decimal_parse",
-                field=field,
-            ) from exc
-        if not parsed.is_finite():
-            raise _contract(
-                f"{field} must be finite",
-                operation=operation,
-                rule="finite_decimal",
-                field=field,
-            )
-        return parsed
-    raise _contract(
-        f"{field} has unsupported type",
-        operation=operation,
-        rule="decimal_type",
-        field=field,
-        type=type(value).__name__,
-    )
-
-
 def _optional_decimal(value: object, *, field: str, operation: str) -> Decimal | None:
-    if value is None:
-        return None
-    if isinstance(value, str) and not value.strip():
-        return None
-    if isinstance(value, str) and value.strip() in {
-        "-",
-        "--",
-        "N/A",
-        "n/a",
-        "—",
-        "－",
-    }:
-        return None
-    number = _as_decimal(value, field=field, operation=operation)
-    if number < 0:
-        raise _contract(
-            f"{field} must be nonnegative",
-            operation=operation,
-            rule="nonnegative",
-            field=field,
-        )
-    return number
+    return optional_exchange_decimal(
+        value, field=field, operation=operation, vendor="dce_official",
+        extra_blanks=_DCE_EXTRA_DECIMAL_BLANKS,
+    )
 
 
 def _parse_yyyymmdd(value: object, *, field: str, operation: str) -> date | None:

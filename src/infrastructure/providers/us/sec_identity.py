@@ -7,22 +7,29 @@ stable ticker→CIK10 map. Shared by filings and companyfacts adapters.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, date, datetime
 from typing import Final
 
 from application.ports.http_transport import HttpRequest, HttpTransport
 from domain.common.enums import VendorId
 from domain.common.errors import DataContractError, NoMarketData
+from infrastructure.providers.common.response_values import (
+    content_type_matches,
+    loads_json_decimal,
+)
 from infrastructure.providers.us.sec_common import (
     JSON_CONTENT_TYPES,
     TICKERS_URL,
-    content_type_ok,
-    loads_sec_json_strict,
     pad_cik,
     raise_for_sec_http_status,
     sec_contract,
 )
 
 _OPERATION: Final[str] = "company_tickers"
+# Verified by the FY2024 10-K and the merger closing 8-K, respectively.
+# SEC accessions 0000915912-25-000005 and 0001104659-26-097833.
+_AVB_FILING_WINDOW = (date(2025, 2, 27), date(2026, 8, 17))
+_AVB_CIK = "0000915912"
 
 
 class SECIdentityResolver:
@@ -60,9 +67,20 @@ class SECIdentityResolver:
         self._ticker_map: dict[str, str] | None = None
         self._lock = asyncio.Lock()
 
-    async def resolve_cik(self, symbol: str) -> str:
+    async def resolve_cik(self, symbol: str, *, statement_cutoff: datetime | None = None) -> str:
         mapping = await self._load_ticker_map()
-        cik = mapping.get(symbol.strip().upper())
+        symbol = symbol.strip().upper()
+        cik = mapping.get(symbol)
+        if symbol == "AVB" and statement_cutoff is not None:
+            first, last = _AVB_FILING_WINDOW
+            if first <= statement_cutoff.astimezone(UTC).date() <= last:
+                if cik is not None and cik != _AVB_CIK:
+                    raise NoMarketData(
+                        "SEC ticker directory conflicts with the reviewed historical CIK",
+                        details={"vendor": VendorId.SEC_EDGAR.value, "operation": "resolve_cik",
+                                 "rule": "historical_identity_conflict"},
+                    )
+                return _AVB_CIK
         if cik is None:
             raise NoMarketData(
                 "SEC EDGAR has no CIK for symbol",
@@ -94,13 +112,13 @@ class SECIdentityResolver:
                 )
             )
             raise_for_sec_http_status(response.status_code, operation=_OPERATION)
-            if not content_type_ok(response.headers, JSON_CONTENT_TYPES):
+            if not content_type_matches(response.headers, JSON_CONTENT_TYPES):
                 raise sec_contract(
                     "SEC EDGAR response Content-Type is not acceptable",
                     operation=_OPERATION,
                     rule="content_type",
                 )
-            payload = loads_sec_json_strict(response.body)
+            payload = loads_json_decimal(response.body)
             if not isinstance(payload, dict):
                 raise sec_contract(
                     "company_tickers payload must be an object",

@@ -128,7 +128,3 @@ export function parseSseEvents(text) {
   }
   return { events, errors };
 }
-
-// The alias is convenient for small consumers and keeps the public parser
-// vocabulary obvious in tests and diagnostics.
-export const parseSseText = parseSseEvents;

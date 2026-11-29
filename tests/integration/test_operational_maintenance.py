@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
 
+from domain.common.errors import DataContractError
 from infrastructure.persistence.database import create_engine_from_url
 from infrastructure.persistence.operational_maintenance import SqliteOperationalMaintenance
 from infrastructure.persistence.sqlite_backup import SQLiteBackupService
@@ -88,7 +93,15 @@ def test_status_backup_and_expired_cache_prune(
     backup = service.backup()
     assert backup.filename.endswith(".db")
     assert backup.bytes > 0
-    assert (tmp_path / "backups" / backup.filename).stat().st_mode & 0o777 == 0o600
+    backup_path = tmp_path / "backups" / backup.filename
+    assert backup_path.stat().st_mode & 0o777 == 0o600
+    recovery_path = backup_path.parent / "saved-release" / "before.sqlite3"
+    SQLiteBackupService().restore(backup_path, recovery_path)
+    (backup_path.parent / "alias.sqlite3").symlink_to(recovery_path)
+    inventory = service.backup_inventory()
+    assert inventory.backup_files == 2 and inventory.latest_backup_at is not None
+    assert service.status().backup_files == inventory.backup_files
+    assert service.status(include_backups=False).backup_files is None
     engine.dispose()
 
 
@@ -107,8 +120,9 @@ def test_backup_restore_round_trip_isolated_destination(
     assert backup != restored
     assert backup_receipt.alembic_revision == restored_receipt.alembic_revision
     assert backup_receipt.schema_versions == restored_receipt.schema_versions
-    assert backup_receipt.alembic_revision == "0073_research_evidence_links"
+    assert backup_receipt.alembic_revision == "0077_transaction_order_source"
     assert restored.is_file()
+    assert backup.stat().st_mode & 0o777 == restored.stat().st_mode & 0o777 == 0o600
 
     restored_engine = create_engine_from_url(f"sqlite:///{restored}")
     try:
@@ -116,3 +130,121 @@ def test_backup_restore_round_trip_isolated_destination(
             assert connection.execute(text("SELECT 1")).scalar_one() == 1
     finally:
         restored_engine.dispose()
+
+
+def test_concurrent_restore_publishes_once_and_rejects_broken_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.db"
+    url = f"sqlite:///{source}"
+    _migrate(url, monkeypatch)
+    service = SQLiteBackupService()
+    backup = tmp_path / "backup #1?.db"
+    service.backup(url, backup)
+    target = tmp_path / "restore #1?.db"
+    publish = Barrier(2, timeout=5)
+    from infrastructure.persistence import sqlite_backup
+
+    link_file = sqlite_backup.os.link
+
+    def simultaneous_link(staged: Path, destination: Path) -> None:
+        assert not destination.exists()
+        assert staged.stat().st_mode & 0o777 == 0o600
+        publish.wait()
+        link_file(staged, destination)
+
+    monkeypatch.setattr(sqlite_backup.os, "link", simultaneous_link)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        copies = [pool.submit(service.restore, backup, target) for _ in range(2)]
+        assert sum(copy.exception() is None for copy in copies) == 1
+        assert isinstance(next(copy.exception() for copy in copies if copy.exception()),
+                          DataContractError)
+    with closing(sqlite3.connect(target.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    link = tmp_path / "unresolved.db"
+    missing = tmp_path / "missing.db"
+    link.symlink_to(missing)
+    with pytest.raises(DataContractError, match="already exists"):
+        service.restore(backup, link)
+    assert link.is_symlink() and not missing.exists()
+    assert not tuple(tmp_path.glob(".sqlite-copy-*"))
+
+
+def test_backup_and_restore_reject_orphaned_records(migrated_sqlite_url: str, tmp_path: Path):
+    source = Path(migrated_sqlite_url.removeprefix("sqlite:///"))
+    with closing(sqlite3.connect(source)) as database, database:
+        database.execute("PRAGMA foreign_keys=OFF")
+        database.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+        database.execute("CREATE TABLE child (id INTEGER REFERENCES parent(id))")
+        database.execute("INSERT INTO child VALUES (1)")
+        assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    service = SQLiteBackupService()
+    for action in (lambda dest: service.backup(migrated_sqlite_url, dest),
+                   lambda dest: service.restore(source, dest)):
+        target = tmp_path / "unverified.db"
+        with pytest.raises(DataContractError, match="foreign_key_check failed"):
+            action(target)
+        assert not target.exists()
+
+
+def test_backup_and_restore_reject_stale_wal_at_an_empty_target(
+    migrated_sqlite_url: str, tmp_path: Path,
+) -> None:
+    service = SQLiteBackupService()
+    backup = tmp_path / "backup.db"
+    service.backup(migrated_sqlite_url, backup)
+    target = tmp_path / "target.db"
+    service.restore(backup, target)
+    wal = target.with_name(target.name + "-wal")
+    with closing(sqlite3.connect(target)) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with connection:
+            connection.execute("UPDATE alembic_version SET version_num = 'stale_wal'")
+        target.rename(tmp_path / "previous.db")
+        for copy in (lambda: service.backup(migrated_sqlite_url, target),
+                     lambda: service.restore(backup, target)):
+            with pytest.raises(DataContractError, match="existing sidecars"):
+                copy()
+            assert not target.exists() and wal.is_file()
+
+    # A sidecar appearing during copy verification also blocks publication.
+    target = tmp_path / "late-target.db"
+    sidecar = target.with_name(target.name + "-journal")
+    original_receipt = service._receipt
+
+    def receipt(path):
+        result = original_receipt(path)
+        sidecar.touch()
+        return result
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(service, "_receipt", receipt)
+        with pytest.raises(DataContractError, match="existing sidecars"):
+            service.backup(migrated_sqlite_url, target)
+    assert not target.exists() and sidecar.is_file()
+
+
+def test_backup_and_restore_reject_ambiguous_migration_identity(
+    migrated_sqlite_url: str, tmp_path: Path,
+) -> None:
+    target = tmp_path / "unverified-schema.db"
+    fixture = tmp_path / "invalid.db"
+    service = SQLiteBackupService()
+    for statements, message in (
+        ("INSERT INTO alembic_version VALUES ('extra_head')", "exactly one Alembic head"),
+        ("UPDATE alembic_version SET version_num = ' '", "identity is incomplete"),
+        ("DELETE FROM alembic_version", "exactly one Alembic head"),
+        ("UPDATE schema_versions SET version = ' ' WHERE version = "
+         "(SELECT min(version) FROM schema_versions)", "identity is incomplete"),
+    ):
+        service.backup(migrated_sqlite_url, fixture)
+        with closing(sqlite3.connect(fixture)) as database, database:
+            database.execute(statements)
+            assert database.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        url = f"sqlite:///{fixture}"
+        with pytest.raises(DataContractError, match=message):
+            service.backup(url, target)
+        with pytest.raises(DataContractError, match=message):
+            service.restore(fixture, target)
+        assert not target.exists()
+        fixture.unlink()

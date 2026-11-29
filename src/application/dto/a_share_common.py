@@ -2,32 +2,15 @@
 
 from __future__ import annotations
 
-import re
-from datetime import date, datetime
-
 from pydantic import BaseModel, ConfigDict
 
 from domain.common.enums import AssetType, Market
 from domain.common.errors import TradingPartnerError
 from domain.common.values import parse_instrument_id
 
-_DATE_WIRE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
 
 class _FrozenForbid(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-def _require_exact_date_wire(value: object) -> object:
-    if value is None:
-        return value
-    if isinstance(value, datetime):
-        raise ValueError("must be an exact date, not datetime")
-    if isinstance(value, str) and not _DATE_WIRE_RE.fullmatch(value):
-        raise ValueError("must use YYYY-MM-DD date format")
-    if not isinstance(value, (date, str)):
-        raise ValueError("must be an exact date")
-    return value
 
 
 def _validate_a_share_instrument_id(

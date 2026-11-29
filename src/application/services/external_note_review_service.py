@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from application.dto.external_note_review import (
     ExternalNoteReviewDTO,
     ExternalNoteReviewMetricsDTO,
@@ -11,17 +13,20 @@ from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.external_note_review_repository import ExternalNoteReviewRepository
 from application.ports.id_generator import IdGenerator
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.services._research_support import UowFactory
+from application.services.note_instrument_scope import revision_instrument_id
 from domain.common.errors import (
     DataContractError,
     ExternalNoteReviewNotFound,
+    IdempotencyConflict,
     InvalidExternalNoteReviewTransition,
     InvalidResearchLink,
     PersistenceError,
 )
 from domain.common.ids import EntityIdPrefix
 from domain.external_note.enums import ExternalNoteReviewStatus, NoteCoverage
-from domain.external_note.models import ExternalNoteReview
+from domain.external_note.models import ExternalNoteReview, ExternalNoteRevision
 from domain.review_item.enums import ReviewItemSeverity, ReviewItemSourceType
 from domain.review_item.models import ReviewItemProjection
 
@@ -36,12 +41,23 @@ class ExternalNoteReviewService:
         research_uow_factory: UowFactory,
         clock: Clock,
         id_generator: IdGenerator,
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ) -> None:
         self._reviews = reviews
         self._notes = notes
         self._research_uow_factory = research_uow_factory
         self._clock = clock
         self._ids = id_generator
+        self._instruments = instruments
+
+    def _require_subject_scope(
+        self, revision: ExternalNoteRevision, subject_instrument: str | None,
+    ) -> None:
+        identity = self._notes.get(revision.note_id)
+        if identity is None or not subject_instrument or revision_instrument_id(
+            identity, revision, self._instruments,
+        ) != subject_instrument:
+            raise InvalidResearchLink("Observation revision does not match this Research Subject")
 
     def ensure_pending(
         self,
@@ -65,7 +81,8 @@ class ExternalNoteReviewService:
         normalized_subject = subject_id.strip() if subject_id is not None else None
         if normalized_subject:
             with self._research_uow_factory() as uow:
-                uow.subjects.get(normalized_subject)
+                subject = uow.subjects.get(normalized_subject)
+            self._require_subject_scope(revision, subject.primary_instrument_id)
         current = self._reviews.latest_for_revision(revision_id)
         if current is not None:
             if (
@@ -150,6 +167,25 @@ class ExternalNoteReviewService:
             raise InvalidExternalNoteReviewTransition(
                 "Human review may defer, adopt, or record no action"
             )
+        if request.actor not in {"user", "external_agent"}:
+            raise InvalidExternalNoteReviewTransition(
+                "Observation review actor must be user or external_agent"
+            )
+        recorded = self._reviews.get_by_idempotency_key(request.idempotency_key)
+        if recorded is not None:
+            if (
+                recorded.review_id != current.review_id
+                or recorded.note_revision_id != current.note_revision_id
+                or recorded.version != request.expected_version + 1
+                or recorded.status != status
+                or (request.subject_id is not None and request.subject_id != recorded.subject_id)
+                or recorded.decision_id != request.decision_id
+                or recorded.due_at != request.due_at
+                or recorded.actor != request.actor
+                or recorded.authorization_note != request.authorization_note
+            ):
+                raise IdempotencyConflict("Observation review idempotency key was reused")
+            return ExternalNoteReviewDTO.from_domain(recorded)
         if current.status not in {
             ExternalNoteReviewStatus.PENDING,
             ExternalNoteReviewStatus.DEFERRED,
@@ -157,23 +193,23 @@ class ExternalNoteReviewService:
             raise InvalidExternalNoteReviewTransition(
                 "A terminal Observation review cannot be changed"
             )
-        if request.actor not in {"user", "external_agent"}:
-            raise InvalidExternalNoteReviewTransition(
-                "Observation review actor must be user or external_agent"
-            )
         subject_id = request.subject_id or current.subject_id
-        if status in {
-            ExternalNoteReviewStatus.ADOPTED,
-            ExternalNoteReviewStatus.NO_ACTION,
-        }:
+        terminal = status in {ExternalNoteReviewStatus.ADOPTED, ExternalNoteReviewStatus.NO_ACTION}
+        if subject_id is not None and (terminal or subject_id != current.subject_id):
+            revision = self._notes.revision_by_id(current.note_revision_id)
+            if revision is None:
+                raise ExternalNoteReviewNotFound("Observation revision was not found")
+            with self._research_uow_factory() as uow:
+                subject = uow.subjects.get(subject_id)
+            self._require_subject_scope(revision, subject.primary_instrument_id)
+        if terminal:
             if subject_id is None or request.decision_id is None:
                 raise InvalidExternalNoteReviewTransition(
                     "A terminal review requires an exact Subject and Decision"
                 )
             with self._research_uow_factory() as uow:
-                subject = uow.subjects.get(subject_id)
                 decision = uow.decisions.get(request.decision_id)
-            if decision.subject_id != subject.subject_id:
+            if decision.subject_id != subject_id:
                 raise InvalidResearchLink(
                     "Observation review Decision belongs to another Research Subject"
                 )
@@ -185,7 +221,7 @@ class ExternalNoteReviewService:
             review_id=current.review_id,
             note_revision_id=current.note_revision_id,
             note_id=current.note_id,
-            version=current.version + 1,
+            version=request.expected_version + 1,
             status=status,
             subject_id=subject_id,
             decision_id=request.decision_id,
@@ -220,6 +256,14 @@ class ExternalNoteReviewService:
     def get_for_revision(self, note_revision_id: str) -> ExternalNoteReviewDTO | None:
         value = self._reviews.latest_for_revision(note_revision_id.strip())
         return ExternalNoteReviewDTO.from_domain(value) if value is not None else None
+
+    def get_for_revisions(
+        self, note_revision_ids: tuple[str, ...]
+    ) -> dict[str, ExternalNoteReviewDTO]:
+        return {
+            revision_id: ExternalNoteReviewDTO.from_domain(value)
+            for revision_id, value in self._reviews.latest_for_revisions(note_revision_ids).items()
+        }
 
     def pending_projections(
         self, *, limit: int = 100, offset: int = 0

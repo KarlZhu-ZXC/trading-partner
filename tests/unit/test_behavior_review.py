@@ -169,3 +169,31 @@ def test_sqlalchemy_repository_is_append_only_and_idempotent() -> None:
     assert repository.get_run_by_idempotency_key(run.idempotency_key) == run
     assert repository.list_runs(limit=10) == (run,)
     assert repository.list_action_observations() == run.action_observations
+
+
+def test_previous_observation_reads_the_saved_link_outside_the_history_limit() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    repository = SqlAlchemyBehaviorReviewRepository(engine)
+    calculator = BehaviorReviewRunCalculator()
+    first = repository.append_run(calculator.calculate(
+        run_id="behavior_review_prior",
+        cohort=_cohort(T0),
+        generated_at=T0,
+        current_actions=(_action(),),
+        idempotency_key="review-prior",
+    ))
+    at = T0 + timedelta(days=7)
+    next_run = repository.append_run(calculator.calculate(
+        run_id="behavior_review_next",
+        cohort=_cohort(at, cycle_ids=("cycle_2",)),
+        generated_at=at,
+        current_actions=(_action(),),
+        prior_observations=first.action_observations,
+        idempotency_key="review-next",
+    ))
+    prior, = first.action_observations
+    current, = next_run.action_observations
+    assert repository.list_runs(limit=1) == (next_run,)
+    assert repository.previous_observation(current.observation_id) == (first.cohort, prior)
+    assert repository.previous_observation(prior.observation_id) is None

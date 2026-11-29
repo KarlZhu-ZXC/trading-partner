@@ -60,6 +60,7 @@ _SEARCH_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("组合", ("portfolio_get", "positions", "exposure")),
     ("账户", ("portfolio_get", "positions", "transactions")),
     ("交易记录", ("portfolio_get", "transactions")),
+    ("成交复盘", ("fill_cycle_review",)),
     ("自选", ("watchlist_get", "groups", "items")),
     ("关注", ("watchlist_get", "items")),
     ("监控", ("monitor_read", "dashboard", "definitions", "runs", "events")),
@@ -157,10 +158,6 @@ _ROUTING_SENSITIVE_TERMS = frozenset(
 
 class AgentCapabilityAccessDeniedError(PermissionError):
     """The operation exists but is not auto-readable by Agent-A."""
-
-
-class AgentToolResultError(RuntimeError):
-    """Safe typed error raised only when result compaction cannot proceed."""
 
 
 _safe_code = safe_code

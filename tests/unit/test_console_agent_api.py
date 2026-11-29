@@ -1397,3 +1397,331 @@ async def test_connected_stream_still_delivers_events_and_finishes() -> None:
     assert b"later 1" in chunks[-1]
     assert runtime.persisted == ["durable turn completed"]
     assert runtime.cancelled is False
+
+
+def _scoped_api_context():
+    from application.dto.association_suggestions import AssociationContext
+
+    return AssociationContext.model_validate(
+        {
+            "subject_id": "case_scoped",
+            "owner_principal": AGENT_OWNER_PRINCIPAL,
+            "source": {
+                "kind": "EVIDENCE",
+                "source_id": "evidence_01900000-0000-7000-8000-000000000001",
+            },
+            "source_locator": {"kind": "EVIDENCE_TEXT", "fingerprint": "a" * 64},
+            "source_reviewed_as_of": "2026-01-01T00:00:00Z",
+            "targets": [
+                {
+                    "target_index": 1,
+                    "thesis_id": "thesis_scoped",
+                    "thesis_revision_id": "revision_scoped",
+                    "revision_no": 1,
+                    "assumption_id": "assumption_scoped",
+                    "fingerprint": "b" * 64,
+                }
+            ],
+            "material_fingerprint": "c" * 64,
+        }
+    )
+
+
+def _seed_association_api(repository, conversation_id):
+    from application.dto.association_runtime import (
+        AssociationRequestReceipt,
+        AssociationResultReceipt,
+    )
+    from application.dto.association_suggestions import AssociationSuggestionEnvelope
+    from application.services.agent_answer_protocol import render_agent_answer
+    from application.services.association_finalization import association_answer
+
+    context = _scoped_api_context()
+    origin = AssociationRequestReceipt(
+        context=context,
+        provider_id="default",
+        model="scoped-model",
+        private_content_authorized=True,
+    )
+    result = AssociationResultReceipt(
+        context=context,
+        provider_id="default",
+        model="scoped-model",
+        user_message_id="scoped_user",
+        turn_id="scoped_turn",
+        result=AssociationSuggestionEnvelope.model_validate(
+            {
+                "suggestions": [
+                    {
+                        "target_index": 1,
+                        "stance": "uncertain",
+                        "rationale": "Synthetic rationale",
+                        "limitations": "Limited source",
+                    }
+                ],
+                "explanation": "Review needed",
+            }
+        ),
+    )
+    now = datetime.now(UTC)
+    for identifier, role, receipt in [
+        ("scoped_user", AgentMessageRole.USER, origin),
+        ("scoped_answer", AgentMessageRole.ASSISTANT, result),
+    ]:
+        repository.append_message(
+            AgentMessage(
+                message_id=identifier,
+                conversation_id=conversation_id,
+                role=role,
+                channel=AgentChannel.CONSOLE,
+                content=(
+                    render_agent_answer(association_answer(result.result, context))
+                    if role is AgentMessageRole.ASSISTANT
+                    else "Synthetic selected text"
+                ),
+                external_message_ref=f"association:{identifier}",
+                model_receipt_json=json.dumps({"association": receipt.model_dump(mode="json")}),
+                created_at=now,
+            )
+        )
+    repository.create_turn(
+        AgentTurn(
+            turn_id="scoped_turn",
+            conversation_id=conversation_id,
+            user_message_id="scoped_user",
+            assistant_message_id="scoped_answer",
+            channel=AgentChannel.CONSOLE,
+            status=AgentTurnStatus.COMPLETED,
+            model_id="default",
+            model="scoped-model",
+            started_at=now,
+            updated_at=now,
+            completed_at=now,
+        )
+    )
+    return context
+
+
+@pytest.mark.asyncio
+async def test_association_result_api_requires_owned_complete_exact_receipts_and_revalidates(
+    monkeypatch,
+):
+    from domain.common.errors import DataContractError
+
+    repository, conversation_id = _client_state(enabled=False)
+    context = _seed_association_api(repository, conversation_id)
+    calls = []
+
+    def draft(saved, index, owner):
+        calls.append((saved, index, owner))
+        return {"action": "create", "subject_id": saved.subject_id}
+
+    service = SimpleNamespace(draft_for_result=draft)
+    monkeypatch.setattr(
+        api.app.state,
+        "container",
+        SimpleNamespace(services=SimpleNamespace(association_suggestions=service)),
+        raising=False,
+    )
+    route = (
+        f"/api/agent/conversations/{conversation_id}/messages/scoped_answer/association-suggestions"
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        response = await client.get(route, params={"subject_id": "case_scoped"})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["data"]["targets"][0]["available"] is True
+        assert calls == [(context, 1, AGENT_OWNER_PRINCIPAL)]
+        assert (await client.get(route, params={"subject_id": "another"})).status_code == 409
+        assert (
+            await client.get(route, params={"subject_id": "case_scoped", "target_index": 2})
+        ).status_code == 409
+
+        def changed(*args):
+            raise DataContractError("Private exception details must not be returned")
+
+        service.draft_for_result = changed
+        unavailable = await client.get(
+            route, params={"subject_id": "case_scoped", "target_index": 1}
+        )
+        assert unavailable.json()["data"]["targets"] == [
+            {
+                "target_index": 1,
+                "available": False,
+                "draft": None,
+                "reason": "ASSOCIATION_CONTEXT_CHANGED",
+            }
+        ]
+        turn = repository.turns["scoped_turn"]
+        repository.turns[turn.turn_id] = replace(turn, status=AgentTurnStatus.FAILED)
+        assert (await client.get(route, params={"subject_id": "case_scoped"})).status_code == 409
+        repository.turns[turn.turn_id] = turn
+        assistant = repository.messages[conversation_id][1]
+        repository.messages[conversation_id][1] = replace(assistant, content="Contradictory answer")
+        assert (await client.get(route, params={"subject_id": "case_scoped"})).status_code == 409
+        repository.messages[conversation_id][1] = assistant
+        original = repository.messages[conversation_id][0]
+        repository.messages[conversation_id][0] = replace(original, model_receipt_json=None)
+        assert (await client.get(route, params={"subject_id": "case_scoped"})).status_code == 409
+
+
+def test_association_request_api_strict_consent_and_unavailable_projection():
+    from interfaces.console.agent_api import SendMessageRequest, _message_wire
+
+    base = dict(
+        content="Explicit selected text",
+        association_context_token="token",
+        research_mode="research",
+        model_id="default",
+        model="model",
+        private_content_authorized=True,
+    )
+    SendMessageRequest.model_validate(base)
+    for patch in [
+        {"model_id": "auto"},
+        {"private_content_authorized": "true"},
+        {"private_content_authorized": False},
+        {"model": "model-contributor"},
+        {"ephemeral_context": {"selection": "extra"}},
+        {"question_context_token": "question"},
+    ]:
+        with pytest.raises(ValueError):
+            SendMessageRequest.model_validate(base | patch)
+    message = AgentMessage(
+        message_id="scoped_user",
+        conversation_id="conversation",
+        role=AgentMessageRole.USER,
+        content="Private selected text",
+        channel=AgentChannel.CONSOLE,
+        external_message_ref="association:scoped_user",
+        created_at=datetime.now(UTC),
+    )
+    assert _message_wire(message)["model_receipt"]["association"] == {"kind": "unavailable"}
+
+
+@pytest.mark.asyncio
+async def test_association_retry_restores_exact_saved_policy_and_missing_binding_fails(monkeypatch):
+    from application.services.copilot_research_budget import ResearchBudget
+
+    model = _Model(
+        [
+            ModelResponse(
+                text=json.dumps({"suggestions": [], "explanation": "No eligible suggestion"}),
+                model="scoped-model",
+                finish_reason="stop",
+            )
+        ]
+    )
+    model.model = "scoped-model"
+    repository, conversation_id = _client_state(enabled=True, model=model)
+    context = _seed_association_api(repository, conversation_id)
+    repository.messages[conversation_id].pop()
+    original = repository.messages[conversation_id][0]
+    saved = json.loads(original.model_receipt_json)
+    saved["research"] = (
+        ResearchBudget(mode="research", max_seconds=90, max_model_calls=1, max_tool_calls=1)
+        .snapshot()
+        .model_dump()
+    )
+    repository.messages[conversation_id][0] = replace(
+        original, model_receipt_json=json.dumps(saved)
+    )
+    old_turn = repository.turns["scoped_turn"]
+    repository.turns["scoped_turn"] = replace(
+        old_turn, status=AgentTurnStatus.FAILED, assistant_message_id=None
+    )
+    calls = []
+
+    def restore(bound, prompt, owner):
+        calls.append((bound, prompt, owner))
+        return {"association_context_token": "restored-token"}
+
+    def resolve(token, prompt, owner):
+        assert (
+            token == "restored-token"
+            and prompt == original.content
+            and owner == AGENT_OWNER_PRINCIPAL
+        )
+        return context
+
+    service = SimpleNamespace(restore=restore, resolve=resolve)
+    runtime = api.app.state.agent_runtime_state.runtime
+    runtime._association_suggestions = service
+    monkeypatch.setattr(
+        api.app.state,
+        "container",
+        SimpleNamespace(services=SimpleNamespace(association_suggestions=service)),
+        raising=False,
+    )
+    route = f"/api/agent/conversations/{conversation_id}/turns/scoped_turn/retry"
+    headers = {"X-Trading-Partner-Console-Token": "test-token"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1:8765"
+    ) as client:
+        retried = await client.post(route, headers=headers)
+        assert retried.status_code == 200 and "event: completed" in retried.text
+        assert calls == [(context, original.content, AGENT_OWNER_PRINCIPAL)]
+        assert len(model.requests) == 1 and model.requests[0].model == "scoped-model"
+        scoped = json.loads(repository.messages[conversation_id][-1].model_receipt_json)[
+            "association"
+        ]
+        assert scoped["context"] == context.model_dump(mode="json")
+        # Re-read the original failed turn after losing its receipt: never ordinary Chat.
+        repository.messages[conversation_id][0] = replace(original, model_receipt_json=None)
+        assert (await client.post(route, headers=headers)).status_code == 409
+        assert len(model.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_association_disconnect_keeps_completed_durable_turn():
+    from interfaces.console.agent_api import _replay_turn_events
+
+    model = _Model(
+        [
+            ModelResponse(
+                text=json.dumps({"suggestions": [], "explanation": "No eligible suggestion"}),
+                model="scoped-model",
+                finish_reason="stop",
+            )
+        ]
+    )
+    model.model = "scoped-model"
+    repository, conversation_id = _client_state(enabled=True, model=model)
+    runtime = api.app.state.agent_runtime_state.runtime
+    runtime._association_suggestions = SimpleNamespace(resolve=lambda *_args: _scoped_api_context())
+    stream = _event_stream(
+        runtime,
+        AgentTurnRequest(
+            conversation_id=conversation_id,
+            owner_principal=AGENT_OWNER_PRINCIPAL,
+            channel=AgentChannel.CONSOLE,
+            content="Synthetic selected prompt",
+            model_id="default",
+            model="scoped-model",
+            research_mode="research",
+            association_context_token="token",
+            private_content_authorized=True,
+        ),
+    )
+    assert b"message_started" in await anext(stream)
+    await stream.aclose()
+    await asyncio.sleep(0)
+    turn = repository.latest_turn(conversation_id)
+    assert turn.status is AgentTurnStatus.COMPLETED
+    assert len(repository.messages[conversation_id]) == 2 and len(model.requests) == 1
+    replay = _replay_turn_events(repository, turn)
+    assert any(event.type == "completed" for event in replay)
+    assert len(model.requests) == 1
+
+
+def test_association_projection_leaves_ordinary_message_actions_available():
+    from interfaces.console.agent_api import _safe_model_receipt
+
+    ordinary, warning = _safe_model_receipt(
+        json.dumps({"model": "ordinary-model", "usage": {"input_tokens": 2}})
+    )
+    assert warning is None and "association" not in ordinary
+    malformed, _ = _safe_model_receipt(json.dumps({"association": None}))
+    assert malformed["association"] == {"kind": "unavailable"}

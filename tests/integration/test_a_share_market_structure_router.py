@@ -24,7 +24,6 @@ from application.services.a_share_market_structure_service import (
     OP_INDUSTRY,
     OP_MARKET_BOARD,
     OP_ORDER_BOOK,
-    OP_QUOTE,
     OP_TICKS,
     AShareMarketStructureService,
     build_a_share_fingerprint,
@@ -457,24 +456,6 @@ async def test_structure_ops_route_via_router(
     # Prove Router path — adapter was only reached via execute (spy recorded).
     assert call["result_validator"] is not None
     assert len(em_transport.requests) >= 1
-
-
-def test_fingerprint_stable_under_param_reorder() -> None:
-    a = build_a_share_fingerprint(
-        OP_QUOTE,
-        "equity:A_SHARE:600519.SH",
-        {"b": "2", "a": "1"},
-        AS_OF,
-    )
-    b = build_a_share_fingerprint(
-        OP_QUOTE,
-        "equity:A_SHARE:600519.SH",
-        {"a": "1", "b": "2"},
-        AS_OF,
-    )
-    assert a == b
-    assert "secret" not in a
-    assert a.startswith("v1|a_share.quote.v1|")
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from application.services.research_timeline_service import ResearchTimelineService
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import (
     ConfidenceBand,
@@ -27,6 +28,7 @@ from domain.common.enums import (
     ResearchReportType,
     ResearchSubjectStatus,
     ResearchSubjectType,
+    ResearchTimelineEntityType,
     ThesisRole,
     ThesisStatus,
 )
@@ -732,7 +734,7 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         title="old",
         rationale="r",
         decided_at=EARLIER,
-        recorded_at=NOW,
+        recorded_at=NOW.astimezone(timezone(timedelta(hours=8))),
         decided_by="user",
         confirmation_mode=ConfirmationMode.NORMAL,
         primary_instrument_id=None,
@@ -749,13 +751,13 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         decision_type=DecisionType.WATCH,
         title="new",
         rationale="r",
-        decided_at=NOW,
-        recorded_at=LATER,
+        decided_at=NOW.astimezone(timezone(timedelta(hours=-4))),
+        recorded_at=(NOW + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4))),
         decided_by="user",
         confirmation_mode=ConfirmationMode.NORMAL,
         primary_instrument_id=None,
         thesis_revision_ids=(),
-        evidence_ids=(evidence.evidence_id,),
+        evidence_ids=(),
         report_ids=(),
         supersedes_decision_id=None,
         position_context_snapshot_id=None,
@@ -963,6 +965,23 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
             d_old.decision_id,
             decision.decision_id,
         ]
+        assert [
+            d.decision_id
+            for d in uow.decisions.list_by_subject(subject.subject_id, as_of=d_new.recorded_at)
+        ] == [d_new.decision_id, d_old.decision_id, decision.decision_id]
+
+        timeline = ResearchTimelineService(
+            uow_factory, FixedClock(LATER), ids, DefaultSecretRedactor(),
+        )
+        at_cutoff = timeline.get_timeline(
+            subject_id=subject.subject_id,
+            entity_types=(ResearchTimelineEntityType.DECISION,),
+            as_of=NOW,
+        )
+        assert at_cutoff.ok and at_cutoff.data
+        assert {item.entity_id for item in at_cutoff.data.items} == {
+            d_old.decision_id, decision.decision_id,
+        }
 
         assert uow.journal.get(journal.journal_id) == journal
         assert uow.journal.get_by_idempotency_key("journal-1") is not None

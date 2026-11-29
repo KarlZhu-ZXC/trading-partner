@@ -377,7 +377,6 @@ async def test_success_syncs_transactions_without_materializing_unlinked_review_
         "transactions",
         "activate-journal",
         "read-snapshot",
-        "read-transactions",
         "daily-equity",
         "watchlist",
     ]

@@ -1,0 +1,34 @@
+.entry {
+  min-width: 0;
+  margin-block: var(--space-3);
+}
+
+.detail {
+  min-width: 0;
+  margin-block: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.section {
+  min-width: 0;
+  margin-block: var(--space-4);
+}
+
+.activity {
+  margin-block: var(--space-3);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.actions {
+  margin-block: var(--space-2);
+}
+
+.prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  color: var(--muted);
+}

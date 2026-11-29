@@ -6,7 +6,15 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from application.dto.market import MarketBarDTO
 from domain.common.enums import Market
@@ -129,6 +137,7 @@ class SmartMoneyStructureEventDTO(_FrozenForbid):
 class SmartMoneyZoneDTO(_FrozenForbid):
     kind: Literal[
         "order_block",
+        "breaker_block",
         "fair_value_gap",
         "premium",
         "equilibrium",
@@ -144,6 +153,27 @@ class SmartMoneyZoneDTO(_FrozenForbid):
     basis: str
 
 
+class SmartMoneyLiquidityEventDTO(_FrozenForbid):
+    kind: Literal[
+        "wick_reclaim", "body_reclaim", "close_in_band", "close_break",
+        "break_retest", "break_failed",
+    ]
+    bar_at: AwareDatetime
+    open_price: Decimal
+    extreme_price: Decimal
+    close_price: Decimal
+    breakout_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def check_breakout_reference(self) -> Self:
+        required = self.kind in {"break_retest", "break_failed"}
+        if (self.breakout_at is not None) != required:
+            raise ValueError("Liquidity follow-ups require their exact breakout reference")
+        if self.breakout_at is not None and self.breakout_at >= self.bar_at:
+            raise ValueError("Liquidity follow-up requires an earlier breakout bar")
+        return self
+
+
 class SmartMoneyLiquidityDTO(_FrozenForbid):
     kind: Literal["equal_high", "equal_low"]
     scope: SmartMoneyScope
@@ -153,6 +183,7 @@ class SmartMoneyLiquidityDTO(_FrozenForbid):
     confirmed_at: datetime
     status: Literal["active", "swept"]
     tolerance: Decimal
+    events: tuple[SmartMoneyLiquidityEventDTO, ...] | None = None
 
 
 class SmartMoneyAnalysisDTO(_FrozenForbid):
@@ -165,9 +196,11 @@ class SmartMoneyAnalysisDTO(_FrozenForbid):
     fair_value_gaps: tuple[SmartMoneyZoneDTO, ...]
     liquidity_levels: tuple[SmartMoneyLiquidityDTO, ...]
     value_zones: tuple[SmartMoneyZoneDTO, ...]
+    breaker_blocks: tuple[SmartMoneyZoneDTO, ...] | None = None
     algorithm_version: str
     reference: str
     historically_validated: bool
+
 
 
 class TechnicalTimeframeDTO(_FrozenForbid):

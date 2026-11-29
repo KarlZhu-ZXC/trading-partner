@@ -44,15 +44,16 @@ from infrastructure.providers.llm.bailian_trade_retro import (
 from infrastructure.providers.llm.bailian_trade_retro import (
     _Response as _TradeRetroResponse,
 )
-from infrastructure.providers.llm.deepseek_monitor_judgment import (
-    _STRUCTURE_REPAIR_PROMPT,
-    _SYSTEM_PROMPT,
-    _StructuredResponse,
+from infrastructure.providers.llm.monitor_judgment_output import (
+    MONITOR_STRUCTURE_REPAIR_PROMPT,
+    MONITOR_SYSTEM_PROMPT,
+    StrictMonitorJudgmentOutput,
 )
 from infrastructure.providers.llm.openai_compatible import (
     OpenAICompatibleModelProvider,
     opaque_model_session_id,
 )
+from infrastructure.providers.llm.structured_output import strip_json_fence
 
 _GO_RESPONSES_MODELS = frozenset(
     {
@@ -418,24 +419,24 @@ class OpenCodeGoMonitorJudgmentProvider:
             separators=(",", ":"),
         )
         base_messages: tuple[dict[str, str], ...] = (
-            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "system", "content": MONITOR_SYSTEM_PROMPT},
             {"role": "user", "content": user_payload},
         )
-        schema = _StructuredResponse.model_json_schema()
+        schema = StrictMonitorJudgmentOutput.model_json_schema()
         use_tool_schema = (
             self.model not in self._provider.responses_models and self.model not in _MESSAGES_MODELS
         )
         use_response_schema = not use_tool_schema
         json_output = False
         validation_error: Exception | None = None
-        result: _StructuredResponse | None = None
+        result: StrictMonitorJudgmentOutput | None = None
         effective_effort = self.reasoning_effort
         for attempt in range(2):
             messages = (
                 (
                     {
                         "role": "system",
-                        "content": f"{_SYSTEM_PROMPT}\n{_MONITOR_TOOL_INSTRUCTION}",
+                        "content": f"{MONITOR_SYSTEM_PROMPT}\n{_MONITOR_TOOL_INSTRUCTION}",
                     },
                     base_messages[1],
                 )
@@ -445,7 +446,7 @@ class OpenCodeGoMonitorJudgmentProvider:
             if attempt == 1:
                 messages = (
                     *messages,
-                    {"role": "user", "content": _STRUCTURE_REPAIR_PROMPT},
+                    {"role": "user", "content": MONITOR_STRUCTURE_REPAIR_PROMPT},
                 )
                 if effective_effort == "max":
                     effective_effort = "high"
@@ -520,9 +521,9 @@ def _monitor_structured_content(response: ModelResponse) -> str:
     return response.text
 
 
-def _validate_monitor_content(content: str) -> _StructuredResponse:
+def _validate_monitor_content(content: str) -> StrictMonitorJudgmentOutput:
     try:
-        value = json.loads(_strip_json_fence(content))
+        value = json.loads(strip_json_fence(content))
     except (TypeError, ValueError) as error:
         raise DataContractError("OpenCode Monitor judgment is not valid JSON") from error
     if not isinstance(value, dict):
@@ -532,9 +533,9 @@ def _validate_monitor_content(content: str) -> _StructuredResponse:
     # before the strict local validation; never synthesize a missing field or
     # reinterpret a value, enum, quantity, or evidence identifier.
     projected = {
-        field: value[field] for field in _StructuredResponse.model_fields if field in value
+        field: value[field] for field in StrictMonitorJudgmentOutput.model_fields if field in value
     }
-    return _StructuredResponse.model_validate(projected)
+    return StrictMonitorJudgmentOutput.model_validate(projected)
 
 
 class OpenCodeGoTradeRetroNarrativeProvider:
@@ -584,7 +585,7 @@ class OpenCodeGoTradeRetroNarrativeProvider:
                     continue
                 raise
             try:
-                result = _TradeRetroResponse.model_validate_json(_strip_json_fence(response.text))
+                result = _TradeRetroResponse.model_validate_json(strip_json_fence(response.text))
             except (TypeError, ValueError, ValidationError) as error:
                 validation_error = error
                 if attempt == 0:
@@ -629,15 +630,6 @@ class OpenCodeZenMonitorJudgmentProvider(OpenCodeGoMonitorJudgmentProvider):
     provider_name = "opencode_zen"
     display_name = "OpenCode Zen"
     model_provider_type = OpenCodeZenModelProvider
-
-
-def _strip_json_fence(value: str) -> str:
-    stripped = value.strip()
-    if stripped.startswith("```json") and stripped.endswith("```"):
-        return stripped[7:-3].strip()
-    if stripped.startswith("```") and stripped.endswith("```"):
-        return stripped[3:-3].strip()
-    return stripped
 
 
 __all__ = [

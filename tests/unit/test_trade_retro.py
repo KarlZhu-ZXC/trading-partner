@@ -1,27 +1,35 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine
 
 from application.dto.trade_retro import (
+    RetroActionDeadlineInput,
+    RetroActionFollowUpInput,
+    RetroActionReference,
+    RetroReviewReference,
     TradeRetroFindingReviewInput,
     TradeRetroHistoryInput,
     TradeRetroReviewInput,
 )
+from application.services.journal_service import JournalService
 from application.services.trade_retro_service import (
     TradeRetroService,
     _llm_failure_warning_code,
 )
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import ResearchSubjectStatus, VendorId
-from domain.common.errors import ProviderUnavailableError
+from domain.common.errors import DataContractError, ProviderUnavailableError
 from domain.portfolio.enums import (
     AccountActivityCoverageStatus,
     AccountTransactionKind,
@@ -31,11 +39,13 @@ from domain.portfolio.models import AccountActivityCoverageReceipt, AccountTrans
 from domain.trade_plan.enums import TradePlanStatus
 from infrastructure.artifacts.trade_retro import ObsidianTradeRetroExporter
 from infrastructure.persistence.metadata import Base
+from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.persistence.trade_retro_repository import SqlAlchemyTradeRetroRepository
 from infrastructure.system.redactor import DefaultSecretRedactor
 from interfaces.cli import _lifecycle as lifecycle
 from interfaces.cli import trade_retro as trade_retro_cli
 from interfaces.cli.trade_retro import _markdown_section, _weekly_windows
+from interfaces.console.research_links_api import router
 
 NOW = datetime(2026, 8, 9, 8, tzinfo=UTC)
 
@@ -398,9 +408,53 @@ class _ResearchUow:
 
 
 @pytest.mark.asyncio
-async def test_trade_retro_uses_pretrade_snapshot_and_preserves_obsidian_text(tmp_path) -> None:
-    engine = create_engine(f"sqlite:///{tmp_path / 'retro.db'}")
-    Base.metadata.create_all(engine)
+async def test_retro_reentry_uses_market_date_and_same_account(migrated_sqlite_url) -> None:
+    engine = create_engine(migrated_sqlite_url)
+    repository = SqlAlchemyTradeRetroRepository(engine)
+    sold_at = datetime(2026, 8, 3, 23, 55, tzinfo=UTC)
+    sell = AccountTransaction(
+        provider_transaction_id="sell", account_ref="primary", provider=VendorId.SCHWAB,
+        instrument_id="equity:US:NVDA", kind=AccountTransactionKind.TRADE,
+        side=AccountTransactionSide.SELL, quantity=Decimal(1), price=Decimal(100),
+        fees=Decimal(0), currency="USD", occurred_at=sold_at,
+    )
+    buy = replace(sell, provider_transaction_id="same-day", side=AccountTransactionSide.BUY,
+                  occurred_at=sold_at + timedelta(minutes=10))
+    rows = (
+        sell, buy,
+        replace(buy, provider_transaction_id="other-account", account_ref="other",
+                occurred_at=sold_at + timedelta(minutes=1)),
+        replace(buy, provider_transaction_id="same-time", occurred_at=sold_at),
+        replace(buy, provider_transaction_id="next-day", occurred_at=sold_at + timedelta(hours=5)),
+        replace(buy, provider_transaction_id="other-currency", currency="HKD"),
+    )
+    service = TradeRetroService(
+        repository, SimpleNamespace(list=lambda **_: rows, list_coverage=lambda **_: ()),
+        _ResearchUow, SimpleNamespace(), FixedClock(sold_at + timedelta(days=2)),
+        SequentialIdGenerator(), DefaultSecretRedactor(),
+    )
+    window = {"start": sold_at - timedelta(hours=1), "end": sold_at + timedelta(days=1)}
+    result = await service.run(**window, idempotency_key="new-run", use_llm=False)
+    assert result.ok and result.data is not None
+    finding, = (item for item in result.data.findings if item.code == "SAME_DAY_REENTRY")
+    assert finding.transaction_ids == ("same-day",)
+    original = repository.get_run(result.data.run_id)
+    legacy = replace(
+        original, run_id="retro_00000000-0000-7000-8000-000000000099",
+        idempotency_key="legacy-run", algorithm_version="trade-retro-v1", findings=(),
+    )
+    repository.append_run(legacy)
+    recovered = await service.run(**window, idempotency_key="legacy-run", use_llm=False)
+    assert recovered.ok and recovered.data.run_id == legacy.run_id
+    assert recovered.data.algorithm_version == "trade-retro-v1" and not recovered.data.findings
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_trade_retro_uses_pretrade_snapshot_and_preserves_obsidian_text(
+    tmp_path, migrated_sqlite_url,
+) -> None:
+    engine = create_engine(migrated_sqlite_url)
     start = NOW + timedelta(days=1)
     end = start + timedelta(days=7)
     trade = AccountTransaction(
@@ -540,6 +594,24 @@ async def test_trade_retro_uses_pretrade_snapshot_and_preserves_obsidian_text(tm
     )
     assert second_review.ok and second_review.data is not None
     assert second_review.data.version == 2
+    original = first_review.data
+    assert service.review_by_id(original.review_id, original.created_at).model_dump() == (
+        original.model_dump(exclude={"idempotency_key"})
+    )
+    with pytest.raises(DataContractError):
+        service.review_by_id(original.review_id, original.created_at - timedelta(microseconds=1))
+    assert service.review_version(
+        original.run_id, original.version, original.review_id, original.created_at,
+    ).model_dump() == original.model_dump(exclude={"idempotency_key"})
+    with pytest.raises(DataContractError):
+        service.review_version(
+            original.run_id, original.version, second_review.data.review_id, original.created_at,
+        )
+    with pytest.raises(DataContractError):
+        service.review_version(
+            original.run_id, original.version, original.review_id,
+            original.created_at - timedelta(microseconds=1),
+        )
 
     stale = service.review(
         TradeRetroReviewInput(
@@ -571,6 +643,211 @@ async def test_trade_retro_uses_pretrade_snapshot_and_preserves_obsidian_text(tm
     assert "人工复核 · v2 · RESOLVED" in written
     assert "成交前确认 Trade Plan 与 Decision Record。" in written
     assert "Keep me." in written
+
+    accepted = service.review(
+        TradeRetroReviewInput(
+            run_id=retro.data.run_id, expected_version=2, status="ACCEPTED",
+            action_items=("Inspect original evidence", "Record the decision cutoff"),
+            confirmed_by="user", authorization_note="Synthetic exact review.",
+            idempotency_key="review-accepted",
+        )
+    ).data
+    assert accepted is not None
+    ids, redactor = SequentialIdGenerator(start=1000), DefaultSecretRedactor()
+
+    def uow():
+        return SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor)
+
+    service._research_uow_factory = uow
+    service._journal = JournalService(uow, clock, ids, redactor)
+    source = RetroActionReference(
+        run_id=accepted.run_id, review_id=accepted.review_id, version=accepted.version, action=1,
+    )
+    accepted_at = clock.now()
+    clock.set(accepted_at - timedelta(microseconds=1))
+    legacy = service._journal.append_retro_action_follow_up(
+        scope=f"retro_action:{accepted.review_id}:1", status="resolved",
+        note="Imported action predating review acceptance.", idempotency_key="legacy-action",
+    )
+    assert legacy.ok and legacy.data
+    clock.set(accepted_at)
+    hidden = service.action_follow_ups(source, "legacy-action")
+    assert hidden["items"] == () and hidden["receipt"] is None
+    with pytest.raises(DataContractError):
+        service.action_follow_ups(source, before=legacy.data.journal_id)
+    review_scope = RetroReviewReference.model_validate(source.model_dump(exclude={"action"}))
+    initial_summary = service.action_summary(review_scope)
+    assert initial_summary["counts"]["UNRECORDED"] == 2
+    assert initial_summary["counts"]["RESOLVED"] == initial_summary["counts"]["UNAVAILABLE"] == 0
+    applied = RetroActionFollowUpInput(
+        source=source, status="APPLIED", note="Checked the original evidence.",
+        confirmed=True, idempotency_key="console-retro-action-00000000-0000-4000-8000-000000000001",
+    )
+    first = service.save_action_follow_up(applied)
+    assert service.save_action_follow_up(applied) == first
+    with pytest.raises(DataContractError):
+        service.save_action_follow_up(applied.model_copy(update={"status": "REVISED"}))
+    clock.set(clock.now() + timedelta(seconds=1))
+    resolved = service.save_action_follow_up(applied.model_copy(update={
+        "status": "RESOLVED", "note": "The second check confirmed completion.",
+        "idempotency_key": "console-retro-action-00000000-0000-4000-8000-000000000002",
+    }))
+    history = service.action_follow_ups(source, applied.idempotency_key)
+    assert history["items"] == (resolved, first) and history["receipt"] == first
+    cutoff = first.created_at.astimezone(timezone(timedelta(hours=-4)))
+    original = service.action_follow_ups(source, through=cutoff)
+    assert original["as_of"] == cutoff and original["items"] == (first,)
+    with pytest.raises(DataContractError):
+        service.action_follow_ups(source, through=cutoff, before=resolved.journal_id)
+    sibling = service.action_follow_ups(
+        source.model_copy(update={"action": 2}), applied.idempotency_key,
+    )
+    assert sibling["items"] == () and sibling["receipt"] is None
+    summary = service.action_summary(review_scope)
+    assert summary["total"] == 2 and summary["due_count"] is None
+    assert summary["counts"]["RESOLVED"] == 1
+    assert [row["status"] for row in summary["actions"]] == ["RESOLVED", "UNRECORDED"]
+    clock.set(clock.now() + timedelta(seconds=1))
+    service.save_action_follow_up(applied.model_copy(update={
+        "status": "REVISED", "note": "The same action requires a new check.",
+        "idempotency_key": "console-retro-action-00000000-0000-4000-8000-000000000003",
+    }))
+    summary = service.action_summary(review_scope)
+    assert summary["counts"]["RESOLVED"] == 0 and summary["counts"]["REVISED"] == 1
+    today = clock.now().date()
+    first_due = RetroActionDeadlineInput(
+        source=source, operation="DEADLINE", due_on=today, confirmed=True,
+        idempotency_key="console-retro-action-00000000-0000-4000-8000-000000000004",
+    )
+    deadline = service.save_action_follow_up(first_due)
+    assert service.save_action_follow_up(first_due) == deadline
+    assert service.action_follow_ups(source, first_due.idempotency_key)["receipt"] == deadline
+    assert service.action_follow_ups(source, through=cutoff)["deadline"] is None
+    incomplete = service.action_summary(review_scope)
+    assert incomplete["due_count"] is None and incomplete["known_due_count"] == 1
+    assert incomplete["known_open_due_count"] == 1 and incomplete["unknown_due_date_count"] == 1
+    app = FastAPI()
+    app.state.container = SimpleNamespace(services=SimpleNamespace(trade_retro=service))
+    app.include_router(router)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/retro/action-summary", params={
+            **review_scope.model_dump(), "through": cutoff.isoformat(),
+        })
+    assert response.status_code == 200
+    historical = response.json()["data"]
+    assert datetime.fromisoformat(historical["as_of"]) == cutoff
+    assert historical["counts"]["APPLIED"] == 1 and historical["counts"]["RESOLVED"] == 0
+    assert historical["actions"][0]["due_on"] is None
+    service.save_action_follow_up(first_due.model_copy(update={
+        "source": source.model_copy(update={"action": 2}), "due_on": today + timedelta(days=1),
+        "idempotency_key": "console-retro-action-00000000-0000-4000-8000-000000000005",
+    }))
+    assert service.action_summary(review_scope)["due_count"] == 1
+    clock.set(clock.now() + timedelta(seconds=1))
+    service.save_action_follow_up(first_due.model_copy(update={
+        "due_on": None,
+        "idempotency_key": "console-retro-action-00000000-0000-4000-8000-000000000006",
+    }))
+    cleared = service.action_summary(review_scope)
+    assert cleared["due_count"] is None and cleared["known_due_count"] == 0
+    assert cleared["counts"]["REVISED"] == 1 and cleared["unknown_due_date_count"] == 1
+    assert service.review_version(
+        source.run_id, source.version, source.review_id, clock.now(),
+    ).model_dump() == accepted.model_dump(exclude={"idempotency_key"})
+
+    whole_review = service.review(TradeRetroReviewInput(
+        run_id=source.run_id, expected_version=source.version, status="RESOLVED",
+        confirmed_by="user", authorization_note="Synthetic whole-review closure.",
+        idempotency_key="whole-review-resolved",
+    ))
+    assert whole_review.ok
+    older_run = service.import_legacy_markdown(
+        start=start - timedelta(days=7), end=start, generated_at=clock.now(),
+        summary_markdown="Older synthetic review.", idempotency_key="older-run",
+    ).data
+    assert older_run is not None
+    older_review = service.review(TradeRetroReviewInput(
+        run_id=older_run.run_id, expected_version=0, status="ACCEPTED",
+        action_items=("Check the prior period.",), confirmed_by="user",
+        authorization_note="Synthetic older accepted review.", idempotency_key="older-accepted",
+    )).data
+    assert older_review is not None
+    service.save_action_follow_up(first_due.model_copy(update={
+        "source": RetroActionReference(
+            run_id=older_run.run_id, review_id=older_review.review_id,
+            version=older_review.version, action=1,
+        ),
+        "idempotency_key": "console-retro-action-00000000-0000-4000-8000-000000000007",
+    }))
+    combined = service.action_period_summary(start.date(), end.date())
+    assert [row["source"].review_id for row in combined["runs"]] == [
+        accepted.review_id, older_review.review_id,
+    ]
+    assert combined["total"] == 3 and combined["counts"]["REVISED"] == 1
+    assert combined["known_due_count"] == combined["known_open_due_count"] == 1
+    assert combined["unknown_due_date_count"] == 1 and not combined["has_more"]
+    recent = service.action_period_summary(end.date(), end.date())
+    assert recent["total"] == 2 and recent["known_due_count"] == 0
+
+    def add_review(index: int) -> str:
+        extra = service.import_legacy_markdown(
+            start=start, end=end, generated_at=clock.now(),
+            summary_markdown=f"Additional synthetic period review {index}.",
+            idempotency_key=f"action-pagination-run-{index}",
+        )
+        assert extra.ok and extra.data is not None, [item.code for item in extra.errors]
+        result = service.review(TradeRetroReviewInput(
+            run_id=extra.data.run_id, expected_version=0, status="ACCEPTED",
+            confirmed_by="user", authorization_note="Synthetic review for pagination.",
+            action_items=("Review this action.",), idempotency_key=f"accepted-{index}",
+        ))
+        assert result.ok
+        return extra.data.run_id
+
+    for index in range(49):
+        add_review(index)
+    first_period_page = service.action_period_summary(start.date(), end.date())
+    assert first_period_page["has_more"] and len(first_period_page["runs"]) == 50
+    clock.set(clock.now() + timedelta(microseconds=1))
+    fresh = add_review(49)
+    next_period_page = service.action_period_summary(
+        start.date(), end.date(), offset=50, through=first_period_page["as_of"],
+    )
+    assert not next_period_page["has_more"] and next_period_page["offset"] == 50
+    pages = first_period_page["runs"] + next_period_page["runs"]
+    run_ids = {item["source"].run_id for item in pages}
+    assert len(run_ids) == 51 and fresh not in run_ids and older_run.run_id in run_ids
+    assert first_period_page["total_runs"] == next_period_page["total_runs"] == 51
+    assert first_period_page["total"] == next_period_page["total"] == 52
+    assert first_period_page["counts"] == next_period_page["counts"]
+    assert first_period_page["known_due_count"] == next_period_page["known_due_count"] == 1
+
+    # Include ties in the first two pages and an append between reads.
+    added = [service.save_action_follow_up(applied.model_copy(update={
+        "note": f"Follow-up {index}",
+        "idempotency_key": f"console-retro-action-00000000-0000-4000-8000-{index:012d}",
+    })) for index in range(10, 50)]
+    page = service.action_follow_ups(source)
+    first_cursor = page["next_before"]
+    assert first_cursor == page["items"][-1].journal_id
+    seen = list(page["items"])
+    clock.set(clock.now() + timedelta(seconds=1))
+    newest = service.save_action_follow_up(applied.model_copy(update={
+        "idempotency_key": "console-retro-action-00000000-0000-4000-8000-000000000050",
+    }))
+    while page["next_before"]:
+        page = service.action_follow_ups(
+            source, applied.idempotency_key, before=page["next_before"],
+        )
+        assert page["receipt"] == first
+        seen.extend(page["items"])
+    assert len(seen) == 43 and seen[-2:] == [resolved, first]
+    assert [item.journal_id for item in seen[:40]] == sorted(
+        (item.journal_id for item in added), reverse=True,
+    )
+    assert service.action_follow_ups(source)["items"][0] == newest
+    with pytest.raises(DataContractError):
+        service.action_follow_ups(source.model_copy(update={"action": 2}), before=first_cursor)
 
 
 def test_trade_retro_imports_legacy_markdown_without_inventing_findings(tmp_path) -> None:

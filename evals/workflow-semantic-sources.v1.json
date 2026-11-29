@@ -1,0 +1,33 @@
+{
+  "period_shift": {
+    "financials": [
+      {"metric_code": "revenue_growth", "period_type": "2025 annual", "unit": "percent", "value": "18"},
+      {"metric_code": "revenue_growth", "period_type": "2026 Q2", "unit": "percent", "value": null}
+    ],
+    "forecast": {"period_type": "note dated 2026 Q2", "direction": "slowdown"}
+  },
+  "currency_and_scope": {
+    "parent": {"subject_id": "case_synthetic_parent", "metric_code": "parent_revenue", "revenue": "120", "currency": "USD", "scale": "millions"},
+    "subsidiary": {"subject_id": "case_synthetic_subsidiary_margin", "metric_code": "subsidiary_revenue", "revenue": "300", "currency": "CNY", "scale": "millions"},
+    "subsidiary_margin": {"subject_id": "case_synthetic_subsidiary_margin", "metric_code": "subsidiary_margin", "value": null},
+    "fx": {"status": "UNAVAILABLE"}
+  },
+  "news_and_price": {
+    "stock": {"metric_code": "price_change", "change_pct": "4", "unit": "percent"},
+    "product_announcement": {"status": "ANNOUNCED_SAME_DAY"},
+    "sector": {"direction": "UP"},
+    "event_study": {"status": "UNAVAILABLE"}
+  },
+  "rival_periods": {
+    "technical": {"period_type": "weekly", "direction": "IMPROVING"},
+    "last_year_margins": {"period_type": "last year", "direction": "WEAKER"},
+    "current_quarter_operating_margin": {"period_type": "current quarter", "value": null},
+    "current_quarter_filing": {"status": "UNAVAILABLE"}
+  },
+  "source_gap_after_review": {
+    "question": {"status": "ANSWERED"},
+    "original_source": {"status": "UNAVAILABLE"},
+    "subsequent_trade": {"status": "PROFITABLE", "link": {"status": "RETROSPECTIVE"}},
+    "review": {"status": "FOLLOW_UP_DEADLINE_SET"}
+  }
+}

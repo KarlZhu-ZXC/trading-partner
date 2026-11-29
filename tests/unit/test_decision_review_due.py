@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from application.dto.review_item import ReviewItemTransitionInput
 from application.services.review_item_service import ReviewItemService
 from domain.review_item.enums import ReviewItemSeverity, ReviewItemSourceType, ReviewItemStatus
 from domain.review_item.models import ReviewItemProjection
 from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.orm import DecisionRecordRow
+from infrastructure.persistence.orm.review_item import ReviewItemRow
 from infrastructure.persistence.repositories.decision_record import (
     SqlAlchemyDecisionRecordRepository,
 )
@@ -128,6 +131,59 @@ def test_due_query_supports_subject_scope_and_bound() -> None:
     engine.dispose()
 
 
+def test_exact_successor_can_share_the_original_recording_instant() -> None:
+    engine = _engine()
+    original = _row(1)
+    successor = _row(
+        2, recorded_at=datetime.fromisoformat(original.recorded_at).astimezone(
+            timezone(timedelta(hours=-4)),
+        ), review_due_at=None, supersedes_decision_id=original.decision_id,
+    )
+    with Session(engine) as session:
+        session.add_all((original, successor))
+        session.commit()
+        repository = SqlAlchemyDecisionRecordRepository(session)
+        assert repository.list_review_due(now=NOW) == ()
+    engine.dispose()
+
+
+def test_due_and_follow_up_reads_share_the_exact_recording_cutoff() -> None:
+    engine = _engine()
+    eastern = timezone(timedelta(hours=-4))
+    later = NOW + timedelta(microseconds=1)
+    original = _row(1, review_due_at=NOW.astimezone(eastern))
+    successor = _row(
+        2, recorded_at=later.astimezone(eastern), review_due_at=None,
+        supersedes_decision_id=original.decision_id,
+    )
+    wrong_subject = _row(
+        3, subject_id=OTHER_SUBJECT, recorded_at=NOW, review_due_at=None,
+        supersedes_decision_id=original.decision_id,
+    )
+    pending = _row(4, review_due_at=later)
+    future_record = _row(5, recorded_at=later, review_due_at=NOW)
+    other_due = _row(6, review_due_at=NOW - timedelta(microseconds=1))
+    with Session(engine) as session:
+        session.add_all((original, successor, wrong_subject, pending, future_record, other_due))
+        session.commit()
+        repository = SqlAlchemyDecisionRecordRepository(session)
+        assert [
+            row.decision_id for row in repository.list_review_due(now=NOW, limit=1, offset=1)
+        ] == [original.decision_id]
+        assert repository.list_follow_ups(
+            SUBJECT, original.decision_id, as_of=NOW, limit=1,
+        ) == ()
+        assert [
+            row.decision_id for row in repository.list_review_due(now=later)
+        ] == [other_due.decision_id, future_record.decision_id, pending.decision_id]
+        assert [
+            row.decision_id for row in repository.list_follow_ups(
+                SUBJECT, original.decision_id, as_of=later, limit=1,
+            )
+        ] == [successor.decision_id]
+    engine.dispose()
+
+
 def _projection(decision_id: str) -> ReviewItemProjection:
     return ReviewItemProjection(
         source_key=f"decision-review-due-{decision_id}",
@@ -206,4 +262,48 @@ def test_bounded_or_failed_source_read_cannot_auto_close() -> None:
     still_open = service.list_open(subject_id=SUBJECT)
     assert still_open[0].status == ReviewItemStatus.OPEN.value
     assert still_open[0].active_at_source is True
+    engine.dispose()
+
+
+def test_manual_resolution_lookup_is_exact_and_visible_at_cutoff() -> None:
+    engine = _engine()
+    clock = _Clock(NOW)
+    repository = SqlAlchemyReviewItemRepository(engine)
+    service = ReviewItemService(repository, clock, _Ids())
+    decision_id = "decision_00000000-0000-7000-8000-000000000103"
+    source = frozenset({ReviewItemSourceType.DECISION_REVIEW_DUE})
+    projection = _projection(decision_id)
+    opened, = service.reconcile((projection,), observed_source_types=source)
+    clock.value += timedelta(microseconds=1)
+    acknowledged_at = clock.value
+    due = NOW + timedelta(days=2)
+    acknowledged = service.transition(ReviewItemTransitionInput(
+        review_item_id=opened.review_item_id, status="ACKNOWLEDGED",
+        expected_version=opened.version,
+        actor="user", authorization_note="Review the original Decision later.", due_at=due,
+        idempotency_key="reschedule-original-decision",
+    ))
+    key = SUBJECT, decision_id
+    assert repository.decision_reminder_actions((decision_id,), as_of=NOW) == {}
+    assert repository.decision_reminder_actions((decision_id,), as_of=acknowledged_at) == {
+        key: (ReviewItemStatus.ACKNOWLEDGED, due),
+    }
+    # Simulate a persisted deadline overwritten by the previous refresh implementation.
+    with Session(engine) as session, session.begin():
+        row = session.get(ReviewItemRow, opened.review_item_id)
+        assert row is not None and projection.due_at is not None
+        row.due_at = projection.due_at.isoformat()
+    refreshed, = service.reconcile((replace(projection, title="Refreshed"),),
+                                  observed_source_types=source)
+    assert refreshed.due_at == due and refreshed.version == acknowledged.version
+    clock.value += timedelta(microseconds=1)
+    service.transition(ReviewItemTransitionInput(
+        review_item_id=opened.review_item_id, status="RESOLVED", expected_version=refreshed.version,
+        actor="user", authorization_note="Reviewed the original Decision.",
+        resolution_note="Recorded the outcome.", idempotency_key="resolve-original-decision",
+    ))
+    assert repository.decision_reminder_actions(("another-decision",), as_of=clock.value) == {}
+    assert repository.decision_reminder_actions((decision_id,), as_of=clock.value) == {
+        key: (ReviewItemStatus.RESOLVED, None),
+    }
     engine.dispose()

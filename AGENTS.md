@@ -38,7 +38,7 @@ not user-facing terminology. Equity means an actual stock Instrument only.
   product contracts. The single `mcp_vnext_shadow` surface may evolve through an
   explicit compatibility migration; tool count is not a product invariant.
 - Application version is read from `src/application/__init__.py`; the current database
-  migration head is `0073_research_evidence_links`.
+  migration head is `0077_transaction_order_source`.
 - This file and its linked `.agents/references/` files own agent-facing invariants.
   `docs/product.md` owns the concise current product specification;
   `docs/guide/` and `docs/operations/` own current instructions,
@@ -68,6 +68,22 @@ scope. Verify unfamiliar commands before running them against data: a developmen
 request alone does not authorize production migrations, private-content model calls,
 broker refreshes, research confirmation, or orders. Existing exact authorization
 should be relayed through its required gate without requesting it again.
+
+Put temporary release builds, rollback rehearsals, and test copies that include
+dependencies or a database in the configured external `build-staging/` directory.
+Verify the external volume is mounted before creating the staging path. If it is
+unavailable, defer the disk-heavy step so it cannot fill the internal disk.
+Reuse or remove disposable outputs once their checks finish. Before closing or
+pausing each development task, check the temporary locations used for it and
+remove abandoned builds, test database and dependency copies, temporary
+worktrees, logs, traces, and path files that no longer serve a purpose. When
+reusing a staging location, also clear earlier expired project artifacts there
+that are safe to remove. This applies to the checkout, system temporary
+directories, and external staging.
+
+Keep artifacts still needed by an active task or for recovery. For a handoff,
+record the path, why it is needed, and when it can be removed. Keep required
+rollback files under the existing backup-retention policy.
 
 Report the result, relevant validation, and remaining limitations concisely in the
 user's language. Distinguish observed behavior from an untested expectation.

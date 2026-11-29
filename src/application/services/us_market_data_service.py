@@ -22,6 +22,7 @@ from application.ports.category_provider import CategoryProvider
 from application.ports.clock import Clock
 from application.ports.provider_cache_codec import ProviderCacheCodec
 from application.ports.us_market_providers import USBarsProvider, USQuoteProvider
+from application.services.provider_cache_support import build_market_request_fingerprint
 from application.services.provider_router import ProviderRouter
 from domain.common.enums import (
     AdjustmentMethod,
@@ -31,8 +32,8 @@ from domain.common.enums import (
     TradingSession,
     VendorId,
 )
-from domain.common.errors import DataContractError
-from domain.common.time import ensure_utc, require_aware_datetime
+from domain.common.errors import DataContractError, NoMarketData
+from domain.common.time import require_aware_datetime, require_exact_date
 from domain.instruments.models import Instrument
 from domain.market.session import is_us_overnight_session
 from domain.us_market.enums import USBarInterval
@@ -104,42 +105,13 @@ _US_OVERNIGHT_QUOTE_POLICY = ToolDataPolicy(
 )
 
 
-def _as_of_utc_z(as_of: datetime) -> str:
-    """Canonical UTC Z form for fingerprints (no secrets)."""
-    utc = ensure_utc(as_of)
-    text = utc.isoformat()
-    if text.endswith("+00:00"):
-        return text[:-6] + "Z"
-    return text
-
-
-def _sorted_params(params: dict[str, str]) -> str:
-    return ",".join(f"{k}={params[k]}" for k in sorted(params))
-
-
 def build_us_fingerprint(
     operation: str,
     instrument_id: str,
     params: dict[str, str],
     as_of: datetime,
 ) -> str:
-    """Canonical secret-free fingerprint body.
-
-    Template: ``v1|{operation}|{instrument_id}|{sorted params}|{as_of_utc_z}``
-    """
-    return (
-        f"v1|{operation}|{instrument_id}|"
-        f"{_sorted_params(params)}|{_as_of_utc_z(as_of)}"
-    )
-
-
-def _require_exact_date(value: object, *, field: str) -> date:
-    if type(value) is not date:
-        raise DataContractError(
-            f"{field} must be a date (not datetime)",
-            details={"field": field, "rule": "exact_date_type"},
-        )
-    return value
+    return build_market_request_fingerprint(operation, instrument_id, params, as_of)
 
 
 class USMarketDataService:
@@ -232,6 +204,8 @@ class USMarketDataService:
         if instrument.market is Market.CME:
             return _CME_SPECIFIC_BARS_POLICY if bars else _CME_SPECIFIC_QUOTE_POLICY
         if instrument.market is Market.US:
+            if bars and instrument.symbol == "CL=F":
+                return _CME_SPECIFIC_BARS_POLICY
             return (
                 _LEGACY_US_FUTURES_BARS_POLICY
                 if bars
@@ -451,8 +425,8 @@ class USMarketDataService:
     ) -> RouterExecutionResult[USBarSeries]:
         self._require_exchange_tradable(instrument)
         self._require_as_of_not_future(as_of, operation=OP_BARS)
-        start = _require_exact_date(start, field="start")
-        end = _require_exact_date(end, field="end")
+        start = require_exact_date(start, field="start")
+        end = require_exact_date(end, field="end")
         if end < start:
             raise DataContractError(
                 "end must be >= start",
@@ -477,6 +451,12 @@ class USMarketDataService:
                     "instrument_id": instrument.instrument_id,
                 },
             )
+        requires_as_traded = (
+            adjustment is AdjustmentMethod.NONE
+            and instrument.market is Market.US
+            and instrument.asset_type in {AssetType.EQUITY, AssetType.ETF}
+            and interval in {USBarInterval.ONE_DAY, USBarInterval.ONE_WEEK, USBarInterval.ONE_MONTH}
+        )
         params = {
             "adjustment": adjustment.value,
             "end": end.isoformat(),
@@ -485,11 +465,19 @@ class USMarketDataService:
         }
         if instrument.asset_type is AssetType.FUTURE:
             params["daily_completion_policy"] = "metal_trade_date_or_prior_date.v1"
+        if requires_as_traded:
+            # Older cache entries could label Yahoo's split-adjusted close as raw.
+            params["price_basis"] = "as_traded"
         fingerprint = build_us_fingerprint(
             OP_BARS, instrument.instrument_id, params, as_of
         )
 
         async def _call(adapter: CategoryProvider) -> ProviderSuccess[USBarSeries]:
+            if requires_as_traded and adapter.vendor_id is VendorId.YFINANCE:
+                raise NoMarketData(
+                    "Yahoo does not provide verified as-traded daily US equity or ETF bars",
+                    details={"vendor": VendorId.YFINANCE.value, "rule": "unverified_price_basis"},
+                )
             if not isinstance(adapter, USBarsProvider):
                 raise DataContractError(
                     "adapter does not implement required US bars protocol",

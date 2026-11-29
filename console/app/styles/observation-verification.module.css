@@ -1,0 +1,28 @@
+.root { display:grid; gap:16px; overflow-wrap:anywhere; }
+.anchor { scroll-margin-top:76px; container:note-verification / inline-size; }
+.context { color:var(--muted); font-size:var(--text-label); line-height:1.6; }
+.comparison { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); border:1px solid var(--line); border-radius:var(--radius-panel); align-items:start; overflow:hidden; }
+.sourcesAndDrafts { min-width:0; border-right:1px solid var(--line); }
+.headings, .viewpoint { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.columnHeading { min-height:64px; display:grid; align-content:center; gap:4px; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--surface-subtle); }
+.columnHeading h4 { margin:0; font-size:var(--text-body); font-weight:650; }
+.columnHeading span, .attribution { color:var(--muted); font-size:var(--text-label); }
+.headings > :first-child, .source { border-right:1px solid var(--line); }
+.viewpoint { border-bottom:1px solid var(--line); }
+.source, .draft { min-width:0; padding:16px; display:grid; align-content:start; gap:10px; }
+.source blockquote { margin:0; display:grid; gap:8px; }
+.source blockquote + blockquote { padding-top:12px; border-top:1px solid var(--line); }
+.draft { background:var(--surface-subtle); }
+.draft h5, .thesisEntry h5 { margin:0; font-size:var(--text-body); font-weight:600; }
+.passage { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.7; }
+.sourcesAndDrafts > .context, .thesis > .context, .empty, .gaps { margin:0; padding:12px 16px; }
+.gaps { background:var(--review-warning-bg); border-top:1px solid var(--line); }
+.gaps h5 { font-size:var(--text-label); margin-bottom:8px; }
+.gaps ul { padding-left:16px; line-height:1.6; }
+.thesis { min-width:0; display:grid; align-content:start; gap:12px; padding-bottom:16px; }
+.thesis > :not(.columnHeading):not(.context) { margin-inline:16px; }
+.thesisEntry { display:grid; gap:10px; }
+.thesisEntry + .thesisEntry { border-top:1px solid var(--line); padding-top:16px; }
+.mobileLabel { display:none; }
+@container note-verification (max-width:1050px) { .comparison { grid-template-columns:minmax(0,1fr); } .sourcesAndDrafts { border-right:0; } }
+@container note-verification (max-width:700px) { .headings { display:none; } .viewpoint { grid-template-columns:minmax(0,1fr); } .source { border-right:0; } .mobileLabel { display:block; color:var(--muted); font-size:var(--text-label); font-weight:600; } }

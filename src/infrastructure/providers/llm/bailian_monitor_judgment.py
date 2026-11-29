@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import ValidationError
 
 from application.ports.monitor_judgment_provider import (
     MonitorJudgmentRequest,
@@ -21,50 +20,11 @@ from domain.common.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
-
-
-class _StructuredResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    urgency: str
-    phase: str = Field(max_length=100)
-    market_state: str = Field(max_length=500)
-    divergence: str
-    conclusion: str
-    quantity_min: int = Field(ge=0)
-    quantity_max: int = Field(ge=0)
-    summary: str = Field(min_length=1, max_length=1000)
-    evidence_feature_ids: tuple[str, ...] = Field(max_length=3)
-    next_trigger: str = Field(min_length=1, max_length=500)
-    invalidation: str = Field(min_length=1, max_length=500)
-
-    @field_validator("market_state", "summary", "next_trigger", "invalidation")
-    @classmethod
-    def _require_chinese_explanation(cls, value: str) -> str:
-        if re.search(r"[\u3400-\u9fff]", value) is None:
-            raise ValueError("Monitor explanation fields must contain Chinese")
-        normalized = re.sub(r"\s+", "", value).lower()
-        if any(
-            ambiguous in normalized
-            for ambiguous in (
-                "昨收",
-                "昨日收盘",
-                "昨天收盘",
-                "上一收盘",
-                "上次收盘",
-                "上一根k线",
-                "前一根k线",
-                "上根k线",
-                "yesterdayclose",
-                "yesterday'sclose",
-                "previousclose",
-                "priorclose",
-                "previouscandleclose",
-            )
-        ):
-            raise ValueError("Monitor explanation used an ambiguous previous-close term")
-        return value
-
+from infrastructure.providers.llm.monitor_judgment_output import (
+    MONITOR_STRUCTURE_REPAIR_PROMPT,
+    MonitorJudgmentOutput,
+)
+from infrastructure.providers.llm.structured_output import response_text, strip_json_fence
 
 _SYSTEM_PROMPT = """你是只读投资监控系统中受约束的判断层。
 只把用户提供的确定性 feature snapshot 和 confirmed state 当作价格、仓位、点位、收益率与数量事实。
@@ -145,22 +105,26 @@ class BailianMonitorJudgmentProvider:
         if self._web_search_enabled:
             request_payload["tools"] = [{"type": "web_search"}]
 
-        payload = await self._post(request_payload, retry=False)
         effective_effort = self.reasoning_effort
-        content = _response_text(payload)
-        if not content and self.reasoning_effort in {"max", "xhigh"}:
-            effective_effort = "high"
-            payload = await self._post(
-                {**request_payload, "reasoning": {"effort": effective_effort}},
-                retry=True,
-            )
-            content = _response_text(payload)
-        try:
-            result = _StructuredResponse.model_validate_json(_strip_json_fence(content))
-        except (TypeError, ValueError, ValidationError) as exc:
-            raise DataContractError(
-                "Alibaba Cloud Model Studio returned an invalid Monitor judgment"
-            ) from exc
+        for retry in (False, True):
+            payload = await self._post(request_payload, retry=retry)
+            try:
+                result = MonitorJudgmentOutput.model_validate_json(
+                    strip_json_fence(response_text(payload))
+                )
+                break
+            except (TypeError, ValueError, ValidationError) as exc:
+                if retry:
+                    raise DataContractError(
+                        "Alibaba Cloud Model Studio returned an invalid Monitor judgment"
+                    ) from exc
+                if effective_effort in {"max", "xhigh"}:
+                    effective_effort = "high"
+                request_payload["reasoning"] = {"effort": effective_effort}
+                request_payload["input"].append(
+                    {"role": "user", "content": MONITOR_STRUCTURE_REPAIR_PROMPT}
+                )
+                request_payload.pop("tools", None)
         if result.quantity_max < result.quantity_min:
             raise DataContractError("Model Studio returned inverted quantity bounds")
         web_search_used, source_urls = _web_search_receipt(payload)
@@ -206,32 +170,6 @@ class BailianMonitorJudgmentProvider:
     async def aclose(self) -> None:
         if self._owns_client:
             await self._client.aclose()
-
-
-def _response_text(payload: dict[str, Any]) -> str:
-    direct = payload.get("output_text")
-    if isinstance(direct, str) and direct.strip():
-        return direct
-    parts: list[str] = []
-    for item in payload.get("output", ()):
-        if not isinstance(item, dict) or item.get("type") != "message":
-            continue
-        for content in item.get("content", ()):
-            if not isinstance(content, dict) or content.get("type") != "output_text":
-                continue
-            text = content.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-    return "".join(parts)
-
-
-def _strip_json_fence(value: str) -> str:
-    stripped = value.strip()
-    if stripped.startswith("```json") and stripped.endswith("```"):
-        return stripped[7:-3].strip()
-    if stripped.startswith("```") and stripped.endswith("```"):
-        return stripped[3:-3].strip()
-    return stripped
 
 
 def _web_search_receipt(payload: dict[str, Any]) -> tuple[bool, tuple[str, ...]]:

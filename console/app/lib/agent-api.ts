@@ -48,6 +48,9 @@ export const AGENT_API_ROUTES = {
 
 export type CopilotResearchConfig = {
   question_context_token?: string;
+  association_context_token?: string;
+  private_content_authorized?: boolean;
+  contributor_training_opt_in?: boolean;
   research_mode: "standard" | "research" | "challenge";
   research_max_seconds: number;
   research_max_model_calls: number;
@@ -882,7 +885,7 @@ export async function streamAgentMessage(
 ): Promise<void> {
   const body: Record<string, unknown> = {
     content,
-    external_message_ref: crypto.randomUUID(),
+    ...(research?.association_context_token ? {} : { external_message_ref: crypto.randomUUID() }),
   };
   if (ephemeralContext) body.ephemeral_context = ephemeralContext;
   if (modelId) body.model_id = modelId;

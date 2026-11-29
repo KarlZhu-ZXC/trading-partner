@@ -34,7 +34,7 @@ def test_parse_cme_contract_code_pl_nym() -> None:
 
 def test_parse_cme_contract_code_rejects_unknown_root() -> None:
     with pytest.raises(InvalidInstrument):
-        parse_cme_contract_code("CLZ26")
+        parse_cme_contract_code("NGZ26")
 
 
 def test_yahoo_symbol_never_rewrites_us_proxy() -> None:

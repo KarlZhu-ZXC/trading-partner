@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
 
 from application.services.review_item_refresh_service import (
     ReviewItemRefreshService,
@@ -14,6 +19,8 @@ from application.services.review_item_refresh_service import (
 from application.services.review_workspace_query_service import ReviewWorkspaceQueryService
 from domain.review_item.enums import ReviewItemSeverity, ReviewItemSourceType
 from domain.review_item.models import ReviewItemProjection
+from infrastructure.system.process_file_lock import ProcessFileLock
+from interfaces.console.overview_api import router
 
 NOW = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
 
@@ -155,7 +162,9 @@ class _Store:
         return self.saved[-1] if self.saved else None
 
 
-def _workspace(*, retro: _Retro | None = None) -> tuple[ReviewWorkspaceQueryService, _Items]:
+def _workspace(
+    *, retro: _Retro | None = None, refresh_lock: ProcessFileLock | None = None,
+) -> tuple[ReviewWorkspaceQueryService, _Items]:
     decisions = _Decisions(
         [
             SimpleNamespace(
@@ -249,8 +258,40 @@ def _workspace(*, retro: _Retro | None = None) -> tuple[ReviewWorkspaceQueryServ
         refresh=refresh,
         review_items=SimpleNamespace(),
         receipt_store=_Store(),
+        refresh_lock=refresh_lock,
     )
     return workspace, items
+
+
+@pytest.mark.asyncio
+async def test_overlapping_refresh_does_not_scan_or_apply(tmp_path: Path) -> None:
+    path = tmp_path / "review_queue.lock"
+    first = ProcessFileLock(path)
+    workspace, items = _workspace(refresh_lock=ProcessFileLock(path))
+    app = FastAPI()
+    app.include_router(router)
+    app.state.container = SimpleNamespace(
+        services=SimpleNamespace(review_workspace_query=workspace),
+    )
+    assert first.acquire()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        try:
+            blocked = await client.post(
+                "/api/review-items/refresh", json={"confirmation": "refresh_review_items"},
+            )
+            assert blocked.status_code == 409
+            assert items.calls == []
+        finally:
+            first.release()
+        accepted = await client.post(
+            "/api/review-items/refresh", json={"confirmation": "refresh_review_items"},
+        )
+        assert accepted.status_code == 200 and accepted.json()["complete"]
+    assert len(items.calls) == 1
+    assert first.acquire()
+    first.release()
 
 
 def test_explicit_refresh_scans_bounded_pages_twice_and_applies_once() -> None:

@@ -3,13 +3,17 @@
 import { consoleScope } from "../styles/scopes";
 
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Blocks,
   BookOpenText,
   BriefcaseBusiness,
-  LayoutDashboard,
+  FileText,
+  ChartNoAxesCombined,
+  CalendarDays,
+  History,
+  ListChecks,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -24,13 +28,13 @@ import { ThemeSwitch } from "./theme-switch";
 import dynamic from "next/dynamic";
 const AgentRail = dynamic(() => import("./agent-rail").then(module => module.AgentRail), { ssr: false });
 import { GlobalNotifications } from "./global-notifications";
-import { Disclosure } from "./ui";
 import { Button, DismissLayer, IconButton } from "./ui/controls";
 
 export const CONSOLE_PAGE_LABELS = {
   overview: "Notes",
   "decision-workbench": "Journal",
   research: "Research",
+  playbook: "Playbook",
   charts: "Charts",
   scorecards: "Scorecards",
   agenda: "Catalyst Agenda",
@@ -45,22 +49,22 @@ type ConsolePageKey = keyof typeof CONSOLE_PAGE_LABELS;
 type NavigationItem = { href: string; key: ConsolePageKey; icon: LucideIcon };
 
 const navigation: NavigationItem[] = [
-  { href: "/", icon: LayoutDashboard, key: "overview" },
+  { href: "/", icon: FileText, key: "overview" },
+  { href: "/decision-workbench", icon: History, key: "decision-workbench" },
+  { href: "/research", icon: BookOpenText, key: "research" },
   { href: "/portfolio", icon: BriefcaseBusiness, key: "portfolio" },
-  { href: "/operations", icon: SlidersHorizontal, key: "operations" },
 ];
 const advancedNavigation: NavigationItem[] = [
-  { href: "/decision-workbench", icon: Workflow, key: "decision-workbench" },
-  { href: "/research", icon: BookOpenText, key: "research" },
+  { href: "/playbook", icon: BookOpenText, key: "playbook" },
+  { href: "/charts", icon: ChartNoAxesCombined, key: "charts" },
   { href: "/monitors", icon: Radar, key: "monitors" },
-  { href: "/capabilities", icon: Blocks, key: "capabilities" },
-  { href: "/charts", icon: LayoutDashboard, key: "charts" },
-  { href: "/agenda", icon: BookOpenText, key: "agenda" },
+  { href: "/agenda", icon: CalendarDays, key: "agenda" },
   { href: "/retro", icon: Workflow, key: "retro" },
-  { href: "/scorecards", icon: Blocks, key: "scorecards" },
+  { href: "/scorecards", icon: ListChecks, key: "scorecards" },
+  { href: "/capabilities", icon: Blocks, key: "capabilities" },
+  { href: "/operations", icon: SlidersHorizontal, key: "operations" },
 ];
 
-const SIDEBAR_STORAGE_KEY = "trading-partner-sidebar-collapsed";
 const AGENT_RAIL_STORAGE_KEY = "trading-partner-agent-rail-collapsed";
 
 export function ConsoleShell({
@@ -72,11 +76,14 @@ export function ConsoleShell({
   children: ReactNode;
   pageActions?: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [agentRailCollapsed, setAgentRailCollapsed] = useState(true);
   const [agentLoaded, setAgentLoaded] = useState(false);
   const [overlayViewport, setOverlayViewport] = useState(false);
   const [lanMode, setLanMode] = useState(false);
+  const navigationRef = useRef<HTMLElement>(null);
+  const navigationToggleRef = useRef<HTMLButtonElement>(null);
+  const navigationReturnFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,11 +98,10 @@ export function ConsoleShell({
 
   useEffect(() => {
     try {
-      const storedCollapsed = window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
       const storedAgentCollapsed = window.localStorage.getItem(AGENT_RAIL_STORAGE_KEY) !== "false";
       const overlayViewport = window.matchMedia("(max-width: 1100px)").matches;
       const agentRequested = new URLSearchParams(window.location.search).get("agent") === "open";
-      const nextSidebarCollapsed = overlayViewport || storedCollapsed;
+      const nextSidebarCollapsed = true;
       const nextAgentCollapsed = agentRequested ? false : overlayViewport || storedAgentCollapsed;
       document.documentElement.classList.toggle(
         "sidebar-collapsed",
@@ -109,18 +115,14 @@ export function ConsoleShell({
       setAgentRailCollapsed(nextAgentCollapsed);
       setOverlayViewport(overlayViewport);
     } catch {
-      // The expanded default remains usable when storage is unavailable.
+      // The compact navigation remains usable when storage is unavailable.
     }
   }, []);
 
   const applySidebarCollapsed = useCallback((next: boolean) => {
+    if (!next) navigationReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCollapsed(next);
     document.documentElement.classList.toggle("sidebar-collapsed", next);
-    try {
-      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
-    } catch {
-      // The current-session selection remains usable when storage is unavailable.
-    }
   }, []);
 
   const applyAgentRailCollapsed = useCallback((next: boolean) => {
@@ -137,8 +139,8 @@ export function ConsoleShell({
     const media = window.matchMedia("(max-width: 1100px)");
     function handleViewportChange(event: MediaQueryListEvent) {
       setOverlayViewport(event.matches);
+      applySidebarCollapsed(true);
       if (event.matches) {
-        applySidebarCollapsed(true);
         applyAgentRailCollapsed(true);
       }
     }
@@ -151,13 +153,9 @@ export function ConsoleShell({
       const modifier = event.metaKey || event.ctrlKey;
       if (modifier && event.shiftKey && event.key.toLowerCase() === "l") {
         event.preventDefault();
-        setCollapsed((current) => {
-          const next = !current;
-          if (overlayViewport && !next) applyAgentRailCollapsed(true);
-          document.documentElement.classList.toggle("sidebar-collapsed", next);
-          try { window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next)); } catch { /* noop */ }
-          return next;
-        });
+        const next = !collapsed;
+        if (overlayViewport && !next) applyAgentRailCollapsed(true);
+        applySidebarCollapsed(next);
         return;
       }
       if (modifier && event.shiftKey && event.key.toLowerCase() === "a") {
@@ -178,7 +176,34 @@ export function ConsoleShell({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [applyAgentRailCollapsed, applySidebarCollapsed, overlayViewport]);
+  }, [applyAgentRailCollapsed, applySidebarCollapsed, collapsed, overlayViewport]);
+
+  useEffect(() => {
+    const panel = navigationRef.current;
+    if (!overlayViewport || collapsed || !panel) return;
+    const returnFocus = navigationReturnFocus.current ?? navigationToggleRef.current;
+    const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )).filter(element => element.offsetParent !== null);
+    const frame = window.requestAnimationFrame(() => focusable()[0]?.focus());
+    const keepFocus = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      const first = items[0], last = items.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    panel.addEventListener("keydown", keepFocus);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      panel.removeEventListener("keydown", keepFocus);
+      if (returnFocus?.isConnected) returnFocus.focus();
+    };
+  }, [collapsed, overlayViewport]);
 
   useEffect(() => {
     if (!overlayViewport || (collapsed && agentRailCollapsed)) return;
@@ -204,10 +229,13 @@ export function ConsoleShell({
   }, [agentRailCollapsed]);
 
   useEffect(() => {
-    const open = () => applyAgentRailCollapsed(false);
+    const open = () => {
+      if (overlayViewport) applySidebarCollapsed(true);
+      applyAgentRailCollapsed(false);
+    };
     window.addEventListener("tp:copilot-load", open);
     return () => window.removeEventListener("tp:copilot-load", open);
-  }, [applyAgentRailCollapsed]);
+  }, [applyAgentRailCollapsed, applySidebarCollapsed, overlayViewport]);
 
   const overlayOpen = overlayViewport && (!collapsed || !agentRailCollapsed);
 
@@ -222,7 +250,8 @@ export function ConsoleShell({
 
   return (
     <div className={`${consoleScope} app-shell${collapsed ? " sidebar-collapsed" : ""}${agentRailCollapsed ? " agent-rail-collapsed" : ""}`}>
-      <aside className="sidebar" id="console-navigation-panel">
+      <aside ref={navigationRef} className="sidebar" id="console-navigation-panel" aria-label="Workspace Navigation"
+        role={overlayViewport && !collapsed ? "dialog" : undefined} aria-modal={overlayViewport && !collapsed ? true : undefined}>
         <div className="sidebar-header">
           <Link className="brand" href="/" aria-label="Trading Partner Console Home">
             <img
@@ -234,9 +263,11 @@ export function ConsoleShell({
             />
             <span className="brand-copy">
               <strong>Trading Partner</strong>
-              <small>LOCAL HUB</small>
+              <small>Workspace</small>
             </span>
           </Link>
+          {overlayViewport && <IconButton aria-label="Close Navigation Drawer" className="navigation-drawer-close"
+            onClick={() => applySidebarCollapsed(true)}><PanelLeftClose aria-hidden="true" /></IconButton>}
         </div>
         <nav className="nav-list" aria-label="Console Navigation">
           {navigation.map((item) => {
@@ -245,6 +276,9 @@ export function ConsoleShell({
             return (
               <Link
                 aria-label={label}
+                aria-current={item.key === active ? "page" : undefined}
+                title={label}
+                prefetch={false}
                 className={item.key === active ? "nav-item active" : "nav-item"}
                 data-label={label}
                 href={item.href}
@@ -256,23 +290,18 @@ export function ConsoleShell({
             );
           })}
         </nav>
-        <Disclosure
-          className="sidebar-advanced"
-          title={collapsed && !overlayViewport
-            ? <><Blocks aria-hidden="true" className="nav-icon" /><span className="sr-only">Advanced Workspace</span></>
-            : "Advanced Workspace"}
-          defaultOpen={advancedNavigation.some(item => item.key === active)}
-          onToggle={open => { if (open && collapsed && !overlayViewport) applySidebarCollapsed(false); }}
-        >
+        <div className="sidebar-advanced">
+          <span className="nav-section-label">Explore</span>
           <nav className="nav-list" aria-label="Advanced Navigation">
             {advancedNavigation.map(item => <Link key={item.key} href={item.href} prefetch={false}
               aria-label={CONSOLE_PAGE_LABELS[item.key]} data-label={CONSOLE_PAGE_LABELS[item.key]}
+              aria-current={item.key === active ? "page" : undefined} title={CONSOLE_PAGE_LABELS[item.key]}
               className={item.key === active ? "nav-item active" : "nav-item"}>
               <item.icon aria-hidden="true" className="nav-icon" strokeWidth={1.7} />
               <span className="nav-label">{CONSOLE_PAGE_LABELS[item.key]}</span>
             </Link>)}
           </nav>
-        </Disclosure>
+        </div>
         <div className="sidebar-bottom">
           {lanMode ? (
             <Button className="lan-sign-out" onClick={signOutLanSession} type="button">
@@ -299,10 +328,12 @@ export function ConsoleShell({
         tabIndex={-1}
         type="button"
       />
-      <main className="main-content">
+      <main className="main-content" inert={overlayOpen}>
         <GlobalNotifications />
         <header className="global-header">
+          <div className="workspace-identity">
           <IconButton
+            ref={navigationToggleRef}
             aria-controls="console-navigation-panel"
             aria-expanded={!collapsed}
             aria-label={collapsed ? "Open navigation panel" : "Close navigation panel"}
@@ -313,10 +344,14 @@ export function ConsoleShell({
           >
             {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
           </IconButton>
+          <Link href="/" className="workspace-wordmark">Trading Partner</Link>
+          <h1>{CONSOLE_PAGE_LABELS[active]}</h1>
+          </div>
           <div className="global-header-actions">
             <div className="environment-chip">
-              <span className="pulse-dot" /> {lanMode ? "LAN SESSION" : "DEVELOPMENT"}
+              <span className="pulse-dot" /> {lanMode ? "LAN session" : "Local workspace"}
             </div>
+            {pageActions ? <div className="page-level-actions">{pageActions}</div> : null}
             <ThemeSwitch />
             <IconButton
               aria-controls="console-agent-panel"
@@ -330,10 +365,6 @@ export function ConsoleShell({
               {agentRailCollapsed ? <PanelRightOpen aria-hidden="true" /> : <PanelRightClose aria-hidden="true" />}
             </IconButton>
           </div>
-        </header>
-        <header className="page-header">
-          <div className="page-heading"><h1>{CONSOLE_PAGE_LABELS[active]}</h1></div>
-          {pageActions ? <div className="page-level-actions">{pageActions}</div> : null}
         </header>
         {children}
       </main>

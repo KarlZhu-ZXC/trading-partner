@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import re
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -24,7 +25,23 @@ __all__ = [
     "TechnicalIndicatorsDTO",
     "VerifiedMarketSnapshotDTO",
     "decimal_to_wire_string",
+    "require_exact_date_wire",
 ]
+
+
+_DATE_WIRE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def require_exact_date_wire(value: object) -> object:
+    if value is None:
+        return value
+    if isinstance(value, datetime):
+        raise ValueError("must be an exact date, not datetime")
+    if isinstance(value, str) and not _DATE_WIRE_RE.fullmatch(value):
+        raise ValueError("must use YYYY-MM-DD date format")
+    if not isinstance(value, (date, str)):
+        raise ValueError("must be an exact date")
+    return value
 
 
 def decimal_to_wire_string(value: Decimal) -> str:

@@ -7,10 +7,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
+from typing import Literal
 
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.common.values import parse_instrument_id
+
+QuoteTimeBasis = Literal[
+    "provider_quote_time", "provider_trade_time", "local_retrieval_time", "unknown",
+]
 
 
 def _price(value: Decimal | None, field: str) -> None:
@@ -29,6 +34,7 @@ class BrokerQuoteObservation:
     ask: Decimal | None
     last: Decimal | None
     source: str
+    time_basis: QuoteTimeBasis = "unknown"
 
     def __post_init__(self) -> None:
         parse_instrument_id(self.instrument_id)
@@ -115,6 +121,22 @@ class BrokerOrderStatusObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class BrokerExecutionTime:
+    executed_at: datetime
+    fractional_digits: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionQuoteRange:
+    window_start: datetime
+    window_end: datetime
+    opening_quote_at: str
+    updates: int
+    low: Decimal
+    high: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class BrokerOrderIntent:
     order_intent_id: str
     account_ref: str
@@ -158,3 +180,11 @@ class BrokerOrderIntent:
     provider_status: str | None = None
     rejection_code: str | None = None
     updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerPreviewQuoteAudit:
+    audit_id: str
+    recorded_at: datetime
+    price_basis: str
+    time_basis: str

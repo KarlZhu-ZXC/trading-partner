@@ -11,14 +11,24 @@ from datetime import datetime
 from typing import Any, NoReturn
 
 from application.dto.research import OpenQuestionCandidatePayload
+from application.dto.research_links import ResearchSourcePayload
 from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
+from application.services._research_reference_validation import (
+    require_repository_value,
+    resolve_candidate_source,
+)
 from domain.common.enums import OpenQuestionStatus
 from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
 from domain.research.evidence_impact import ResearchSourceRef
 from domain.research.models import OpenQuestion
+from domain.research.probability_calibration import (
+    classify_forecast_answer,
+    has_forecast_terms,
+    parse_forecast,
+)
 
 
 def _fail(message: str, **details: object) -> NoReturn:
@@ -28,18 +38,6 @@ def _fail(message: str, **details: object) -> NoReturn:
 def _value(value: object) -> str:
     raw = getattr(value, "value", value)
     return str(raw)
-
-
-def _safe_get(getter: Any, message: str, **details: object) -> Any:
-    try:
-        value = getter()
-    except DataContractError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - repository adapters vary by deployment
-        raise DataContractError(message, details=details) from exc
-    if value is None:
-        _fail(message, **details)
-    return value
 
 
 def _question_version(question: Any) -> int:
@@ -73,28 +71,16 @@ def _source_refs(
     uow: ResearchUnitOfWork,
     *,
     subject_id: str,
-    payload_refs: tuple[Any, ...],
+    payload_refs: tuple[ResearchSourcePayload, ...],
     now: datetime,
 ) -> tuple[ResearchSourceRef, ...]:
-    refs: list[ResearchSourceRef] = []
-    for payload_ref in payload_refs:
-        try:
-            ref = payload_ref.to_domain()
-        except DataContractError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - DTO adapters may expose ValueError
-            raise DataContractError(
-                "invalid Research Question source reference",
-                details={"subject_id": subject_id},
-            ) from exc
-        _safe_get(
-            lambda ref=ref: uow.research_sources.get(subject_id, ref, as_of=now),
-            "source reference is not visible in the Research Subject scope",
-            subject_id=subject_id,
-            source_id=ref.source_id,
-        )
-        refs.append(ref)
-    return tuple(refs)
+    return tuple(
+        resolve_candidate_source(
+            uow, subject_id, payload_ref, now,
+            invalid_reference_message="invalid Research Question source reference",
+        )[0]
+        for payload_ref in payload_refs
+    )
 
 
 def _question_and_expected_version(
@@ -106,7 +92,7 @@ def _question_and_expected_version(
     question_id = payload.question_id
     if not question_id:
         _fail("open question action requires question_id", action=payload.action)
-    question = _safe_get(
+    question = require_repository_value(
         lambda: uow.questions.get(question_id),
         "open question does not exist",
         question_id=question_id,
@@ -160,8 +146,8 @@ def _validate_decision_links(
         _fail("answered open question must have answered_at", question_id=question.question_id)
     require_aware_datetime(answered_at, field_name="answered_at")
     for decision_id in ids:
-        decision = _safe_get(
-            lambda decision_id=decision_id: uow.decisions.get(decision_id),
+        decision = require_repository_value(
+            lambda: uow.decisions.get(decision_id),  # noqa: B023 - called immediately
             "Decision does not exist",
             decision_id=decision_id,
         )
@@ -197,6 +183,45 @@ def _metadata_source_refs(
     )
 
 
+def forecast_answer_evidence(
+    uow: ResearchUnitOfWork, question: OpenQuestion, refs: tuple[ResearchSourceRef, ...],
+    *, answered_at: datetime, required_at: datetime,
+) -> tuple[str | None, list[dict[str, str | bool | None]]]:
+    """Check the same dated evidence at answer confirmation and calibration read."""
+    rows: list[dict[str, str | bool | None]] = []
+    missing = dated = reaches_required_time = False
+    for ref in refs:
+        row: dict[str, str | bool | None] = {
+            "kind": ref.kind, "source_id": ref.source_id,
+            "monitor_id": ref.monitor_id, "rule_code": ref.rule_code,
+        }
+        rows.append(row)
+        try:
+            source = uow.research_sources.get(question.subject_id, ref, as_of=answered_at)
+        except Exception:  # noqa: BLE001 - keep the evidence from other references readable
+            source = None
+        available = (
+            source is not None and source.source == ref and source.recorded_at <= answered_at
+            and (source.fact_at is None or source.fact_at <= answered_at)
+        )
+        row["available_at_answer"] = available
+        if not available or source is None:
+            missing = True
+            continue
+        row["fact_at"] = source.fact_at.isoformat() if source.fact_at else None
+        row["recorded_at"] = source.recorded_at.isoformat()
+        if source.fact_at is not None and question.asked_at < source.fact_at:
+            dated = True
+            reaches_required_time |= source.fact_at >= required_at
+    if not refs:
+        return "SOURCE_REQUIRED", rows
+    if missing:
+        return "SOURCE_UNAVAILABLE", rows
+    if not dated:
+        return "DATED_POST_FORECAST_EVIDENCE_REQUIRED", rows
+    return (None if reaches_required_time else "SOURCE_TIME_TOO_EARLY"), rows
+
+
 def prepare_question(
     uow: ResearchUnitOfWork,
     subject_id: str,
@@ -222,13 +247,26 @@ def validate_question(
     """Validate a question candidate at proposal or confirmation time."""
 
     require_aware_datetime(now, field_name="now")
-    _safe_get(
+    require_repository_value(
         lambda: uow.subjects.get(subject_id),
         "Research Subject does not exist",
         subject_id=subject_id,
     )
     action = _value(payload.action).lower()
     if action == "create":
+        text = (payload.text or "").strip()
+        forecast = parse_forecast(text)
+        if forecast is None and has_forecast_terms(text):
+            _fail(
+                "Check the event, probability (0–100%), UTC deadline and resolution rule "
+                "in the probability question.",
+                reason="INVALID_FORECAST_TERMS",
+            )
+        if forecast is not None and now >= forecast.deadline:
+            _fail(
+                "Confirm the probability question before its original observation window ends.",
+                reason="RECORDED_AFTER_DEADLINE",
+            )
         _metadata_source_refs(uow, subject_id=subject_id, payload=payload, now=now)
         if payload.due_at is not None:
             require_aware_datetime(payload.due_at, field_name="due_at")
@@ -262,6 +300,41 @@ def validate_question(
 
     if action == "answer":
         _require_open(question, action=action)
+        answer_refs = (
+            supplied_refs if _field_supplied(payload, "source_refs")
+            else tuple(getattr(question, "source_refs", ()))
+        )
+        summary = (payload.answer_summary or "").strip()
+        if summary.startswith("Forecast outcome v1:") and (
+            forecast := parse_forecast(question.text)
+        ):
+            outcome, observed, reason, _ = classify_forecast_answer(
+                summary, question.asked_at, now, forecast,
+            )
+            if reason == "INSUFFICIENT_EVIDENCE":
+                if payload.criteria_met or now < forecast.deadline:
+                    _fail("Record insufficient evidence after the original window ends, "
+                          "without attesting that the criteria were met.",
+                          reason=reason)
+                return
+            if reason:
+                _fail(
+                    "Enter an observation time within the original forecast window for occurrence, "
+                    "or at or after its end for non-occurrence. The time must be later than the "
+                    "question and no later than the answer.",
+                    reason=reason,
+                )
+            assert observed is not None
+            required_at = forecast.deadline if outcome == "DID_NOT_OCCUR" else observed
+            reason, _ = forecast_answer_evidence(
+                uow, question, answer_refs, answered_at=now, required_at=required_at,
+            )
+            if reason:
+                _fail(
+                    "Cite evidence available now with a fact time at or after the reported event "
+                    "for occurrence, or at or after the original deadline for non-occurrence.",
+                    reason=reason,
+                )
         requirements = tuple(getattr(question, "evidence_requirements", ()))
         if requirements:
             if not payload.criteria_met:
@@ -269,11 +342,6 @@ def validate_question(
                     "answer must set criteria_met when evidence requirements exist",
                     question_id=question.question_id,
                 )
-            existing_refs = tuple(getattr(question, "source_refs", ()))
-            if _field_supplied(payload, "source_refs"):
-                answer_refs = supplied_refs
-            else:
-                answer_refs = existing_refs
             if not answer_refs:
                 _fail(
                     "answer requires at least one exact source reference",
@@ -428,4 +496,4 @@ def apply_question(
     _fail("unsupported open question action", action=action)
 
 
-__all__ = ["apply_question", "prepare_question", "validate_question"]
+__all__ = ["apply_question", "forecast_answer_evidence", "prepare_question", "validate_question"]

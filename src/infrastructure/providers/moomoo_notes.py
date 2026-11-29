@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -28,7 +29,11 @@ from application.ports.external_note_provider import (
     ObservationSourceCapability,
 )
 from domain.common.errors import ProviderNotConfigured
-from domain.external_note.attribution import attributed_blocks, prefer_proven_complete_text
+from domain.external_note.attribution import (
+    attributed_blocks,
+    prefer_proven_complete_text,
+    summary_matches_body,
+)
 from domain.external_note.enums import NoteCoverage
 from domain.external_note.models import ExternalNoteSourceSnapshot
 
@@ -138,48 +143,95 @@ class MoomooNotesRemoteClient:
             logging.getLogger(logger_name).disabled = True
         try:
             with httpx.Client(**client_kwargs) as client:
-                stock_ids_to_refresh = (
-                    ()
-                    if remote_listed
-                    else tuple(sorted(candidate_stock_ids)[: self._max_stock_ids])
-                )
+                # Cached notes are discovery seeds, not proof the cloud list is current.
+                known_stocks = {
+                    stock for note in listed.values() for stock in note.related_stock_ids
+                }
+                stock_ids = sorted(known_stocks) + sorted(candidate_stock_ids - known_stocks)
+                stock_ids_to_refresh = stock_ids[: self._max_stock_ids]
+                if len(stock_ids) > self._max_stock_ids:
+                    warnings.append("MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED")
                 for stock_id in stock_ids_to_refresh:
-                    response = self._request(
-                        client,
-                        _NOTE_LIST_URL,
-                        params={
-                            "stockId": stock_id,
-                            "loadListType": "2",
-                            "num": "10",
-                            "moreMark": "",
-                            "sequence": "",
-                            "lastReqFirstFeedId": "0",
-                            "_": str(int(time.time() * 1000)),
-                            "clientjs_reqid": str(uuid.uuid4()),
-                        },
-                    )
-                    state = _response_state(response)
-                    if state == "AUTH":
-                        return listed, full, ("MOOMOO_NOTES_REMOTE_AUTH_REQUIRED",)
-                    if state == "RATE_LIMIT":
-                        warnings.append("MOOMOO_NOTES_REMOTE_RATE_LIMITED")
-                        break
-                    if state != "OK":
-                        warnings.append("MOOMOO_NOTES_REMOTE_LIST_UNAVAILABLE")
-                        continue
-                    parsed = _parse_note_list_payload(response.content, time.time_ns())
-                    if parsed is None:
-                        warnings.append("MOOMOO_NOTES_REMOTE_LIST_INVALID")
-                        continue
-                    for note in parsed:
-                        _prefer(remote_listed, note)
+                    cursor = ("", "")
+                    seen_cursors: set[tuple[str, str]] = set()
+                    for _ in range(self._max_notes):
+                        response = self._request(
+                            client,
+                            _NOTE_LIST_URL,
+                            params={
+                                "stockId": stock_id,
+                                "loadListType": "2",
+                                "num": "10",
+                                "moreMark": cursor[0],
+                                "sequence": cursor[1],
+                                "lastReqFirstFeedId": "0",
+                                "_": str(int(time.time() * 1000)),
+                                "clientjs_reqid": str(uuid.uuid4()),
+                            },
+                        )
+                        state = _response_state(response)
+                        if state == "AUTH":
+                            return (
+                                remote_listed,
+                                remote_full,
+                                tuple(
+                                    dict.fromkeys(
+                                        [
+                                            *warnings,
+                                            "MOOMOO_NOTES_REMOTE_AUTH_REQUIRED",
+                                        ]
+                                    )
+                                ),
+                            )
+                        if state == "RATE_LIMIT":
+                            return (
+                                remote_listed,
+                                remote_full,
+                                tuple(
+                                    dict.fromkeys(
+                                        [
+                                            *warnings,
+                                            "MOOMOO_NOTES_REMOTE_RATE_LIMITED",
+                                        ]
+                                    )
+                                ),
+                            )
+                        parsed = (
+                            _parse_note_list_payload(response.content, time.time_ns())
+                            if response is not None and state == "OK"
+                            else None
+                        )
+                        if parsed is None or response is None:
+                            warnings.append("MOOMOO_NOTES_REMOTE_LIST_UNAVAILABLE")
+                            break
+                        for note in parsed:
+                            _prefer(remote_listed, note)
+                        page = response.json().get("data", {})
+                        if not page.get("hasMore"):
+                            break
+                        next_cursor = (
+                            str(page.get("moreMark") or ""),
+                            str(page.get("sequence") or ""),
+                        )
+                        if (
+                            not next_cursor[0]
+                            or next_cursor == cursor
+                            or next_cursor in seen_cursors
+                        ):
+                            warnings.append("MOOMOO_NOTES_REMOTE_LIST_PARTIAL")
+                            break
+                        seen_cursors.add(cursor)
+                        cursor = next_cursor
+                    else:
+                        warnings.append("MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED")
 
                 detail_candidates = sorted(
                     remote_listed.values(),
-                    key=lambda item: item.source_timestamp
-                    or datetime.min.replace(tzinfo=UTC),
+                    key=lambda item: item.source_timestamp or datetime.min.replace(tzinfo=UTC),
                     reverse=True,
                 )[: self._max_notes]
+                if len(remote_listed) > self._max_notes:
+                    warnings.append("MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED")
                 detail_failures = 0
                 for summary_note in detail_candidates:
                     if not summary_note.related_stock_ids:
@@ -201,11 +253,15 @@ class MoomooNotesRemoteClient:
                     )
                     state = _response_state(response)
                     if state == "AUTH":
-                        return listed, full, ("MOOMOO_NOTES_REMOTE_AUTH_REQUIRED",)
+                        return (
+                            remote_listed,
+                            remote_full,
+                            tuple(dict.fromkeys([*warnings, "MOOMOO_NOTES_REMOTE_AUTH_REQUIRED"])),
+                        )
                     if state == "RATE_LIMIT":
                         warnings.append("MOOMOO_NOTES_REMOTE_RATE_LIMITED")
                         break
-                    if state != "OK":
+                    if state != "OK" or response is None:
                         detail_failures += 1
                         continue
                     matches = tuple(
@@ -236,7 +292,7 @@ class MoomooNotesRemoteClient:
                     )
                 if detail_failures:
                     warnings.append("MOOMOO_NOTES_REMOTE_DETAIL_PARTIAL")
-        except (httpx.HTTPError, OSError):
+        except (httpx.HTTPError, OSError, ImportError):
             warnings.append("MOOMOO_NOTES_REMOTE_UNAVAILABLE")
         return remote_listed, remote_full, tuple(dict.fromkeys(warnings))
 
@@ -246,15 +302,39 @@ class MoomooNotesRemoteClient:
         url: str,
         *,
         params: dict[str, str],
-    ) -> httpx.Response:
-        delay = self._random_uniform(self._delay_min_seconds, self._delay_max_seconds)
-        self._sleeper(max(self._delay_min_seconds, min(delay, self._delay_max_seconds)))
+    ) -> httpx.Response | None:
         accept = (
             "text/html,application/xhtml+xml"
             if url == _NOTE_EDITOR_URL
             else "application/json, text/plain, */*"
         )
-        return client.get(url, params=params, headers={"Accept": accept})
+
+        def get(target: str, query: dict[str, str] | None = None) -> httpx.Response | None:
+            # Only idempotent reads retry; one failed note must not discard the batch.
+            for _ in range(2):
+                delay = self._random_uniform(self._delay_min_seconds, self._delay_max_seconds)
+                self._sleeper(max(self._delay_min_seconds, min(delay, self._delay_max_seconds)))
+                try:
+                    return client.get(target, params=query, headers={"Accept": accept})
+                except httpx.TransportError:
+                    continue
+            return None
+
+        response = get(url, params)
+        # Never forward the raw Cookie header to a different host or a login service.
+        for _ in range(3):
+            if (
+                response is None
+                or response.status_code not in {301, 302, 303, 307, 308}
+                or _response_state(response) == "AUTH"
+            ):
+                break
+            target = urljoin(str(response.url), response.headers.get("location", ""))
+            parsed = urlparse(target)
+            if parsed.scheme != "https" or parsed.netloc != urlparse(url).netloc:
+                break
+            response = get(target)
+        return response
 
 
 def read_owner_only_cookie_file(path: Path) -> str:
@@ -323,9 +403,18 @@ def _normalize_cookie(value: str) -> str:
     return normalized
 
 
-def _response_state(response: httpx.Response) -> str:
-    if response.status_code in {301, 302, 303, 307, 308, 401, 403}:
+def _response_state(response: httpx.Response | None) -> str:
+    if response is None:
+        return "ERROR"
+    if response.status_code in {401, 403}:
         return "AUTH"
+    if response.status_code in {301, 302, 303, 307, 308}:
+        target = urlparse(response.headers.get("location", ""))
+        if "passport" in (target.hostname or "") or any(
+            marker in target.path.lower() for marker in ("login", "signin")
+        ):
+            return "AUTH"
+        return "ERROR"
     if response.status_code == 429:
         return "RATE_LIMIT"
     if response.status_code != 200 or len(response.content) > _MAX_CACHE_FILE_BYTES:
@@ -404,6 +493,7 @@ class MoomooNotesCacheProvider:
                 if _EDITOR_MARKER in raw:
                     for note in _parse_editor_state(raw, mtime_ns):
                         _prefer(full, note)
+        cached_full = dict(full)
         remote_warnings: tuple[str, ...] = ()
         if self._remote_client is not None:
             listed, full, remote_warnings = self._remote_client.fetch(
@@ -424,6 +514,7 @@ class MoomooNotesCacheProvider:
                 for stock_id in value.related_stock_ids
             },
         )
+        stale_editor = False
         snapshots: list[ExternalNoteSourceSnapshot] = []
         for external_id in sorted(set(listed) | set(full)):
             summary_note = listed.get(external_id)
@@ -440,6 +531,13 @@ class MoomooNotesCacheProvider:
                 if full_note is not None
                 else None
             )
+            if (
+                body is not None
+                and cached_full.get(external_id) is full_note
+                and not summary_matches_body(body, summary)
+            ):
+                body = None
+                stale_editor = True
             stock_ids = tuple(
                 dict.fromkeys(
                     item
@@ -473,6 +571,8 @@ class MoomooNotesCacheProvider:
                 )
             )
         warnings = remote_warnings + (() if snapshots else ("MOOMOO_NOTES_CACHE_EMPTY",))
+        if stale_editor:
+            warnings += ("MOOMOO_NOTES_EDITOR_BEHIND_LIST",)
         return ExternalNoteScanResult(
             snapshots=tuple(snapshots),
             cache_files_scanned=len(candidates),
@@ -638,6 +738,8 @@ def _stock_metadata(path: Path, stock_ids: set[str]) -> dict[str, tuple[str, str
                 "SSE": "SH",
                 "SZSE": "SZ",
             }.get(exchange)
+            if exchange in {"NYMEX", "COMEX", "CME", "CBOT"}:
+                result[stock_id] = (f"{exchange}.{code}", None)
             if prefix is not None:
                 provider_code = f"{prefix}.{code}"
                 asset = {3: "equity", 4: "etf", 6: "index", 10: "future"}.get(instrument_type)
@@ -680,7 +782,10 @@ def _string(value: object) -> str | None:
 
 def _prefer(target: dict[str, _CachedNote], value: _CachedNote) -> None:
     current = target.get(value.external_id)
-    if current is None or value.mtime_ns > current.mtime_ns:
+    if current is None or (
+        value.source_timestamp or datetime.min.replace(tzinfo=UTC),
+        value.mtime_ns,
+    ) > (current.source_timestamp or datetime.min.replace(tzinfo=UTC), current.mtime_ns):
         target[value.external_id] = value
 
 

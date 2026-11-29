@@ -117,7 +117,6 @@
 .root :global(.portfolio-form-grid) { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
 .root :global(.portfolio-field) { display: block; min-width: 0; }
 .root :global(.portfolio-field > span) { display: block; color: var(--muted); font-size: var(--text-label); margin-bottom: 6px; }
-.root :global(.portfolio-form-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid var(--line); margin-top: 15px; padding-top: 13px; }
 .root :global(.policy-grid) { display: grid; grid-template-columns: repeat(4,minmax(120px,1fr)); gap: 8px; margin-bottom: 13px; }
 .root :global(.policy-grid span) { display: block; overflow-wrap: anywhere; }
 .root :global(.policy-grid strong) { display: block; overflow-wrap: anywhere; }

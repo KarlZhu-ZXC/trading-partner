@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from application.dto.provider_routing import ProviderSuccess
 from application.ports.clock import Clock
@@ -16,6 +17,7 @@ from domain.us_research.models import (
     USFundamentalSnapshot,
     USInsiderTransaction,
 )
+from domain.valuation.filing_basis import FilingShareBasis
 from infrastructure.providers.us.sec_companyfacts import SECCompanyFactsAdapter
 from infrastructure.providers.us.sec_edgar import SECEdgarAdapter
 
@@ -112,3 +114,20 @@ class SECResearchAdapter:
         return await self._edgar.get_insider_activity(
             instrument, start=start, end=end, limit=limit, as_of=as_of
         )
+
+    async def read_filing_share_basis(
+        self, url: str, accession: str, start: date, end: date, eps: Decimal, shares: Decimal,
+    ) -> FilingShareBasis | None:
+        return await self._edgar.read_filing_share_basis(url, accession, start, end, eps, shares)
+
+    async def read_preferred_absence(
+        self, instrument: str, accession: str, period_end: date, equity: Decimal, shares: Decimal,
+    ) -> str | None:
+        return await self._edgar.read_preferred_absence(
+            instrument, accession, period_end, equity, shares,
+        )
+
+    async def read_filing_ffo(
+        self, url: str, accession: str, period_end: date, as_of: datetime,
+    ) -> dict[str, str] | None:
+        return await self._edgar.read_filing_ffo(url, accession, period_end, as_of)

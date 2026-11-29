@@ -12,13 +12,14 @@ from typing import Annotated, Any, Literal, cast, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
-from interfaces.capabilities.policy import CapabilityPolicy
+from interfaces.capabilities.policy import CapabilityEffect, CapabilityPolicy
 from interfaces.capabilities.registry import (
     CapabilityRegistrar,
     CompactOperationDescriptor,
 )
 from interfaces.capabilities.schemas import exact_schema
 from interfaces.mcp.validation import tool_input_invalid_envelope
+from interfaces.shared.durable_reads import run_sync_read
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +111,7 @@ async def _invoke_variant(
     arguments: dict[str, Any],
     *,
     capability: str,
+    policy: CapabilityPolicy,
 ) -> Any:
     """Validate and dispatch one closed operation variant.
 
@@ -137,7 +139,12 @@ async def _invoke_variant(
     elif spec.adapter_operation is not None:
         translated["operation"] = spec.adapter_operation
     translated.update(spec.overrides)
-    result = spec.adapter(**translated)
+    result = (
+        await run_sync_read(spec.adapter, **translated)
+        if policy.effect is CapabilityEffect.READ_DURABLE
+        and not inspect.iscoroutinefunction(spec.adapter)
+        else spec.adapter(**translated)
+    )
     resolved = await result if inspect.isawaitable(result) else result
     return _legacy_subject_transport(resolved)
 
@@ -161,7 +168,7 @@ def _register_dispatch_tool(
         spec = by_operation[operation]
         model = models_by_operation[operation]
         return await _invoke_variant(
-            spec, model, request.model_dump(mode="python"), capability=name
+            spec, model, request.model_dump(mode="python"), capability=name, policy=policy,
         )
 
     dispatch.__name__ = name
@@ -182,7 +189,7 @@ def _register_dispatch_tool(
             _spec: VariantSpec = spec,
             _model: type[BaseModel] = model,
         ) -> Any:
-            return await _invoke_variant(_spec, _model, arguments, capability=name)
+            return await _invoke_variant(_spec, _model, arguments, capability=name, policy=policy)
 
         def validate_variant(
             arguments: dict[str, Any],
@@ -281,6 +288,7 @@ def _register_flat_dispatch_tool(
             exact_model,
             request.model_dump(mode="python", exclude_unset=True),
             capability=name,
+            policy=policy,
         )
 
     dispatch.__name__ = name
@@ -302,7 +310,7 @@ def _register_flat_dispatch_tool(
             _spec: VariantSpec = spec,
             _model: type[BaseModel] = model,
         ) -> Any:
-            return await _invoke_variant(_spec, _model, arguments, capability=name)
+            return await _invoke_variant(_spec, _model, arguments, capability=name, policy=policy)
 
         def validate_variant(
             arguments: dict[str, Any],
@@ -344,7 +352,12 @@ def _copy_handler(
 ) -> None:
     @wraps(adapter)
     async def legacy_transport_adapter(*args: Any, **kwargs: Any) -> Any:
-        result = adapter(*args, **kwargs)
+        result = (
+            await run_sync_read(adapter, *args, **kwargs)
+            if policy.effect is CapabilityEffect.READ_DURABLE
+            and not inspect.iscoroutinefunction(adapter)
+            else adapter(*args, **kwargs)
+        )
         resolved = await result if inspect.isawaitable(result) else result
         return _legacy_subject_transport(resolved)
 

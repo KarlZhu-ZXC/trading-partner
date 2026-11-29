@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 import numpy as np
@@ -75,22 +75,22 @@ def _pivots(bars: Sequence[MarketBar], *, scope: str, span: int) -> list[_Pivot]
     return pivots
 
 
-def _order_block_status(
+def _zone_crossing(
     bars: Sequence[MarketBar],
     *,
     start: int,
     low: Decimal,
     high: Decimal,
     direction: str,
-) -> str:
-    for bar in bars[start:]:
-        if direction == "bullish":
-            if bar.low < low:
-                return "invalidated"
-        else:
-            if bar.high > high:
-                return "invalidated"
-    return "active"
+    close_only: bool = False,
+) -> int | None:
+    for index in range(start, len(bars)):
+        bar = bars[index]
+        lower = bar.close if close_only else bar.low
+        upper = bar.close if close_only else bar.high
+        if direction == "bullish" and lower < low or direction == "bearish" and upper > high:
+            return index
+    return None
 
 
 def _order_block(
@@ -125,15 +125,54 @@ def _order_block(
         high=high,
         created_at=bars[chosen].timestamp,
         confirmed_at=bars[break_index].timestamp,
-        status=_order_block_status(
+        status="active" if _zone_crossing(
             bars,
             start=break_index,
             low=low,
             high=high,
             direction=direction,
-        ),
+        ) is None else "invalidated",
         basis="LuxAlgo-compatible filtered extreme between pivot and structure break",
     )
+
+
+def _breaker_blocks(
+    bars: Sequence[MarketBar], blocks: Sequence[SmartMoneyZone],
+) -> list[SmartMoneyZone]:
+    indices = {bar.timestamp: index for index, bar in enumerate(bars)}
+    breakers = []
+    for block in blocks:
+        assert block.direction is not None
+        confirmed_index = indices[block.confirmed_at]
+        confirmation = bars[confirmed_index]
+        if (
+            block.direction == "bullish" and confirmation.low < block.low
+            or block.direction == "bearish" and confirmation.high > block.high
+        ):
+            continue
+        flipped = _zone_crossing(
+            bars, start=confirmed_index + 1, low=block.low, high=block.high,
+            direction=block.direction, close_only=True,
+        )
+        if flipped is None:
+            continue
+        direction = "bearish" if block.direction == "bullish" else "bullish"
+        invalidated = _zone_crossing(
+            bars, start=flipped + 1, low=block.low, high=block.high,
+            direction=direction, close_only=True,
+        )
+        breakers.append(SmartMoneyZone(
+            kind="breaker_block", scope=block.scope, direction=direction,
+            low=block.low, high=block.high, created_at=block.created_at,
+            confirmed_at=bars[flipped].timestamp,
+            status="active" if invalidated is None else "invalidated",
+            basis=(
+                "tp_breaker_close_v1; original order block confirmed "
+                f"{block.confirmed_at.isoformat()}; first later close through the far boundary "
+                "reverses polarity; a later close through the opposite boundary invalidates"
+            ),
+        ))
+    return sorted(breakers, key=lambda zone: (zone.confirmed_at, zone.scope))
 
 
 def _structure(
@@ -321,26 +360,27 @@ def _liquidity(
         if abs(pivot.price - prior.price) > tolerance:
             continue
         price = pivot.price
-        status = "active"
-        for bar in bars[pivot.confirmed_index + 1 :]:
-            if pivot.kind == "high" and bar.high > price + tolerance:
-                status = "swept"
+        breached: int | None = None
+        for index in range(pivot.confirmed_index + 1, len(bars)):
+            bar = bars[index]
+            if (
+                pivot.kind == "high" and bar.high > price + tolerance
+                or pivot.kind == "low" and bar.low < price - tolerance
+            ):
+                breached = index
                 break
-            if pivot.kind == "low" and bar.low < price - tolerance:
-                status = "swept"
-                break
-        values.append(
-            SmartMoneyLiquidity(
-                kind="equal_high" if pivot.kind == "high" else "equal_low",
-                scope=pivot.scope,
-                price=price,
-                first_swing_at=bars[prior.index].timestamp,
-                second_swing_at=bars[pivot.index].timestamp,
-                confirmed_at=bars[pivot.confirmed_index].timestamp,
-                status=status,
-                tolerance=tolerance,
-            )
+        level = SmartMoneyLiquidity(
+            kind="equal_high" if pivot.kind == "high" else "equal_low",
+            scope=pivot.scope, price=price,
+            first_swing_at=bars[prior.index].timestamp,
+            second_swing_at=bars[pivot.index].timestamp,
+            confirmed_at=bars[pivot.confirmed_index].timestamp,
+            status="active" if breached is None else "swept", tolerance=tolerance,
         )
+        # Prior source hosts retain their original model until restarted.
+        if breached is not None and hasattr(level, "with_breach_history"):
+            level = level.with_breach_history(bars[breached], bars[breached + 1:])
+        values.append(level)
     return values
 
 
@@ -456,7 +496,7 @@ def analyze_smart_money(
     liquidity = sorted(
         _liquidity(bars, equal, atr), key=lambda item: item.confirmed_at
     )
-    return SmartMoneyAnalysis(
+    analysis = SmartMoneyAnalysis(
         trend=trend,
         atr_200_ready=atr_200_ready,
         limitations=limitations,
@@ -467,3 +507,9 @@ def analyze_smart_money(
         liquidity_levels=tuple(liquidity[-4:]),
         value_zones=tuple(_value_zones(bars, swing)),
     )
+    # A long-lived source host can retain the prior model until its next restart.
+    if hasattr(analysis, "breaker_blocks"):
+        return replace(analysis, breaker_blocks=tuple(
+            _breaker_blocks(bars, (*internal_blocks, *swing_blocks))[-4:]
+        ))
+    return analysis

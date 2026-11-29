@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from collections.abc import Iterable
+from datetime import datetime
+from itertools import batched
+
+from sqlalchemy import exists, func, select, tuple_
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -171,7 +175,13 @@ class SqlAlchemyActivityAnnotationRepository(ActivityAnnotationRepository):
         provider: VendorId,
         account_ref: str,
         provider_transaction_id: str,
+        as_of: datetime | None = None,
     ) -> ActivityAnnotation | None:
+        if as_of is not None:
+            values = self.list_for_activities(
+                ((provider, account_ref, provider_transaction_id),), as_of=as_of,
+            )
+            return values[0] if values else None
         with Session(self._engine) as session:
             statement = select(TransactionDecisionLinkRow)
             statement = self._key_filter(
@@ -193,15 +203,33 @@ class SqlAlchemyActivityAnnotationRepository(ActivityAnnotationRepository):
             )
             return _domain(row) if row is not None else None
 
+    def get_version(
+        self, key: tuple[VendorId, str, str], version: int,
+    ) -> ActivityAnnotation | None:
+        provider, account_ref, provider_transaction_id = key
+        with Session(self._engine) as session:
+            statement = self._key_filter(
+                select(TransactionDecisionLinkRow), provider=provider, account_ref=account_ref,
+                provider_transaction_id=provider_transaction_id,
+            ).where(TransactionDecisionLinkRow.version == version)
+            row = session.scalar(statement)
+            return _domain(row) if row is not None else None
+
     def list_latest(
         self,
         *,
         providers: tuple[VendorId, ...] = (),
         account_refs: tuple[str, ...] = (),
+        as_of: datetime | None = None,
         limit: int | None = None,
     ) -> tuple[ActivityAnnotation, ...]:
         with Session(self._engine) as session:
             statement = select(TransactionDecisionLinkRow)
+            if as_of is not None:
+                statement = statement.where(
+                    func.julianday(TransactionDecisionLinkRow.created_at)
+                    <= func.julianday(dt_to_db(as_of))
+                )
             if providers:
                 statement = statement.where(
                     TransactionDecisionLinkRow.provider.in_(item.value for item in providers)
@@ -210,15 +238,11 @@ class SqlAlchemyActivityAnnotationRepository(ActivityAnnotationRepository):
                 statement = statement.where(
                     TransactionDecisionLinkRow.account_ref.in_(account_refs)
                 )
-            rows = tuple(session.scalars(statement))
-        latest: dict[tuple[str, str, str], TransactionDecisionLinkRow] = {}
-        for row in rows:
-            key = (row.provider, row.account_ref, row.provider_transaction_id)
-            old = latest.get(key)
-            if old is None or row.version > old.version:
-                latest[key] = row
+            latest = self._visible_revisions(session.scalars(
+                statement.execution_options(yield_per=256),
+            ), as_of)
         values = sorted(
-            (_domain(row) for row in latest.values()),
+            latest,
             key=lambda item: (
                 item.created_at,
                 item.provider.value,
@@ -228,6 +252,83 @@ class SqlAlchemyActivityAnnotationRepository(ActivityAnnotationRepository):
             reverse=True,
         )
         return tuple(values if limit is None else values[:limit])
+
+    @staticmethod
+    def _visible_revisions(
+        rows: Iterable[TransactionDecisionLinkRow], as_of: datetime | None,
+    ) -> tuple[ActivityAnnotation, ...]:
+        latest: dict[tuple[str, str, str], TransactionDecisionLinkRow] = {}
+        for row in rows:
+            if as_of is not None and dt_from_db(row.created_at, field_name="created_at") > as_of:
+                continue
+            key = (row.provider, row.account_ref, row.provider_transaction_id)
+            old = latest.get(key)
+            if old is None or row.version > old.version:
+                latest[key] = row
+        return tuple(_domain(row) for row in latest.values())
+
+    @staticmethod
+    def _latest_revisions() -> Select[tuple[TransactionDecisionLinkRow]]:
+        row = TransactionDecisionLinkRow
+        newer = row.__table__.alias("newer_annotation")
+        return select(row).where(
+            ~exists(select(1).where(
+                newer.c.provider == row.provider,
+                newer.c.account_ref == row.account_ref,
+                newer.c.provider_transaction_id == row.provider_transaction_id,
+                newer.c.version > row.version,
+            )),
+        )
+
+    def list_for_decisions(
+        self, decision_ids: tuple[str, ...], *, as_of: datetime, limit: int,
+    ) -> tuple[ActivityAnnotation, ...]:
+        if type(limit) is not int or not 1 <= limit <= 201 or len(decision_ids) > 20:
+            raise ValueError("Decision activity query exceeds its bounds")
+        if not decision_ids:
+            return ()
+        row = TransactionDecisionLinkRow
+        visible = func.julianday(row.created_at) <= func.julianday(dt_to_db(as_of))
+        keys = select(row.provider, row.account_ref, row.provider_transaction_id).where(
+            row.decision_id.in_(decision_ids), visible,
+        )
+        # A visible revision can remove the link or move it to a different Decision.
+        statement = select(row).where(
+            tuple_(row.provider, row.account_ref, row.provider_transaction_id).in_(keys), visible,
+        )
+        with Session(self._engine) as session:
+            latest = self._visible_revisions(session.scalars(
+                statement.execution_options(yield_per=256),
+            ), as_of)
+        matching = [item for item in latest if item.decision_id in decision_ids]
+        matching.sort(key=lambda item: item.annotation_id)
+        matching.sort(key=lambda item: item.created_at, reverse=True)
+        return tuple(matching[:limit])
+
+    def list_for_activities(
+        self, keys: tuple[tuple[VendorId, str, str], ...], *, as_of: datetime | None = None,
+    ) -> tuple[ActivityAnnotation, ...]:
+        row = TransactionDecisionLinkRow
+        identity = tuple_(row.provider, row.account_ref, row.provider_transaction_id)
+        values: list[ActivityAnnotation] = []
+        with Session(self._engine) as session:
+            for batch in batched(dict.fromkeys(keys), 201, strict=False):
+                identities = [
+                    (provider.value, account, tx_id) for provider, account, tx_id in batch
+                ]
+                if as_of is None:
+                    statement = self._latest_revisions().where(identity.in_(identities))
+                    values.extend(_domain(item) for item in session.scalars(statement))
+                else:
+                    statement = select(row).where(
+                        identity.in_(identities),
+                        func.julianday(row.created_at) <= func.julianday(dt_to_db(as_of)),
+                    )
+                    # SQLite's time comparison is coarser than the stored timestamp.
+                    values.extend(self._visible_revisions(session.scalars(
+                        statement.execution_options(yield_per=256),
+                    ), as_of))
+        return tuple(values)
 
     def list_revisions(
         self,

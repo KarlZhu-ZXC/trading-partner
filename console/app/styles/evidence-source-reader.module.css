@@ -1,0 +1,12 @@
+.reader {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 28rem;
+  overflow: auto;
+}

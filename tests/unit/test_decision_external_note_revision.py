@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -17,6 +18,7 @@ from application.services.decision_record_service import DecisionRecordService
 from application.services.research_timeline_service import ResearchTimelineService
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import (
+    AssetType,
     ConfirmationMode,
     DecisionType,
     ResearchSubjectStatus,
@@ -25,6 +27,7 @@ from domain.common.enums import (
 )
 from domain.common.ids import EntityIdPrefix
 from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
+from infrastructure.persistence.instrument_repository import SqlAlchemyInstrumentRepository
 from infrastructure.persistence.orm import (
     DecisionRecordRow,
     ExternalNoteIdentityRow,
@@ -50,14 +53,17 @@ def _enable_fk(engine: Engine) -> None:
         cursor.close()
 
 
-def _subject(factory: object, ids: SequentialIdGenerator, clock: FixedClock) -> str:
+def _subject(
+    factory: object, ids: SequentialIdGenerator, clock: FixedClock,
+    *, instrument_id: str = SUBJECT_INSTRUMENT,
+) -> str:
     value = ResearchSubject(
         subject_id=ids.new(EntityIdPrefix.SUBJECT),
         subject_type=ResearchSubjectType.COMPANY,
         title="NVDA research",
         summary="Long-horizon research scope",
         status=ResearchSubjectStatus.ACTIVE,
-        primary_instrument_id=SUBJECT_INSTRUMENT,
+        primary_instrument_id=instrument_id,
         topic_tags=(),
         created_at=clock.now(),
         updated_at=clock.now(),
@@ -78,13 +84,14 @@ def _subject(factory: object, ids: SequentialIdGenerator, clock: FixedClock) -> 
 
 
 def _insert_note(
-    engine: Engine, *, observed_at: datetime, instrument_id: str | None, coverage: str = "FULL"
+    engine: Engine, *, observed_at: datetime, instrument_id: str | None, coverage: str = "FULL",
+    source: str = "LOCAL_OBSERVATION_BRIDGE", related_codes: tuple[str, ...] = (),
 ) -> None:
     with Session(engine) as session, session.begin():
         session.add(
             ExternalNoteIdentityRow(
                 note_id=NOTE_ID,
-                source="LOCAL_OBSERVATION_BRIDGE",
+                source=source,
                 external_id="nvda-note",
                 title="NVDA note",
                 primary_instrument_id=instrument_id,
@@ -107,7 +114,7 @@ def _insert_note(
                 observed_at=observed_at.isoformat(),
                 visibility="SELF",
                 related_stock_ids=(),
-                related_codes=(),
+                related_codes=related_codes,
                 blocks_json="[]",
             )
         )
@@ -145,9 +152,12 @@ def test_decision_append_schema_accepts_only_exact_external_revision_ids() -> No
         "confirmation_mode": ConfirmationMode.NORMAL,
         "idempotency_key": "schema-note",
         "external_note_revision_id": NOTE_REVISION_ID,
+        "strategy_code": "strategy_v1",
+        "strategy_version": None,
     }
     value = DecisionRecordAppendInput.model_validate(payload)
     assert value.external_note_revision_id == NOTE_REVISION_ID
+    assert value.strategy_version is None
     with pytest.raises(ValidationError):
         DecisionRecordAppendInput.model_validate(
             {**payload, "external_note_revision_id": "external_note_revision_legacy"}
@@ -323,4 +333,47 @@ def test_decision_note_revision_must_match_subject_and_point_in_time(
     )
     assert not future.ok
     assert any(error.code == "INVALID_RESEARCH_LINK" for error in future.errors)
+    engine.dispose()
+
+
+def test_independent_decision_uses_original_moomoo_binding_after_rebind(
+    migrated_sqlite_url, us_instrument,
+):
+    engine = create_engine(migrated_sqlite_url)
+    clock, ids, redactor = FixedClock(NOW), SequentialIdGenerator(), DefaultSecretRedactor()
+
+    def factory():
+        return SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor)
+
+    new_id = "equity:US:REBOUND"
+    with Session(engine) as session, session.begin():
+        instruments = SqlAlchemyInstrumentRepository(session, clock)
+        instruments.upsert_instrument(us_instrument)
+        instruments.upsert_instrument(
+            replace(us_instrument, instrument_id=new_id, symbol="REBOUND"),
+        )
+    original = _subject(factory, ids, clock)
+    rebound = _subject(factory, ids, clock, instrument_id=new_id)
+    _insert_note(
+        engine, observed_at=EARLIER, instrument_id=new_id,
+        source="MOOMOO_NOTE", related_codes=("US.NVDA",),
+    )
+    service = DecisionRecordService(factory, clock, ids, redactor)
+    body = _append_base(original, external_note_revision_id=NOTE_REVISION_ID,
+                        decision_type=DecisionType.NO_ACTION)
+    wrong = service.append(**{**body, "subject_id": rebound, "primary_instrument_id": new_id})
+    assert not wrong.ok and wrong.errors[0].code == "INVALID_RESEARCH_LINK"
+    wrong = service.append(**{**body, "primary_instrument_id": new_id})
+    assert not wrong.ok and wrong.errors[0].code == "INVALID_RESEARCH_LINK"
+    saved = service.append(**body)
+    assert saved.ok and saved.data.external_note_revision_id == NOTE_REVISION_ID
+
+    with Session(engine) as session, session.begin():
+        SqlAlchemyInstrumentRepository(session, clock).upsert_instrument(replace(
+            us_instrument, asset_type=AssetType.ETF, instrument_id="etf:US:NVDA",
+        ))
+    ambiguous = service.append(**{**body, "idempotency_key": "ambiguous-note"})
+    assert not ambiguous.ok and ambiguous.errors[0].code == "INVALID_RESEARCH_LINK"
+    recovered = service.append(**body)
+    assert recovered.ok and recovered.data == saved.data
     engine.dispose()

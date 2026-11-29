@@ -43,10 +43,12 @@ class PortfolioService:
         *,
         account_snapshot_ids: tuple[str, ...] = (),
         base_currency: str = "USD",
-    ) -> PortfolioSnapshot:
+    ) -> tuple[PortfolioSnapshot, tuple[AccountSnapshot, ...]]:
+        """Return exposure with the exact saved accounts that support it."""
         accounts = self._accounts.get_snapshots(account_snapshot_ids)
         snapshot = self._build(accounts, base_currency=base_currency, additions=())
-        return self._repository.append_portfolio(snapshot)
+        saved = self._repository.find_matching_portfolio(snapshot)
+        return saved or snapshot, accounts
 
     def simulate_addition(
         self,
@@ -57,7 +59,7 @@ class PortfolioService:
         assumed_price: Decimal,
         currency: str,
         base_currency: str = "USD",
-    ) -> PortfolioSimulation:
+    ) -> tuple[PortfolioSimulation, tuple[AccountSnapshot, ...]]:
         parse_instrument_id(instrument_id)
         if quantity <= 0 or assumed_price <= 0:
             raise DataContractError("quantity and assumed_price must be positive")
@@ -68,7 +70,7 @@ class PortfolioService:
             base_currency=base_currency,
             additions=((instrument_id, currency.upper(), quantity * assumed_price),),
         )
-        return PortfolioSimulation(
+        simulation = PortfolioSimulation(
             before=before,
             after=after,
             added_instrument_id=instrument_id,
@@ -77,6 +79,7 @@ class PortfolioService:
             currency=currency.upper(),
             execution_effect=False,
         )
+        return simulation, accounts
 
     def _build(
         self,

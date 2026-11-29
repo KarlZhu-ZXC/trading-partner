@@ -19,8 +19,6 @@ from domain.monitoring.enums import (
     MonitorEventAction,
     MonitorEventType,
     MonitorJudgmentConclusion,
-    MonitorNotificationChannel,
-    MonitorNotificationStatus,
     MonitorRuleStateValue,
     MonitorRuleType,
     MonitorRunStatus,
@@ -382,6 +380,26 @@ def _notification_entry(
     )
 
 
+def _notification_row(message: NotificationMessage) -> NotificationOutboxRow:
+    created_at = message.created_at.isoformat()
+    return NotificationOutboxRow(
+        notification_id=message.notification_id,
+        source_type=message.source_type.value,
+        source_id=message.source_id,
+        channel=message.channel.value,
+        title=message.title,
+        body=message.body,
+        status=NotificationStatus.PENDING.value,
+        attempt_count=0,
+        next_attempt_at=created_at,
+        created_at=created_at,
+        idempotency_key=message.idempotency_key,
+        confirmed_by=message.confirmed_by,
+        authorization_note=message.authorization_note,
+        expires_at=message.expires_at.isoformat() if message.expires_at is not None else None,
+    )
+
+
 def _run(
     row: MonitorRunRow,
     observations: tuple[MonitorRunObservation, ...],
@@ -735,29 +753,7 @@ class SqlAlchemyMonitorRepository:
                     for value in judgments
                 ]
             )
-            session.add_all(
-                [
-                    NotificationOutboxRow(
-                        notification_id=value.notification_id,
-                        source_type=value.source_type.value,
-                        source_id=value.source_id,
-                        channel=value.channel.value,
-                        title=value.title,
-                        body=value.body,
-                        status=NotificationStatus.PENDING.value,
-                        attempt_count=0,
-                        next_attempt_at=value.created_at.isoformat(),
-                        created_at=value.created_at.isoformat(),
-                        idempotency_key=value.idempotency_key,
-                        confirmed_by=value.confirmed_by,
-                        authorization_note=value.authorization_note,
-                        expires_at=(
-                            value.expires_at.isoformat() if value.expires_at is not None else None
-                        ),
-                    )
-                    for value in notifications
-                ]
-            )
+            session.add_all(_notification_row(message) for message in notifications)
         return run
 
     def latest_judgment(self, monitor_id: str) -> MonitorJudgment | None:
@@ -780,9 +776,9 @@ class SqlAlchemyMonitorRepository:
             )
             return tuple(_judgment(row) for row in rows)
 
-    def list_due_notifications(
+    def list_due(
         self,
-        channel: MonitorNotificationChannel,
+        channel: NotificationChannel,
         as_of: datetime,
         limit: int,
     ) -> tuple[NotificationOutboxEntry, ...]:
@@ -791,7 +787,7 @@ class SqlAlchemyMonitorRepository:
                 select(NotificationOutboxRow)
                 .where(
                     NotificationOutboxRow.channel == channel.value,
-                    NotificationOutboxRow.status == MonitorNotificationStatus.PENDING.value,
+                    NotificationOutboxRow.status == NotificationStatus.PENDING.value,
                     NotificationOutboxRow.next_attempt_at <= as_of.isoformat(),
                 )
                 .order_by(
@@ -802,12 +798,12 @@ class SqlAlchemyMonitorRepository:
             )
             return tuple(_notification_entry(row) for row in rows)
 
-    def record_notification_attempt(
+    def record_attempt(
         self,
         notification_id: str,
-        channel: MonitorNotificationChannel,
+        channel: NotificationChannel,
         *,
-        status: MonitorNotificationStatus,
+        status: NotificationStatus,
         attempted_at: datetime,
         next_attempt_at: datetime,
         provider_message_id: str | None,
@@ -826,7 +822,7 @@ class SqlAlchemyMonitorRepository:
             row.last_attempt_at = attempted_at.isoformat()
             row.next_attempt_at = next_attempt_at.isoformat()
             row.delivered_at = (
-                attempted_at.isoformat() if status is MonitorNotificationStatus.DELIVERED else None
+                attempted_at.isoformat() if status is NotificationStatus.DELIVERED else None
             )
             row.provider_message_id = provider_message_id
             row.last_error_code = error_code
@@ -834,9 +830,7 @@ class SqlAlchemyMonitorRepository:
             result = _notification_entry(row)
         return result
 
-    def notification_counts(
-        self, channel: MonitorNotificationChannel
-    ) -> dict[MonitorNotificationStatus, int]:
+    def counts(self, channel: NotificationChannel) -> dict[NotificationStatus, int]:
         with Session(self._engine) as session:
             rows = session.execute(
                 select(
@@ -846,55 +840,24 @@ class SqlAlchemyMonitorRepository:
                 .where(NotificationOutboxRow.channel == channel.value)
                 .group_by(NotificationOutboxRow.status)
             )
-            return {MonitorNotificationStatus(status): int(count) for status, count in rows}
+            return {NotificationStatus(status): int(count) for status, count in rows}
 
-    def last_notification_delivery_at(self, channel: MonitorNotificationChannel) -> datetime | None:
+    def last_delivery_at(self, channel: NotificationChannel) -> datetime | None:
         with Session(self._engine) as session:
             value = session.scalar(
                 select(func.max(NotificationOutboxRow.delivered_at)).where(
                     NotificationOutboxRow.channel == channel.value,
-                    NotificationOutboxRow.status == MonitorNotificationStatus.DELIVERED.value,
+                    NotificationOutboxRow.status == NotificationStatus.DELIVERED.value,
                 )
             )
             return _dt(value)
 
-    # Generic NotificationOutboxRepository implementation. These methods are
-    # deliberately separate from the MonitorRepository read/write vocabulary;
-    # the concrete adapter may implement both ports without making the
-    # application layer depend on SQLAlchemy.
     def enqueue(self, message: NotificationMessage) -> NotificationOutboxEntry:
         try:
             with Session(self._engine) as session, session.begin():
-                session.add(
-                    NotificationOutboxRow(
-                        notification_id=message.notification_id,
-                        source_type=message.source_type.value,
-                        source_id=message.source_id,
-                        channel=message.channel.value,
-                        title=message.title,
-                        body=message.body,
-                        status=NotificationStatus.PENDING.value,
-                        attempt_count=0,
-                        next_attempt_at=message.created_at.isoformat(),
-                        created_at=message.created_at.isoformat(),
-                        idempotency_key=message.idempotency_key,
-                        confirmed_by=message.confirmed_by,
-                        authorization_note=message.authorization_note,
-                        expires_at=(
-                            message.expires_at.isoformat()
-                            if message.expires_at is not None
-                            else None
-                        ),
-                    )
-                )
+                row = _notification_row(message)
+                session.add(row)
                 session.flush()
-                row = session.get(NotificationOutboxRow, message.notification_id)
-                if row is None:  # pragma: no cover - SQLAlchemy identity invariant
-                    raise PersistenceError(
-                        "Notification outbox entry was not persisted",
-                        retryable=False,
-                        details={},
-                    )
                 return _notification_entry(row)
         except IntegrityError as exc:
             raise _persistence_error(exc) from exc
@@ -905,14 +868,6 @@ class SqlAlchemyMonitorRepository:
                 select(NotificationOutboxRow).where(NotificationOutboxRow.idempotency_key == key)
             )
             return _notification_entry(row) if row is not None else None
-
-    def list_due(
-        self,
-        channel: NotificationChannel,
-        as_of: datetime,
-        limit: int,
-    ) -> tuple[NotificationOutboxEntry, ...]:
-        return self.list_due_notifications(channel, as_of, limit)
 
     def list_recent(
         self,
@@ -927,33 +882,6 @@ class SqlAlchemyMonitorRepository:
                 .limit(limit)
             )
             return tuple(_notification_entry(row) for row in rows)
-
-    def record_attempt(
-        self,
-        notification_id: str,
-        channel: NotificationChannel,
-        *,
-        status: NotificationStatus,
-        attempted_at: datetime,
-        next_attempt_at: datetime,
-        provider_message_id: str | None,
-        error_code: str | None,
-    ) -> NotificationOutboxEntry:
-        return self.record_notification_attempt(
-            notification_id,
-            channel,
-            status=status,
-            attempted_at=attempted_at,
-            next_attempt_at=next_attempt_at,
-            provider_message_id=provider_message_id,
-            error_code=error_code,
-        )
-
-    def counts(self, channel: NotificationChannel) -> dict[NotificationStatus, int]:
-        return self.notification_counts(channel)
-
-    def last_delivery_at(self, channel: NotificationChannel) -> datetime | None:
-        return self.last_notification_delivery_at(channel)
 
     def get_run(self, run_id: str) -> MonitorRun | None:
         with Session(self._engine) as session:

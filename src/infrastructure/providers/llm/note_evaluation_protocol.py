@@ -30,6 +30,7 @@ from domain.common.errors import (
 )
 from infrastructure.providers.llm.anthropic_messages_codec import AnthropicMessagesCodec
 from infrastructure.providers.llm.chat_completions_codec import ChatCompletionsCodec
+from infrastructure.providers.llm.note_output_compat import normalize_note_ordinals
 from infrastructure.providers.llm.openai_compatible import opaque_model_session_id
 from infrastructure.providers.llm.responses_codec import ResponsesCodec
 
@@ -105,6 +106,7 @@ class EvaluationProtocolProvider:
         self.profile = profile_for(provider, model)
         self.google_parts: dict[str, dict[str, Any]] = {}
         self.wire_request_snapshots: list[dict[str, Any]] = []
+        self.output_adaptations: list[dict[str, Any]] = []
 
     async def aclose(self) -> None:
         """The evaluation runner owns the shared, credential-free HTTP client."""
@@ -121,20 +123,28 @@ class EvaluationProtocolProvider:
             native_web_search=False,
         )
         headers = {
-            "Authorization": "Bearer " + self.api_key,
             "Content-Type": "application/json",
             "User-Agent": "trading-partner-note-evaluation/1.0",
         }
         go = self.provider == "opencode_go"
-        root = "https://opencode.ai/inference" + ("/go" if go else "")
+        # Official free-chat endpoint permits anonymous calls. Never forward a
+        # Go subscription credential to the separate free/PAYG endpoint.
         if go:
-            if not request.session_id:
-                raise DataContractError("Evaluation request lacks session identity")
+            headers["Authorization"] = "Bearer " + self.api_key
+        root = "https://opencode.ai/inference" + ("/go" if go else "")
+        if not request.session_id:
+            raise DataContractError("Evaluation request lacks session identity")
+        if request.session_id:
             headers["x-opencode-session"] = opaque_model_session_id(request.session_id)
         family = profile["family"]
         if family == "chat":
             path = "/openai/v1/chat/completions"
             payload = ChatCompletionsCodec.encode(effective, max_output_tokens=32000)
+            if effective.tools:
+                payload["tool_choice"] = {
+                    "type": "function",
+                    "function": {"name": "submit_note_interpretation"},
+                }
             if go:
                 payload.pop("max_tokens", None)
         elif family == "responses":
@@ -167,7 +177,30 @@ class EvaluationProtocolProvider:
                 details={"error_type": type(error).__name__, "attempts": 1},
             ) from error
         status = response.status_code
-        details = {"status_code": status, "attempts": 1}
+        details: dict[str, int | str] = {"status_code": status, "attempts": 1}
+        if status in {400, 403}:
+            # Inspect in memory only; never save arbitrary provider prose.
+            body = response.text.lower()
+            reason = next(
+                (
+                    code
+                    for phrase, code in (
+                        ("freetiererror", "FREE_TIER_RESTRICTION"),
+                        ("free tier can only be used", "FREE_TIER_RESTRICTION"),
+                        ("regionerror", "REGION_RESTRICTION"),
+                        ("model is unavailable", "MODEL_UNAVAILABLE"),
+                        ("not support tool", "TOOLS_UNSUPPORTED"),
+                        ("unsupported parameter", "PARAMETER_UNSUPPORTED"),
+                    )
+                    if phrase in body
+                ),
+                None,
+            )
+            if reason:
+                details["access_reason"] = reason
+                raise ProviderRequestRejectedError(
+                    "Evaluation access/request rejected", details=details
+                )
         if status in {401, 403}:
             raise ProviderAuthenticationError(
                 "Evaluation authentication/access failed", details=details
@@ -198,6 +231,9 @@ class EvaluationProtocolProvider:
                 details={"failure_kind": "token_limit", "attempts": 1},
                 retryable=False,
             )
+        if self.model == "minimax-m3.1-flash-free":
+            result, receipts = normalize_note_ordinals(result)
+            self.output_adaptations.extend(receipts)
         return replace(
             result,
             model=result.model or self.model,

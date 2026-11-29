@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -123,6 +124,34 @@ def test_unlinked_projection_is_stable_and_never_materializes_review_items() -> 
     assert second.activities[0].review_item is None
 
 
+def test_unlinked_limits_only_unreviewed_trades_in_the_exact_requested_scope() -> None:
+    first = _transaction("oldest")
+    later = first.occurred_at + timedelta(hours=1)
+    rows = (
+        first,
+        replace(_transaction("reviewed"), occurred_at=later),
+        replace(
+            first,
+            provider_transaction_id="cash",
+            kind=AccountTransactionKind.TRANSFER,
+            side=None,
+            quantity=None,
+            price=None,
+            cash_amount=Decimal(1),
+            occurred_at=later,
+        ),
+        replace(_transaction("oldest"), account_ref="other-account", occurred_at=later),
+        replace(_transaction("oldest"), provider=VendorId.SCHWAB, occurred_at=later),
+    )
+    service, _, _ = _service(transactions=rows)
+    service.append_revision(_input(provider_transaction_id="reviewed"))
+    result = service.list_unlinked(providers=(first.provider,), account_refs=("acct-1",), limit=1)
+    assert [a.transaction.provider_transaction_id for a in result.activities] == ["oldest"]
+    assert result.activities[0].transaction.account_ref == "acct-1"
+    assert result.activities[0].transaction.provider is first.provider
+    assert result.observed_complete and not result.has_more
+
+
 def test_unplanned_and_cash_management_are_append_only_revisions() -> None:
     service, _clock, _transactions = _service()
 
@@ -146,6 +175,32 @@ def test_unplanned_and_cash_management_are_append_only_revisions() -> None:
         account_ref="acct-1",
         provider_transaction_id="tx-1",
     )[-1] == cash
+
+
+def test_exact_activity_reads_cross_batches_and_ignore_unrelated_annotation_volume(monkeypatch):
+    linked = _transaction()
+    other_account = replace(linked, account_ref="other-account")
+    unrelated = tuple(_transaction(f"unrelated-{index}") for index in range(501))
+    service, clock, transactions = _service(transactions=(linked, other_account, *unrelated))
+
+    def no_provider_scan(**_filters):
+        pytest.fail("Exact activity annotation looked up the provider's entire ledger")
+
+    monkeypatch.setattr(transactions, "list", no_provider_scan)
+    first = service.append_revision(_input(note="First revision"))
+    newest = service.append_revision(
+        _input(note="Latest revision", idempotency_key="second", expected_version=first.version)
+    )
+    clock.value += timedelta(days=1)
+    for index, row in enumerate(unrelated):
+        service.append_revision(_input(
+            provider_transaction_id=row.provider_transaction_id, idempotency_key=f"noise-{index}",
+        ))
+    assert newest not in service.list_annotations(limit=500)
+    keys = tuple(row.transaction_key for row in (*unrelated[:201], other_account, linked, linked))
+    scoped = service.annotations_for_activities(keys)
+    assert len(scoped) == 202
+    assert [row for row in scoped if row.provider_transaction_id == "tx-1"] == [newest]
 
 
 def test_activity_can_link_exact_matching_order_intent() -> None:
@@ -180,11 +235,16 @@ def test_annotation_rejects_unknown_transaction_and_stale_or_conflicting_idempot
 def test_linked_decision_and_plan_must_share_subject() -> None:
     class _Decisions:
         def get(self, _decision_id: str) -> object:
-            return SimpleNamespace(subject_id="case_a")
+            return SimpleNamespace(subject_id="case_a", primary_instrument_id="equity:US:AAPL",
+                                   recorded_at=_transaction().occurred_at)
 
     class _Plans:
         def get_version(self, _plan_id: str, _version: int) -> object:
-            return SimpleNamespace(subject_id="case_b")
+            return SimpleNamespace(
+                plan_id=_plan_id, version=_version, subject_id="case_b",
+                instrument_id="equity:US:AAPL", created_at=_transaction().occurred_at,
+                reference_price_at=_transaction().occurred_at,
+            )
 
     class _Uow:
         decisions = _Decisions()
@@ -227,3 +287,77 @@ def test_limit_or_failed_read_does_not_queue_and_annotation_removes_projection()
     service.append_revision(_input(provider_transaction_id=first_id))
     remaining = service.list_unlinked(limit=10)
     assert all(item.provider_transaction_id != first_id for item in remaining.activities)
+
+
+@pytest.mark.parametrize("target", ["decision", "plan"])
+@pytest.mark.parametrize("instrument", ["equity:US:AAPL", "equity:US:MSFT", None])
+def test_activity_links_require_exact_instrument(target: str, instrument: str | None) -> None:
+    class Uow:
+        decisions = SimpleNamespace(get=lambda _: SimpleNamespace(
+            subject_id="case_a", primary_instrument_id=instrument,
+            recorded_at=_transaction().occurred_at,
+        ))
+        subjects = SimpleNamespace(get=lambda _: SimpleNamespace(primary_instrument_id=instrument))
+        trade_plans = SimpleNamespace(get_version=lambda plan_id, version: SimpleNamespace(
+            plan_id=plan_id, version=version, reference_price_at=_transaction().occurred_at,
+            subject_id="case_a", instrument_id=instrument, created_at=_transaction().occurred_at,
+        ))
+
+        def __enter__(self) -> Uow:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    service, _, transactions = _service(research_uow_factory=Uow)
+    request = _input(
+        status="LINKED_DECISION_PLAN", subject_id="case_a", expected_version=0,
+        **({"decision_id": "decision_a"} if target == "decision" else {
+            "trade_plan_id": "plan_a", "trade_plan_version": 1,
+        }),
+    )
+    if instrument == "equity:US:AAPL":
+        first = service.append_revision(request)
+        assert service.append_revision(request) == first
+        assert first.version == 1
+    else:
+        with pytest.raises(InvalidResearchLink):
+            service.append_revision(request)
+        assert service.list_annotations() == ()
+    saved = transactions.list(providers=None, start=None, end=None, limit=10)
+    assert saved[0].quantity == Decimal("2")
+
+
+@pytest.mark.parametrize("late_source", ["decision", "plan", "reference_price", "activity"])
+def test_research_link_requires_sources_visible_at_its_recording_time(late_source):
+    now = _Clock().now()
+    late = now + timedelta(microseconds=1)
+    instrument = "equity:US:AAPL"
+
+    class Uow:
+        decisions = SimpleNamespace(get=lambda _: SimpleNamespace(
+            subject_id="case_a", primary_instrument_id=instrument,
+            recorded_at=late if late_source == "decision" else now,
+        ))
+        trade_plans = SimpleNamespace(get_version=lambda plan_id, version: SimpleNamespace(
+            plan_id=plan_id, version=version,
+            subject_id="case_a", instrument_id=instrument,
+            created_at=late if late_source == "plan" else now,
+            reference_price_at=late if late_source == "reference_price" else now,
+        ))
+
+        def __enter__(self) -> Uow:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    fill = replace(_transaction(), occurred_at=late if late_source == "activity" else now)
+    service, clock, _ = _service(transactions=(fill,), research_uow_factory=Uow)
+    request = _input(status="LINKED_DECISION_PLAN", decision_id="decision_a",
+                     trade_plan_id="plan_a", trade_plan_version=1, expected_version=0)
+    with pytest.raises(InvalidResearchLink):
+        service.append_revision(request)
+    assert service.list_annotations() == ()
+    clock.value = late
+    assert service.append_revision(request).created_at == late

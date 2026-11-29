@@ -418,7 +418,7 @@ async def test_unresolved_continuous_coverage_keeps_native_label_and_completed_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("symbol,exchange", [("ES=F", "CME"), ("CL=F", "NYMEX")])
+@pytest.mark.parametrize("symbol,exchange", [("ES=F", "CME"), ("NG=F", "NYMEX")])
 async def test_unproven_other_future_daily_bars_fail_before_fetch(symbol, exchange):
     from dataclasses import replace
 

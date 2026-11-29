@@ -12,6 +12,8 @@ import {
   secondaryMetricPresentation,
 } from "../lib/journal-behavior";
 
+import { accountReturnAvailability } from "../lib/covered-return-window";
+import { closedCyclePnl } from "../lib/journal-cycle-pnl";
 import { asObject as asDict, textTrimmed as text, numberOrZero as number } from "../lib/coerce";
 
 import { ObservationRefreshStatus, startObservationRefresh } from "../components/observation-refresh-status";
@@ -19,37 +21,63 @@ import { Tag } from "../components/ui/controls";
 
 import journalStyles from "./journal.module.css";
 
-import { Button, Input, Select, Textarea, Table, SelectableRow, LinkButton, FilterBar, DateRange } from "../components/ui/controls";
+import { Button, CardLink, Input, Select, Textarea, Table, SelectableRow, LinkButton, FilterBar, DateRange } from "../components/ui/controls";
 
 import { useAccountLabel } from "../components/account-aliases";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ClipboardPenLine, RefreshCw } from "lucide-react";
-import { ErrorNote, ActionButton, Badge, Card, ConfirmationDialog, DataBoundary, Disclosure, Empty, FormField, HorizontalTabs, PageActionMenu, Paginator, QuickLink, SortableTableHeader, TextInputDialog, formatDate, formatDecimal, shortId } from "../components/ui";
+import { ActionGroup, ErrorNote, ActionButton, Badge, Card, ConfirmationDialog, DataBoundary, Disclosure, Empty, FormField, HorizontalTabs, PageActionMenu, Paginator, QuickLink, SortableTableHeader, TextInputDialog, formatDate, formatDecimal, shortId } from "../components/ui";
 import { ConsoleShell } from "../components/console-shell";
+import { CycleExcursions } from "./cycle-excursions";
+import { ActivityTimeline } from "../components/activity-timeline";
 import { MultiSelectAutosuggest, type AutosuggestOption } from "../components/multi-select-autosuggest";
 import { envelopeData, getJson, listOf, postApi, useApi } from "../lib/api";
 import { endOfDayIsoOrNull } from "../lib/review-due-date.mjs";
 import { useAgentPageContext } from "../lib/agent-page-context";
+import { useJournalDraftGuard } from "../lib/journal-draft-guard";
 import { CYCLE_ACTIVITY_COUNTS_HELP, cycleActivityCounts } from "../lib/trade-cycle-counts";
 import { PinnedObservationStatus, ResearchChangeReview, useResearchChangeReview } from "./research-change-review";
 import { ObservationInbox } from "./observation-inbox";
 import { RetroReviewList } from "./retro-review-list";
+import { RetroActionPeriodSummary } from "./retro-action-period-summary";
+import { BehaviorActionHistory } from "./behavior-action-history";
+import { BehaviorQuestions } from "./behavior-questions";
+import { emptyMethod } from "../lib/behavior-question-scope";
+import { FollowUpDecisionSource, ReviewDecisionSource } from "./review-decision-source";
+import { reviewDecisionBinding } from "../lib/review-decision-source";
+import { ExecutionReview } from "./execution-review";
+import { InvestmentProcessEntry } from "../components/investment-process-entry";
+import { activityKey, executionActivities, type ExecutionDecision } from "../lib/execution-review";
+import { ProcessReadingSession } from "../components/process-reading-session";
+import { closeJournalObservation, JournalReceiptRecovery } from "./journal-receipt-recovery";
+import { PriorReviewActions } from "../components/prior-review-actions";
+import { PlaybookPicker } from "../components/playbook-picker";
+import type { PlaybookVersion } from "../lib/playbook";
+import { journalReceiptMarker, journalReceiptRequest, pendingReceipt, rememberJournalMarker, releaseJournalRequest, verifyJournalReceipt, type PendingReceipt } from "../lib/journal-receipt";
+import type { ProcessAnchor } from "../lib/investment-process";
+import type { ReadingItem, ReadingScope } from "../lib/process-reading-range";
+import { NoteDecisionConclusion } from "./note-decision-conclusion";
+import { OriginalNoteDisclosure } from "../components/original-note-reader";
+import { PriorDecisionPicker, type PriorDecisionReference } from "./prior-decision-picker";
 import { ScenarioDigest } from "./scenario-digest";
 import { CycleAdjustmentEditor } from "./cycle-adjustment-editor";
 
 type Dict = Record<string, unknown>;
+type WorkbenchScope = "full" | JournalTab;
 
 type JournalWorkbenchResponse = {
-  scope?: "full" | "notes";
+  scope?: WorkbenchScope;
   selected_subject_id?: unknown;
   subjects?: SubjectAggregate[];
   partial_failures?: string[];
   review_items?: Dict[];
   review_item_metrics?: Dict;
   activity_annotations?: Dict[];
+  activity_annotations_complete?: boolean;
   order_intents?: Dict[];
   behavior_review_runs?: Dict[];
   accounts?: unknown;
@@ -74,12 +102,12 @@ type ReviewInput = { kind: "resolution" | "due"; item: Dict; status: "ACKNOWLEDG
 type WeeklyReviewPreview = { start: string; end: string; nextStart: string; nextEnd: string };
 type DecisionAction = "watch" | "no_action" | "initiate_intent" | "add_intent" | "hold" | "reduce_intent" | "exit_intent" | "avoid" | "research_more";
 type DecisionScenario = "UPSIDE" | "SIDEWAYS" | "PULLBACK" | "INVALIDATION";
-type JournalTab = "overview" | "cycles" | "behavior" | "notes" | "reviews" | "timeline";
+type JournalTab = "execution" | "overview" | "cycles" | "behavior" | "notes" | "reviews" | "timeline";
 type PeriodFilter = "ALL" | "30D" | "90D" | "YTD" | "CUSTOM";
 type ActivityClassification = "ACTIVE_TRADE" | "LONG_TERM_INVESTMENT" | "HEDGE" | "CASH_MANAGEMENT" | "TRANSFER_OR_ADMIN" | "UNCLASSIFIED";
 type CycleStatusFilter = "OPEN" | "CLOSED" | "UNRESOLVED";
 type CycleSortMode = "LATEST_DESC" | "LATEST_ASC" | "OPENED_DESC" | "OPENED_ASC" | "INSTRUMENT_ASC" | "INSTRUMENT_DESC";
-type InstrumentTableSortKey = "instrument" | "fills" | "bought" | "sold" | "accounts" | "closedCycles" | "knownPnl" | "lastTradeAt";
+type InstrumentTableSortKey = "instrument" | "fills" | "bought" | "sold" | "accounts" | "closedCycles" | "lastTradeAt";
 type InstrumentTableSort = { key: InstrumentTableSortKey; direction: "asc" | "desc" };
 type InstrumentTradeRow = {
   instrument: string;
@@ -88,8 +116,7 @@ type InstrumentTradeRow = {
   sold: number;
   accounts: number;
   closedCycles: number;
-  knownPnl: number;
-  pnlCycles: number;
+  pnl: ReturnType<typeof closedCyclePnl>;
   firstTradeAt: string;
   lastTradeAt: string;
 };
@@ -99,6 +126,7 @@ const TIMELINE_PAGE_SIZE = 50;
 
 const JOURNAL_TABS: Array<{ id: JournalTab; label: string }> = [
   { id: "overview", label: "Overview" },
+  { id: "execution", label: "Execution" },
   { id: "cycles", label: "Trade Cycles" },
   { id: "behavior", label: "Behavior" },
   { id: "notes", label: "View Inbox" },
@@ -210,9 +238,10 @@ function activityDateParameter(name: string, value: string | null, valid: boolea
 }
 
 function matchesCycleActivity(transaction: Dict, cycle: Dict | null, activityIds: Set<string>): boolean {
-  return activityIds.has(text(transaction.provider_transaction_id, ""))
+  return Boolean(cycle && activityKey(transaction)) && activityIds.has(text(transaction.provider_transaction_id, ""))
     && text(transaction.account_ref, "") === text(cycle?.account_ref, "")
-    && text(transaction.provider, "") === text(cycle?.provider, "");
+    && text(transaction.provider, "") === text(cycle?.provider, "")
+    && transaction.instrument_id === cycle?.instrument_id && transaction.currency === cycle?.currency;
 }
 
 function cycleReviewTime(cycle: Dict): number {
@@ -264,6 +293,15 @@ function cyclePnlPresentation(cycle: Dict): {
     };
   }
   return { label: "P/L", value: "Unavailable", detail: null, tone: "" };
+}
+
+function CyclePnlTotals({ pnl, includeGross = false }: { pnl: ReturnType<typeof closedCyclePnl>; includeGross?: boolean }) {
+  const amounts = pnl.amounts.filter(row => includeGross || row.basis === "net");
+  if (!amounts.length) return <small>Unavailable</small>;
+  return <div>{amounts.map(row => <div key={`${row.currency}-${row.basis}`}>
+    <strong>{row.amount} {row.currency}</strong>
+    <small className="table-sub">{row.basis === "net" ? "Net" : "Before fees"} · {row.count} / {pnl.closed} closed</small>
+  </div>)}</div>;
 }
 
 function cycleStatusTone(value: unknown): "good" | "bad" | "neutral" {
@@ -363,11 +401,12 @@ function decisionDialogTitle(manualSourceReview: boolean, sourceRevisionId: stri
 
 function decisionDialogDescription(
   manualSourceReview: boolean,
-  supersedesDecisionId: string | null,
+  priorDecision: PriorDecisionReference | null,
   sourceRevisionId: string | null,
 ): string {
+  if (manualSourceReview && priorDecision) return `Record a follow-up to ${priorDecision.title ?? shortId(priorDecision.id)} using this exact FULL Observation revision.`;
   if (manualSourceReview) return "Record an independent Decision from this exact FULL Observation revision. The Observation remains in its current review status; this action does not adopt or close it.";
-  if (supersedesDecisionId) return `Review and supersede ${shortId(supersedesDecisionId)} with a new durable Decision. This does not submit or authorize an order.`;
+  if (priorDecision) return `Review and supersede ${shortId(priorDecision.id)} with a new durable Decision. This does not submit or authorize an order.`;
   if (sourceRevisionId) return "Compare the imported view with the current confirmed baseline, edit the conclusion, then record one durable Decision. No position, Monitor, or order changes automatically.";
   return "Save the current strategy decision in the existing durable Decision Record. This does not submit or authorize an order.";
 }
@@ -383,15 +422,36 @@ function decisionDialogNote(
   planVersion: number,
   decisionSourceNote: string | null,
 ): string {
-  if (manualSourceReview) return "Manual Source Review creates an independent Decision from the exact FULL revision. The Observation review remains unchanged.";
-  return `Strategy is recorded as strategy_v1${planLinkReady ? ` and linked to Trade Plan v${planVersion}` : ""}. The selected scenario records this action; the other scenarios remain REVIEW under the current confirmed Plan.${decisionSourceNote ? " This draft came from an exact imported Note revision; review and edit it before saving." : ""}`;
+  if (manualSourceReview) return "The Decision records this exact FULL revision as its source. The Observation review remains unchanged.";
+  const planSummary = planLinkReady ? ` and linked to Trade Plan v${planVersion}` : "";
+  return `Strategy is recorded as strategy_v1${planSummary}. The selected scenario records this action; the other scenarios remain REVIEW.${decisionSourceNote ? " This draft came from an exact imported Note revision; review and edit it before saving." : ""}`;
 }
 
-function StepList({ items, busy, onTransition }: { items: NextStep[]; busy: string | null; onTransition: (item: Dict, status: "ACKNOWLEDGED" | "RESOLVED") => void }) {
+function StepList({ items, busy, onTransition, onFollowUp }: {
+  items: NextStep[];
+  busy: string | null;
+  onTransition: (item: Dict, status: "ACKNOWLEDGED" | "RESOLVED") => void;
+  onFollowUp: (source: PriorDecisionReference) => void;
+}) {
   if (items.length === 0) {
     return <div className="decision-ready"><span aria-hidden="true">✓</span><div><strong>No Immediate Closure Gap</strong><small>Continue observing current facts and scheduled reviews.</small></div></div>;
   }
-  return <div className="decision-next-list">{items.map((item) => <article key={item.key}><Link href={item.href}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div><span aria-hidden="true">→</span></Link>{item.reviewItem ? <div className="review-item-actions"><ActionButton busy={busy === item.reviewItem.review_item_id} onClick={() => onTransition(item.reviewItem!, "ACKNOWLEDGED")}>{upper(item.reviewItem.status) === "ACKNOWLEDGED" ? "Update Due" : "Acknowledge"}</ActionButton><ActionButton busy={busy === item.reviewItem.review_item_id} tone="warning" onClick={() => onTransition(item.reviewItem!, "RESOLVED")}>Resolve</ActionButton></div> : null}</article>)}</div>;
+  return <div className="decision-next-list">{items.map((item) => {
+    const binding = reviewDecisionBinding(item.reviewItem);
+    return <article key={item.key}>
+      <Link href={item.href} onNavigate={binding ? event => {
+        event.preventDefault();
+        onFollowUp({ id: binding.decisionId, subjectId: binding.subjectId, firstSeenAt: binding.firstSeenAt, fromReminder: true });
+      } : undefined}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div><span aria-hidden="true">→</span></Link>
+      {item.reviewItem && <>
+        <div className="review-item-actions">
+          <ActionButton busy={busy === item.reviewItem.review_item_id} onClick={() => onTransition(item.reviewItem!, "ACKNOWLEDGED")}>{upper(item.reviewItem.status) === "ACKNOWLEDGED" ? "Update Due" : "Acknowledge"}</ActionButton>
+          <ActionButton busy={busy === item.reviewItem.review_item_id} tone="warning" onClick={() => onTransition(item.reviewItem!, "RESOLVED")}>Resolve</ActionButton>
+        </div>
+        <ReviewDecisionSource item={item.reviewItem} />
+      </>}
+    </article>;
+  })}</div>;
 }
 
 function BehaviorPanel({ value }: { value: Dict }) {
@@ -456,7 +516,7 @@ function CurrentViewCard({
 
 function journalReadState(
   navigationReady: boolean,
-  scope: "full" | "notes",
+  scope: WorkbenchScope,
   workbench: { loading: boolean; data: JournalWorkbenchResponse | null; error: string | null },
   observations: { loading: boolean; data: unknown; error: string | null },
   pinnedRevisionId: string | null,
@@ -474,6 +534,26 @@ function journalReadState(
 }
 
 export default function DecisionWorkbenchPage() {
+  return <Suspense fallback={<ConsoleShell active="decision-workbench">
+    <DataBoundary loading error={null}>{null}</DataBoundary>
+  </ConsoleShell>}>
+    <JournalRoute />
+  </Suspense>;
+}
+
+function JournalRoute() {
+  const revision = useSearchParams().get("note_revision_id");
+  return <DecisionWorkbench key={revision ?? ""} />;
+}
+
+function clearDecisionCaptureLink() {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("capture") !== "decision") return;
+  for (const key of ["capture", "supersedes_decision_id", "reminder_observed_at"]) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function DecisionWorkbench() {
   const accountLabel = useAccountLabel();
   const [requestedSubjectId, setRequestedSubjectId] = useState("");
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
@@ -483,24 +563,41 @@ export default function DecisionWorkbenchPage() {
   const [reviewInputError, setReviewInputError] = useState<string | null>(null);
   const [reviewAcknowledgement, setReviewAcknowledgement] = useState<Dict | null>(null);
   const [decisionOpen, setDecisionOpen] = useState(false);
+  const [conclusionId, setConclusionId] = useState<string | null>(null);
+  const decisionRequest = useRef<Dict | null>(null);
+  const decisionLock = useRef(false);
+  const [decisionPending, setDecisionPending] = useState(false);
   const [decisionAction, setDecisionAction] = useState<DecisionAction>("no_action");
   const [decisionScenario, setDecisionScenario] = useState<DecisionScenario>("SIDEWAYS");
   const [decisionReason, setDecisionReason] = useState("");
+  const [decisionMethod, setDecisionMethod] = useState<{ version: PlaybookVersion; subjectId: string; review: string } | null>(null);
   const [decisionSourceNote, setDecisionSourceNote] = useState<string | null>(null);
   const [decisionSourceRevisionId, setDecisionSourceRevisionId] = useState<string | null>(null);
   const [decisionSourceReview, setDecisionSourceReview] = useState<{ reviewId: string; version: number } | null>(null);
-  const [manualSourceReview, setManualSourceReview] = useState(false);
+  const [manualSourceSubjectId, setManualSourceSubjectId] = useState<string | null>(null);
+  const [manualPlan, setManualPlan] = useState<{ id: string; version: number } | null>(null);
+  const manualSourceReview = manualSourceSubjectId !== null;
   const [decisionReviewPackage, setDecisionReviewPackage] = useState<Dict | null>(null);
   const [observationDefer, setObservationDefer] = useState<{ reviewId: string; version: number; title: string; dueDate: string } | null>(null);
   const [observationDeferBusy, setObservationDeferBusy] = useState(false);
   const [decisionDraftScenarios, setDecisionDraftScenarios] = useState<Dict[]>([]);
-  const [decisionReviewDate, setDecisionReviewDate] = useState(() => futureDateInput(7));
+  const [decisionReviewDate, setDecisionReviewDate] = useState("");
   const [decisionBusy, setDecisionBusy] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
-  const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
-  const [captureRequested, setCaptureRequested] = useState(false);
+  const [recoveryMarker, setRecoveryMarker] = useState<PendingReceipt | null>(null);
+  const [decisionReceipt, setDecisionReceipt] = useState<{
+    message: string;
+    decision: { id: string; subjectId: string } | null;
+    execution: ExecutionDecision | null;
+  } | null>(null);
+  const [executionDecision, setExecutionDecision] = useState<ExecutionDecision | null>(null);
+  const decisionMessage = decisionReceipt?.message;
+  const [captureSubjectId, setCaptureSubjectId] = useState<string | null>(null);
   const [captureContextError, setCaptureContextError] = useState<string | null>(null);
-  const [supersedesDecisionId, setSupersedesDecisionId] = useState<string | null>(null);
+  const [priorDecision, setPriorDecision] = useState<PriorDecisionReference | null>(null);
+  const decisionDirty = Boolean(decisionReason.trim() || decisionReviewDate || manualPlan || decisionMethod
+    || (manualSourceReview && priorDecision) || decisionAction !== "no_action" || decisionScenario !== "SIDEWAYS");
+  useJournalDraftGuard(decisionOpen && (decisionDirty || decisionPending), decisionPending);
   const [journalTab, setJournalTab] = useState<JournalTab>("overview");
   const [navigationReady, setNavigationReady] = useState(false);
   const [cycleOffset, setCycleOffset] = useState(0);
@@ -514,6 +611,8 @@ export default function DecisionWorkbenchPage() {
   const [noteAnalysisBusyId, setNoteAnalysisBusyId] = useState<string | null>(null);
   const [noteReviewBusyId, setNoteReviewBusyId] = useState<string | null>(null);
   const [notesQuery, setNotesQuery] = useState("");
+  const [returnAnchor, setReturnAnchor] = useState<ProcessAnchor | null>(null);
+  const restoringSubject = useRef<string | null>(null);
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("ALL");
   const [customPeriodStart, setCustomPeriodStart] = useState(() => `${new Date().getFullYear()}-01-01`);
   const [customPeriodEnd, setCustomPeriodEnd] = useState(() => dateInputValue());
@@ -525,6 +624,7 @@ export default function DecisionWorkbenchPage() {
   const [cycleStatusFilters, setCycleStatusFilters] = useState<CycleStatusFilter[]>([]);
   const [cycleSortMode, setCycleSortMode] = useState<CycleSortMode>("LATEST_DESC");
   const [selectedCycleId, setSelectedCycleId] = useState("");
+  const [methodFilter, setMethodFilter] = useState(emptyMethod);
   const [pendingNoteDecision, setPendingNoteDecision] = useState<Dict | null>(null);
   const [reviewOffset, setReviewOffset] = useState(0);
   const [timelineOffset, setTimelineOffset] = useState(0);
@@ -541,9 +641,10 @@ export default function DecisionWorkbenchPage() {
   const periodWindowValid = selectedPeriod.valid;
   const activeWindowValid = periodWindowValid || journalTab === "notes" || journalTab === "reviews";
   const usesActivityFilters = journalTab !== "notes" && journalTab !== "reviews";
-  const workbenchScope = journalTab === "notes" ? "notes" : "full";
+  const workbenchScope = journalTab;
   const workbenchQuery = [
     `scope=${workbenchScope}`,
+    ["overview", "cycles", "behavior", "reviews"].includes(workbenchScope) ? "cycle_view=effective" : "",
     requestedSubjectId ? `subject_id=${encodeURIComponent(requestedSubjectId)}` : "",
     ...subjectFilters.map((value) => `subject_ids=${encodeURIComponent(value)}`),
     ...classificationFilters.map((value) => `classifications=${encodeURIComponent(value)}`),
@@ -552,7 +653,11 @@ export default function DecisionWorkbenchPage() {
     activityDateParameter("behavior_start", selectedPeriodStart, periodWindowValid, usesActivityFilters),
     activityDateParameter("behavior_end", selectedPeriodEnd, periodWindowValid, usesActivityFilters),
   ].filter(Boolean).join("&");
-  const workbenchApi = useApi<JournalWorkbenchResponse>(`/api/decision-workbench${workbenchQuery ? `?${workbenchQuery}` : ""}`, { enabled: navigationReady && activeWindowValid });
+  const workbenchRoute = `/api/decision-workbench${workbenchQuery ? `?${workbenchQuery}` : ""}`;
+  const workbenchApi = useApi<JournalWorkbenchResponse>(workbenchRoute, { enabled: navigationReady && activeWindowValid });
+  const currentWorkbench = workbenchApi.dataRoute === workbenchRoute;
+  const workbenchReadReady = currentWorkbench && !workbenchApi.loading && !workbenchApi.error
+    && (!workbenchApi.data?.scope || workbenchApi.data.scope === workbenchScope);
   const subjects = listOf<SubjectAggregate>(workbenchApi.data, "subjects");
   const activeSubjects = useMemo(
     () => subjects.filter((item) => upper(item.subject?.status) !== "ARCHIVED"),
@@ -563,7 +668,10 @@ export default function DecisionWorkbenchPage() {
   const researchReview = useResearchChangeReview(subjectId);
   const { pinnedRevisionId, pinnedObservationApi } = researchReview;
   const observationApi = useApi<ObservationInboxResponse>("/api/observations?limit=100", {
-    enabled: navigationReady && !pinnedRevisionId && (journalTab === "notes" || journalTab === "overview"),
+    enabled: navigationReady && !pinnedRevisionId && journalTab === "notes",
+  });
+  const observationSummaryApi = useApi<ObservationInboxResponse>("/api/observations?limit=100&view=summary", {
+    enabled: navigationReady && !pinnedRevisionId && journalTab === "overview",
   });
   const currentViewApi = useApi<Dict>(
     `/api/current-view?subject_id=${encodeURIComponent(subjectId)}`,
@@ -590,14 +698,13 @@ export default function DecisionWorkbenchPage() {
     subjectFilters.length === 0 || subjectFilters.includes(text(item.subject_id, ""))
   );
   const reviewItemMetrics = asDict(workbenchApi.data?.review_item_metrics);
-  const openReviewCount = openReviewCountFor(
-    subjectFilters,
-    reviewItems,
-    reviewItemMetrics,
-  );
+  const openReviewCount = reviewItemsUnavailable || partialFailures.includes("review_item_metrics")
+    ? null : openReviewCountFor(subjectFilters, reviewItems, reviewItemMetrics);
+  const hasOpenReviews = openReviewCount !== null && openReviewCount > 0;
   const behaviorReviewRuns = listOf<Dict>(workbenchApi.data, "behavior_review_runs");
   const observationData = observationApi.data?.data;
-  const externalNotes = researchReview.latestItems(listOf<Dict>(observationData, "external_notes"));
+  const notesForTab = journalTab === "overview" ? observationSummaryApi.data?.data : observationData;
+  const externalNotes = researchReview.latestItems(listOf<Dict>(notesForTab, "external_notes"));
   const observationSources = listOf<Dict>(observationData, "observation_sources");
   const observationReviewWorkflowEnabled = researchReview.reviewWorkflowEnabled(observationData?.review_workflow_enabled !== false);
   const currentView = asDict(currentViewApi.data?.data);
@@ -609,9 +716,19 @@ export default function DecisionWorkbenchPage() {
       setRequestedSubjectId(requested);
       setSubjectFilters([requested]);
     }
-    if (query.get("capture") === "decision") setCaptureRequested(true);
+    setConclusionId(query.get("conclusion_id"));
+    if (query.get("capture") !== "decision") return;
+    try {
+      if (pendingReceipt("decision")) {
+        clearDecisionCaptureLink();
+        return;
+      }
+    } catch { /* Journal Save Recovery reports unreadable markers. */ }
+    setCaptureSubjectId(requested ?? "");
     const supersedes = query.get("supersedes_decision_id");
-    if (supersedes?.startsWith("decision_")) setSupersedesDecisionId(supersedes);
+    if (requested && supersedes?.startsWith("decision_")) {
+      setPriorDecision({ id: supersedes, subjectId: requested, firstSeenAt: query.get("reminder_observed_at") ?? undefined, fromReminder: true });
+    }
   }, []);
 
   useEffect(() => {
@@ -644,34 +761,31 @@ export default function DecisionWorkbenchPage() {
     setRequestedSubjectId(values.length === 1 ? values[0] : "");
   }
 
+  function openExecutionSubject(id: string) {
+    updateSubjectFilters([id]);
+    setInstrumentFilters([]);
+  }
+
+  function reviewRelatedFills(decision: ExecutionDecision) {
+    setExecutionDecision(decision);
+    openExecutionSubject(decision.subjectId);
+  }
+
   function selectSubjectContext(value: string) {
     // Switching Decision context must not silently narrow the cross-note and
     // Review filters.  Explicit filter state remains visible and user-owned.
     setRequestedSubjectId(value);
   }
 
-  useEffect(() => {
-    if (workbenchApi.loading) return;
-    if (activeSubjects.length === 0) {
-      setRequestedSubjectId("");
-      setSubjectFilters([]);
-      return;
-    }
-    const validSubjectIds = new Set(
-      activeSubjects.map((item) => text(item.subject?.subject_id, "")).filter(Boolean),
-    );
-    setSubjectFilters((current) => {
-      const next = current.filter((value) => validSubjectIds.has(value));
-      return next.length === current.length ? current : next;
-    });
-    if (requestedSubjectId && !activeSubjects.some(
-      (item) => text(item.subject?.subject_id, "") === requestedSubjectId
-    )) {
-      setRequestedSubjectId("");
-    }
-  }, [activeSubjects, requestedSubjectId, workbenchApi.loading]);
+  function openReviewFollowUp(source: PriorDecisionReference) {
+    if (decisionOpen || decisionLock.current) return;
+    setPriorDecision(source);
+    setRequestedSubjectId(source.subjectId);
+    setCaptureSubjectId(source.subjectId);
+  }
 
   useEffect(() => {
+    if (restoringSubject.current === subjectId) { restoringSubject.current = null; return; }
     setInstrumentFilters([]);
     setSelectedCycleId("");
     setCycleOffset(0);
@@ -687,7 +801,7 @@ export default function DecisionWorkbenchPage() {
     setCycleOffset(0);
   }, [cyclePageSize]);
 
-  const selected = subjects.find((item) => text(item.subject?.subject_id, "") === subjectId);
+  const selected = activeSubjects.find((item) => text(item.subject?.subject_id, "") === subjectId);
   const subject = selected?.subject ?? {};
   const state = stateOf(selected);
   const theses = listOf<Dict>(state, "theses");
@@ -708,6 +822,14 @@ export default function DecisionWorkbenchPage() {
   const planVersion = number(plan?.version);
   const planLinkReady = Boolean(planId && planVersion >= 1);
   const instrumentId = text(plan?.instrument_id, text(subject.primary_instrument_id, ""));
+  const decisionInstrumentId = manualSourceReview ? text(subject.primary_instrument_id, "") : instrumentId;
+  const explicitDecisionPlan = manualSourceReview || priorDecision?.fromReminder === true;
+  const manualPlanAvailable = planLinkReady && text(plan?.instrument_id, "") === decisionInstrumentId;
+  const manualPlanChanged = Boolean(manualPlan && (!manualPlanAvailable
+    || manualPlan.id !== planId || manualPlan.version !== planVersion));
+  const linkedDecisionPlan = explicitDecisionPlan
+    ? (manualPlanChanged && !decisionPending ? null : manualPlan)
+    : (planLinkReady ? { id: planId, version: planVersion } : null);
   const accountRows = listOf<Dict>(unwrap(asDict(workbenchApi.data?.accounts)), "accounts");
   const allPositions = accountRows.flatMap((account) =>
     listOf<Dict>(account, "positions")
@@ -718,8 +840,9 @@ export default function DecisionWorkbenchPage() {
     ...listOf<Dict>(transactionData, "transactions"),
     ...listOf<Dict>(transactionData, "cycle_activities"),
   ];
-  const subjectInstrumentFilters = activeSubjects
-    .filter((item) => subjectFilters.includes(text(item.subject?.subject_id, "")))
+  const filteredSubjects = activeSubjects.filter(item => subjectFilters.includes(text(item.subject?.subject_id, "")));
+  const subjectScopeKnown = subjectFilters.every(id => filteredSubjects.some(item => item.subject?.subject_id === id));
+  const subjectInstrumentFilters = filteredSubjects
     .map((item) => text(item.subject?.primary_instrument_id, ""))
     .filter(Boolean);
   const activeInstrumentFilters = selectedInstrumentScope(
@@ -730,7 +853,7 @@ export default function DecisionWorkbenchPage() {
     activeInstrumentFilters,
     instrumentId,
   );
-  const filteredExternalNotes = externalNotes.filter((item) => {
+  const filteredExternalNotes = (subjectScopeKnown ? externalNotes : []).filter((item) => {
     const identity = asDict(item.identity);
     const revision = asDict(item.revision);
     const matchesInstrument = activeInstrumentFilters.length === 0 || activeInstrumentFilters.includes(text(identity.primary_instrument_id, ""));
@@ -764,11 +887,37 @@ export default function DecisionWorkbenchPage() {
     .filter((item) => activeInstrumentFilters.length === 0 || activeInstrumentFilters.includes(text(item.instrument_id, "")))
     .filter((item) => subjectFilters.length === 0 || !item.case_id || subjectFilters.includes(text(item.case_id, "")));
   const transactionWindowLimited = transactionData.history_complete !== true && allTransactions.length >= 500;
+  const commonScope = { subject_id: subjectId, subjects: subjectFilters, instruments: instrumentFilters, sort: "newest" as const };
+  const readingScope: ReadingScope = journalTab === "notes"
+    ? { ...commonScope, mode: "notes", search: notesQuery }
+    : { ...commonScope, mode: "execution", accounts: accountFilters, classifications: classificationFilters, period: periodFilter, start: customPeriodStart, end: customPeriodEnd };
+  const readingItems: ReadingItem[] = journalTab === "notes" ? filteredExternalNotes.map(row => {
+    const revision = asDict(row.revision);
+    return { anchor: { kind: "note", note_revision_id: text(revision.note_revision_id, "") }, at: revision.observed_at };
+  }) : journalTab === "execution" ? executionActivities(relatedTransactions).map(row => ({
+    anchor: { kind: "activity", provider: text(row.provider), account_ref: text(row.account_ref), provider_transaction_id: text(row.provider_transaction_id) }, at: row.occurred_at,
+  })) : [];
+  function restoreReadingScope(scope: ReadingScope) {
+    if (scope.subject_id !== subjectId) restoringSubject.current = scope.subject_id;
+    setRequestedSubjectId(scope.subject_id); setSubjectFilters(scope.subjects); setInstrumentFilters(scope.instruments);
+    if (scope.mode === "notes") setNotesQuery(scope.search);
+    else {
+      setAccountFilters(scope.accounts); setClassificationFilters(scope.classifications as ActivityClassification[]);
+      setPeriodFilter(scope.period); setCustomPeriodStart(scope.start); setCustomPeriodEnd(scope.end);
+    }
+  }
   const latestTransaction = relatedTransactions[0] ?? null;
   const heldQuantity = relatedPositions.reduce(
     (total, position) => total + number(position.quantity),
     0,
   );
+  const decisionPositions = manualSourceReview
+    ? allPositions.filter(position => position.instrument_id === decisionInstrumentId
+      && (!accountFilters.length || accountFilters.includes(text(position.account_ref, ""))))
+    : relatedPositions;
+  const decisionQuantity = manualSourceReview
+    ? decisionPositions.reduce((total, position) => total + number(position.quantity), 0)
+    : heldQuantity;
   const timelineItems = listOf<Dict>(
     unwrap(asDict(workbenchApi.data?.timeline)),
     "items",
@@ -782,20 +931,22 @@ export default function DecisionWorkbenchPage() {
   );
   const activityAnnotations = listOf<Dict>(workbenchApi.data, "activity_annotations");
   const annotationByTransaction = new Map(activityAnnotations.map((item) => [
-    `${text(item.provider, "")}:${text(item.account_ref, "")}:${text(item.provider_transaction_id, "")}`,
+    activityKey(item),
     item,
   ]));
   const tradeCycleData = unwrap(asDict(workbenchApi.data?.trade_cycles));
   const allTradeCycles = listOf<Dict>(tradeCycleData, "cycles");
-  const transactionTimeByActivity = new Map(allTransactions.map((transaction) => [
-    `${text(transaction.account_ref, "")}:${text(transaction.provider_transaction_id, "")}`,
-    Date.parse(text(transaction.occurred_at, "")) || 0,
-  ]));
+  const transactionByActivity = new Map(allTransactions.map(transaction => [activityKey(transaction), transaction]));
   function cycleLatestActivityTime(cycle: Dict): number {
-    const accountRef = text(cycle.account_ref, "");
-    const exactTimes = listOf<string>(cycle, "activity_ids")
-      .map((activityId) => transactionTimeByActivity.get(`${accountRef}:${activityId}`) ?? 0)
-      .filter((value) => value > 0);
+    const exactTimes: number[] = [];
+    for (const id of listOf<string>(cycle, "activity_ids")) {
+      const key = activityKey({ ...cycle, provider_transaction_id: id });
+      const row = key && transactionByActivity.get(key);
+      if (row && row.instrument_id === cycle.instrument_id && row.currency === cycle.currency) {
+        const occurred = Date.parse(text(row.occurred_at, ""));
+        if (Number.isFinite(occurred)) exactTimes.push(occurred);
+      }
+    }
     return exactTimes.length > 0
       ? Math.max(...exactTimes)
       : cycleReviewTime(cycle);
@@ -849,10 +1000,9 @@ export default function DecisionWorkbenchPage() {
   const selectedCycleTransactions = allTransactions.filter((transaction) =>
     matchesCycleActivity(transaction, selectedCycle, selectedCycleActivityIds)
   );
-  const closedPnlCycles = tradeCycles.filter((cycle) =>
+  const closedHoldingCycles = tradeCycles.filter((cycle) =>
     upper(cycle.status) === "CLOSED"
       && upper(cycle.classification) !== "CASH_MANAGEMENT"
-      && cycle.net_realized_pnl != null
   );
   const historyFilterOptions = asDict(workbenchApi.data?.history_filter_options);
   const accountOptions = Array.from(new Set([
@@ -884,36 +1034,35 @@ export default function DecisionWorkbenchPage() {
     label: text(item.subject?.title, "Untitled Research Subject"),
     description: `${upper(item.subject?.subject_type, "RESEARCH SUBJECT")} · ${shortId(item.subject?.primary_instrument_id)}`,
   })).filter((option) => option.value);
+  // A deep link or a saved list owns its scope even when the catalogue is partial.
+  for (const value of subjectFilters) {
+    if (!subjectAutosuggestOptions.some(option => option.value === value)) {
+      subjectAutosuggestOptions.push({ value, label: value, description: value });
+    }
+  }
+  const holdingDurations = closedHoldingCycles.map(cycle => ({
+    cycle, seconds: typeof cycle.holding_duration_seconds === "number" && Number.isFinite(cycle.holding_duration_seconds)
+      && cycle.holding_duration_seconds >= 0 ? cycle.holding_duration_seconds : null,
+  }));
   const holdingBuckets = [
     { label: "Same Day", minimum: 0, maximum: 1 },
     { label: "1–5 Days", minimum: 1, maximum: 5 },
     { label: "5–20 Days", minimum: 5, maximum: 20 },
     { label: "20+ Days", minimum: 20, maximum: Number.POSITIVE_INFINITY },
-  ].map((bucket) => {
-    const cycles = closedPnlCycles.filter((cycle) => {
-      const days = number(cycle.holding_duration_seconds) / 86_400;
-      return days >= bucket.minimum && days < bucket.maximum;
-    });
-    return {
-      ...bucket,
-      count: cycles.length,
-      pnl: cycles.reduce((total, cycle) => total + number(cycle.net_realized_pnl), 0),
-    };
-  });
+  ].map(bucket => ({ label: bucket.label, pnl: closedCyclePnl(holdingDurations
+    .filter(({ seconds }) => seconds !== null && seconds >= bucket.minimum * 86_400 && seconds < bucket.maximum * 86_400)
+    .map(({ cycle }) => cycle)) }));
+  const unknownDuration = holdingDurations.filter(row => row.seconds === null).map(row => row.cycle);
+  if (unknownDuration.length) holdingBuckets.push({ label: "Duration Unknown", pnl: closedCyclePnl(unknownDuration) });
   const cycleStatsByInstrument = tradeCycles.reduce((groups, cycle) => {
     if (upper(cycle.status) !== "CLOSED") return groups;
     const instrument = text(cycle.instrument_id, "");
     if (!instrument) return groups;
-    const current = groups.get(instrument) ?? { closedCycles: 0, knownPnl: 0, pnlCycles: 0 };
-    current.closedCycles += 1;
-    const knownPnl = cycle.net_realized_pnl ?? cycle.gross_realized_pnl;
-    if (knownPnl != null) {
-      current.knownPnl += number(knownPnl);
-      current.pnlCycles += 1;
-    }
-    groups.set(instrument, current);
+    const group = groups.get(instrument) ?? [];
+    group.push(cycle);
+    groups.set(instrument, group);
     return groups;
-  }, new Map<string, { closedCycles: number; knownPnl: number; pnlCycles: number }>());
+  }, new Map<string, Dict[]>());
   const tradedInstrumentRows: InstrumentTradeRow[] = Array.from(filteredTransactions
     .filter((transaction) => upper(transaction.kind) === "TRADE" && text(transaction.instrument_id, ""))
     .reduce((groups, transaction) => {
@@ -947,16 +1096,15 @@ export default function DecisionWorkbenchPage() {
       lastTradeAt: string;
     }>()).values())
     .map((row) => {
-      const cycleStats = cycleStatsByInstrument.get(row.instrument);
+      const pnl = closedCyclePnl(cycleStatsByInstrument.get(row.instrument) ?? []);
       return {
         instrument: row.instrument,
         fills: row.fills,
         bought: row.bought,
         sold: row.sold,
         accounts: row.accountRefs.size,
-        closedCycles: cycleStats?.closedCycles ?? 0,
-        knownPnl: cycleStats?.knownPnl ?? 0,
-        pnlCycles: cycleStats?.pnlCycles ?? 0,
+        closedCycles: pnl.closed,
+        pnl,
         firstTradeAt: row.firstTradeAt,
         lastTradeAt: row.lastTradeAt,
       };
@@ -989,23 +1137,37 @@ export default function DecisionWorkbenchPage() {
     0,
   );
   const journalTimelineRows = [
-    ...timelineItems.map((item) => ({
-      key: text(item.entity_id),
-      kind: upper(item.entity_type),
-      title: text(item.title),
-      detail: text(item.summary),
-      occurredAt: text(item.occurred_at, ""),
-    })),
-    ...filteredTransactions.map((item) => {
-      const annotation = annotationByTransaction.get(
-        `${text(item.provider, "")}:${text(item.account_ref, "")}:${text(item.provider_transaction_id, "")}`,
-      );
+    ...timelineItems.map((item) => {
+      const id = text(item.entity_id);
+      const kind = upper(item.entity_type);
+      const owner = text(item.case_id ?? item.subject_id, "");
       return {
-        key: text(item.provider_transaction_id),
-        kind: upper(item.kind),
-        title: `${upper(item.side, upper(item.kind))} · ${shortId(item.instrument_id)}`,
-        detail: `${text(item.quantity, "—")} @ ${text(item.price, "—")} ${text(item.currency, "")} · ${text(annotation?.status, "Unlinked")} · ${text(annotation?.classification, "Unclassified")} · ${annotation?.order_intent_id ? "Exact order link" : "No order link"}`,
+        key: id,
+        kind,
+        title: text(item.title),
+        detail: text(item.summary),
         occurredAt: text(item.occurred_at, ""),
+        anchor: kind === "DECISION" && id.startsWith("decision_") && owner && owner === subjectId
+          ? { kind: "decision", subject_id: owner, decision_id: id } satisfies ProcessAnchor : null,
+      };
+    }),
+    ...filteredTransactions.map((item) => {
+      const key = activityKey(item);
+      const kind = upper(item.kind);
+      const annotation = key ? annotationByTransaction.get(key) : undefined;
+      const annotationDetail = partialFailures.includes("activity_annotations") || workbenchApi.data?.activity_annotations_complete === false
+        ? "Activity links unavailable"
+        : `${text(annotation?.status, "Unlinked")} · ${text(annotation?.classification, "Unclassified")} · ${annotation?.order_intent_id ? "Exact order link" : "No order link"}`;
+      return {
+        key: JSON.stringify([item.provider, item.account_ref, item.provider_transaction_id]),
+        kind,
+        title: `${upper(item.side, upper(item.kind))} · ${shortId(item.instrument_id)}`,
+        detail: `${text(item.provider)} · ${text(item.account_ref)} · ${text(item.quantity, "—")} @ ${text(item.price, "—")} ${text(item.currency, "")} · ${annotationDetail}`,
+        occurredAt: text(item.occurred_at, ""),
+        anchor: kind === "TRADE" && key ? {
+          kind: "activity", provider: text(item.provider), account_ref: text(item.account_ref),
+          provider_transaction_id: text(item.provider_transaction_id),
+        } satisfies ProcessAnchor : null,
       };
     }),
     ...relatedOrderIntents.map((item) => ({
@@ -1014,6 +1176,7 @@ export default function DecisionWorkbenchPage() {
       title: `${upper(item.instruction)} · ${shortId(item.instrument_id)}`,
       detail: `${text(item.quantity)} · ${text(item.order_type)}${item.limit_price == null ? "" : ` @ ${text(item.limit_price)}`} · ${item.broker_order_id ? "Broker accepted" : "No Broker order ID"} · ${item.decision_id || item.trade_plan_id ? "Exact research link" : "Intent unlinked"}`,
       occurredAt: text(item.submitted_at, text(item.updated_at, text(item.created_at, ""))),
+      anchor: null,
     })),
   ].sort(
     (left, right) =>
@@ -1055,38 +1218,44 @@ export default function DecisionWorkbenchPage() {
     }));
   }
 
+  const subjectListUnavailable = partialFailures.includes("research_subjects");
   useEffect(() => {
-    if (!captureRequested || !selected) return;
+    if (captureSubjectId === null) return;
+    if (requestedSubjectId !== captureSubjectId) {
+      setCaptureSubjectId(null);
+      return;
+    }
+    if (!workbenchReadReady) return;
+    if (!captureSubjectId || !selected) {
+      if (subjectListUnavailable) return;
+      setCaptureSubjectId(null);
+      setCaptureContextError(captureSubjectId
+        ? "The requested Research Subject is unavailable or archived. Open Research and choose an available Subject before recording a Decision."
+        : "Choose a Research Subject before recording a Decision.");
+      return;
+    }
     setCaptureContextError(null);
     setDecisionError(null);
+    setDecisionAction("no_action");
+    setDecisionScenario("SIDEWAYS");
+    setDecisionReason("");
+    setDecisionReviewDate("");
+    setManualPlan(null);
     setDecisionSourceNote(null);
     setDecisionSourceRevisionId(null);
     setDecisionSourceReview(null);
-    setManualSourceReview(false);
+    setManualSourceSubjectId(null);
     setDecisionReviewPackage(null);
     setDecisionDraftScenarios([]);
     setDecisionOpen(true);
-    setCaptureRequested(false);
-    const url = new URL(window.location.href);
-    url.searchParams.delete("capture");
-    url.searchParams.delete("supersedes_decision_id");
-    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
-  }, [captureRequested, selected]);
-
-  useEffect(() => {
-    if (!captureRequested || workbenchApi.loading || selected) return;
-    setCaptureRequested(false);
-    setCaptureContextError(
-      requestedSubjectId
-        ? "The requested Research Subject is unavailable or archived. Open Research and choose an available Subject before recording a Decision."
-        : "Choose a Research Subject before recording a Decision.",
-    );
-  }, [captureRequested, requestedSubjectId, selected, workbenchApi.loading]);
+    setCaptureSubjectId(null);
+    if (!priorDecision) clearDecisionCaptureLink();
+  }, [captureSubjectId, workbenchReadReady, requestedSubjectId, selected, subjectListUnavailable, priorDecision]);
 
   async function prepareWeeklyReview() {
     setBehaviorReviewBusy(true); setBehaviorReviewError(null);
     try {
-      const schedule = asDict(await getJson("/api/retro"));
+      const schedule = asDict(await getJson("/api/retro?windows_only=true"));
       const windows = asDict(schedule.console_windows);
       const previousWindow = asDict(windows.previous);
       const nextWindow = asDict(windows.next);
@@ -1346,14 +1515,52 @@ export default function DecisionWorkbenchPage() {
     void persistReviewItem(item, status, undefined, dueAt ?? undefined);
   }
 
+  function resetDecisionDraft() {
+    clearDecisionCaptureLink();
+    setCaptureSubjectId(null);
+    setCaptureContextError(null);
+    setDecisionAction("no_action");
+    setDecisionScenario("SIDEWAYS");
+    setDecisionReason("");
+    setDecisionReviewDate("");
+    setDecisionMethod(null);
+    setManualPlan(null);
+    setPriorDecision(null);
+    setDecisionSourceNote(null);
+    setDecisionSourceRevisionId(null);
+    setDecisionSourceReview(null);
+    setManualSourceSubjectId(null);
+    setDecisionReviewPackage(null);
+    setDecisionDraftScenarios([]);
+    setDecisionError(null);
+  }
+
+  function closeDecision() {
+    resetDecisionDraft();
+    setDecisionOpen(false);
+  }
+
   async function saveDecision() {
+    if (decisionLock.current) return;
+    if (!decisionRequest.current && manualSourceSubjectId && manualSourceSubjectId !== subjectId) {
+      setDecisionError("The draft's Research Subject changed. Return to the original Subject or reopen the note review.");
+      return;
+    }
+    if (!decisionRequest.current && priorDecision && priorDecision.subjectId !== subjectId) {
+      setDecisionError("The earlier Decision belongs to another Research Subject. Review the draft scope before saving.");
+      return;
+    }
+    if (!decisionRequest.current && decisionMethod && decisionMethod.subjectId !== subjectId) {
+      setDecisionError("Review the Playbook again for the current Research Subject.");
+      return;
+    }
     const reason = decisionReason.trim();
-    if (!reason) {
+    if (!decisionRequest.current && !reason) {
       setDecisionError("Reason is required.");
       return;
     }
     if (
-      decisionScenario === "INVALIDATION"
+      !decisionRequest.current && decisionScenario === "INVALIDATION"
       && ["initiate_intent", "add_intent", "hold"].includes(decisionAction)
     ) {
       setDecisionError(
@@ -1361,22 +1568,31 @@ export default function DecisionWorkbenchPage() {
       );
       return;
     }
-    if (["initiate_intent", "add_intent"].includes(decisionAction) && !planLinkReady) {
+    if (!decisionRequest.current && explicitDecisionPlan && manualPlanChanged) {
+      setDecisionError("The selected Trade Plan changed. Review its current version or clear the selection.");
+      return;
+    }
+    if (!decisionRequest.current && ["initiate_intent", "add_intent"].includes(decisionAction) && !linkedDecisionPlan) {
       setDecisionError(
-        "Initiate or Add requires an exact current Trade Plan. Create or confirm the Plan in Research first.",
+        explicitDecisionPlan && manualPlanAvailable
+          ? "Select the exact Trade Plan version to record an Initiate or Add Decision."
+          : "Initiate or Add requires an exact current Trade Plan. Create or confirm the Plan in Research first.",
       );
       return;
     }
-    if (!subjectId) {
+    if (!decisionRequest.current && !subjectId) {
       setDecisionError("Select a Research Subject first.");
       return;
     }
+    decisionLock.current = true;
+    let receiptRetained = false;
     setDecisionBusy(true);
     setDecisionError(null);
-    setDecisionMessage(null);
+    setDecisionReceipt(null);
     const selectedAction = decisionAction.toUpperCase();
     const reviewDueAt = decisionReviewDate ? endOfDayIsoOrNull(decisionReviewDate) : null;
-    if (decisionReviewDate && reviewDueAt === null) {
+    if (!decisionRequest.current && decisionReviewDate && reviewDueAt === null) {
+      decisionLock.current = false;
       setDecisionBusy(false);
       setDecisionError("Review Date must be a valid date.");
       return;
@@ -1384,7 +1600,7 @@ export default function DecisionWorkbenchPage() {
     const scenarioLines = DECISION_SCENARIOS.map((scenario) => (
       scenario === decisionScenario
         ? `${scenario}: ${selectedAction} · ${reason}`
-        : `${scenario}: REVIEW · Follow the current confirmed Trade Plan; this record authorizes no new action for that scenario.`
+        : `${scenario}: REVIEW · ${linkedDecisionPlan ? "Follow the current confirmed Trade Plan; this record" : "This record"} authorizes no new action for that scenario.`
     ));
     const rationale = buildDecisionRationale(
       manualSourceReview,
@@ -1397,7 +1613,7 @@ export default function DecisionWorkbenchPage() {
     );
     const revisionId = text(primaryRevision?.revision_id, "");
     try {
-      const response = await postApi<Dict>("/api/tools/invoke", {
+      const body = decisionRequest.current ?? {
         tool_name: "research_memory_append",
         arguments: {
           request: {
@@ -1411,17 +1627,17 @@ export default function DecisionWorkbenchPage() {
             confirmation_mode: ["watch", "no_action", "research_more"].includes(decisionAction)
               ? "normal"
               : "strict_review",
-            strategy_code: "strategy_v1",
-            strategy_version: null,
+            strategy_code: decisionMethod?.version.snapshot.method_code ?? "strategy_v1",
+            strategy_version: decisionMethod?.version.version_id ?? null,
             scenario: decisionScenario,
-            trade_plan_id: planLinkReady ? planId : null,
-            trade_plan_version: planLinkReady ? planVersion : null,
+            trade_plan_id: linkedDecisionPlan?.id ?? null,
+            trade_plan_version: linkedDecisionPlan?.version ?? null,
             review_due_at: reviewDueAt,
-            primary_instrument_id: instrumentId || null,
+            primary_instrument_id: decisionInstrumentId || null,
             thesis_revision_ids: revisionId ? [revisionId] : [],
             evidence_ids: [],
             report_ids: [],
-            supersedes_decision_id: supersedesDecisionId,
+            supersedes_decision_id: priorDecision?.id ?? null,
             position_context_snapshot_id: null,
             external_note_revision_id: decisionSourceRevisionId,
             idempotency_key: `console-journal-decision-${crypto.randomUUID()}`,
@@ -1429,53 +1645,91 @@ export default function DecisionWorkbenchPage() {
         },
         confirmation: "research_memory_append",
         preserve_full_result: true,
-      });
+      };
+      const submitted = asDict(asDict(body.arguments).request);
+      const reviewSource = manualSourceReview ? null : decisionSourceReview;
+      const marker = await journalReceiptMarker("decision", submitted, reviewSource);
+      receiptRetained = rememberJournalMarker(marker);
+      decisionRequest.current = body;
+      setDecisionPending(true);
+      const response = await postApi<Dict>("/api/tools/invoke", body);
       const result = asDict(response.result);
-      if (result.ok !== true) {
+      if (result.ok === false) {
+        releaseJournalRequest("decision", submitted.idempotency_key);
+        decisionRequest.current = null; setDecisionPending(false);
         const firstError = listOf<Dict>(result, "errors")[0];
         throw new Error(text(firstError?.message, "Decision Record was rejected."));
       }
       const decision = asDict(result.data);
-      const decisionId = text(decision.decision_id, "");
+      const saved = result.ok === true && await verifyJournalReceipt(marker, {
+        request_id: marker.id, status: "RECORDED",
+        receipt: { ...decision, subject_id: decision.subject_id ?? decision.case_id },
+      });
+      if (!saved || saved.anchor.kind !== "decision") throw new Error("Decision save receipt is incomplete.");
+      const { id: decisionId, anchor: { subject_id: savedSubject } } = saved;
       let reviewClosureWarning: string | null = null;
-      if (decisionSourceReview && decisionSourceRevisionId && !manualSourceReview) {
-        if (!decisionId) {
-          reviewClosureWarning = "Decision recorded, but its Observation review could not be linked because the write response omitted the Decision identity.";
-        } else {
-          try {
-            await postApi<Dict>(
-              `/api/observation-reviews/${encodeURIComponent(decisionSourceReview.reviewId)}`,
-              {
-                status: decisionAction === "no_action" ? "NO_ACTION" : "ADOPTED",
-                expected_version: decisionSourceReview.version,
-                subject_id: subjectId,
-                decision_id: decisionId,
-                authorization_note: `User confirmed this exact Observation revision as Decision ${decisionId}.`,
-                idempotency_key: `console-observation-review-${decisionSourceReview.reviewId}-${decisionSourceReview.version}-${decisionId}`,
-                confirmation: "observation_review_update",
-              },
-            );
-          } catch {
-            reviewClosureWarning = "Decision recorded, but closing the Observation review failed. Refresh and repair the review link; do not duplicate the Decision.";
-          }
+      if (reviewSource) {
+        try {
+          const revisionId = submitted.external_note_revision_id;
+          if (typeof revisionId !== "string") throw new Error();
+          await closeJournalObservation({ ...reviewSource, revisionId, subjectId: savedSubject,
+            decisionId, status: submitted.decision_type === "no_action" ? "NO_ACTION" : "ADOPTED" });
+        } catch {
+          reviewClosureWarning = "Decision recorded. Check the Observation review in Journal Save Recovery.";
+          setRecoveryMarker(marker);
         }
       }
-      setDecisionOpen(false);
-      setDecisionReason("");
-      setDecisionSourceNote(null);
-      setDecisionSourceRevisionId(null);
-      setDecisionSourceReview(null);
-      setManualSourceReview(false);
-      setDecisionReviewPackage(null);
-      setDecisionDraftScenarios([]);
-      setDecisionReviewDate(futureDateInput(7));
-      setSupersedesDecisionId(null);
-      setDecisionMessage(reviewClosureWarning ?? `${decisionScenario} · ${selectedAction.replaceAll("_", " ")} recorded.`);
+      if (!reviewClosureWarning) releaseJournalRequest("decision", marker.id);
+      decisionRequest.current = null; setDecisionPending(false);
+      closeDecision();
+      setDecisionReceipt({
+        message: reviewClosureWarning ?? `${decisionScenario} · ${selectedAction.replaceAll("_", " ")} recorded.`,
+        decision: { id: decisionId, subjectId: savedSubject },
+        execution: saved.execution ?? null,
+      });
       pinnedObservationApi.refresh();
       workbenchApi.refresh();
+      observationApi.refresh();
+      currentViewApi.refresh();
     } catch (cause) {
-      setDecisionError(cause instanceof Error ? cause.message : "Decision Record failed.");
+      setDecisionError(decisionRequest.current ? `Save outcome is unconfirmed. Retry the same Decision before leaving. ${receiptRetained ? "After a reload, Journal checks the original receipt." : "Inspect saved history before recording again after a reload."}` : cause instanceof Error ? cause.message : "Decision Record failed.");
     } finally {
+      decisionLock.current = false;
+      setDecisionBusy(false);
+    }
+  }
+
+  async function checkDecisionReceipt() {
+    const body = decisionRequest.current;
+    if (decisionLock.current || !body) return;
+    decisionLock.current = true;
+    setDecisionBusy(true);
+    try {
+      const submitted = asDict(asDict(body.arguments).request);
+      const marker = await journalReceiptMarker("decision", submitted, decisionSourceReview);
+      const response = await postApi<Dict>("/api/investment-process/receipts/read", journalReceiptRequest(marker));
+      const saved = await verifyJournalReceipt(marker, response);
+      if (!saved) {
+        setDecisionError("No saved receipt was found for this request. You can check again or retry the same Decision.");
+        return;
+      }
+      if (saved.anchor.kind !== "decision") throw new Error();
+      if (marker.observation) setRecoveryMarker(marker);
+      else releaseJournalRequest("decision", marker.id);
+      decisionRequest.current = null;
+      setDecisionPending(false);
+      closeDecision();
+      setDecisionReceipt({
+        message: `Saved record verified · ${saved.id}`,
+        decision: { id: saved.id, subjectId: saved.anchor.subject_id },
+        execution: saved.execution ?? null,
+      });
+      pinnedObservationApi.refresh();
+      workbenchApi.refresh();
+    } catch {
+      setDecisionError("The original receipt could not be verified. The draft is still here. Check again or retry the same Decision.");
+    } finally {
+      decisionLock.current = false;
       setDecisionBusy(false);
     }
   }
@@ -1504,21 +1758,22 @@ export default function DecisionWorkbenchPage() {
     setDecisionSourceReview(
       reviewId && reviewVersion >= 1 ? { reviewId, version: reviewVersion } : null,
     );
-    setManualSourceReview(false);
+    setManualSourceSubjectId(null);
     setDecisionDraftScenarios(scenarios);
     setDecisionError(null);
-    setSupersedesDecisionId(null);
+    setPriorDecision(null);
     setDecisionOpen(true);
     if (sideways && ["HOLD", "NO_ACTION"].includes(upper(sideways.action))) {
       setDecisionAction(upper(sideways.action) === "HOLD" ? "hold" : "no_action");
     }
   }
 
-  function primeManualNoteDecision(item: Dict) {
+  function primeManualNoteDecision(item: Dict, matchingSubjectId: string) {
     const identity = asDict(item.identity);
     const revision = asDict(item.revision);
     const revisionId = text(revision.note_revision_id, "");
-    setManualSourceReview(true);
+    setManualSourceSubjectId(matchingSubjectId);
+    setManualPlan(null);
     setDecisionAction("no_action");
     setDecisionScenario("SIDEWAYS");
     setDecisionReason("");
@@ -1529,9 +1784,9 @@ export default function DecisionWorkbenchPage() {
     setDecisionSourceReview(null);
     setDecisionReviewPackage(null);
     setDecisionDraftScenarios([]);
-    setDecisionReviewDate(futureDateInput(7));
+    setDecisionReviewDate("");
     setDecisionError(null);
-    setSupersedesDecisionId(null);
+    setPriorDecision(null);
     setDecisionOpen(true);
   }
 
@@ -1552,6 +1807,12 @@ export default function DecisionWorkbenchPage() {
           { subject_id: matchingSubjectId },
         );
         reviewItem = { ...item, review: asDict(response.data) };
+        if (["ADOPTED", "NO_ACTION"].includes(upper(asDict(response.data).status))) {
+          setNoteSyncError("This Observation review already has a confirmed outcome.");
+          observationApi.refresh();
+          pinnedObservationApi.refresh();
+          return;
+        }
         const packageResponse = asDict(
           await getJson(
             `/api/observations/${encodeURIComponent(revisionId)}/review`,
@@ -1623,7 +1884,7 @@ export default function DecisionWorkbenchPage() {
       selectSubjectContext(matchingSubjectId);
       return;
     }
-    primeManualNoteDecision(item);
+    primeManualNoteDecision(item, matchingSubjectId);
   }
 
   async function deferNoteReview(item: Dict, matchingSubjectId: string | null) {
@@ -1699,7 +1960,7 @@ export default function DecisionWorkbenchPage() {
         setDecisionError("The selected Research Subject changed. Review its scope before importing the manual source.");
         return;
       }
-      primeManualNoteDecision(pendingNoteDecision);
+      primeManualNoteDecision(pendingNoteDecision, subjectId);
     }
     else primeNoteDecision(pendingNoteDecision);
     setPendingNoteDecision(null);
@@ -1765,6 +2026,9 @@ export default function DecisionWorkbenchPage() {
   const { loading, error, scopeError } = journalReadState(
     navigationReady, workbenchScope, workbenchApi, observationApi, pinnedRevisionId,
   );
+  // Behavior verifies cohort IDs in its own response. A pinned note has an exact revision.
+  const needsSubjectChoices = !subjectScopeKnown && journalTab !== "behavior" && !(journalTab === "notes" && pinnedRevisionId);
+  const subjectChoicesMissing = needsSubjectChoices && currentWorkbench && !workbenchApi.loading;
   const readyNotes = filteredExternalNotes.filter((item) => {
     const revision = asDict(item.revision);
     const interpretation = asDict(item.interpretation);
@@ -1774,23 +2038,332 @@ export default function DecisionWorkbenchPage() {
     ...item,
     suffix: item.id === "notes" && readyNotes > 0
       ? <span className="horizontal-tab-count">{readyNotes} ready</span>
-      : item.id === "reviews" && openReviewCount > 0
+      : item.id === "reviews" && hasOpenReviews
         ? <span className="horizontal-tab-count">{openReviewCount}</span>
         : undefined,
-    attention: (item.id === "notes" && readyNotes > 0) || (item.id === "reviews" && openReviewCount > 0),
+    attention: (item.id === "notes" && readyNotes > 0) || (item.id === "reviews" && hasOpenReviews),
   }));
 
+  function renderJournalPanels() {
+    return <>
+      <section id="journal-panel-overview" role="tabpanel" aria-labelledby="journal-tab-overview" hidden={journalTab !== "overview"} className="journal-panel-stack">
+      <CurrentViewCard subjectId={subjectId} currentView={currentView} subject={subject} loading={currentViewApi.loading} error={currentViewApi.error} />
+      <Card title="Data Confidence" action={<Badge value={partialFailures.length || transactionWindowLimited || tradeCycleProjectionIncomplete ? "PARTIAL" : "AVAILABLE"} />}>
+        <div className="journal-confidence-strip">
+          <span>Transactions<strong>{transactionsUnavailable ? "—" : filteredTransactions.length}</strong><small>{transactionWindowLimited ? "Bounded read" : "Durable facts in period"}</small></span>
+          <span>Complete Cycles<strong>{allTradeCycles.filter((cycle) => upper(cycle.quality) === "COMPLETE").length} / {allTradeCycles.length}</strong><small>Long-only projection</small></span>
+          <span>Unresolved<strong>{allTradeCycles.filter((cycle) => upper(cycle.status) === "UNRESOLVED").length}</strong><small>Excluded from outcomes</small></span>
+          <span>Account Returns<strong>{accountReturnAvailability(performanceSeries.filter(item => !accountFilters.length || accountFilters.includes(text(item.account_ref))))}</strong><LinkButton href="/portfolio#performance" size="sm">View Account Returns</LinkButton></span>
+        </div>
+        {partialFailures.length || transactionWindowLimited || tradeCycleProjectionIncomplete ? <div className="journal-remediation"><strong>Why confidence is partial</strong><ul>{partialFailures.map((failure) => <li key={failure}>{metricLabel(failure)} read failed; retry durable context before acting.</li>)}{transactionWindowLimited ? <li>Transaction history reached the 500-row local read boundary.</li> : null}{tradeCycleProjectionIncomplete ? <li>{incompleteCycleCount} Cycle(s) lack complete prices, fees, or reconstruction coverage.</li> : null}</ul><ActionGroup className="page-actions"><ActionButton onClick={workbenchApi.refresh}>Retry Durable Reads</ActionButton><QuickLink href="/#data-quality">Open Data Quality Center</QuickLink></ActionGroup></div> : null}
+      </Card>
+
+      <div className="journal-overview-grid">
+        <Card title="Holding Patterns">
+          <div className="journal-pattern-list">{holdingBuckets.map(bucket => <div key={bucket.label}><span>{bucket.label}<small>{bucket.pnl.closed} closed cycles</small></span><CyclePnlTotals pnl={bucket.pnl} /></div>)}</div>
+        </Card>
+        <Card title="Latest Changes" action={<LinkButton href="#notes">Open Notes</LinkButton>}>
+          {observationSummaryApi.error && <ErrorNote>Latest changes could not be refreshed. <Button onClick={observationSummaryApi.refresh}>Retry Latest Changes</Button></ErrorNote>}
+          {filteredExternalNotes.length > 0 ? <div className="journal-change-list">{filteredExternalNotes.slice(0, 3).map((item) => {
+            const identity = asDict(item.identity);
+            const revision = asDict(item.revision);
+            const interpretation = asDict(item.interpretation);
+            const revisionId = text(revision.note_revision_id, "");
+            if (!revisionId) return null;
+            return <CardLink key={revisionId} href={`/decision-workbench?note_revision_id=${encodeURIComponent(revisionId)}#notes`}>
+              <span><strong>{text(identity.title, "Untitled Note")}</strong><small>{shortId(identity.primary_instrument_id)} · {formatDate(revision.observed_at)}</small></span>
+              <span><Badge value={text(interpretation.change_relation, text(interpretation.status, text(revision.coverage)))} />
+                <small>{text(asDict(interpretation.payload).material_change_summary, text(revision.summary, "Awaiting full-text analysis."))}</small></span>
+            </CardLink>;
+          })}</div> : observationSummaryApi.loading ? <p role="status">Loading latest changes…</p> : !observationSummaryApi.error && <Empty>No imported note revision matches the current filters.</Empty>}
+        </Card>
+      </div>
+
+      <Card className="journal-instrument-card" title="Traded Instruments" action={<Badge value={transactionWindowLimited ? "BOUNDED" : `${tradedInstrumentRows.length} INSTRUMENTS`} />}>
+        <div className="journal-instrument-toolbar">
+          <MultiSelectAutosuggest label="Instrument Filter" placeholder="Search traded Instruments" options={instrumentTableOptions} value={instrumentTableFilters} onChange={setInstrumentTableFilters} closeOnSelect />
+          <span><strong>{filteredInstrumentRows.length}</strong> of {tradedInstrumentRows.length} Instruments · <strong>{visibleInstrumentFillCount}</strong> fills</span>
+        </div>
+        {visibleInstrumentRows.length === 0 ? <Empty>No traded Instrument matches the current filters.</Empty> : <>
+          <div className="table-wrap journal-instrument-table"><Table><thead><tr>
+            <SortableTableHeader label="Instrument" column="instrument" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+            <SortableTableHeader label="Fills" column="fills" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+            <SortableTableHeader label="Bought" column="bought" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+            <SortableTableHeader label="Sold" column="sold" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+            <SortableTableHeader label="Accounts" column="accounts" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+            <SortableTableHeader label="Closed Cycles" column="closedCycles" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+            <th scope="col">Realized P/L</th>
+            <SortableTableHeader label="Last Trade" column="lastTradeAt" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
+          </tr></thead><tbody>{visibleInstrumentRows.map((row) => <tr key={row.instrument}>
+            <td><strong>{shortId(row.instrument)}</strong><small className="table-sub mono">{row.instrument}</small></td>
+            <td>{row.fills}</td>
+            <td>{formatDecimal(row.bought, 4)}</td>
+            <td>{formatDecimal(row.sold, 4)}</td>
+            <td>{row.accounts}</td>
+            <td>{row.closedCycles}</td>
+            <td><CyclePnlTotals pnl={row.pnl} includeGross /></td>
+            <td>{formatDate(row.lastTradeAt)}<small className="table-sub">First {formatDate(row.firstTradeAt)}</small></td>
+          </tr>)}</tbody></Table></div>
+          <Paginator step={INSTRUMENT_TABLE_PAGE_SIZE} offset={instrumentTableOffset} hasMore={instrumentTableOffset + INSTRUMENT_TABLE_PAGE_SIZE < filteredInstrumentRows.length} onOffsetChange={setInstrumentTableOffset} summary={<small>{instrumentTableOffset + 1}–{Math.min(instrumentTableOffset + INSTRUMENT_TABLE_PAGE_SIZE, filteredInstrumentRows.length)} of {filteredInstrumentRows.length}</small>} />
+        </>}
+      </Card>
+
+      <Card className="decision-next-card" title="Needs Review" action={<Badge value={partialFailures.length ? "INCOMPLETE" : compactNextSteps.length ? `${compactNextSteps.length} GROUPS` : "READY"} />}><StepList items={compactNextSteps.slice(0, 4)} busy={reviewBusy} onFollowUp={openReviewFollowUp} onTransition={(item, status) => { void transitionReviewItem(item, status); }} /><ErrorNote>{reviewError}</ErrorNote>{decisionMessage ? <div className="inline-success">{decisionMessage}</div> : null}</Card>
+
+      {selected ? <div className="decision-stage-grid journal-research-context">
+        <Card kicker="1 · DECIDE" title="Judgment & Plan" action={<QuickLink href={`/research#subject-${subjectId}`}>Open Research</QuickLink>}>
+          <div className="decision-stage-lead"><Badge value={researchUnavailable || timelineUnavailable ? "INCOMPLETE" : latestDecision ? "DECISION" : primaryThesis ? upper(primaryThesis.status) : "MISSING"} /><strong>{researchUnavailable ? "Research state read unavailable" : timelineUnavailable ? "Decision Timeline unavailable" : text(latestDecision?.title, text(primaryThesis?.title, "No live Thesis"))}</strong><ScenarioDigest value={researchUnavailable || timelineUnavailable ? "Retry the missing durable read before interpreting the decision chain." : text(latestDecision?.summary, text(primaryRevision?.statement, "Create a falsifiable judgment before defining execution intent."))} /></div>
+          <div className="workflow-support-line"><span>Trade Plan</span><Badge value={researchUnavailable ? "UNAVAILABLE" : plan ? upper(plan.status) : "MISSING"} /><strong>{plan ? `${shortId(plan.instrument_id)} · v${number(plan.version) || "—"}` : "No Current Plan"}</strong></div>
+          <div className="decision-metrics"><span>Recent Decisions<strong>{decisionItems.length}</strong></span><span>Plan Conditions<strong>{listOf<Dict>(plan, "conditions").length}</strong></span><span>Pending Reviews<strong>{pendingCandidates.length + openQuestions.length}</strong></span></div>
+        </Card>
+
+        <Card kicker="2 · OBSERVE" title="Evidence & Triggers" action={<QuickLink href="/monitors">Open Monitors</QuickLink>}>
+          <div className="decision-stage-lead"><Badge value={monitorsUnavailable ? "UNAVAILABLE" : activeMonitors.length ? "ACTIVE" : "UNCOVERED"} /><strong>{monitorsUnavailable ? "Monitor dashboard read unavailable" : `${linkedMonitors.length} linked · ${activeMonitors.length} active`}</strong><p>{monitorsUnavailable ? "Coverage is unknown; absence must not be interpreted as no Monitor." : latestMonitorRun ? `Latest run ${upper(latestMonitorRun.status)} · ${formatDate(latestMonitorRun.completed_at ?? latestMonitorRun.started_at)}` : "No linked Monitor run has been recorded."}</p></div>
+          <div className="workflow-support-line"><span>Next Catalyst</span><Badge value={agendaUnavailable ? "UNAVAILABLE" : overdueCatalysts.length ? "OVERDUE" : "TRACKING"} /><strong>{agendaUnavailable ? "Agenda Unavailable" : upcomingCatalysts[0] ? `${text(upcomingCatalysts[0].title)} · ${formatDate(upcomingCatalysts[0].window_start)}` : "No Upcoming Catalyst"}</strong></div>
+          <div className="decision-metrics"><span>Triggered Rules<strong>{triggeredRules.length}</strong></span><span>Upcoming Events<strong>{upcomingCatalysts.length}</strong></span><span>Overdue Outcomes<strong>{overdueCatalysts.length}</strong></span></div>
+        </Card>
+
+        <Card kicker="3 · EXECUTE" title="Position & Trade Cycles" action={<QuickLink href="#execution">Review Execution</QuickLink>}>
+          <div className="decision-stage-lead"><Badge value={accountsUnavailable || transactionsUnavailable || tradeCyclesUnavailable ? "INCOMPLETE" : transactionWindowLimited || tradeCycleProjectionIncomplete ? "PARTIAL" : relatedPositions.length ? "HELD" : relatedTransactions.length ? "CLOSED / ACTIVITY" : "NO ACTIVITY"} /><strong>{instrumentId ? shortId(instrumentId) : "No Execution Instrument"}</strong><p>{transactionsUnavailable ? "Durable transaction history is unavailable; do not interpret the empty state as no trading." : latestTransaction ? `${upper(latestTransaction.side, upper(latestTransaction.kind))} · ${formatDate(latestTransaction.occurred_at)} · ${text(latestTransaction.quantity, "—")} @ ${text(latestTransaction.price, "—")}` : "No durable activity is linked to this execution Instrument."}</p></div>
+          <div className="workflow-support-line"><span>Latest Trade Cycle</span><Badge value={tradeCyclesUnavailable ? "UNAVAILABLE" : upper(latestTradeCycle?.status, "NOT READY")} /><strong>{tradeCyclesUnavailable ? "Cycle projection is unavailable" : latestTradeCycle && latestCyclePnl ? `${formatDate(latestTradeCycle.opened_at)} → ${latestTradeCycle.closed_at ? formatDate(latestTradeCycle.closed_at) : "Open"} · ${latestCyclePnl.label} ${latestCyclePnl.value}${latestCyclePnl.detail ? ` · ${latestCyclePnl.detail}` : ""}${tradeCycleProjectionIncomplete ? " · Coverage Incomplete" : ""}` : relatedTransactions.length ? "No resolvable long-only Cycle; inspect durable activity coverage" : "A Fill is required before a Cycle can open"}</strong></div>
+          <div className="decision-metrics"><span>Held Quantity<strong>{heldQuantity || "—"}</strong></span><span>Trade Cycles<strong>{subjectTradeCycles.length}</strong></span><span>Visible Activity<strong>{relatedTransactions.length}</strong></span></div>
+        </Card>
+
+        <Card kicker="4 · REVIEW" title="Performance & Behavior" action={<ActionGroup className="workflow-card-actions" align="end"><QuickLink href="/portfolio">Performance</QuickLink><ActionButton onClick={() => selectJournalTab("reviews")}>Review Details</ActionButton></ActionGroup>}>
+          <div className="decision-stage-lead"><Badge value={retroUnavailable ? "UNAVAILABLE" : latestRetro ? retroReviewStatus : "NO RUN"} /><strong>{retroUnavailable ? "Period review history unavailable" : latestRetro ? `${text(latestRetro.period_start).slice(0, 10)} → ${text(latestRetro.period_end).slice(0, 10)}` : "No related review"}</strong><p>{retroUnavailable ? "Review status and findings are unknown until the durable read recovers." : latestRetro ? `${listOf<Dict>(latestRetro, "findings").length} deterministic finding(s) · generated ${formatDate(latestRetro.generated_at)}` : "Performance remains in Portfolio; behavior review begins after durable transactions and a pre-period plan snapshot exist."}</p></div>
+          <div className="workflow-support-line"><span>Judgment Calibration</span><Badge value={scorecardsUnavailable ? "UNAVAILABLE" : scorecardGaps.length ? "GAPS" : latestScorecard ? "AVAILABLE" : "NO RUN"} /><strong>{latestScorecard ? `${scorecardGaps.length} gap(s) across ${listOf<Dict>(latestScorecard, "dimensions").length} dimensions` : "No Calibration Evidence Yet"}</strong></div>
+          <div className="decision-metrics"><span>Review Findings<strong>{listOf<Dict>(latestRetro, "findings").length}</strong></span><span>Follow-Up Actions<strong>{listOf<string>(retroReview, "action_items").length}</strong></span><span>Calibration Gaps<strong>{scorecardGaps.length}</strong></span></div>
+        </Card>
+      </div> : null}
+      </section>
+
+      <section id="journal-panel-timeline" role="tabpanel" aria-labelledby="journal-tab-timeline" hidden={journalTab !== "timeline"} className="journal-panel-stack">
+        <Card kicker="DECISIONS + ACTIVITY" title="Timeline" action={<Badge value={`${journalTimelineRows.length} ITEMS`} />}>
+          <p className="card-note">Research Decisions, Trading Partner order intents/results, and durable Broker activities share one chronological view. Missing Provider history or an absent exact link remains a coverage gap; this page never refreshes a Broker.</p>
+          {journalTimelineRows.length === 0 ? <Empty>No Decision or durable activity is available for this Research Subject.</Empty> : <>
+            <ActivityTimeline entries={visibleTimelineRows.map(item => ({
+              key: `${item.kind}-${item.key}`, kind: item.kind, title: item.title, occurredAt: item.occurredAt,
+              content: <><p>{item.detail}</p>{journalTab === "timeline" && currentWorkbench && item.anchor
+                && <InvestmentProcessEntry anchor={item.anchor}
+                  viewLabel={item.anchor.kind === "decision" ? "Open Saved Decision" : "Open Saved Fill"} />}</>,
+            }))} />
+            <Paginator step={TIMELINE_PAGE_SIZE} offset={timelineOffset} hasMore={timelineOffset + TIMELINE_PAGE_SIZE < journalTimelineRows.length} onOffsetChange={setTimelineOffset} summary={<small>{timelineOffset + 1}–{Math.min(timelineOffset + TIMELINE_PAGE_SIZE, journalTimelineRows.length)} of {journalTimelineRows.length}</small>} />
+          </>}
+        </Card>
+      </section>
+
+      <section id="journal-panel-cycles" role="tabpanel" aria-labelledby="journal-tab-cycles" hidden={journalTab !== "cycles"} className="journal-panel-stack">
+        <Card kicker="DETERMINISTIC · LONG-ONLY" title="Trade Cycles" action={<div className="cycle-header-actions"><div className={`cycle-quality-indicator ${overallCycleQuality === "COMPLETE" ? "complete" : "incomplete"}`}><span>Data Quality</span><strong>{overallCycleQuality === "COMPLETE" ? "Complete" : overallCycleQuality === "INCOMPLETE" ? "Incomplete" : "Unknown"}</strong><small>{overallCycleQuality === "COMPLETE" ? `${allTradeCycles.length} Cycles fully reconstructable` : `${incompleteCycleCount} incomplete · including ${unresolvedCycleCount} unresolved`}</small></div>{tradeCycleOverrides.length > 0 ? <Badge value={`${tradeCycleOverrides.length} OVERRIDES`} /> : null}<QuickLink href="/portfolio#activity">Open Portfolio</QuickLink></div>}>
+          <p className="card-note">Cycles are rebuilt from durable transactions by account, Instrument, and native currency. Append-only split/merge/relink revisions change only the effective projection; the original algorithm Cycles remain retained.</p>
+          <div className="cycle-sort-toolbar"><span>Latest Activity uses the newest exact loaded activity in each Cycle; when that activity is outside the current transaction window, the Cycle close/open time is the explicit fallback.</span><label><span>Sort Cycles</span><Select value={cycleSortMode} onChange={(event) => setCycleSortMode(event.target.value as CycleSortMode)}><option value="LATEST_DESC">Latest Activity · Newest First</option><option value="LATEST_ASC">Latest Activity · Oldest First</option><option value="OPENED_DESC">Opened · Newest First</option><option value="OPENED_ASC">Opened · Oldest First</option><option value="INSTRUMENT_ASC">Instrument · A to Z</option><option value="INSTRUMENT_DESC">Instrument · Z to A</option></Select></label></div>
+          <div className="cycle-status-guide" aria-label="Trade Cycle Status and Quality Guide"><span><Badge value="OPEN" tone="good" /><strong>{cycleStatusCounts.OPEN}</strong><small>Position quantity remains above zero.</small></span><span><Badge value="CLOSED" tone="neutral" /><strong>{cycleStatusCounts.CLOSED}</strong><small>Matched activity returned quantity to zero.</small></span><span><Badge value="UNRESOLVED" tone="bad" /><strong>{cycleStatusCounts.UNRESOLVED}</strong><small>Available history cannot reconstruct a valid long-only Cycle.</small></span><span><Badge value="INCOMPLETE" tone="warn" /><strong>{cycleIncompleteCount}</strong><small>Cycle exists, but fees, prices, or coverage are missing.</small></span></div>
+          {tradeCycles.length === 0 ? <Empty>No resolvable Trade Cycle matches the current filters.</Empty> : <>
+            <div className={`journal-cycle-browser rows-${cyclePageSize}`}>
+              <div className="journal-cycle-browser-list" role="list" aria-label="Trade Cycles">
+                {visibleTradeCycles.map((cycle) => { const pnl = cyclePnlPresentation(cycle); const latestActivityTime = cycleLatestActivityTime(cycle); return <SelectableRow selected={text(selectedCycle?.cycle_id) === text(cycle.cycle_id)} type="button" role="listitem" className={text(selectedCycle?.cycle_id) === text(cycle.cycle_id) ? "selected" : ""} key={text(cycle.cycle_id)} onClick={() => setSelectedCycleId(text(cycle.cycle_id))}>
+                  <span><strong>{shortId(cycle.instrument_id)}</strong><small>{accountLabel(cycle)}</small><small>{formatDate(cycle.opened_at)} → {cycle.closed_at ? formatDate(cycle.closed_at) : "Open"}</small><small>Latest Activity {latestActivityTime > 0 ? formatDate(new Date(latestActivityTime).toISOString()) : "Unavailable"}</small></span>
+                  <span><Badge value={text(cycle.status, "UNKNOWN")} tone={cycleStatusTone(cycle.status)} /><strong className={pnl.tone}>{pnl.label} {pnl.value}</strong>{pnl.detail ? <small>{pnl.detail}</small> : null}</span>
+                </SelectableRow>; })}
+                <Paginator step={cyclePageSize} offset={cycleOffset} hasMore={cycleOffset + cyclePageSize < tradeCycles.length} onOffsetChange={(value) => { setCycleOffset(value); setSelectedCycleId(""); }} summary={<small>{cycleOffset + 1}–{Math.min(cycleOffset + cyclePageSize, tradeCycles.length)} of {tradeCycles.length}</small>} />
+              </div>
+              {selectedCycle ? <article className="journal-cycle-detail">
+                <header><div><span>Trade Cycle</span><h3>{shortId(selectedCycle.instrument_id)}</h3><p>{accountLabel(selectedCycle)} · {formatDate(selectedCycle.opened_at)} → {selectedCycle.closed_at ? formatDate(selectedCycle.closed_at) : "Open"}</p></div><ActionGroup className="page-actions"><Tag>{text(selectedCycle.classification, "UNCLASSIFIED")}</Tag><Badge value={text(selectedCycle.status, "UNKNOWN")} tone={cycleStatusTone(selectedCycle.status)} /><Badge value={text(selectedCycle.quality, "UNKNOWN")} tone={cycleQualityTone(selectedCycle.quality)} /></ActionGroup></header>
+                <div className="journal-result-grid compact cycle-metrics"><span>{selectedCyclePnl?.label ?? "P/L"}<strong className={selectedCyclePnl?.tone}>{selectedCyclePnl?.value ?? "Unavailable"}</strong>{selectedCyclePnl?.detail ? <small>{selectedCyclePnl.detail}</small> : null}</span><span>Maximum Deployed<strong>{selectedCycle.maximum_deployed_capital == null ? "—" : formatMoney(number(selectedCycle.maximum_deployed_capital), text(selectedCycle.currency, "USD"))}</strong></span><span>Current Average Cost<strong>{selectedCycle.current_average_cost == null ? "—" : `${formatDecimal(selectedCycle.current_average_cost, 4)} ${text(selectedCycle.currency, "")}`}</strong></span><span>Ending Quantity<strong>{formatDecimal(selectedCycle.ending_quantity)}</strong></span><span title={CYCLE_ACTIVITY_COUNTS_HELP}>Adds / Reductions<strong>{cycleActivityCounts(selectedCycle)}</strong><small>Trade Records</small></span></div><small className="muted">Current Average Cost: remaining FIFO lots · excludes trade fees.</small>
+                <CycleExcursions cycle={selectedCycle} />
+                <section aria-label="Cycle Activity Path"><h4>Activity Path</h4>{selectedCycleTransactions.length === 0 ? <Empty>Exact activity details are unavailable in the current durable window.</Empty> : <div className="journal-timeline-list">{selectedCycleTransactions.map(transaction => <article key={activityKey(transaction)}>
+                  <Badge value={upper(transaction.side, upper(transaction.kind))} />
+                  <div><header><strong>{text(transaction.quantity)} @ {text(transaction.price)} {text(transaction.currency, "")}</strong><time>{formatDate(transaction.occurred_at)}</time></header><p>{accountLabel(transaction)}</p>
+                    <InvestmentProcessEntry anchor={{ kind: "activity", provider: text(transaction.provider), account_ref: text(transaction.account_ref), provider_transaction_id: text(transaction.provider_transaction_id) }} />
+                  </div>
+                </article>)}</div>}</section>
+                {listOf<string>(selectedCycle, "warning_codes").length > 0 ? <section><h4>Data Warnings</h4><div className="retro-code-list">{listOf<string>(selectedCycle, "warning_codes").map((warning) => <code key={warning}>{warning}</code>)}</div></section> : null}
+              </article> : null}
+            </div>
+          </>}
+          <CycleAdjustmentEditor cycles={tradeCycles} transactions={allTransactions} overrideRevisions={tradeCycleOverrides} onApplied={workbenchApi.refresh} />
+        </Card>
+      </section>
+
+      <section id="journal-panel-notes" role="tabpanel" aria-labelledby="journal-tab-notes" hidden={journalTab !== "notes"} className="journal-panel-stack">
+        <ObservationRefreshStatus />
+        <PinnedObservationStatus context={researchReview} />
+        <ObservationInbox
+          returnTo={returnAnchor?.kind === "note" ? returnAnchor : null}
+          items={researchReview.noteItems(journalTab === "notes" ? filteredExternalNotes : [])}
+          sources={observationSources}
+          activeSubjects={activeSubjects}
+          busy={noteSyncBusy}
+          syncMessage={noteSyncMessage}
+          syncError={noteSyncError}
+          onRefresh={() => { if (pinnedRevisionId) pinnedObservationApi.refresh(); else void refreshObservationSources(); }}
+          onSelectSubject={selectSubjectContext}
+          onReviewDecision={reviewNoteAsDecision}
+          onManualDecision={manualNoteAsDecision}
+          manualDecisionDisabled={decisionOpen || decisionBusy || noteReviewBusyId !== null}
+          onDeferReview={deferNoteReview}
+          analysisBusyId={noteAnalysisBusyId}
+          reviewBusyId={noteReviewBusyId}
+          onAnalyzeRevision={(revisionId) => { void analyzeObservation(revisionId); }}
+          positionContext={(noteInstrumentId) => { if (accountsUnavailable) return <div><strong>Unavailable</strong><small>Saved positions could not be read</small></div>; if (!noteInstrumentId) return <div><strong>Unverified</strong><small>Canonical Instrument unresolved</small></div>; const matches = allPositions.filter((position) => text(position.instrument_id, "") === noteInstrumentId); const quantity = matches.reduce((total, position) => total + number(position.quantity), 0); return <div><strong>{matches.length ? quantity : "No Position"}</strong><small>{matches.length ? `${matches.length} account position${matches.length === 1 ? "" : "s"}` : "No durable holding in the current snapshot"}</small></div>; }}
+          cyclesContext={(noteInstrumentId) => { if (workbenchScope === "notes") return <div><strong>Not Loaded</strong><LinkButton href="#cycles">Open Trade Cycles</LinkButton></div>; if (!noteInstrumentId) return <div><strong>Unverified</strong><small>Canonical Instrument unresolved</small></div>; const matches = allTradeCycles.filter((cycle) => text(cycle.instrument_id, "") === noteInstrumentId); const latest = [...matches].sort((left, right) => cycleReviewTime(right) - cycleReviewTime(left))[0]; const pnl = latest ? cyclePnlPresentation(latest) : null; return <div><strong>{matches.length} Cycle{matches.length === 1 ? "" : "s"}</strong><small>{latest && pnl ? `${upper(latest.status)} · ${pnl.label} ${pnl.value}${pnl.detail ? ` · ${pnl.detail}` : ""}` : "No durable Trade Cycle"}</small></div>; }}
+        />
+      </section>
+
+      <section id="journal-panel-reviews" role="tabpanel" aria-labelledby="journal-tab-reviews" hidden={journalTab !== "reviews"} className="journal-panel-stack">
+        <Card title="Reviews" action={<ActionGroup className="workflow-card-actions" align="end"><ActionButton busy={behaviorReviewBusy} disabled={!workbenchReadReady} onClick={() => { void prepareWeeklyReview(); }}>Preview Weekly Review</ActionButton>{subjectId ? <QuickLink href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}`}>Calibration</QuickLink> : null}</ActionGroup>}>
+          <div className="decision-metrics"><span>Active Queue<strong>{openReviewCount ?? "—"}</strong><small>Open + acknowledged</small></span><span>Latest Run Findings<strong>{listOf<Dict>(latestRetro, "findings").length}</strong><small>Not the queue total</small></span><span>Calibration Gaps<strong>{scorecardGaps.length}</strong></span></div>
+          <StepList items={visibleReviewSteps} busy={reviewBusy} onFollowUp={openReviewFollowUp} onTransition={(item, status) => { void transitionReviewItem(item, status); }} />
+          {nextSteps.length > reviewPageSize ? <Paginator step={reviewPageSize} offset={reviewOffset} hasMore={reviewOffset + reviewPageSize < nextSteps.length} onOffsetChange={setReviewOffset} summary={<small>{reviewOffset + 1}–{Math.min(reviewOffset + reviewPageSize, nextSteps.length)} of {nextSteps.length} active items</small>} /> : null}
+          <ErrorNote>{behaviorReviewError}</ErrorNote>
+          <BehaviorActionHistory key={workbenchQuery} runs={behaviorReviewRuns} readFailed={partialFailures.includes("behavior_reviews") || Boolean(workbenchApi.error)} retry={workbenchApi.refresh} retroRuns={allRetroRuns} subjects={subjects} partialFailures={partialFailures} />
+        </Card>
+        <Card title="Period Review History" action={<Badge value={`${relatedRetro.length} RUNS`} />}>
+          <RetroActionPeriodSummary />
+          <RetroReviewList runs={relatedRetro} onUpdated={workbenchApi.refresh} />
+        </Card>
+      </section>
+    </>;
+  }
+
+  function renderReviewDialogs() {
+    return <>
+      <TextInputDialog
+        open={reviewInput !== null}
+        title={reviewInput?.kind === "resolution" ? "Resolve Review Item" : "Update Review Due Date"}
+        description={reviewInput ? `${reviewInput.kind === "resolution" ? "This closes" : "Update the optional due date for"} “${text(reviewInput.item.title, "this review item")}”.` : undefined}
+        label={reviewInput?.kind === "resolution" ? "Resolution Note" : "Due Date"}
+        value={reviewInputValue}
+        onChange={setReviewInputValue}
+        onSubmit={submitReviewInput}
+        onCancel={() => setReviewInput(null)}
+        required={reviewInput?.kind === "resolution"}
+        inputType={reviewInput?.kind === "due" ? "date" : "text"}
+        multiline={reviewInput?.kind === "resolution"}
+        helperText={reviewInput?.kind === "resolution" ? "Record the durable fact or completed action that closes this item." : "Optional. Leave blank to keep the current due date."}
+        error={reviewInputError}
+        confirmLabel={reviewInput?.kind === "resolution" ? "Resolve Item" : "Save Due Date"}
+        tone={reviewInput?.kind === "resolution" ? "warning" : "default"}
+      />
+      <ConfirmationDialog
+        open={reviewAcknowledgement !== null}
+        title="Acknowledge Review Item"
+        description={reviewAcknowledgement ? `Keep “${text(reviewAcknowledgement.title, "this review item")}" active while recording that you have seen it.` : undefined}
+        confirmLabel="Acknowledge Item"
+        busy={reviewAcknowledgement ? reviewBusy === text(reviewAcknowledgement.review_item_id, "") : false}
+        onConfirm={() => { if (reviewAcknowledgement) { const item = reviewAcknowledgement; setReviewAcknowledgement(null); void persistReviewItem(item, "ACKNOWLEDGED"); } }}
+        onCancel={() => setReviewAcknowledgement(null)}
+      >
+        <div className="confirmation-facts"><span>Status change<strong>OPEN → ACKNOWLEDGED</strong></span><span>Queue behavior<strong>Remains active</strong></span><p>This is a durable, versioned transition. It does not resolve the underlying source.</p></div>
+      </ConfirmationDialog>
+      <ConfirmationDialog
+        open={weeklyReviewPreview !== null}
+        title="Create Weekly Review"
+        description="This confirmed workflow performs three durable writes for the exact canonical windows shown below."
+        confirmLabel="Run 3-Step Review"
+        busy={behaviorReviewBusy}
+        onConfirm={() => { void createWeeklyReview(); }}
+        onCancel={() => { if (!behaviorReviewBusy) setWeeklyReviewPreview(null); }}
+      >
+        {weeklyReviewPreview ? <div className="confirmation-facts"><span>1 · Generate immutable Trade Retro<strong>{weeklyReviewPreview.start.slice(0, 10)} → {weeklyReviewPreview.end.slice(0, 10)}</strong></span><span>2 · Append Behavior Review<strong>{subjectId ? shortId(subjectId) : "Global cohort"}</strong><small>{tradeCycles.length} loaded Cycle refs · {decisionItems.length} Decision refs · {reviewItems.length} Review refs</small></span><span>3 · Prepare next period<strong>{weeklyReviewPreview.nextStart.slice(0, 10)} → {weeklyReviewPreview.nextEnd.slice(0, 10)}</strong></span><p>{retroUnavailable || reviewItemsUnavailable ? "Source reads are incomplete; the Behavior Review will preserve that limitation." : "Retro and Review Queue reads are currently available."}</p></div> : null}
+        <ErrorNote>{behaviorReviewError}</ErrorNote>
+      </ConfirmationDialog>
+      <ConfirmationDialog
+        open={observationDefer !== null}
+        title="Defer View Review"
+        description="Keep this exact Observation revision pending and set when it should return to attention. This records no investment Decision."
+        confirmLabel="Defer Review"
+        busy={observationDeferBusy}
+        onConfirm={() => { void confirmObservationDefer(); }}
+        onCancel={() => { if (!observationDeferBusy) setObservationDefer(null); }}
+      >
+        <div className="journal-capture-form">
+          <div className="confirmation-facts journal-capture-wide"><span>View Change<strong>{observationDefer?.title ?? "—"}</strong></span></div>
+          <FormField label="Review Date" required className="journal-capture-wide"><Input type="date" required value={observationDefer?.dueDate ?? ""} onChange={(event) => setObservationDefer((current) => current ? { ...current, dueDate: event.target.value } : current)} /></FormField>
+        </div>
+      </ConfirmationDialog>
+      <ConfirmationDialog
+        open={decisionOpen}
+        title={decisionDialogTitle(manualSourceReview, decisionSourceRevisionId)}
+        description={decisionDialogDescription(manualSourceReview, priorDecision, decisionSourceRevisionId)}
+        confirmLabel={decisionPending ? "Retry Same Decision" : manualSourceReview && priorDecision ? "Confirm & Record Follow-Up Decision" : decisionDialogConfirmLabel(manualSourceReview, decisionSourceRevisionId)}
+        busy={decisionBusy}
+        cancelDisabled={decisionPending}
+        onConfirm={() => { void saveDecision(); }}
+        onCancel={() => { if (!decisionBusy && !decisionPending) closeDecision(); }}
+      >
+        <div className="journal-capture-form">
+          <div className="confirmation-facts journal-capture-wide"><span>Research Subject<strong>{text(subject.title, "No Subject")}</strong><small>{upper(subject.status, "UNKNOWN")}</small></span><span>Trade Plan<strong>{linkedDecisionPlan ? `${shortId(decisionInstrumentId)} · v${linkedDecisionPlan.version}` : "No exact Plan linked"}</strong></span><span>Source Note Revision<strong>{decisionSourceNote || "None"}</strong></span><span>Current Position<strong>{decisionPositions.length ? `${decisionQuantity} across ${decisionPositions.length} account snapshot row(s)` : "No durable position row in current snapshot"}</strong></span></div>
+          {decisionOpen && priorDecision && priorDecision.subjectId === subjectId && <div className="journal-capture-wide">
+            <FollowUpDecisionSource subjectId={priorDecision.subjectId} decisionId={priorDecision.id} firstSeenAt={priorDecision.firstSeenAt} />
+          </div>}
+          {decisionSourceRevisionId && <OriginalNoteDisclosure key={decisionSourceRevisionId}
+            revision={decisionSourceRevisionId} scope={{ instrumentId: text(subject.primary_instrument_id, "") }}
+            className="journal-capture-wide" />}
+          {decisionSourceRevisionId ? <Disclosure className="journal-capture-wide" variant="code" title="Exact Durable Provenance"><pre>{JSON.stringify({ subject_id: subjectId, trade_plan_id: linkedDecisionPlan?.id ?? null, trade_plan_version: linkedDecisionPlan?.version ?? null, note_revision_id: decisionSourceRevisionId, supersedes_decision_id: priorDecision?.id ?? null }, null, 2)}</pre></Disclosure> : null}
+          {decisionReviewPackage ? <div className="journal-capture-wide notes-review-baseline"><span className="card-kicker">CONFIRMED BASELINE COMPARISON</span><div className="confirmation-facts"><span>What Changed<strong>{text(decisionReviewPackage.material_change_summary, "No change summary available")}</strong></span><span>Current Thesis<strong>{text(asDict(decisionReviewPackage.thesis).statement, "No live Thesis")}</strong></span><span>Prior Decision<strong>{text(asDict(decisionReviewPackage.latest_decision).title, "No prior Decision")}</strong></span><span>Deep Review<strong>{text(asDict(decisionReviewPackage.deep_review).status, "Not Configured")}</strong><small>{text(asDict(decisionReviewPackage.deep_review).model, "Flash draft remains available")}</small></span><span>Deterministic Checks<strong>{listOf<string>(decisionReviewPackage, "deterministic_flags").map((item) => item.replaceAll("_", " ")).join(" · ") || "No structural conflict detected"}</strong></span></div><small>Flash and Max text are drafts. Thesis, Plan, Position, Monitor, and coverage checks above come from durable local records.</small></div> : null}
+          {manualSourceReview && decisionSourceRevisionId && decisionSourceRevisionId === pinnedRevisionId && conclusionId && <NoteDecisionConclusion key={`${decisionSourceRevisionId}:${conclusionId}`} revision={decisionSourceRevisionId} journalId={conclusionId} disabled={decisionBusy || decisionPending} occupied={Boolean(decisionReason.trim())} onUse={setDecisionReason} />}
+          {explicitDecisionPlan && manualPlanAvailable && !decisionPending && <label className="journal-capture-wide">
+            <Input type="checkbox" disabled={decisionBusy || decisionPending}
+              checked={Boolean(linkedDecisionPlan)}
+              onChange={event => {
+                setManualPlan(event.target.checked ? { id: planId, version: planVersion } : null);
+                setDecisionError(null);
+              }} />
+            {` Link Current Trade Plan v${planVersion}`}
+          </label>}
+          {explicitDecisionPlan && manualPlanChanged && !decisionPending && <div className="journal-capture-wide">
+            <p>The selected Trade Plan version changed.</p>
+            <Button disabled={decisionBusy} onClick={() => { setManualPlan(null); setDecisionError(null); }}>Clear Plan Selection</Button>
+          </div>}
+          {manualSourceSubjectId && <PriorDecisionPicker subjectId={manualSourceSubjectId} prior={priorDecision} locked={decisionBusy || decisionPending} onChange={setPriorDecision} />}
+          <FormField label="Action" required><Select required disabled={decisionBusy || decisionPending} value={decisionAction} onChange={(event) => setDecisionAction(event.target.value as DecisionAction)}>{DECISION_ACTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></FormField>
+          <FormField label="Current Scenario" required><Select required disabled={decisionBusy || decisionPending} value={decisionScenario} onChange={(event) => setDecisionScenario(event.target.value as DecisionScenario)}>{DECISION_SCENARIOS.map((scenario) => <option key={scenario} value={scenario}>{scenario}</option>)}</Select></FormField>
+          <FormField label="Reason" required className="journal-capture-wide"><Textarea required disabled={decisionBusy || decisionPending} value={decisionReason} onChange={(event) => { setDecisionReason(event.target.value); setDecisionError(null); }} placeholder="What fact, structure, or risk constraint supports this decision?" /></FormField>
+          {decisionOpen && <PriorReviewActions key={JSON.stringify([subjectId, decisionInstrumentId])} subject={subjectId} instrument={decisionInstrumentId}
+            draft={decisionReason} locked={decisionBusy || decisionPending} onAppend={value => setDecisionReason(current => [current.trimEnd(), value].filter(Boolean).join("\n\n"))} />}
+          {decisionOpen && <PlaybookPicker key={`playbook-${subjectId}-${decisionInstrumentId}`} instrument={decisionInstrumentId} locked={decisionBusy || decisionPending}
+            applied={Boolean(decisionMethod)} onUse={(version, review) => {
+            setDecisionMethod({ version, subjectId, review });
+            setDecisionReason(current => [current.trimEnd(), review].filter(Boolean).join("\n\n"));
+          }} onRemove={() => {
+            if (!decisionMethod) return;
+            const { review } = decisionMethod;
+            setDecisionReason(current => {
+              const separator = "\n\n";
+              const bounded = separator + current + separator;
+              const block = separator + review + separator;
+              const start = bounded.lastIndexOf(block);
+              return start < 0 ? current
+                : (bounded.slice(0, start) + separator + bounded.slice(start + block.length))
+                  .slice(separator.length, -separator.length);
+            });
+            setDecisionMethod(null);
+          }} />}
+          {decisionMethod && <p className="card-note journal-capture-wide">Selected method {decisionMethod.version.title} · {decisionMethod.version.version_id}</p>}
+          {decisionDraftScenarios.length ? <div className="notes-scenario-grid journal-capture-wide" aria-label="Imported Note Scenario Draft">{DECISION_SCENARIOS.map((scenario) => { const draft = decisionDraftScenarios.find((item) => upper(item.scenario) === scenario); return <article className="notes-scenario-card" key={scenario}><header><strong>{scenario}</strong><Badge value={upper(draft?.action, "REVIEW")} /></header><p>{text(draft?.condition, "No imported condition.")}</p></article>; })}</div> : null}
+          <FormField label="Review Date" className="journal-capture-wide"><Input type="date" disabled={decisionBusy || decisionPending} value={decisionReviewDate} onChange={(event) => setDecisionReviewDate(event.target.value)} /></FormField>
+          <p className="card-note journal-capture-wide">{decisionMethod ? "This Decision pins the selected Playbook version. BossMo scenario checks remain available as a process review." : decisionDialogNote(manualSourceReview, Boolean(linkedDecisionPlan), linkedDecisionPlan?.version ?? 0, decisionSourceNote)}</p>
+          <ErrorNote role="alert">{decisionError}</ErrorNote>
+          {decisionPending && <div className="journal-capture-wide">
+            <Button disabled={decisionBusy} onClick={() => { void checkDecisionReceipt(); }}>Check Original Receipt</Button>
+          </div>}
+        </div>
+      </ConfirmationDialog>
+    </>;
+  }
+
   return <ConsoleShell active="decision-workbench" pageActions={<PageActionMenu ariaLabel="Journal Page Actions" items={[
-    { id: "record-decision", label: "Record Decision", description: "Reuse the current Thesis and Trade Plan context", icon: <ClipboardPenLine aria-hidden="true" />, disabled: !selected || loading, onSelect: () => { setSupersedesDecisionId(null); setDecisionSourceNote(null); setDecisionSourceRevisionId(null); setDecisionSourceReview(null); setManualSourceReview(false); setDecisionReviewPackage(null); setDecisionDraftScenarios([]); setDecisionError(null); setDecisionOpen(true); } },
+    { id: "record-decision", primary: true, label: "Record Decision", description: "Reuse the current Thesis and Trade Plan context", icon: <ClipboardPenLine aria-hidden="true" />, disabled: !selected || loading || decisionOpen, onSelect: () => { resetDecisionDraft(); setDecisionOpen(true); } },
     { id: "refresh", label: loading ? "Refreshing…" : "Refresh", description: "Reload durable workflow context", icon: <RefreshCw aria-hidden="true" className={loading ? "spin" : undefined} />, disabled: loading, onSelect: workbenchApi.refresh },
   ]} />}>
     <div className={`${journalStyles.root} decision-workbench`}>
+        <HorizontalTabs items={journalTabs} value={journalTab} onChange={selectJournalTab} ariaLabel="Journal Sections" idPrefix="journal-tab" panelIdPrefix="journal-panel" />
         <ResearchChangeReview context={researchReview} subjectId={subjectId} canRecord={Boolean(selected)} onRecord={(reviewedChange, baselineId) => {
               setDecisionAction("no_action"); setDecisionScenario("SIDEWAYS");
               setDecisionReason(`Review recorded change ${text(reviewedChange.change_id)}: ${text(reviewedChange.title)}`);
-              setDecisionSourceNote(null); setDecisionSourceRevisionId(null); setDecisionSourceReview(null); setManualSourceReview(false);
+              setDecisionSourceNote(null); setDecisionSourceRevisionId(null); setDecisionSourceReview(null); setManualSourceSubjectId(null);
               setDecisionReviewPackage(null); setDecisionDraftScenarios([]);
-              setSupersedesDecisionId(baselineId?.startsWith("decision_") ? baselineId : null);
+              setPriorDecision(baselineId?.startsWith("decision_") ? { id: baselineId, subjectId } : null);
               setDecisionError(null); setDecisionOpen(true);
             }} />
         <FilterBar aria-label="Journal Filters">
@@ -1819,245 +2392,46 @@ export default function DecisionWorkbenchPage() {
             <div className="decision-subject-meta"><Badge value={upper(subject.status)} /><strong>{shortId(subject.primary_instrument_id)}</strong></div>
           </section> : null}
 
-          <HorizontalTabs items={journalTabs} value={journalTab} onChange={selectJournalTab} ariaLabel="Journal Sections" idPrefix="journal-tab" panelIdPrefix="journal-panel" />
-
-          {!activeWindowValid ? <Empty>Correct the date range to view Journal results.</Empty> : scopeError ? <><ErrorNote>This Journal section could not be loaded. Retry to read its saved context.</ErrorNote><ActionButton onClick={workbenchApi.refresh}>Retry Journal Read</ActionButton></> : <DataBoundary loading={loading} error={workbenchApi.data ? null : error}>
-      {error && workbenchApi.data && <ErrorNote>{error} · Showing the last loaded context; retry before recording a Decision.</ErrorNote>}
-          <section id="journal-panel-overview" role="tabpanel" aria-labelledby="journal-tab-overview" hidden={journalTab !== "overview"} className="journal-panel-stack">
-          <CurrentViewCard subjectId={subjectId} currentView={currentView} subject={subject} loading={currentViewApi.loading} error={currentViewApi.error} />
-          <Card title="Data Confidence" action={<Badge value={partialFailures.length || transactionWindowLimited || tradeCycleProjectionIncomplete ? "PARTIAL" : "AVAILABLE"} />}>
-            <div className="journal-confidence-strip">
-              <span>Transactions<strong>{transactionsUnavailable ? "—" : filteredTransactions.length}</strong><small>{transactionWindowLimited ? "Bounded read" : "Durable facts in period"}</small></span>
-              <span>Complete Cycles<strong>{allTradeCycles.filter((cycle) => upper(cycle.quality) === "COMPLETE").length} / {allTradeCycles.length}</strong><small>Long-only projection</small></span>
-              <span>Unresolved<strong>{allTradeCycles.filter((cycle) => upper(cycle.status) === "UNRESOLVED").length}</strong><small>Excluded from outcomes</small></span>
-              <span>Account Returns<strong>{performanceSeries.some((item) => item.twr != null) ? "Available" : "Unavailable"}</strong><small>TWR / XIRR / drawdown</small></span>
-            </div>
-            {partialFailures.length || transactionWindowLimited || tradeCycleProjectionIncomplete ? <div className="journal-remediation"><strong>Why confidence is partial</strong><ul>{partialFailures.map((failure) => <li key={failure}>{metricLabel(failure)} read failed; retry durable context before acting.</li>)}{transactionWindowLimited ? <li>Transaction history reached the 500-row local read boundary.</li> : null}{tradeCycleProjectionIncomplete ? <li>{incompleteCycleCount} Cycle(s) lack complete prices, fees, or reconstruction coverage.</li> : null}</ul><div className="page-actions"><ActionButton onClick={workbenchApi.refresh}>Retry Durable Reads</ActionButton><QuickLink href="/#data-quality">Open Data Quality Center</QuickLink></div></div> : null}
-          </Card>
-
-          <div className="journal-overview-grid">
-            <Card title="Holding Patterns">
-              <div className="journal-pattern-list">{holdingBuckets.map((bucket) => <div key={bucket.label}><span>{bucket.label}<small>{bucket.count} cycles</small></span><strong className={bucket.pnl < 0 ? "negative" : "positive"}>{formatMoney(bucket.pnl)}</strong></div>)}</div>
-            </Card>
-            <Card title="Latest Changes" action={<LinkButton href="#notes">Open Notes</LinkButton>}>
-              {filteredExternalNotes.length === 0 ? <Empty>No imported note revision matches the current filters.</Empty> : <div className="journal-change-list">{filteredExternalNotes.slice(0, 3).map((item) => { const identity = asDict(item.identity); const revision = asDict(item.revision); const interpretation = asDict(item.interpretation); const payload = asDict(interpretation.payload); return <SelectableRow type="button" key={text(identity.note_id)} onClick={() => selectJournalTab("notes")}><span><strong>{text(identity.title, "Untitled Note")}</strong><small>{shortId(identity.primary_instrument_id)} · {formatDate(revision.observed_at)}</small></span><span><Badge value={text(interpretation.change_relation, text(interpretation.status, text(revision.coverage)))} /><small>{text(payload.material_change_summary, text(revision.summary, "Awaiting full-text analysis."))}</small></span></SelectableRow>; })}</div>}
-            </Card>
-          </div>
-
-          <Card className="journal-instrument-card" title="Traded Instruments" action={<Badge value={transactionWindowLimited ? "BOUNDED" : `${tradedInstrumentRows.length} INSTRUMENTS`} />}>
-            <div className="journal-instrument-toolbar">
-              <MultiSelectAutosuggest label="Instrument Filter" placeholder="Search traded Instruments" options={instrumentTableOptions} value={instrumentTableFilters} onChange={setInstrumentTableFilters} closeOnSelect />
-              <span><strong>{filteredInstrumentRows.length}</strong> of {tradedInstrumentRows.length} Instruments · <strong>{visibleInstrumentFillCount}</strong> fills</span>
-            </div>
-            {visibleInstrumentRows.length === 0 ? <Empty>No traded Instrument matches the current filters.</Empty> : <>
-              <div className="table-wrap journal-instrument-table"><Table><thead><tr>
-                <SortableTableHeader label="Instrument" column="instrument" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Fills" column="fills" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Bought" column="bought" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Sold" column="sold" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Accounts" column="accounts" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Closed Cycles" column="closedCycles" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Known P/L" column="knownPnl" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-                <SortableTableHeader label="Last Trade" column="lastTradeAt" activeColumn={instrumentTableSort.key} direction={instrumentTableSort.direction} onSort={changeInstrumentTableSort} />
-              </tr></thead><tbody>{visibleInstrumentRows.map((row) => <tr key={row.instrument}>
-                <td><strong>{shortId(row.instrument)}</strong><small className="table-sub mono">{row.instrument}</small></td>
-                <td>{row.fills}</td>
-                <td>{formatDecimal(row.bought, 4)}</td>
-                <td>{formatDecimal(row.sold, 4)}</td>
-                <td>{row.accounts}</td>
-                <td>{row.closedCycles}</td>
-                <td><strong className={row.knownPnl < 0 ? "negative" : row.knownPnl > 0 ? "positive" : ""}>{row.pnlCycles ? formatMoney(row.knownPnl) : "—"}</strong><small className="table-sub">P/L available for {row.pnlCycles} / {row.closedCycles} closed Cycles</small></td>
-                <td>{formatDate(row.lastTradeAt)}<small className="table-sub">First {formatDate(row.firstTradeAt)}</small></td>
-              </tr>)}</tbody></Table></div>
-              <Paginator step={INSTRUMENT_TABLE_PAGE_SIZE} offset={instrumentTableOffset} hasMore={instrumentTableOffset + INSTRUMENT_TABLE_PAGE_SIZE < filteredInstrumentRows.length} onOffsetChange={setInstrumentTableOffset} summary={<small>{instrumentTableOffset + 1}–{Math.min(instrumentTableOffset + INSTRUMENT_TABLE_PAGE_SIZE, filteredInstrumentRows.length)} of {filteredInstrumentRows.length}</small>} />
-            </>}
-          </Card>
-
-          <Card className="decision-next-card" title="Needs Review" action={<Badge value={partialFailures.length ? "INCOMPLETE" : compactNextSteps.length ? `${compactNextSteps.length} GROUPS` : "READY"} />}><StepList items={compactNextSteps.slice(0, 4)} busy={reviewBusy} onTransition={(item, status) => { void transitionReviewItem(item, status); }} /><ErrorNote>{reviewError}</ErrorNote>{decisionMessage ? <div className="inline-success">{decisionMessage}</div> : null}</Card>
-
-          {selected ? <div className="decision-stage-grid journal-research-context">
-            <Card kicker="1 · DECIDE" title="Judgment & Plan" action={<div className="workflow-card-actions"><ActionButton onClick={() => { setSupersedesDecisionId(null); setDecisionSourceNote(null); setDecisionSourceRevisionId(null); setDecisionSourceReview(null); setManualSourceReview(false); setDecisionReviewPackage(null); setDecisionDraftScenarios([]); setDecisionError(null); setDecisionOpen(true); }}>Record Decision</ActionButton><QuickLink href={`/research#subject-${subjectId}`}>Open Research</QuickLink></div>}>
-              <div className="decision-stage-lead"><Badge value={researchUnavailable || timelineUnavailable ? "INCOMPLETE" : latestDecision ? "DECISION" : primaryThesis ? upper(primaryThesis.status) : "MISSING"} /><strong>{researchUnavailable ? "Research state read unavailable" : timelineUnavailable ? "Decision Timeline unavailable" : text(latestDecision?.title, text(primaryThesis?.title, "No live Thesis"))}</strong><ScenarioDigest value={researchUnavailable || timelineUnavailable ? "Retry the missing durable read before interpreting the decision chain." : text(latestDecision?.summary, text(primaryRevision?.statement, "Create a falsifiable judgment before defining execution intent."))} /></div>
-              <div className="workflow-support-line"><span>Trade Plan</span><Badge value={researchUnavailable ? "UNAVAILABLE" : plan ? upper(plan.status) : "MISSING"} /><strong>{plan ? `${shortId(plan.instrument_id)} · v${number(plan.version) || "—"}` : "No Current Plan"}</strong></div>
-              <div className="decision-metrics"><span>Recent Decisions<strong>{decisionItems.length}</strong></span><span>Plan Conditions<strong>{listOf<Dict>(plan, "conditions").length}</strong></span><span>Pending Reviews<strong>{pendingCandidates.length + openQuestions.length}</strong></span></div>
-            </Card>
-
-            <Card kicker="2 · OBSERVE" title="Evidence & Triggers" action={<QuickLink href="/monitors">Open Monitors</QuickLink>}>
-              <div className="decision-stage-lead"><Badge value={monitorsUnavailable ? "UNAVAILABLE" : activeMonitors.length ? "ACTIVE" : "UNCOVERED"} /><strong>{monitorsUnavailable ? "Monitor dashboard read unavailable" : `${linkedMonitors.length} linked · ${activeMonitors.length} active`}</strong><p>{monitorsUnavailable ? "Coverage is unknown; absence must not be interpreted as no Monitor." : latestMonitorRun ? `Latest run ${upper(latestMonitorRun.status)} · ${formatDate(latestMonitorRun.completed_at ?? latestMonitorRun.started_at)}` : "No linked Monitor run has been recorded."}</p></div>
-              <div className="workflow-support-line"><span>Next Catalyst</span><Badge value={agendaUnavailable ? "UNAVAILABLE" : overdueCatalysts.length ? "OVERDUE" : "TRACKING"} /><strong>{agendaUnavailable ? "Agenda Unavailable" : upcomingCatalysts[0] ? `${text(upcomingCatalysts[0].title)} · ${formatDate(upcomingCatalysts[0].window_start)}` : "No Upcoming Catalyst"}</strong></div>
-              <div className="decision-metrics"><span>Triggered Rules<strong>{triggeredRules.length}</strong></span><span>Upcoming Events<strong>{upcomingCatalysts.length}</strong></span><span>Overdue Outcomes<strong>{overdueCatalysts.length}</strong></span></div>
-            </Card>
-
-            <Card kicker="3 · EXECUTE" title="Position & Trade Cycles" action={<QuickLink href="/portfolio">Open Portfolio</QuickLink>}>
-              <div className="decision-stage-lead"><Badge value={accountsUnavailable || transactionsUnavailable || tradeCyclesUnavailable ? "INCOMPLETE" : transactionWindowLimited || tradeCycleProjectionIncomplete ? "PARTIAL" : relatedPositions.length ? "HELD" : relatedTransactions.length ? "CLOSED / ACTIVITY" : "NO ACTIVITY"} /><strong>{instrumentId ? shortId(instrumentId) : "No Execution Instrument"}</strong><p>{transactionsUnavailable ? "Durable transaction history is unavailable; do not interpret the empty state as no trading." : latestTransaction ? `${upper(latestTransaction.side, upper(latestTransaction.kind))} · ${formatDate(latestTransaction.occurred_at)} · ${text(latestTransaction.quantity, "—")} @ ${text(latestTransaction.price, "—")}` : "No durable activity is linked to this execution Instrument."}</p></div>
-              <div className="workflow-support-line"><span>Latest Trade Cycle</span><Badge value={tradeCyclesUnavailable ? "UNAVAILABLE" : upper(latestTradeCycle?.status, "NOT READY")} /><strong>{tradeCyclesUnavailable ? "Cycle projection is unavailable" : latestTradeCycle && latestCyclePnl ? `${formatDate(latestTradeCycle.opened_at)} → ${latestTradeCycle.closed_at ? formatDate(latestTradeCycle.closed_at) : "Open"} · ${latestCyclePnl.label} ${latestCyclePnl.value}${latestCyclePnl.detail ? ` · ${latestCyclePnl.detail}` : ""}${tradeCycleProjectionIncomplete ? " · Coverage Incomplete" : ""}` : relatedTransactions.length ? "No resolvable long-only Cycle; inspect durable activity coverage" : "A Fill is required before a Cycle can open"}</strong></div>
-              <div className="decision-metrics"><span>Held Quantity<strong>{heldQuantity || "—"}</strong></span><span>Trade Cycles<strong>{subjectTradeCycles.length}</strong></span><span>Visible Activity<strong>{relatedTransactions.length}</strong></span></div>
-            </Card>
-
-            <Card kicker="4 · REVIEW" title="Performance & Behavior" action={<div className="workflow-card-actions"><QuickLink href="/portfolio">Performance</QuickLink><ActionButton onClick={() => selectJournalTab("reviews")}>Review Details</ActionButton></div>}>
-              <div className="decision-stage-lead"><Badge value={retroUnavailable ? "UNAVAILABLE" : latestRetro ? retroReviewStatus : "NO RUN"} /><strong>{retroUnavailable ? "Period review history unavailable" : latestRetro ? `${text(latestRetro.period_start).slice(0, 10)} → ${text(latestRetro.period_end).slice(0, 10)}` : "No related review"}</strong><p>{retroUnavailable ? "Review status and findings are unknown until the durable read recovers." : latestRetro ? `${listOf<Dict>(latestRetro, "findings").length} deterministic finding(s) · generated ${formatDate(latestRetro.generated_at)}` : "Performance remains in Portfolio; behavior review begins after durable transactions and a pre-period plan snapshot exist."}</p></div>
-              <div className="workflow-support-line"><span>Judgment Calibration</span><Badge value={scorecardsUnavailable ? "UNAVAILABLE" : scorecardGaps.length ? "GAPS" : latestScorecard ? "AVAILABLE" : "NO RUN"} /><strong>{latestScorecard ? `${scorecardGaps.length} gap(s) across ${listOf<Dict>(latestScorecard, "dimensions").length} dimensions` : "No Calibration Evidence Yet"}</strong></div>
-              <div className="decision-metrics"><span>Review Findings<strong>{listOf<Dict>(latestRetro, "findings").length}</strong></span><span>Follow-Up Actions<strong>{listOf<string>(retroReview, "action_items").length}</strong></span><span>Calibration Gaps<strong>{scorecardGaps.length}</strong></span></div>
-            </Card>
-          </div> : null}
+          {decisionReceipt && <Card title="Decision Recorded">
+            <p role="status">{decisionReceipt.message}</p>
+            {decisionReceipt.decision && <InvestmentProcessEntry viewLabel="Open Saved Decision"
+              anchor={{ kind: "decision", subject_id: decisionReceipt.decision.subjectId, decision_id: decisionReceipt.decision.id }} />}
+            <ActionGroup>
+              {decisionReceipt.execution && <LinkButton href="#execution" onClick={() => reviewRelatedFills(decisionReceipt.execution!)}>Review Related Fills</LinkButton>}
+              <QuickLink href="#reviews">Review Outcomes & Follow-Up</QuickLink>
+            </ActionGroup>
+          </Card>}
+          <JournalReceiptRecovery activeMarker={recoveryMarker} onReviewFills={reviewRelatedFills}
+            onObservationClosed={() => { observationApi.refresh(); pinnedObservationApi.refresh(); currentViewApi.refresh(); }} />
+          {(journalTab === "execution" || (journalTab === "notes" && !pinnedRevisionId)) && <ProcessReadingSession key={journalTab} scope={readingScope} items={subjectScopeKnown ? readingItems : []}
+            ready={subjectScopeKnown && navigationReady && activeWindowValid && workbenchReadReady
+              && (journalTab === "notes" ? Boolean(observationData && !observationApi.loading && !observationApi.error) : !transactionsUnavailable)}
+            onRestore={restoreReadingScope} onReturn={anchor => setReturnAnchor({ ...anchor })} onCheck={() => { workbenchApi.refresh(); if (journalTab === "notes") observationApi.refresh(); }} />}
+          <section id="journal-panel-execution" role="tabpanel" aria-labelledby="journal-tab-execution" hidden={journalTab !== "execution"} className="journal-panel-stack">
+            <ExecutionReview transactions={subjectScopeKnown && currentWorkbench ? relatedTransactions : []} annotations={activityAnnotations} decisions={decisionItems} subjectId={subjectId}
+              available={subjectScopeKnown && workbenchReadReady && workbenchScope !== "notes" && activeWindowValid && !transactionsUnavailable && !timelineUnavailable && !partialFailures.includes("activity_annotations") && (workbenchApi.data?.activity_annotations_complete ?? activityAnnotations.length < 500)}
+              returnTo={returnAnchor?.kind === "activity" ? returnAnchor : null} onSaved={workbenchApi.refresh} recordedDecision={executionDecision}
+              onOpenSubject={openExecutionSubject} />
           </section>
-
-          <section id="journal-panel-timeline" role="tabpanel" aria-labelledby="journal-tab-timeline" hidden={journalTab !== "timeline"} className="journal-panel-stack">
-            <Card kicker="DECISIONS + ACTIVITY" title="Timeline" action={<Badge value={`${journalTimelineRows.length} ITEMS`} />}>
-              <p className="card-note">Research Decisions, Trading Partner order intents/results, and durable Broker activities share one chronological view. Missing Provider history or an absent exact link remains a coverage gap; this page never refreshes a Broker.</p>
-              {journalTimelineRows.length === 0 ? <Empty>No Decision or durable activity is available for this Research Subject.</Empty> : <><div className="journal-timeline-list">{visibleTimelineRows.map((item) => <article key={`${item.kind}-${item.key}`}><Badge value={item.kind} /><div><header><strong>{item.title}</strong><time>{formatDate(item.occurredAt)}</time></header><p>{item.detail}</p></div></article>)}</div><Paginator step={TIMELINE_PAGE_SIZE} offset={timelineOffset} hasMore={timelineOffset + TIMELINE_PAGE_SIZE < journalTimelineRows.length} onOffsetChange={setTimelineOffset} summary={<small>{timelineOffset + 1}–{Math.min(timelineOffset + TIMELINE_PAGE_SIZE, journalTimelineRows.length)} of {journalTimelineRows.length}</small>} /></>}
-            </Card>
-          </section>
-
-          <section id="journal-panel-cycles" role="tabpanel" aria-labelledby="journal-tab-cycles" hidden={journalTab !== "cycles"} className="journal-panel-stack">
-            <Card kicker="DETERMINISTIC · LONG-ONLY" title="Trade Cycles" action={<div className="cycle-header-actions"><div className={`cycle-quality-indicator ${overallCycleQuality === "COMPLETE" ? "complete" : "incomplete"}`}><span>Data Quality</span><strong>{overallCycleQuality === "COMPLETE" ? "Complete" : overallCycleQuality === "INCOMPLETE" ? "Incomplete" : "Unknown"}</strong><small>{overallCycleQuality === "COMPLETE" ? `${allTradeCycles.length} Cycles fully reconstructable` : `${incompleteCycleCount} incomplete · including ${unresolvedCycleCount} unresolved`}</small></div>{tradeCycleOverrides.length > 0 ? <Badge value={`${tradeCycleOverrides.length} OVERRIDES`} /> : null}<QuickLink href="/portfolio#activity">Open Portfolio</QuickLink></div>}>
-              <p className="card-note">Cycles are rebuilt from durable transactions by account, Instrument, and native currency. Append-only split/merge/relink revisions change only the effective projection; the original algorithm Cycles remain retained.</p>
-              <div className="cycle-sort-toolbar"><span>Latest Activity uses the newest exact loaded activity in each Cycle; when that activity is outside the current transaction window, the Cycle close/open time is the explicit fallback.</span><label><span>Sort Cycles</span><Select value={cycleSortMode} onChange={(event) => setCycleSortMode(event.target.value as CycleSortMode)}><option value="LATEST_DESC">Latest Activity · Newest First</option><option value="LATEST_ASC">Latest Activity · Oldest First</option><option value="OPENED_DESC">Opened · Newest First</option><option value="OPENED_ASC">Opened · Oldest First</option><option value="INSTRUMENT_ASC">Instrument · A to Z</option><option value="INSTRUMENT_DESC">Instrument · Z to A</option></Select></label></div>
-              <div className="cycle-status-guide" aria-label="Trade Cycle Status and Quality Guide"><span><Badge value="OPEN" tone="good" /><strong>{cycleStatusCounts.OPEN}</strong><small>Position quantity remains above zero.</small></span><span><Badge value="CLOSED" tone="neutral" /><strong>{cycleStatusCounts.CLOSED}</strong><small>Matched activity returned quantity to zero.</small></span><span><Badge value="UNRESOLVED" tone="bad" /><strong>{cycleStatusCounts.UNRESOLVED}</strong><small>Available history cannot reconstruct a valid long-only Cycle.</small></span><span><Badge value="INCOMPLETE" tone="warn" /><strong>{cycleIncompleteCount}</strong><small>Cycle exists, but fees, prices, or coverage are missing.</small></span></div>
-              {tradeCycles.length === 0 ? <Empty>No resolvable Trade Cycle matches the current filters.</Empty> : <>
-                <div className={`journal-cycle-browser rows-${cyclePageSize}`}>
-                  <div className="journal-cycle-browser-list" role="list" aria-label="Trade Cycles">
-                    {visibleTradeCycles.map((cycle) => { const pnl = cyclePnlPresentation(cycle); const latestActivityTime = cycleLatestActivityTime(cycle); return <SelectableRow selected={text(selectedCycle?.cycle_id) === text(cycle.cycle_id)} type="button" role="listitem" className={text(selectedCycle?.cycle_id) === text(cycle.cycle_id) ? "selected" : ""} key={text(cycle.cycle_id)} onClick={() => setSelectedCycleId(text(cycle.cycle_id))}>
-                      <span><strong>{shortId(cycle.instrument_id)}</strong><small>{accountLabel(cycle)}</small><small>{formatDate(cycle.opened_at)} → {cycle.closed_at ? formatDate(cycle.closed_at) : "Open"}</small><small>Latest Activity {latestActivityTime > 0 ? formatDate(new Date(latestActivityTime).toISOString()) : "Unavailable"}</small></span>
-                      <span><Badge value={text(cycle.status, "UNKNOWN")} tone={cycleStatusTone(cycle.status)} /><strong className={pnl.tone}>{pnl.label} {pnl.value}</strong>{pnl.detail ? <small>{pnl.detail}</small> : null}</span>
-                    </SelectableRow>; })}
-                    <Paginator step={cyclePageSize} offset={cycleOffset} hasMore={cycleOffset + cyclePageSize < tradeCycles.length} onOffsetChange={(value) => { setCycleOffset(value); setSelectedCycleId(""); }} summary={<small>{cycleOffset + 1}–{Math.min(cycleOffset + cyclePageSize, tradeCycles.length)} of {tradeCycles.length}</small>} />
-                  </div>
-                  {selectedCycle ? <article className="journal-cycle-detail">
-                    <header><div><span>Trade Cycle</span><h3>{shortId(selectedCycle.instrument_id)}</h3><p>{accountLabel(selectedCycle)} · {formatDate(selectedCycle.opened_at)} → {selectedCycle.closed_at ? formatDate(selectedCycle.closed_at) : "Open"}</p></div><div className="page-actions"><Tag>{text(selectedCycle.classification, "UNCLASSIFIED")}</Tag><Badge value={text(selectedCycle.status, "UNKNOWN")} tone={cycleStatusTone(selectedCycle.status)} /><Badge value={text(selectedCycle.quality, "UNKNOWN")} tone={cycleQualityTone(selectedCycle.quality)} /></div></header>
-                    <div className="journal-result-grid compact cycle-metrics"><span>{selectedCyclePnl?.label ?? "P/L"}<strong className={selectedCyclePnl?.tone}>{selectedCyclePnl?.value ?? "Unavailable"}</strong>{selectedCyclePnl?.detail ? <small>{selectedCyclePnl.detail}</small> : null}</span><span>Maximum Deployed<strong>{selectedCycle.maximum_deployed_capital == null ? "—" : formatMoney(number(selectedCycle.maximum_deployed_capital), text(selectedCycle.currency, "USD"))}</strong></span><span>Current Average Cost<strong>{selectedCycle.current_average_cost == null ? "—" : `${formatDecimal(selectedCycle.current_average_cost, 4)} ${text(selectedCycle.currency, "")}`}</strong></span><span>Ending Quantity<strong>{formatDecimal(selectedCycle.ending_quantity)}</strong></span><span title={CYCLE_ACTIVITY_COUNTS_HELP}>Adds / Reductions<strong>{cycleActivityCounts(selectedCycle)}</strong><small>Trade Records</small></span></div><small className="muted">Current Average Cost: remaining FIFO lots · excludes trade fees.</small>
-                    <section><h4>Activity Path</h4>{selectedCycleTransactions.length === 0 ? <Empty>Exact activity details are unavailable in the current durable window.</Empty> : <div className="journal-timeline-list">{selectedCycleTransactions.map((transaction) => <article key={text(transaction.provider_transaction_id)}><Badge value={upper(transaction.side, upper(transaction.kind))} /><div><header><strong>{text(transaction.quantity)} @ {text(transaction.price)} {text(transaction.currency, "")}</strong><time>{formatDate(transaction.occurred_at)}</time></header><p>{accountLabel(transaction)}</p></div></article>)}</div>}</section>
-                    <section><h4>Decision & Plan</h4><p className="card-note">{selected ? latestDecision ? `${text(latestDecision.title)} · ${planLinkReady ? `Trade Plan v${planVersion}` : "No exact Trade Plan link"}` : "No exact pre-fill Decision is linked in the selected Research Subject." : "Select a Research Subject to inspect exact Decision and Trade Plan context. Instrument and timing alone are not treated as proof of a link."}</p></section>
-                    {listOf<string>(selectedCycle, "warning_codes").length > 0 ? <section><h4>Data Warnings</h4><div className="retro-code-list">{listOf<string>(selectedCycle, "warning_codes").map((warning) => <code key={warning}>{warning}</code>)}</div></section> : null}
-                  </article> : null}
-                </div>
-              </>}
-              <CycleAdjustmentEditor cycles={tradeCycles} transactions={allTransactions} overrideRevisions={tradeCycleOverrides} onApplied={workbenchApi.refresh} />
-            </Card>
-          </section>
-
           <section id="journal-panel-behavior" role="tabpanel" aria-labelledby="journal-tab-behavior" hidden={journalTab !== "behavior"} className="journal-panel-stack">
             <Card title="Behavior" action={<Badge value={text(behaviorData.algorithm_version, "UNAVAILABLE")} />}>
-              <div className="journal-scope-notice"><strong>Cohort scope</strong><span>{subjectId ? shortId(subjectId) : "All Subjects"} · {accountFilters.length ? accountFilters.map((account_ref) => accountLabel({ account_ref })).join(", ") : "All Accounts"} · {instrumentFilters.length ? instrumentFilters.map(shortId).join(", ") : instrumentId ? shortId(instrumentId) : "All Instruments"} · {classificationFilters.length ? classificationFilters.join(", ") : "All Classifications"} · {asDict(behaviorData.cohort).start ? formatDate(asDict(behaviorData.cohort).start) : selectedPeriodStart ? formatDate(selectedPeriodStart) : "All Dates"} → {asDict(behaviorData.cohort).end ? formatDate(asDict(behaviorData.cohort).end) : selectedPeriodEnd ? formatDate(selectedPeriodEnd) : "Now"}</span></div>
+              <div className="journal-scope-notice"><strong>Cohort scope</strong><span>{subjectFilters.length ? subjectFilters.map(shortId).join(", ") : subjectId ? shortId(subjectId) : "All Subjects"} · {accountFilters.length ? accountFilters.map((account_ref) => accountLabel({ account_ref })).join(", ") : "All Accounts"} · {instrumentFilters.length ? instrumentFilters.map(shortId).join(", ") : "All Instruments"} · {classificationFilters.length ? classificationFilters.join(", ") : "All Classifications"} · {asDict(behaviorData.cohort).start ? formatDate(asDict(behaviorData.cohort).start) : selectedPeriodStart ? formatDate(selectedPeriodStart) : "All Dates"} → {asDict(behaviorData.cohort).end ? formatDate(asDict(behaviorData.cohort).end) : selectedPeriodEnd ? formatDate(selectedPeriodEnd) : "Now"}</span></div>
               {!periodWindowValid ? <ErrorNote>Start Date must not be after End Date. Behavior remains unavailable until the range is corrected.</ErrorNote> : null}
-              <p className="card-note">Each metric appears once. Ratios are recomputed from the returned numerator and denominator before display; inconsistent payloads fail closed. Exclusions and unsupported facts remain visible instead of becoming zero.</p>
-              {periodWindowValid ? <BehaviorPanel value={behaviorData} /> : <Empty>Correct the custom date range to calculate Behavior.</Empty>}
+              {periodWindowValid && <BehaviorQuestions summary={behaviorData} cycles={allTradeCycles}
+                cycleActivity={(cycle, provider_transaction_id) => transactionByActivity.get(activityKey({ ...cycle, provider_transaction_id }))}
+                subjects={subjects} selectedSubjects={subjectFilters.length ? subjectFilters : subjectId ? [subjectId] : []} accounts={accountFilters} method={methodFilter} apply={setMethodFilter} scope={workbenchQuery}
+                ready={journalTab === "behavior" && workbenchReadReady}
+                renderMetrics={value => <BehaviorPanel value={value} />} />}
             </Card>
           </section>
 
-          <section id="journal-panel-notes" role="tabpanel" aria-labelledby="journal-tab-notes" hidden={journalTab !== "notes"} className="journal-panel-stack">
-            <ObservationRefreshStatus />
-            <PinnedObservationStatus context={researchReview} />
-            <ObservationInbox
-              items={researchReview.noteItems(filteredExternalNotes)}
-              sources={observationSources}
-              activeSubjects={activeSubjects}
-              busy={noteSyncBusy}
-              syncMessage={noteSyncMessage}
-              syncError={noteSyncError}
-              onRefresh={() => { if (pinnedRevisionId) pinnedObservationApi.refresh(); else void refreshObservationSources(); }}
-              onSelectSubject={selectSubjectContext}
-              onReviewDecision={reviewNoteAsDecision}
-              onManualDecision={manualNoteAsDecision}
-              manualDecisionDisabled={decisionOpen || decisionBusy || noteReviewBusyId !== null}
-              onDeferReview={deferNoteReview}
-              analysisBusyId={noteAnalysisBusyId}
-              reviewBusyId={noteReviewBusyId}
-              onAnalyzeRevision={(revisionId) => { void analyzeObservation(revisionId); }}
-              positionContext={(noteInstrumentId) => { if (accountsUnavailable) return <div><strong>Unavailable</strong><small>Saved positions could not be read</small></div>; if (!noteInstrumentId) return <div><strong>Unverified</strong><small>Canonical Instrument unresolved</small></div>; const matches = allPositions.filter((position) => text(position.instrument_id, "") === noteInstrumentId); const quantity = matches.reduce((total, position) => total + number(position.quantity), 0); return <div><strong>{matches.length ? quantity : "No Position"}</strong><small>{matches.length ? `${matches.length} account position${matches.length === 1 ? "" : "s"}` : "No durable holding in the current snapshot"}</small></div>; }}
-              cyclesContext={(noteInstrumentId) => { if (workbenchScope === "notes") return <div><strong>Not Loaded</strong><LinkButton href="#cycles">Open Trade Cycles</LinkButton></div>; if (!noteInstrumentId) return <div><strong>Unverified</strong><small>Canonical Instrument unresolved</small></div>; const matches = allTradeCycles.filter((cycle) => text(cycle.instrument_id, "") === noteInstrumentId); const latest = [...matches].sort((left, right) => cycleReviewTime(right) - cycleReviewTime(left))[0]; const pnl = latest ? cyclePnlPresentation(latest) : null; return <div><strong>{matches.length} Cycle{matches.length === 1 ? "" : "s"}</strong><small>{latest && pnl ? `${upper(latest.status)} · ${pnl.label} ${pnl.value}${pnl.detail ? ` · ${pnl.detail}` : ""}` : "No durable Trade Cycle"}</small></div>; }}
-            />
-          </section>
-
-          <section id="journal-panel-reviews" role="tabpanel" aria-labelledby="journal-tab-reviews" hidden={journalTab !== "reviews"} className="journal-panel-stack">
-            <Card title="Reviews" action={<div className="workflow-card-actions"><ActionButton busy={behaviorReviewBusy} onClick={() => { void prepareWeeklyReview(); }}>Preview Weekly Review</ActionButton>{subjectId ? <QuickLink href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}`}>Calibration</QuickLink> : null}</div>}>
-              <div className="decision-metrics"><span>Active Queue<strong>{openReviewCount}</strong><small>Open + acknowledged</small></span><span>Latest Run Findings<strong>{listOf<Dict>(latestRetro, "findings").length}</strong><small>Not the queue total</small></span><span>Calibration Gaps<strong>{scorecardGaps.length}</strong></span></div>
-              <StepList items={visibleReviewSteps} busy={reviewBusy} onTransition={(item, status) => { void transitionReviewItem(item, status); }} />
-              {nextSteps.length > reviewPageSize ? <Paginator step={reviewPageSize} offset={reviewOffset} hasMore={reviewOffset + reviewPageSize < nextSteps.length} onOffsetChange={setReviewOffset} summary={<small>{reviewOffset + 1}–{Math.min(reviewOffset + reviewPageSize, nextSteps.length)} of {nextSteps.length} active items</small>} /> : null}
-              <ErrorNote>{behaviorReviewError}</ErrorNote>
-              {behaviorReviewRuns.length > 0 ? <div className="journal-cycle-list">{behaviorReviewRuns.slice(0, 8).map((run) => <article key={text(run.run_id)}><header><div><strong>{text(asDict(run.cohort).period_kind)} · {text(asDict(run.cohort).period_start).slice(0, 10)}</strong><small>{formatDate(run.generated_at)}</small></div><Badge value={text(run.status)} /></header><div className="page-actions">{listOf<Dict>(run, "action_observations").map((item) => <Badge key={text(item.observation_id)} value={text(item.status)} />)}</div><small className="table-sub">NEW, PERSISTENT, RESOLVED, and RECURRED are derived only from complete durable action-source reads.</small></article>)}</div> : <Empty>No period Behavior Review has been recorded yet.</Empty>}
-            </Card>
-            <Card title="Period Review History" action={<Badge value={`${relatedRetro.length} RUNS`} />}>
-              <RetroReviewList runs={relatedRetro} onUpdated={workbenchApi.refresh} />
-            </Card>
-          </section>
+          {!activeWindowValid ? <Empty>Correct the date range to view Journal results.</Empty> : scopeError || subjectChoicesMissing ? <><ErrorNote>{subjectChoicesMissing
+            ? "The selected Research Subjects could not all be verified. Retry the read or remove a Subject filter."
+            : "This Journal section could not be loaded. Retry to read its saved context."}</ErrorNote><ActionButton onClick={workbenchApi.refresh}>Retry Journal Read</ActionButton></> : <DataBoundary loading={loading || (needsSubjectChoices && !error)} error={workbenchApi.data && !needsSubjectChoices ? null : error}>
+      {error && workbenchApi.data && <ErrorNote>{error} · Showing the last loaded context; retry before recording a Decision.</ErrorNote>}
+          {renderJournalPanels()}
         {partialFailures.length ? <div id="decision-context-status" className="inline-error">Incomplete durable context: {partialFailures.join(", ")}. Available sections remain readable; retry before acting on the missing context.</div> : null}
-        <TextInputDialog
-          open={reviewInput !== null}
-          title={reviewInput?.kind === "resolution" ? "Resolve Review Item" : "Update Review Due Date"}
-          description={reviewInput ? `${reviewInput.kind === "resolution" ? "This closes" : "Update the optional due date for"} “${text(reviewInput.item.title, "this review item")}”.` : undefined}
-          label={reviewInput?.kind === "resolution" ? "Resolution Note" : "Due Date"}
-          value={reviewInputValue}
-          onChange={setReviewInputValue}
-          onSubmit={submitReviewInput}
-          onCancel={() => setReviewInput(null)}
-          required={reviewInput?.kind === "resolution"}
-          inputType={reviewInput?.kind === "due" ? "date" : "text"}
-          multiline={reviewInput?.kind === "resolution"}
-          helperText={reviewInput?.kind === "resolution" ? "Record the durable fact or completed action that closes this item." : "Optional. Leave blank to keep the current due date."}
-          error={reviewInputError}
-          confirmLabel={reviewInput?.kind === "resolution" ? "Resolve Item" : "Save Due Date"}
-          tone={reviewInput?.kind === "resolution" ? "warning" : "default"}
-        />
-        <ConfirmationDialog
-          open={reviewAcknowledgement !== null}
-          title="Acknowledge Review Item"
-          description={reviewAcknowledgement ? `Keep “${text(reviewAcknowledgement.title, "this review item")}" active while recording that you have seen it.` : undefined}
-          confirmLabel="Acknowledge Item"
-          busy={reviewAcknowledgement ? reviewBusy === text(reviewAcknowledgement.review_item_id, "") : false}
-          onConfirm={() => { if (reviewAcknowledgement) { const item = reviewAcknowledgement; setReviewAcknowledgement(null); void persistReviewItem(item, "ACKNOWLEDGED"); } }}
-          onCancel={() => setReviewAcknowledgement(null)}
-        >
-          <div className="confirmation-facts"><span>Status change<strong>OPEN → ACKNOWLEDGED</strong></span><span>Queue behavior<strong>Remains active</strong></span><p>This is a durable, versioned transition. It does not resolve the underlying source.</p></div>
-        </ConfirmationDialog>
-        <ConfirmationDialog
-          open={weeklyReviewPreview !== null}
-          title="Create Weekly Review"
-          description="This confirmed workflow performs three durable writes for the exact canonical windows shown below."
-          confirmLabel="Run 3-Step Review"
-          busy={behaviorReviewBusy}
-          onConfirm={() => { void createWeeklyReview(); }}
-          onCancel={() => { if (!behaviorReviewBusy) setWeeklyReviewPreview(null); }}
-        >
-          {weeklyReviewPreview ? <div className="confirmation-facts"><span>1 · Generate immutable Trade Retro<strong>{weeklyReviewPreview.start.slice(0, 10)} → {weeklyReviewPreview.end.slice(0, 10)}</strong></span><span>2 · Append Behavior Review<strong>{subjectId ? shortId(subjectId) : "Global cohort"}</strong><small>{tradeCycles.length} loaded Cycle refs · {decisionItems.length} Decision refs · {reviewItems.length} Review refs</small></span><span>3 · Prepare next period<strong>{weeklyReviewPreview.nextStart.slice(0, 10)} → {weeklyReviewPreview.nextEnd.slice(0, 10)}</strong></span><p>{retroUnavailable || reviewItemsUnavailable ? "Source reads are incomplete; the Behavior Review will preserve that limitation." : "Retro and Review Queue reads are currently available."}</p></div> : null}
-          <ErrorNote>{behaviorReviewError}</ErrorNote>
-        </ConfirmationDialog>
-        <ConfirmationDialog
-          open={observationDefer !== null}
-          title="Defer View Review"
-          description="Keep this exact Observation revision pending and set when it should return to attention. This records no investment Decision."
-          confirmLabel="Defer Review"
-          busy={observationDeferBusy}
-          onConfirm={() => { void confirmObservationDefer(); }}
-          onCancel={() => { if (!observationDeferBusy) setObservationDefer(null); }}
-        >
-          <div className="journal-capture-form">
-            <div className="confirmation-facts journal-capture-wide"><span>View Change<strong>{observationDefer?.title ?? "—"}</strong></span></div>
-            <FormField label="Review Date" required className="journal-capture-wide"><Input type="date" required value={observationDefer?.dueDate ?? ""} onChange={(event) => setObservationDefer((current) => current ? { ...current, dueDate: event.target.value } : current)} /></FormField>
-          </div>
-        </ConfirmationDialog>
-        <ConfirmationDialog
-          open={decisionOpen}
-          title={decisionDialogTitle(manualSourceReview, decisionSourceRevisionId)}
-          description={decisionDialogDescription(manualSourceReview, supersedesDecisionId, decisionSourceRevisionId)}
-          confirmLabel={decisionDialogConfirmLabel(manualSourceReview, decisionSourceRevisionId)}
-          busy={decisionBusy}
-          onConfirm={() => { void saveDecision(); }}
-          onCancel={() => { if (!decisionBusy) { setDecisionOpen(false); setSupersedesDecisionId(null); setDecisionSourceNote(null); setDecisionSourceRevisionId(null); setDecisionSourceReview(null); setManualSourceReview(false); setDecisionReviewPackage(null); setDecisionDraftScenarios([]); } }}
-        >
-          <div className="journal-capture-form">
-            <div className="confirmation-facts journal-capture-wide"><span>Research Subject<strong>{text(subject.title, "No Subject")}</strong><small>{upper(subject.status, "UNKNOWN")}</small></span><span>Trade Plan<strong>{planLinkReady ? `${shortId(plan?.instrument_id)} · v${planVersion}` : "No exact Plan linked"}</strong></span><span>Source Note Revision<strong>{decisionSourceNote || "None"}</strong></span><span>Current Position<strong>{relatedPositions.length ? `${heldQuantity} across ${relatedPositions.length} account snapshot row(s)` : "No durable position row in current snapshot"}</strong></span></div>
-            {decisionSourceRevisionId ? <Disclosure className="journal-capture-wide" variant="code" title="Exact Durable Provenance"><pre>{JSON.stringify({ subject_id: subjectId, trade_plan_id: planLinkReady ? planId : null, trade_plan_version: planLinkReady ? planVersion : null, note_revision_id: decisionSourceRevisionId }, null, 2)}</pre></Disclosure> : null}
-            {decisionReviewPackage ? <div className="journal-capture-wide notes-review-baseline"><span className="card-kicker">CONFIRMED BASELINE COMPARISON</span><div className="confirmation-facts"><span>What Changed<strong>{text(decisionReviewPackage.material_change_summary, "No change summary available")}</strong></span><span>Current Thesis<strong>{text(asDict(decisionReviewPackage.thesis).statement, "No live Thesis")}</strong></span><span>Prior Decision<strong>{text(asDict(decisionReviewPackage.latest_decision).title, "No prior Decision")}</strong></span><span>Deep Review<strong>{text(asDict(decisionReviewPackage.deep_review).status, "Not Configured")}</strong><small>{text(asDict(decisionReviewPackage.deep_review).model, "Flash draft remains available")}</small></span><span>Deterministic Checks<strong>{listOf<string>(decisionReviewPackage, "deterministic_flags").map((item) => item.replaceAll("_", " ")).join(" · ") || "No structural conflict detected"}</strong></span></div><small>Flash and Max text are drafts. Thesis, Plan, Position, Monitor, and coverage checks above come from durable local records.</small></div> : null}
-            <FormField label="Action" required><Select required value={decisionAction} onChange={(event) => setDecisionAction(event.target.value as DecisionAction)}>{DECISION_ACTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></FormField>
-            <FormField label="Current Scenario" required><Select required value={decisionScenario} onChange={(event) => setDecisionScenario(event.target.value as DecisionScenario)}>{DECISION_SCENARIOS.map((scenario) => <option key={scenario} value={scenario}>{scenario}</option>)}</Select></FormField>
-            <FormField label="Reason" required className="journal-capture-wide"><Textarea required value={decisionReason} onChange={(event) => { setDecisionReason(event.target.value); setDecisionError(null); }} placeholder="What fact, structure, or risk constraint supports this decision?" /></FormField>
-            {decisionDraftScenarios.length ? <div className="notes-scenario-grid journal-capture-wide" aria-label="Imported Note Scenario Draft">{DECISION_SCENARIOS.map((scenario) => { const draft = decisionDraftScenarios.find((item) => upper(item.scenario) === scenario); return <article className="notes-scenario-card" key={scenario}><header><strong>{scenario}</strong><Badge value={upper(draft?.action, "REVIEW")} /></header><p>{text(draft?.condition, "No imported condition.")}</p></article>; })}</div> : null}
-            <FormField label="Review Date" className="journal-capture-wide"><Input type="date" value={decisionReviewDate} onChange={(event) => setDecisionReviewDate(event.target.value)} /></FormField>
-            <p className="card-note journal-capture-wide">{decisionDialogNote(manualSourceReview, planLinkReady, planVersion, decisionSourceNote)}</p>
-            <ErrorNote role="alert">{decisionError}</ErrorNote>
-          </div>
-        </ConfirmationDialog>
+        {renderReviewDialogs()}
       </DataBoundary>}
     </div>
   </ConsoleShell>;

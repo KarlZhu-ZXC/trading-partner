@@ -190,6 +190,38 @@ def test_legacy_monitor_notification_setting_names_remain_readable() -> None:
     assert settings.notification_batch_size == 9
 
 
+@pytest.mark.parametrize("effort, expected", [(None, "max"), (" ", "max"), (" high ", "high")])
+def test_note_analysis_effort_is_independent(effort, expected) -> None:
+    settings = _base_settings(
+        opencode_go_api_key="test-key",
+        external_note_analysis_model="gpt-6-luna",
+        external_note_analysis_reasoning_effort=effort,
+    )
+    assert settings.resolved_external_note_analysis_config.reasoning_effort == expected
+    assert settings.resolved_external_note_review_config.reasoning_effort == "max"
+    assert settings.llm_reasoning_effort == "max"
+    with pytest.raises(ValidationError):
+        _base_settings(external_note_analysis_reasoning_effort="minimal")
+
+
+def test_secondary_note_fallback_is_optional_and_excludes_training_models() -> None:
+    assert _base_settings().external_note_cli_secondary_fallback_model is None
+    assert (
+        _base_settings(
+            external_note_cli_secondary_fallback_model=" "
+        ).external_note_cli_secondary_fallback_model
+        is None
+    )
+    assert (
+        _base_settings(
+            external_note_cli_secondary_fallback_model="deepseek-v4.1-flash-free"
+        ).external_note_cli_secondary_fallback_model
+        == "deepseek-v4.1-flash-free"
+    )
+    with pytest.raises(ValidationError):
+        _base_settings(external_note_cli_secondary_fallback_model="muse-spark-1.3-contributor")
+
+
 def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
     defaults = _base_settings()
     assert defaults.llm_provider == "bailian"
@@ -200,9 +232,10 @@ def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
     assert defaults.tavily_search_depth == "basic"
     assert defaults.llm_output_language == "zh-CN"
     assert defaults.deepseek_model == "deepseek-v4-flash"
-    assert defaults.opencode_go_model == "deepseek-flash"
-    assert defaults.external_note_analysis_model == "deepseek-flash"
-    assert defaults.external_note_review_model == "deepseek-flash"
+    assert defaults.opencode_go_model == "deepseek-v4.1-flash"
+    assert defaults.external_note_analysis_model == "deepseek-v4.1-flash"
+    assert defaults.external_note_analysis_reasoning_effort is None
+    assert defaults.external_note_review_model == "deepseek-v4.1-flash"
     assert defaults.observation_review_workflow_enabled is True
     assert defaults.external_note_review_reasoning_effort is None
     assert defaults.external_note_contributor_training_opt_in is False
@@ -242,17 +275,17 @@ def test_monitor_judgment_uses_bailian_qwen_defaults_and_requires_key() -> None:
     assert opencode_go.resolved_llm_provider_id == "opencode_go"
     assert opencode_go.resolved_llm_config is not None
     assert opencode_go.resolved_llm_config.base_url == "https://opencode.ai/zen/go/v1"
-    assert opencode_go.resolved_llm_config.model == "deepseek-flash"
+    assert opencode_go.resolved_llm_config.model == "deepseek-v4.1-flash"
     assert opencode_go.default_agent_llm_id == "opencode_go"
-    assert opencode_go.resolved_agent_llm_configs["opencode_go"].model == "deepseek-flash"
+    assert opencode_go.resolved_agent_llm_configs["opencode_go"].model == "deepseek-v4.1-flash"
     assert opencode_go.resolved_monitor_judgment_config is not None
-    assert opencode_go.resolved_monitor_judgment_config.model == "deepseek-flash"
+    assert opencode_go.resolved_monitor_judgment_config.model == "deepseek-v4.1-flash"
     assert opencode_go.resolved_external_note_analysis_config is not None
-    assert opencode_go.resolved_external_note_analysis_config.model == "deepseek-flash"
+    assert opencode_go.resolved_external_note_analysis_config.model == "deepseek-v4.1-flash"
     assert opencode_go.resolved_external_note_analysis_config.reasoning_effort == "max"
     assert opencode_go.resolved_external_note_analysis_config.timeout_seconds == 300.0
     assert opencode_go.resolved_external_note_review_config is not None
-    assert opencode_go.resolved_external_note_review_config.model == "deepseek-flash"
+    assert opencode_go.resolved_external_note_review_config.model == "deepseek-v4.1-flash"
     assert opencode_go.resolved_external_note_review_config.reasoning_effort == "max"
     assert opencode_go.resolved_external_note_review_config.timeout_seconds == 300.0
     assert "test-opencode-go-secret" not in repr(opencode_go)
@@ -397,7 +430,7 @@ def test_agent_model_catalog_exposes_each_configured_legacy_endpoint() -> None:
     assert configs["bailian"].native_web_extractor == "disabled"
     assert configs["deepseek"].model == "deepseek-v4-flash"
     assert configs["deepseek"].native_web_search == "disabled"
-    assert configs["opencode_go"].model == "deepseek-flash"
+    assert configs["opencode_go"].model == "deepseek-v4.1-flash"
     assert configs["opencode_go"].native_web_search == "disabled"
     assert configs["opencode_zen"].model == "gpt-5.6-luna"
     assert configs["opencode_zen"].api_key == configs["opencode_go"].api_key
@@ -419,8 +452,8 @@ def test_env_example_contains_required_keys() -> None:
         "PROVIDER_RETRY_MAX_ATTEMPTS=2",
         "PROVIDER_RETRY_BASE_DELAY_SECONDS=0.05",
         "PROVIDER_RETRY_MAX_DELAY_SECONDS=1.0",
-        "EXTERNAL_NOTE_ANALYSIS_MODEL=deepseek-flash",
-        "EXTERNAL_NOTE_REVIEW_MODEL=deepseek-flash",
+        "EXTERNAL_NOTE_ANALYSIS_MODEL=deepseek-v4.1-flash",
+        "EXTERNAL_NOTE_REVIEW_MODEL=deepseek-v4.1-flash",
         "EXTERNAL_NOTE_REVIEW_REASONING_EFFORT=",
         "EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=false",
         "OBSERVATION_REVIEW_WORKFLOW_ENABLED=true",
@@ -458,7 +491,7 @@ def test_env_example_contains_required_keys() -> None:
         "DEEPSEEK_MODEL=deepseek-v4-flash",
         "OPENCODE_GO_API_KEY=",
         "OPENCODE_GO_BASE_URL=https://opencode.ai/zen/go/v1",
-        "OPENCODE_GO_MODEL=deepseek-flash",
+        "OPENCODE_GO_MODEL=deepseek-v4.1-flash",
         "LLM_REASONING_EFFORT=max",
         "LLM_OUTPUT_LANGUAGE=zh-CN",
         "MONITOR_JUDGMENT_MODEL=deepseek-v4-flash-0731",
@@ -551,6 +584,17 @@ def test_general_proxy_is_validated_and_redacted() -> None:
     assert settings.redacted_dict()["provider_proxy_url"] == "***REDACTED***"
     with pytest.raises(ValidationError):
         _base_settings(provider_proxy_url="socks5://127.0.0.1:7891")
+
+
+def test_note_proxy_supports_socks_without_changing_other_providers() -> None:
+    settings = _base_settings(
+        provider_proxy_url="http://127.0.0.1:8080",
+        moomoo_notes_proxy_url="socks5://user:synthetic@127.0.0.1:1080",
+    )
+    assert settings.provider_proxy_url == "http://127.0.0.1:8080"
+    assert settings.moomoo_notes_proxy_url.startswith("socks5://")
+    assert settings.redacted_dict()["moomoo_notes_proxy_url"] == "***REDACTED***"
+    assert _base_settings(moomoo_notes_proxy_url="").moomoo_notes_proxy_url is None
 
 
 def test_alpha_vantage_key_pool_loads_comma_separated_env(

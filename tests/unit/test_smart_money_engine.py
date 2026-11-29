@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import numpy as np
 
+from application.dto.technical import SmartMoneyAnalysisDTO
 from domain.market.models import MarketBar
 from infrastructure.technical.smart_money_engine import analyze_smart_money
 
@@ -71,7 +72,7 @@ def test_smc_detects_confirmed_structure_zones_and_liquidity() -> None:
         ("equilibrium", Decimal("101.325"), Decimal("103.675")),
         ("premium", Decimal("123.65"), Decimal("126")),
     ]
-    assert result.algorithm_version == "tp_smc_v1"
+    assert result.algorithm_version == "tp_smc_v3"
     assert result.historically_validated is False
     assert result.atr_200_ready is True
     assert len(result.swings) <= 8
@@ -228,3 +229,109 @@ def test_nonpositive_open_limitation_and_gap_confirmation_do_not_look_ahead() ->
     # The zero-open bar has not become the middle of a three-bar window yet.
     assert zero_open_is_last.limitations == ()
     assert zero_open_is_last.fair_value_gaps == confirmed.fair_value_gaps
+
+
+def test_breaker_closes_flip_polarity_and_later_close_invalidates_without_backdating():
+    bars = _bars()
+    before = analyze_smart_money(bars[:130], atr=np.full(130, 2.0))
+    flipped = analyze_smart_money(bars[:131], atr=np.full(131, 2.0))
+    retested = analyze_smart_money(bars[:132], atr=np.full(132, 2.0))
+    later = analyze_smart_money(bars[:161], atr=np.full(161, 2.0))
+    assert before.breaker_blocks == ()
+    block, = flipped.breaker_blocks
+    assert (block.direction, block.low, block.high) == (
+        "bearish", Decimal("98.6"), Decimal("101"),
+    )
+    assert block.created_at == bars[71].timestamp
+    assert block.confirmed_at == bars[130].timestamp and block.status == "active"
+    assert bars[121].timestamp.isoformat() in block.basis
+    assert retested.breaker_blocks == flipped.breaker_blocks
+    assert later.breaker_blocks == (replace(block, status="invalidated"),)
+    assert bars[160].close > block.high
+
+
+def test_bullish_breaker_mirrors_bearish_price_crossings():
+    bars = tuple(
+        replace(bar, open=200 - bar.open, close=200 - bar.close,
+                high=200 - bar.low, low=200 - bar.high)
+        for bar in _bars()[:131]
+    )
+    result = analyze_smart_money(bars, atr=np.full(len(bars), 2.0))
+    block, = result.breaker_blocks
+    assert (block.direction, block.low, block.high, block.status) == (
+        "bullish", Decimal("99"), Decimal("101.4"), "active",
+    )
+    assert block.confirmed_at == bars[130].timestamp
+
+
+def test_wick_past_order_block_with_a_close_inside_keeps_breaker_unconfirmed():
+    bars = list(_bars()[:131])
+    bars[-1] = replace(bars[-1], open=Decimal(100), close=Decimal(100), high=Decimal(101))
+    assert bars[-1].low < Decimal("98.6")
+    result = analyze_smart_money(bars, atr=np.full(len(bars), 2.0))
+    assert result.breaker_blocks == ()
+
+
+def test_legacy_smc_snapshot_retains_original_algorithm_and_omitted_breaker_history():
+    result = analyze_smart_money(_bars(), atr=np.full(200, 2.0))
+    payload = SmartMoneyAnalysisDTO.model_validate(
+        result, from_attributes=True,
+    ).model_dump(mode="json")
+    payload.pop("breaker_blocks")
+    for liquidity in payload["liquidity_levels"]:
+        liquidity.pop("events")
+    payload["algorithm_version"] = "tp_smc_v1"
+    payload["reference"] = "LuxAlgo SMC defaults; independent Python implementation"
+    restored = SmartMoneyAnalysisDTO.model_validate(payload)
+    assert restored.algorithm_version == "tp_smc_v1"
+    assert restored.breaker_blocks is None
+    expected = payload | {"breaker_blocks": None}
+    expected["liquidity_levels"] = [item | {"events": None} for item in payload["liquidity_levels"]]
+    assert restored.model_dump(mode="json") == expected
+    schema = SmartMoneyAnalysisDTO.model_json_schema(mode="serialization")
+    assert schema["additionalProperties"] is False
+    assert restored.order_blocks[0].low == result.order_blocks[0].low
+
+
+def test_a_block_already_invalid_on_formation_cannot_supply_a_later_breaker():
+    bars = list(_bars()[:131])
+    bars[121] = replace(bars[121], low=Decimal(90))
+    result = analyze_smart_money(bars, atr=np.full(len(bars), 2.0))
+    assert result.breaker_blocks == ()
+
+
+def test_a_long_lived_host_with_the_prior_model_retains_its_original_algorithm(monkeypatch):
+    from types import SimpleNamespace
+
+    from infrastructure.technical import (
+        MatplotlibChartRenderer,
+        TALibIndicatorEngine,
+        smart_money_engine,
+    )
+
+    def prior_model(**values):
+        if "breaker_blocks" in values:
+            raise TypeError("The prior model does not accept breaker_blocks")
+        return SimpleNamespace(**values, algorithm_version="tp_smc_v1",
+                               reference="Original SMC profile", historically_validated=False)
+
+    def prior_liquidity(**values):
+        if "events" in values:
+            raise TypeError("The prior liquidity model does not accept events")
+        return SimpleNamespace(**values)
+
+    monkeypatch.setattr(smart_money_engine, "SmartMoneyLiquidity", prior_liquidity)
+    monkeypatch.setattr(smart_money_engine, "SmartMoneyAnalysis", prior_model)
+    from test_liquidity_history import liquidity_bars
+
+    legacy_bars = liquidity_bars()
+    old_result = analyze_smart_money(legacy_bars, atr=np.full(len(legacy_bars), 2.0))
+    assert old_result.liquidity_levels
+    assert all(not hasattr(item, "events") for item in old_result.liquidity_levels)
+    bars = legacy_bars
+    frame = TALibIndicatorEngine().analyze(bars, interval="1d")
+    assert frame.smart_money.algorithm_version == "tp_smc_v1"
+    assert not hasattr(frame.smart_money, "breaker_blocks")
+    assert MatplotlibChartRenderer().render(
+        instrument_id="equity:US:TEST", bars=bars, analysis=frame,
+    ).startswith(b"\x89PNG\r\n\x1a\n")

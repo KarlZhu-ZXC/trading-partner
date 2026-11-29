@@ -40,7 +40,7 @@ from infrastructure.providers.us.codecs import USProviderCacheCodec
 CODEC_US_FILINGS: Final[str] = "us.filings.v1"
 CODEC_US_INSIDER_ACTIVITY: Final[str] = "us.insider_activity.v1"
 CODEC_US_FUNDAMENTAL_SNAPSHOT: Final[str] = "us.fundamental_snapshot.v1"
-CODEC_US_FINANCIAL_STATEMENTS: Final[str] = "us.financial_statements.v2"
+CODEC_US_FINANCIAL_STATEMENTS: Final[str] = "us.financial_statements.v4"
 CODEC_US_CORPORATE_ACTIONS: Final[str] = "us.corporate_actions.v1"
 
 

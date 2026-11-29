@@ -1,0 +1,3 @@
+.root { display: grid; gap: var(--space-4); min-width: 0; overflow-wrap: anywhere; }
+.fields { display: grid; gap: var(--space-3); min-width: 0; }
+.summary { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }

@@ -266,6 +266,12 @@ async def test_research_mcp_tools_stdio_full_lifecycle(
         assert got["data"]["case_id"] == case_id
         assert got["data"]["title"] == "NVDA long-horizon"
 
+        current = _parse_envelope(await api.call_tool(
+            "view_get", {"request": {"operation": "current", "subject_id": case_id}},
+        ))
+        assert current["ok"] is True
+        assert current["data"] == {"case_id": case_id, "status": "NO_CONFIRMED_VIEW"}
+
         updated = _parse_envelope(
             await api.call_tool(
                 "investment_case_update",
@@ -638,15 +644,22 @@ async def test_research_mcp_tools_stdio_full_lifecycle(
         assert archived["errors"][0]["code"] == "RESEARCH_STATE_CONFLICT"
 
         # business error still ToolEnvelope (not JSON-RPC)
+        missing_case_id = "case_00000000-0000-7000-8000-000000000099"
         missing = _parse_envelope(
             await api.call_tool(
                 "investment_case_query",
-                {"case_id": "case_00000000-0000-7000-8000-000000000099"},
+                {"case_id": missing_case_id},
             )
         )
         assert missing["ok"] is False
         assert missing["errors"]
         assert missing["errors"][0]["code"]
+
+        missing_view = _parse_envelope(await api.call_tool(
+            "view_get", {"request": {"operation": "current", "subject_id": missing_case_id}},
+        ))
+        assert missing_view["ok"] is False
+        assert missing_view["errors"][0]["code"] == missing["errors"][0]["code"]
 
         # schema validation failure is MCP tool error (not ToolEnvelope ok=false)
         bad_id = await api.call_tool(

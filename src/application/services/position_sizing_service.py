@@ -8,6 +8,7 @@ from decimal import ROUND_DOWN, Decimal
 
 from application.dto.risk import RiskCheckInput
 from application.ports.research_unit_of_work import ResearchUnitOfWork
+from application.services._research_support import current_decisions
 from domain.common.enums import AssetType, DecisionType, Market
 from domain.common.errors import DataContractError, TradePlanNotFound
 from domain.common.values import parse_instrument_id
@@ -47,16 +48,10 @@ class PositionSizingService:
         """
         with self._uow_factory() as uow:
             decisions = uow.decisions.list_by_subject(plan.subject_id)
-        superseded_ids = {
-            item.supersedes_decision_id
-            for item in decisions
-            if item.supersedes_decision_id is not None
-        }
         return sum(
             1
-            for item in decisions
-            if item.decision_id not in superseded_ids
-            and item.primary_instrument_id == plan.instrument_id
+            for item in current_decisions(decisions)
+            if item.primary_instrument_id == plan.instrument_id
             and item.decision_type in {DecisionType.INITIATE_INTENT, DecisionType.ADD_INTENT}
         )
 

@@ -47,10 +47,14 @@ from application.services.a_share_tool_policies import (
     A_SHARE_TOOL_ASSET_SUPPORT,
     REPORTS_POLICY,
 )
-from application.services.component_settlement import settle_router_component
+from application.services.component_settlement import (
+    merge_router_warnings,
+    settle_router_component,
+)
 from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import AShareComponentType
 from domain.a_share.models import AnalystReportItem, ConsensusEstimate
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import DataCategory, Market
 from domain.common.errors import DataContractError, TradingPartnerError
 from domain.common.time import require_aware_datetime
@@ -480,11 +484,7 @@ class ResearchReportSearchService:
         require_aware_datetime(now, field_name="clock.now")
         effective_as_of = as_of if as_of is not None else now
         require_aware_datetime(effective_as_of, field_name="as_of")
-        if effective_as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(effective_as_of, now)
 
         params: dict[str, str] = {
             "limit": str(limit),
@@ -577,7 +577,7 @@ class ResearchReportSearchService:
         consensus_res = consensus_task.result() if consensus_task is not None else None
 
         warnings: list[WarningInfo] = []
-        self._merge_router_warnings(warnings, report_res)
+        merge_router_warnings(warnings, report_res)
 
         # OPTIONAL category: empty/failure is not hard failure.
         # Adapter/cache must already satisfy deterministic order; do not re-sort
@@ -591,7 +591,7 @@ class ResearchReportSearchService:
         if consensus_res is not None:
             if consensus_res.ok and consensus_res.value is not None:
                 consensus = consensus_res.value
-            self._merge_router_warnings(warnings, consensus_res)
+            merge_router_warnings(warnings, consensus_res)
 
         provenance_items: list[AShareComponentProvenance] = []
         if report_res.ok and report_res.value is not None and report_res.meta is not None:
@@ -635,34 +635,6 @@ class ResearchReportSearchService:
             error=None,
             provenance=provenance,
         )
-
-    @staticmethod
-    def _merge_router_warnings(
-        warnings: list[WarningInfo],
-        result: RouterExecutionResult[object],
-    ) -> None:
-        """Merge router result.warnings and elevate recognized meta.warnings once.
-
-        Only ``PUBLICATION_TIME_UNKNOWN_EXCLUDED`` is elevated from meta (same
-        contract as report-path / snapshot merge). Dedupes by WarningInfo
-        identity for result.warnings and by code for the elevated publication
-        warning.
-        """
-        for w in result.warnings:
-            if w not in warnings:
-                warnings.append(w)
-        if result.meta is not None:
-            for code in result.meta.warnings:
-                if code == "PUBLICATION_TIME_UNKNOWN_EXCLUDED" and not any(
-                    x.code == code for x in warnings
-                ):
-                    warnings.append(
-                        WarningInfo(
-                            code=code,
-                            message="Records with unknown publication time excluded",
-                            details={},
-                        )
-                    )
 
     async def _fetch_consensus(
         self, instrument: Instrument, as_of: datetime

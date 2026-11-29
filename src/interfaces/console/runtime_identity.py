@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from collections.abc import Sequence
@@ -31,6 +32,9 @@ class RuntimeIdentitySnapshot:
     schema_compatible: bool
     next_build_id: str | None
     identity_basis: Literal["on_disk"]
+    python_source_sha256_at_start: str | None
+    python_source_sha256_on_disk: str | None
+    python_source_changed_since_start: bool | None
 
     def as_dict(self) -> dict[str, object]:
         """Return a JSON-serializable snapshot without runtime internals."""
@@ -38,14 +42,33 @@ class RuntimeIdentitySnapshot:
         return asdict(self)
 
 
-def _default_source_root() -> Path:
-    """Find the source checkout when running from the repository."""
+def _default_source_root() -> Path | None:
+    """Identify the checkout that supplied this module."""
+    candidate = Path(__file__).resolve().parents[3]
+    if (candidate / "pyproject.toml").is_file() and (candidate / "src/bootstrap.py").is_file():
+        return candidate
+    return None
 
-    candidates = (Path.cwd().resolve(), *Path(__file__).resolve().parents)
-    for candidate in candidates:
-        if (candidate / "pyproject.toml").is_file():
-            return candidate
-    return Path.cwd().resolve()
+
+def python_source_fingerprint(source_root: Path | None = None) -> str | None:
+    """Fingerprint only Python sources in the checkout serving this API."""
+    root = source_root if source_root is not None else _default_source_root()
+    if root is None:
+        return None
+    source = root / "src"
+    digest = hashlib.sha256()
+    try:
+        if not (source / "bootstrap.py").is_file():
+            return None
+        for path in sorted(source.rglob("*.py")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            digest.update(path.relative_to(source).as_posix().encode("utf-8") + b"\0")
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def _git_revision(source_root: Path) -> str | None:
@@ -98,6 +121,7 @@ def build_runtime_identity(
     schema_expected_head: str = DEFAULT_MIGRATION_HEAD,
     source_root: Path | None = None,
     console_root: Path | None = None,
+    python_source_at_start: str | None = None,
 ) -> RuntimeIdentitySnapshot:
     """Build a safe, read-only identity snapshot.
 
@@ -110,19 +134,27 @@ def build_runtime_identity(
     source = source_root.expanduser().resolve() if source_root else _default_source_root()
     actual_heads = tuple(schema_actual_heads)
     resolved_console_root = console_root
-    if resolved_console_root is None:
+    if resolved_console_root is None and source is not None:
         candidate = source / "console"
         if candidate.is_dir():
             resolved_console_root = candidate
+    current_python_source = python_source_fingerprint(source)
+    changed = (
+        python_source_at_start != current_python_source
+        if python_source_at_start and current_python_source else None
+    )
     return RuntimeIdentitySnapshot(
         application_version=__version__,
-        git_revision=_git_revision(source),
-        git_dirty=_git_dirty(source),
+        git_revision=_git_revision(source) if source is not None else None,
+        git_dirty=_git_dirty(source) if source is not None else None,
         schema_expected_head=schema_expected_head,
         schema_actual_heads=actual_heads,
         schema_compatible=len(actual_heads) == 1 and actual_heads[0] == schema_expected_head,
         next_build_id=_next_build_id(resolved_console_root),
         identity_basis="on_disk",
+        python_source_sha256_at_start=python_source_at_start,
+        python_source_sha256_on_disk=current_python_source,
+        python_source_changed_since_start=changed,
     )
 
 

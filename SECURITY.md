@@ -24,9 +24,11 @@ practical and coordinate disclosure after a fix is available.
 ## Secret handling
 
 - Never commit `.env`, broker exports, account databases, logs, or OAuth tokens.
-- Static secrets belong only in the gitignored project-root `.env`.
-- Provider-managed rotating tokens belong only in `data/secrets/` with owner-only
-  permissions.
+- Source checkouts use the gitignored project-root `.env`; installed hosts use the
+  explicit owner-only `runtime.env` created by `trading-partner-init`.
+- Provider-managed rotating tokens belong only in the active
+  `RUNTIME_ROOT/data/secrets/` with owner-only permissions. Only the provider SDK
+  creates or updates them; do not copy tokens between applications.
 - Use `.env.example` for key names and safe, non-secret defaults.
 
 If a credential may have been exposed, revoke or rotate it immediately. Removing

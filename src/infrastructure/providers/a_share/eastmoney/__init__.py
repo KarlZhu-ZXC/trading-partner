@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from domain.common.as_of import reject_future_as_of
 from infrastructure.providers.a_share.eastmoney.capital import EastmoneyCapitalMixin
 from infrastructure.providers.a_share.eastmoney.common import (
     _CLIST_EQUITY_MAX_PAGES,
@@ -301,11 +302,7 @@ class EastmoneyAShareAdapter(
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         return now
 
     async def _gated_send(self, request: HttpRequest) -> HttpResponse:

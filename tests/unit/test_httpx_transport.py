@@ -128,6 +128,23 @@ async def test_allowlist_accepts_known_exact_endpoint() -> None:
 
 
 @pytest.mark.asyncio
+async def test_public_journal_catalogue_and_source_items_are_read_only() -> None:
+    transport = _transport(_FixedHandler())
+    root = "https://publications.europa.eu"
+    catalogue = root + "/webapi/rdf/sparql"
+    item = root + "/resource/cellar/00000000-1111-1111-1111-111111111111.0006.02/DOC_1"
+    try:
+        for url in (catalogue, item):
+            assert (await transport.send(_req(url))).status_code == 200
+            with pytest.raises(DataContractError):
+                await transport.send(_req(url, method="POST"))
+        with pytest.raises(DataContractError):
+            await transport.send(_req(catalogue + "/other"))
+    finally:
+        await transport.aclose()
+
+
+@pytest.mark.asyncio
 async def test_allowlist_accepts_tencent_instrument_hint_endpoint() -> None:
     handler = _FixedHandler(body=b'v_hint="";')
     transport = _transport(handler)
@@ -427,6 +444,23 @@ async def test_body_size_limit_streaming_chunks() -> None:
         await transport.send(_req("https://qt.gtimg.cn/q"))
     assert exc.value.details.get("error_type") == "body_too_large"
     await transport.aclose()
+
+
+@pytest.mark.asyncio
+async def test_large_regency_filing_has_a_bounded_archive_exception() -> None:
+    filing = "https://www.sec.gov/Archives/edgar/data/910606/000119312526051668/reg-20251231.htm"
+    chunk = b"x" * 1_000_000
+    handler = _StreamingHandler(chunks=[chunk] * 22)
+    transport = _transport(handler, max_bytes=20_000_000)
+    try:
+        assert len((await transport.send(_req(filing))).body) == 22_000_000
+        with pytest.raises(ProviderUnavailableError, match="exceeds configured maximum"):
+            await transport.send(_req(filing.replace("910606", "887905")))
+        handler.chunks.extend([chunk] * 3)
+        with pytest.raises(ProviderUnavailableError, match="exceeds configured maximum"):
+            await transport.send(_req(filing))
+    finally:
+        await transport.aclose()
 
 
 @pytest.mark.asyncio

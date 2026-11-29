@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from functools import lru_cache
 
 from domain.common.enums import VendorId
 from domain.common.errors import DataContractError
@@ -28,6 +29,12 @@ FROZEN_PORTFOLIO_MODEL_NAMES: tuple[str, ...] = (
     "AccountSnapshot",
     "PortfolioSnapshot",
 )
+
+
+@lru_cache(maxsize=256)
+def _validate_activity_instrument(instrument_id: str) -> None:
+    # The result depends only on the immutable identifier syntax, never ledger data.
+    parse_instrument_id(instrument_id)
 
 
 def _text(value: object, field: str, maximum: int) -> str:
@@ -98,6 +105,9 @@ class AccountOpenOrder:
     filled_quantity: Decimal
     limit_price: Decimal | None
     submitted_at: datetime | None
+    # Older broker adapters used zero when no cumulative fill quantity was returned.
+    filled_quantity_reported: bool | None = None
+    single_limit_verified: bool = False
 
     def __post_init__(self) -> None:
         _text(self.provider_order_id, "provider_order_id", 256)
@@ -108,11 +118,33 @@ class AccountOpenOrder:
             raise DataContractError("order enums are invalid")
         _decimal(self.quantity, "quantity", nonnegative=True)
         _decimal(self.filled_quantity, "filled_quantity", nonnegative=True)
+        if (
+            self.filled_quantity_reported is not None
+            and type(self.filled_quantity_reported) is not bool
+        ):
+            raise DataContractError("filled_quantity_reported must be boolean or unknown")
+        if self.filled_quantity_reported is False and self.filled_quantity != 0:
+            raise DataContractError("unreported fill quantity cannot have a nonzero value")
         _decimal(self.limit_price, "limit_price", nonnegative=True)
+        if type(self.single_limit_verified) is not bool or (
+            self.single_limit_verified and (self.limit_price is None or self.limit_price <= 0)
+        ):
+            raise DataContractError("A verified single limit order requires a positive limit price")
         if self.filled_quantity > self.quantity:
             raise DataContractError("filled_quantity exceeds quantity")
         if self.submitted_at is not None:
             require_aware_datetime(self.submitted_at, field_name="submitted_at")
+
+    @property
+    def observed_filled_quantity(self) -> Decimal | None:
+        if self.filled_quantity_reported or self.filled_quantity > 0:
+            return self.filled_quantity
+        return None
+
+
+SCHWAB_BANK_SWEEP_MAPPING_VERSION = "schwab_bank_sweep_v1"
+SCHWAB_SUBACCOUNT_TRANSFER_MAPPING_VERSION = "schwab_subaccount_transfer_v1"
+SCHWAB_TRADE_FEE_MAPPING_VERSION = "schwab_trade_fees_v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +170,7 @@ class AccountTransaction:
     cash_amount: Decimal | None = None
     source_type: str = "legacy"
     mapping_version: str = "account_activity_v1"
+    provider_order_id: str | None = None
 
     def __post_init__(self) -> None:
         _text(self.provider_transaction_id, "provider_transaction_id", 256)
@@ -145,7 +178,10 @@ class AccountTransaction:
         if not isinstance(self.provider, VendorId):
             raise DataContractError("transaction provider is invalid")
         if self.instrument_id is not None:
-            parse_instrument_id(self.instrument_id)
+            if type(self.instrument_id) is str and len(self.instrument_id) <= 128:
+                _validate_activity_instrument(self.instrument_id)
+            else:
+                parse_instrument_id(self.instrument_id)
         if not isinstance(self.kind, AccountTransactionKind):
             raise DataContractError("transaction kind is invalid")
         if self.side is not None and not isinstance(self.side, AccountTransactionSide):
@@ -163,12 +199,43 @@ class AccountTransaction:
                 raise DataContractError("trade transaction requires instrument_id")
             if self.quantity is None or self.quantity == 0:
                 raise DataContractError("trade transaction quantity must be positive")
+        if self.provider_order_id is not None:
+            _text(self.provider_order_id, "provider_order_id", 256)
+            if self.kind is not AccountTransactionKind.TRADE:
+                raise DataContractError("A source order requires a trade transaction")
         if self.instrument_id is None and self.cash_amount is None:
             raise DataContractError("cash activity requires cash_amount")
         _text(self.currency, "currency", 16)
         require_aware_datetime(self.occurred_at, field_name="occurred_at")
         _text(self.source_type, "source_type", 128)
         _text(self.mapping_version, "mapping_version", 64)
+
+    @property
+    def is_unresolved_security_movement(self) -> bool:
+        return (self.instrument_id is not None or bool(self.quantity)) and (
+            self.kind in {AccountTransactionKind.TRANSFER, AccountTransactionKind.OTHER}
+            or (
+                self.kind is AccountTransactionKind.CORPORATE_ACTION
+                and self.provider is VendorId.SCHWAB
+                and self.source_type == "RECEIVE_AND_DELIVER"
+            )
+        )
+
+    @property
+    def is_internal_cash_movement(self) -> bool:
+        return (
+            self.provider is VendorId.SCHWAB
+            and self.kind is AccountTransactionKind.OTHER
+            and self.source_type == "JOURNAL"
+            and self.mapping_version in {
+                SCHWAB_BANK_SWEEP_MAPPING_VERSION,
+                SCHWAB_SUBACCOUNT_TRANSFER_MAPPING_VERSION,
+            }
+            and self.instrument_id is None
+            and self.currency == "USD"
+            and self.cash_amount is not None
+            and self.cash_amount != 0
+        )
 
     @property
     def transaction_key(self) -> tuple[VendorId, str, str]:
@@ -483,6 +550,41 @@ class PortfolioEnrichment:
 
 
 @dataclass(frozen=True, slots=True)
+class AccountNativeCash:
+    currency: str
+    cash: Decimal | None
+    withdrawable_cash: Decimal | None
+    cash_buying_power: Decimal | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.currency, str) or len(self.currency) != 3 or not (
+            self.currency.isascii() and self.currency.isalpha() and self.currency.isupper()
+        ):
+            raise DataContractError("Native cash requires a three-letter currency")
+        for name in ("cash", "withdrawable_cash", "cash_buying_power"):
+            _decimal(getattr(self, name), name)
+        if self.cash is self.withdrawable_cash is self.cash_buying_power is None:
+            raise DataContractError("Native cash requires at least one observed amount")
+
+
+@dataclass(frozen=True, slots=True)
+class AccountFundsDetails:
+    cash_on_hold: Decimal | None
+    native_cash: tuple[AccountNativeCash, ...]
+
+    def __post_init__(self) -> None:
+        _decimal(self.cash_on_hold, "cash_on_hold", nonnegative=True)
+        if not isinstance(self.native_cash, tuple) or any(
+            not isinstance(row, AccountNativeCash) for row in self.native_cash
+        ):
+            raise DataContractError("Native cash must contain only observed currency rows")
+        if len({row.currency for row in self.native_cash}) != len(self.native_cash):
+            raise DataContractError("Each native currency may appear only once")
+        if self.cash_on_hold is None and not self.native_cash:
+            raise DataContractError("Funds details require at least one observed amount")
+
+
+@dataclass(frozen=True, slots=True)
 class AccountSnapshot:
     snapshot_id: str
     account_ref: str
@@ -499,6 +601,7 @@ class AccountSnapshot:
     open_orders: tuple[AccountOpenOrder, ...]
     degraded: bool
     warning_codes: tuple[str, ...]
+    funds_details: AccountFundsDetails | None = None
 
     def __post_init__(self) -> None:
         _text(self.snapshot_id, "snapshot_id", 128)
@@ -524,7 +627,18 @@ class AccountSnapshot:
             raise DataContractError("open_orders contain invalid values")
         if type(self.degraded) is not bool:
             raise DataContractError("degraded must be bool")
+        if self.funds_details is not None and not isinstance(
+            self.funds_details, AccountFundsDetails,
+        ):
+            raise DataContractError("funds_details must contain normalized account funds")
         _warnings(self.warning_codes)
+
+    @property
+    def valuation_uses_fetch_time(self) -> bool:
+        """Identify explicitly marked valuations and older Moomoo fetch-time records."""
+        return "ACCOUNT_AS_OF_FETCH_TIME" in self.warning_codes or (
+            self.provider is VendorId.MOOMOO and self.account_as_of == self.fetched_at
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -623,6 +737,7 @@ class TradeCycle:
     warning_codes: tuple[str, ...]
     current_average_cost: Decimal | None = None
     algorithm_version: str = "trade_cycle_v1"
+    basis_checkpoint_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _text(self.cycle_id, "cycle_id", 160)
@@ -635,7 +750,10 @@ class TradeCycle:
             _text(self.currency, "currency", 16)
         if not isinstance(self.activity_ids, tuple) or not self.activity_ids:
             raise DataContractError("trade cycle activity_ids must be non-empty")
-        _warnings(self.activity_ids)
+        for ref in self.activity_ids:
+            _text(ref, "provider_transaction_id", 256)
+        if len(self.activity_ids) != len(set(self.activity_ids)):
+            raise DataContractError("trade cycle activity_ids must be unique")
         for field_name in ("opened_at", "closed_at"):
             value = getattr(self, field_name)
             if value is not None:

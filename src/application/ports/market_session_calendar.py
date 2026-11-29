@@ -11,6 +11,7 @@ from typing import Protocol
 class MarketSession:
     session_date: date
     close_at: datetime
+    open_at: datetime | None = None
 
 
 class MarketSessionCalendar(Protocol):

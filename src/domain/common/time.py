@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from domain.common.errors import DataContractError
+
+
+def require_exact_date(value: object, *, field: str) -> date:
+    """Require a date for a calendar-day input."""
+    if type(value) is not date:
+        raise DataContractError(
+            f"{field} must be a date (not datetime)",
+            details={"field": field, "rule": "exact_date_type"},
+        )
+    return value
 
 
 def require_aware_datetime(value: datetime, *, field_name: str = "datetime") -> datetime:

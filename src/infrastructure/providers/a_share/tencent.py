@@ -22,6 +22,7 @@ from application.ports.clock import Clock
 from application.ports.http_transport import HttpRequest, HttpTransport
 from domain.a_share.enums import BarInterval
 from domain.a_share.models import AShareBar, AShareQuote
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import (
     AdjustmentMethod,
     AssetType,
@@ -153,11 +154,7 @@ class TencentAShareAdapter:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         code6, suffix = require_a_share_instrument(instrument)
         symbol = tencent_symbol(code6, suffix)
 
@@ -287,11 +284,7 @@ class TencentAShareAdapter:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         if type(start) is not date or type(end) is not date:
             raise DataContractError(
                 "start and end must be exact dates",

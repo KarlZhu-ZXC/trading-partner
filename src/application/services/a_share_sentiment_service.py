@@ -43,6 +43,7 @@ from application.dto.provider_routing import (
     ProviderSuccess,
     RouterExecutionResult,
     ToolDataPolicy,
+    require_exact_provider_success,
 )
 from application.dto.tool_envelope import WarningInfo
 from application.ports.a_share_providers import (
@@ -57,10 +58,15 @@ from application.services.a_share_market_structure_service import (
     build_a_share_fingerprint,
 )
 from application.services.a_share_tool_policies import SNAPSHOT_NEWS_LOOKBACK_DAYS
-from application.services.component_settlement import settle_router_component
+from application.services.component_settlement import (
+    PUBLICATION_WARNING_MESSAGES,
+    merge_router_warnings,
+    settle_router_component,
+)
 from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import AShareComponentType, SentimentSourceType
 from domain.a_share.models import InteractiveQAItem, NewsItem, SentimentSignal
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import (
     AssetType,
     DataCategory,
@@ -70,7 +76,7 @@ from domain.common.enums import (
     VendorId,
 )
 from domain.common.errors import DataContractError, TradingPartnerError
-from domain.common.time import require_aware_datetime
+from domain.common.time import require_aware_datetime, require_exact_date
 from domain.instruments.models import Instrument
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -106,25 +112,10 @@ _SOURCE_VENDOR: dict[SentimentSourceType, VendorId] = {
 # Multi-vendor allowlist — do not invent a single-vendor constraint.
 _SUPPORTED_A_SHARE_NEWS_VENDORS: frozenset[VendorId] = frozenset({VendorId.EASTMONEY, VendorId.CLS})
 
-_ESTABLISHED_META_WARNING_CODES = frozenset(
-    {
-        "LOW_RELIABILITY_MARKET_SIGNAL",
-        "PUBLICATION_TIME_UNKNOWN_EXCLUDED",
-    }
-)
 _META_WARNING_MESSAGES: dict[str, str] = {
     "LOW_RELIABILITY_MARKET_SIGNAL": "Sentiment source carries low reliability",
-    "PUBLICATION_TIME_UNKNOWN_EXCLUDED": ("Records with unknown publication time excluded"),
+    **PUBLICATION_WARNING_MESSAGES,
 }
-
-
-def _require_exact_date(value: object, *, field: str) -> date:
-    if type(value) is not date:
-        raise DataContractError(
-            f"{field} must be a date (not datetime)",
-            details={"field": field, "rule": "exact_date_type"},
-        )
-    return value
 
 
 def _source_policy(source: SentimentSourceType) -> tuple[DataCategory, ToolDataPolicy]:
@@ -343,17 +334,13 @@ class AShareSentimentService:
         # Sample clock once (no stepping-clock drift across fan-out).
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         self._require_instrument(instrument)
         ordered_sources = self._resolve_sources(sources)
         if trade_date is None:
             effective_trade_date = as_of.astimezone(_SHANGHAI).date()
         else:
-            effective_trade_date = _require_exact_date(trade_date, field="trade_date")
+            effective_trade_date = require_exact_date(trade_date, field="trade_date")
         as_of_local = as_of.astimezone(_SHANGHAI).date()
         if effective_trade_date > as_of_local:
             raise DataContractError(
@@ -387,7 +374,7 @@ class AShareSentimentService:
         # Merge in ordered source sequence (not completion order).
         for source in ordered_sources:
             result = tasks[source].result()
-            self._merge_warnings(warnings, result)
+            merge_router_warnings(warnings, result, meta_messages=_META_WARNING_MESSAGES)
             if not result.ok or result.value is None:
                 self._partial(warnings, source.value)
                 continue
@@ -644,29 +631,6 @@ class AShareSentimentService:
 
     # --- strict validators (Router result_validator) --------------------------
 
-    def _require_success(
-        self, success: object, *, expected_category: DataCategory
-    ) -> ProviderSuccess[object]:
-        if type(success) is not ProviderSuccess:
-            raise DataContractError(
-                "provider call must return exact ProviderSuccess",
-                details={
-                    "field": "result",
-                    "rule": "type",
-                    "type": type(success).__name__,
-                },
-            )
-        if success.meta.category is not expected_category:
-            raise DataContractError(
-                "meta.category must match expected category",
-                details={
-                    "field": "meta.category",
-                    "rule": "category",
-                    "expected": expected_category.value,
-                },
-            )
-        return success
-
     def _validate_sentiment(
         self,
         success: ProviderSuccess[tuple[SentimentSignal, ...]],
@@ -676,7 +640,7 @@ class AShareSentimentService:
         instrument: Instrument | None,
         as_of: datetime | None = None,
     ) -> None:
-        self._require_success(success, expected_category=DataCategory.SENTIMENT)
+        require_exact_provider_success(success, expected_category=DataCategory.SENTIMENT)
         # Response-meta provenance is required even for empty tuples. Concept
         # heat is explicitly Eastmoney-owned although it has no generic source map.
         expected_vendor = _SOURCE_VENDOR.get(source)
@@ -845,7 +809,7 @@ class AShareSentimentService:
         *,
         as_of: datetime,
     ) -> None:
-        self._require_success(success, expected_category=DataCategory.INTERACTIVE_QA)
+        require_exact_provider_success(success, expected_category=DataCategory.INTERACTIVE_QA)
         # Response-meta provenance: CNINFO only, including empty tuples.
         if success.meta.vendor is not VendorId.CNINFO:
             raise DataContractError(
@@ -925,7 +889,7 @@ class AShareSentimentService:
         end: datetime,
         source: SentimentSourceType,
     ) -> None:
-        self._require_success(success, expected_category=DataCategory.NEWS)
+        require_exact_provider_success(success, expected_category=DataCategory.NEWS)
         # Multi-vendor NEWS chain (EASTMONEY, CLS); reject unsupported meta vendors.
         if success.meta.vendor not in _SUPPORTED_A_SHARE_NEWS_VENDORS:
             raise DataContractError(
@@ -999,22 +963,3 @@ class AShareSentimentService:
                     details={"source": source},
                 )
             )
-
-    @staticmethod
-    def _merge_warnings(warnings: list[WarningInfo], result: RouterExecutionResult[object]) -> None:
-        for w in result.warnings:
-            if w not in warnings:
-                warnings.append(w)
-        if result.meta is not None:
-            for code in result.meta.warnings:
-                if code not in _ESTABLISHED_META_WARNING_CODES:
-                    continue
-                if any(x.code == code for x in warnings):
-                    continue
-                warnings.append(
-                    WarningInfo(
-                        code=code,
-                        message=_META_WARNING_MESSAGES[code],
-                        details={},
-                    )
-                )

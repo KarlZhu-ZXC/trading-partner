@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from itertools import batched
 from statistics import median
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -52,6 +53,57 @@ def _domain(row: ReviewItemRow) -> ReviewItem:
 
 
 class SqlAlchemyReviewItemRepository:
+    @staticmethod
+    def _decision_deadlines(session: Session, item_ids: tuple[str, ...]) -> dict[str, str]:
+        action = ReviewItemActionRow
+        row = ReviewItemRow
+        result: dict[str, str] = {}
+        for ids in batched(item_ids, 200, strict=False):
+            rows = session.execute(
+                select(action.review_item_id, action.due_at).join(row, and_(
+                    row.review_item_id == action.review_item_id,
+                    row.occurrence_count == action.occurrence_no,
+                )).where(action.review_item_id.in_(ids), action.due_at.is_not(None))
+                .order_by(action.result_version.desc())
+            )
+            for item_id, due_at in rows:
+                result.setdefault(item_id, due_at)
+        return result
+
+    def decision_reminder_actions(
+        self, decision_ids: tuple[str, ...], *, as_of: datetime,
+    ) -> dict[tuple[str | None, str], tuple[ReviewItemStatus, datetime | None]]:
+        row = ReviewItemRow
+        action = ReviewItemActionRow
+        result: dict[tuple[str | None, str], tuple[ReviewItemStatus, datetime | None]] = {}
+        with Session(self._engine) as session:
+            for ids in batched(decision_ids, 200, strict=False):
+                rows = session.execute(
+                    select(row.subject_id, row.source_ref, row.status, row.resolved_at,
+                           action.due_at, action.created_at).outerjoin(action, and_(
+                        action.review_item_id == row.review_item_id,
+                        action.occurrence_no == row.occurrence_count,
+                        action.status == ReviewItemStatus.ACKNOWLEDGED.value,
+                        action.due_at.is_not(None),
+                    )).where(
+                        row.source_type == ReviewItemSourceType.DECISION_REVIEW_DUE.value,
+                        row.source_ref.in_(ids),
+                    ).order_by(action.result_version.desc())
+                )
+                for subject_id, decision_id, status, resolved_at, due_at, created_at in rows:
+                    key = subject_id, decision_id
+                    if (status == ReviewItemStatus.RESOLVED.value and resolved_at is not None
+                            and datetime.fromisoformat(resolved_at) <= as_of):
+                        result[key] = ReviewItemStatus.RESOLVED, None
+                    elif (
+                        status != ReviewItemStatus.AUTO_RESOLVED.value and due_at and created_at
+                        and datetime.fromisoformat(created_at) <= as_of
+                    ):
+                        result.setdefault(key, (
+                            ReviewItemStatus.ACKNOWLEDGED, datetime.fromisoformat(due_at),
+                        ))
+        return result
+
     def known_active_source_keys(self, keys: tuple[str, ...]) -> frozenset[str]:
         found: set[str] = set()
         with Session(self._engine) as session:
@@ -86,6 +138,11 @@ class SqlAlchemyReviewItemRepository:
                 )
                 rows = tuple(session.scalars(statement)) if observed_values else ()
                 by_key = {row.source_key: row for row in rows}
+                manual_dates = self._decision_deadlines(session, tuple(
+                    row.review_item_id for item in projections
+                    if item.source_type is ReviewItemSourceType.DECISION_REVIEW_DUE
+                    and (row := by_key.get(item.source_key)) is not None and row.active_at_source
+                ))
                 touched: list[ReviewItemRow] = []
                 for item in projections:
                     row = by_key.get(item.source_key)
@@ -129,7 +186,10 @@ class SqlAlchemyReviewItemRepository:
                             )
                         )
                     else:
-                        if observed_at < datetime.fromisoformat(row.last_seen_at):
+                        if observed_at < datetime.fromisoformat(row.last_seen_at) or (
+                            not row.active_at_source and row.resolved_at is not None
+                            and observed_at < datetime.fromisoformat(row.resolved_at)
+                        ):
                             touched.append(row)
                             continue
                         reappeared = not bool(row.active_at_source)
@@ -159,6 +219,8 @@ class SqlAlchemyReviewItemRepository:
                                     last_seen_at=observed_at.isoformat(),
                                 )
                             )
+                        elif manual_due := manual_dates.get(row.review_item_id):
+                            row.due_at = manual_due
                         elif item.due_at is not None:
                             row.due_at = item.due_at.isoformat()
                         if not reappeared:
@@ -218,6 +280,61 @@ class SqlAlchemyReviewItemRepository:
                     _retry=True,
                 )
             raise PersistenceError("ReviewItem reconciliation conflict") from exc
+
+    def read_source(
+        self, source_key: str, *, as_of: datetime,
+    ) -> tuple[ReviewItem, ReviewItemStatus | None] | None:
+        item, occurrence, action = ReviewItemRow, ReviewItemOccurrenceRow, ReviewItemActionRow
+        with Session(self._engine) as session:
+            rows = session.execute(
+                select(item, occurrence, action.status, action.created_at)
+                .outerjoin(occurrence, item.review_item_id == occurrence.review_item_id)
+                .outerjoin(action, and_(
+                    occurrence.review_item_id == action.review_item_id,
+                    occurrence.occurrence_no == action.occurrence_no,
+                ))
+                .where(item.source_key == source_key)
+                .order_by(occurrence.occurrence_no.desc())
+            ).all()
+        if not rows:
+            return None
+        current = _domain(rows[0][0])
+        if current.first_seen_at > as_of:
+            return None
+
+        occurrences = {entry.occurrence_no: entry for _, entry, _, _ in rows if entry is not None}
+        # Creation and reopen each consume one version. Automatic closure and
+        # human receipts account for every other version, including due-date edits.
+        versions = (
+            len(occurrences)
+            + sum(entry.resolution_mode == "AUTO" for entry in occurrences.values())
+            + sum(at is not None for _, _, _, at in rows)
+        )
+        if len(occurrences) != current.occurrence_count or versions != current.version:
+            return current, None
+        opened = next(
+            (
+                entry for entry in occurrences.values()
+                if datetime.fromisoformat(entry.opened_at) <= as_of
+            ),
+            None,
+        )
+        if opened is None:
+            return current, None
+        if opened.resolved_at and datetime.fromisoformat(opened.resolved_at) <= as_of:
+            status = (
+                ReviewItemStatus.AUTO_RESOLVED if opened.resolution_mode == "AUTO"
+                else ReviewItemStatus.RESOLVED
+            )
+        elif any(
+            entry is opened and status == ReviewItemStatus.ACKNOWLEDGED.value
+            and at is not None and datetime.fromisoformat(at) <= as_of
+            for _, entry, status, at in rows
+        ):
+            status = ReviewItemStatus.ACKNOWLEDGED
+        else:
+            status = ReviewItemStatus.OPEN
+        return current, status
 
     def list(
         self,

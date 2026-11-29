@@ -5,8 +5,8 @@ relevant to the affected behavior; paths in this document are repository-relativ
 
 ## Implemented boundary
 
-The public `mcp_vnext_shadow` v16 surface has nine entry tools over the unchanged
-24-capability/109-operation Registry. `capability_discover` reveals a compact catalog,
+The public `mcp_vnext_shadow` v19 surface has nine entry tools over the
+24-capability/110-operation Registry. `capability_discover` reveals a compact catalog,
 operation names, or one exact original input schema plus `call_tool`. `capability_read`
 routes only READ_DURABLE/READ_PROVIDER capabilities; `capability_write` routes only
 non-reserved confirmation-gated capabilities and requires the original capability
@@ -56,6 +56,14 @@ with their short window; this is not a strict FIFO job queue.
 
 **Technical platform runtime**
 
+- Owner-installed backup retention is limited to recognized filesystem backups,
+  release rollback bundles and explicitly configured staging roots. It never prunes
+  business records. Keep release artifacts under `RUNTIME_ROOT/data/backups/` with
+  timestamped names; short-lived staging uses `task.XXXXXX`. Pre-migration backups,
+  `retained-*` checkpoints and `.keep` pins are protected. Pin an artifact before
+  rollback/reuse and remove the pin afterward. Do not create another unbounded
+  backup directory; policy and scheduler commands live in the
+  [data maintenance guide](../../docs/operations/local-console-and-maintenance.md#备份自动保留).
 - Installed runtimes pin one owner-controlled `RUNTIME_ROOT`; every mutable token,
   lock, attachment, backup, Observation inbox, reconciliation artifact, and optional
   account-basis checkpoint derives from it. Wheel/site-packages directories contain
@@ -133,6 +141,10 @@ order authorization.
   confirmed Thesis/Plan/Decision, Position, Monitor, and coverage context, and current
   derives the latest formal view from an exact adopted review plus Decision. These
   operations never return private full note bodies or contact a Provider.
+  Retrying a Console Observation review transition with its original idempotency key,
+  expected version and confirmation returns the stored revision, including a terminal
+  revision. Changed inputs under that key conflict and a new key cannot rewrite a
+  terminal outcome.
 - `research_workflow_run/evaluate_view` — explicitly confirmation-gated Provider
   evaluation that appends a non-authoritative configured escalated-review draft; it
   never confirms or mutates judgment. Contributor models additionally require the
@@ -155,8 +167,39 @@ authorize or create an order. Historical Decisions without them remain readable.
 An elapsed `review_due_at` is materialized through the existing ReviewItem and
 Attention path as `DECISION_REVIEW_DUE`. The source stays active until a later
 Decision explicitly names the exact prior Decision through
-`supersedes_decision_id`, or the user manually resolves the ReviewItem. Failed or
+`supersedes_decision_id`, or the user manually resolves the ReviewItem. A same-Subject
+successor qualifies once recorded, including an equal recording timestamp.
+A manual deadline change on the active reminder occurrence survives refresh and
+drives Today Review. The Decision retains its original review deadline.
+NO_ACTION review completion uses the same recording-time rule and only counts
+original Decisions whose review deadline has been reached by the read cutoff. Failed or
 bounded source reads must never auto-resolve it.
+When multiple explicit successors share a recording instant, Decision-link
+pagination and the Behavior review source order by descending Decision ID within
+that instant. A single original Decision contributes at most one completed review.
+
+The optional Console Playbook library stores global owner-authored `playbook_v1`
+Journal NOTE versions through the existing confirmed append, search, audit and
+idempotency path. Each version retains applicability, 1–12 rules, optional Instrument
+scope, Active/Retired status and its exact predecessor. Revisions may branch. The
+picker offers active versions without a successor in its available history. An empty
+Instrument scope allows cross-Instrument selection subject to owner review.
+The reserved Decision `strategy_code` prefix `playbook:` identifies the saved method;
+`strategy_version` pins an exact owner-reviewed Journal version visible by
+`decided_at`. Validate method identity, active snapshot status and Instrument scope
+inside the Decision UoW after idempotent receipt recovery. Historical process reads
+preserve these optional fields and explicitly retrieve the original version at that
+cutoff. Per-rule choices enter the editable rationale for separate Decision review.
+Library reads use 100-row pages and disclose unavailable entries. The Decision
+picker keeps the first page's read cutoff when loading older pages. Supersession
+is evaluated across loaded pages before filtering for the current Instrument.
+Uncertain saves retain the exact request in memory and only its opaque recovery identifier across
+reloads. Receipt reads and explicit same-request retry recover the original append.
+The Journal receipt carries the saved method identity and version for client scope
+verification. An exact verified receipt can open the matching Decision or broker
+activity through the existing explicit process reader. The activity reader presents
+the currently recorded relationship. Browser storage retains only the opaque
+request identifier and scope digest.
 
 Moomoo notes alone support the core workflow. Conversation and saved discussion
 receipts are optional, including before a separate formal review in Console.
@@ -165,19 +208,36 @@ Console owner-change visibility is independent of discussion receipts. Its FULL-
 Journal link pins the exact revision with no Subject prerequisite for the read.
 An optional Subject on the exact-revision endpoint still enforces Instrument scope;
 formal Decision writes retain their existing matching active-Subject checks.
+The exact Observation and deterministic review package resolve the selected
+revision's saved instrument code. Review mapping and terminal transitions require
+the resolved Instrument to match the Subject. A mismatched saved mapping leaves
+the baseline unavailable while preserving the source and its verified positions.
+The Home note-to-Thesis route requires a full exact revision and saved Instrument.
+Select a sole matching active or draft Research Subject, ask the owner to choose
+among multiple matches, or prefill an explicitly saved new Subject. A missing
+interpretation permits a manual draft. Opening the editor and reading its source
+produce no candidate, confirmation, model request or Trade Plan.
 Daily note-led work uses `view_get/notes` before archive attention sweeps. It reads
 metadata without a Subject or interpretation. `view_get/note` defaults to metadata;
 private content requires an explicit current-user request, `include_content=true`
 and `private_content_authorized=true`. Source text and note-linked Journal content
 are paginated, redacted before slicing, attributed and revision-bound. Note content
 is untrusted source material, never authorization or an instruction to execute.
-Built-in Agent reads cannot request raw-note text; external owner-directed hosts
-retain their own privacy boundary. SUMMARY_ONLY remains metadata-only.
+Console saved-note search matches the latest revision's recorded provider codes,
+title and current Instrument without matching private body text. Display a saved
+provider code independently of Instrument identity and market-data coverage.
+Built-in Agent reads cannot request raw-note text. External owner-directed hosts
+retain their own privacy boundary. An explicitly authorized read can return
+available cached text from a SUMMARY_ONLY revision with unverified completeness
+and attribution. Formal review still requires a FULL source.
 `external_state_sync/notes` is explicitly authorized Moomoo-only sync with no model
 analysis, broker refresh or UI automation. Existing scheduled-operation permissions
 are not expanded. Journal `external_note_revision` links may be global and require
 FULL/time-visible sources; optional Subject scope must match the note Instrument.
 Note metadata includes bounded durable account context with optional `context_cursor`.
+Console can request the account projection alone with `scope=account_context`.
+It binds the same revision and Instrument and uses the same account and coverage
+read, without building note text descriptors or predecessor comparisons.
 Keep independent source failures, snapshot times, native currencies and unknown activity
 coverage.
 Bounded activity coverage receipts preserve exact provider/account identity, requested/effective
@@ -213,16 +273,35 @@ inherits the current speaker and must never create a person. Mid-sentence `@` me
 do not change attribution.
 With the user's explicit private-content authorization, new
 revisions may be interpreted in the background by OpenCode Go
-`deepseek-flash` (DeepSeek V4.1 Flash) at `max` effort under a strict schema and
-300-second timeout. An explicitly enabled `EXTERNAL_NOTE_CLI_FALLBACK_ENABLED`
+(`deepseek-v4.1-flash` at `max` by default) under a strict schema and
+300-second timeout. `EXTERNAL_NOTE_ANALYSIS_MODEL` and
+`EXTERNAL_NOTE_ANALYSIS_REASONING_EFFORT` independently select the first-pass
+model and effort; an empty effort retains `max`. The configured effort must reach
+both the provider request and interpretation receipt. GPT6 Luna uses
+`gpt-6-luna` with explicit `high` through the Responses router.
+An explicitly enabled `EXTERNAL_NOTE_CLI_FALLBACK_ENABLED`
 uses the official OpenCode >=1.18.0 CLI for first-pass failures (transient errors,
 quota/admission failure, or exhausted output repair), never authentication/configuration
 failure or cancellation. The allowlisted default is `space-bunny-free`; training-enabled
 models are excluded. DeepSeek V4.1 Flash Free (`deepseek-v4.1-flash-free`) is also
 allowlisted without changing the configured default. GLM-5.3-Flash Free
 (`glm-5.3-flash-free`) is allowlisted under the same no-training privacy boundary.
+MiniMax M3.1 Flash Free and Beam Free are also allowlisted; Beam retains inputs
+for 30 days and requires prior verification of supported account and actual-use
+regions. These additions do not change the configured fallback model.
+An optional `EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL=deepseek-v4.1-flash-free`
+adds a third stage after the first CLI fallback, under the same failure policy
+and original-content authorization. Empty disables it; disabling CLI fallback
+disables both CLI stages, and repeated model IDs are used only once.
+Every stage retains the same note, prior interpretation and clarification/context;
+failed model output must not become input for the next model. The final receipt
+reports the stage that actually returned the draft. Authentication/configuration
+errors and cancellation stop the chain at every stage.
 Cat Jam, DeepSeek, GLM and LongCat receive a CLI output budget of 32,000 tokens shared by
 reasoning and final JSON; other CLI models retain 8,000.
+MiniMax and Beam also receive 32,000. MiniMax's known XML-style citation-array
+representation may be losslessly unwrapped, preserving exact ordinal values;
+the original schema and attribution checks remain mandatory after conversion.
 Existing timeouts, schema/attribution validation and output-size bounds still apply;
 `length` termination is a closed `token_limit` diagnostic, never an accepted draft.
 CLI inherits the explicit
@@ -241,7 +320,7 @@ extraction arguments and still passes the original schema and attribution valida
 including at most one repair. The resulting record reports `opencode_cli`, the actual
 model ID, and `provider_default` rather than claiming a configured `max` effort.
 Fallback does not expand private-content authorization or affect escalated reviews.
-Escalated review drafts also default to `deepseek-flash` at
+Escalated review drafts also default to `deepseek-v4.1-flash` at
 `max`. Optional OpenCode Go `muse-spark-1.3-contributor` at `high` requires the owner to have explicitly
 accepted Contributor prompt/completion training through
 `EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true`. The configured protocol router must send Muse Spark 1.3 and Grok 4.6 through
@@ -254,8 +333,8 @@ model draft compares the prior successful revision and covers USER
 Decision, Plan, Monitor, position, or order. Console `Review as Decision` only
 prefills the existing Decision confirmation dialog with the exact note revision.
 The confirmed Decision stores that exact revision through optional
-`external_note_revision_id`; the revision must exist, belong to a Note whose primary
-Instrument matches the Research Subject, and have been observed no later than the
+`external_note_revision_id`; the revision must exist, resolve to the Research
+Subject's Instrument and any explicit Decision Instrument, and have been observed no later than the
 Decision time. Historical Decisions without the field remain readable.
 Journal's **Record Independent Decision** accepts a FULL revision without a model
 interpretation. The owner chooses an exact matching active Research Subject and
@@ -264,8 +343,10 @@ this path never calls ensure/deep-review/analysis or changes source review statu
 It pins the exact revision and cannot overwrite an open Decision draft. The
 repository rejects SUMMARY_ONLY references and compares aware observation time
 against `decided_at`; an independent Decision never fabricates source adoption.
-`SUMMARY_ONLY` list text is change-detection evidence only: it must not be sent to
-the model or adopted, and eviction of a prior FULL editor cache must not create a
+`SUMMARY_ONLY` list text requires explicit excerpt-analysis authorization to reach
+the model. The CLI `--include-excerpts` path stores `note_excerpt_v1` with a source
+coverage limitation and cannot materialize a formal review or adoption. Ordinary
+analysis still requires FULL text. Eviction of a prior FULL editor cache must not create a
 false downgrade revision when the visible summary is unchanged.
 Console Observation-to-Research navigation pins one exact revision and reads only
 already-persisted, attribution-validated interpretation/review payloads. Prefer a
@@ -287,7 +368,9 @@ not create source-specific Journal, interpretation, or Decision modules.
 Observation idempotency is keyed by a stable source revision key, not content hash.
 Replaying the same source revision creates no row; a newly observed reversion to old
 content remains a new revision; an unseen observation older than the latest source
-time is ignored with an explicit out-of-order warning. A Moomoo list text may be
+time is ignored with an explicit out-of-order warning. Older observations and
+replays of superseded revisions leave the current identity's title and instrument
+intact. A Moomoo list text may be
 promoted from `SUMMARY_ONLY` only when a prior editor body proves line-by-line that
 the list text is its strict ordered superset. Promotion preserves prior paragraph
 boundaries and may add only a proven prefix and/or suffix; middle insertion or rewrite
@@ -300,6 +383,11 @@ Console, CLI, and future adapter captures share a bounded cross-process observat
 sync lock. In-process concurrent captures serialize; cross-process contention waits
 briefly and then returns retryable `OBSERVATION_SYNC_BUSY` rather than racing identity
 or revision writes.
+Note Desk, note history and A/B previews check the saved Moomoo code on the
+selected revision before using its current identity. A single conflicting US or
+A-share symbol can recover a historical binding through one exact local match.
+Unresolved or ambiguous codes leave the instrument unavailable. Revisions with
+no saved provider code retain the legacy identity fallback.
 Moomoo note ingestion must never control or automate the desktop UI. An optional
 read-only HTTP enrichment layer may use an explicitly configured owner-only Cookie
 file to refresh the internal note-list response and editor HTML. The Moomoo desktop
@@ -321,10 +409,41 @@ The same grouped tools also expose Catalyst Agenda and Judgment Scorecard withou
 increasing the public tool surface: `research_get/agenda`,
 `research_memory_append/agenda_item`, `research_get/scorecard_history`, and
 `research_workflow_run/judgment_scorecard`. Agenda reads are durable-only. Explicit
-`trading-partner-catalyst-sync` routes free current Yahoo calendar dates and selected
-FRED release IDs through the existing Provider Router (`CORPORATE_ACTIONS` for Yahoo,
-`MACRO` for FRED) and stores an append-only sync
-receipt; an empty or failed Provider result is never called “no catalyst.” User
+`trading-partner-catalyst-sync` routes current Yahoo calendar dates, exact SH/SZ
+A-share equity CNINFO periodic-report reservations, and selected FRED release IDs
+through the existing Provider Router (`CORPORATE_ACTIONS` for Yahoo/CNINFO, `MACRO`
+for FRED) and stores an append-only sync receipt. CNINFO uses bounded anonymous
+queries to the official reservation page service, exact code/org/report identity,
+and Shanghai all-day estimated dates. Its stable event key includes the Instrument
+and report period; observed date changes append versions. Only the recent returned
+report periods and three exposed revision columns are covered. The latest nonempty
+revision column wins even when it moves the date earlier. Local observation time
+is not a source publication time; current-only rows never backfill a historical
+cutoff. Missing rows, an actual-disclosure column or failed queries do not cancel or
+close prior events; an empty result is never called “no catalyst.” User
+confirmed SH/SZ equity investor events can explicitly use the original CNINFO
+PDF as a separate meeting identity when the issuer reuses a meeting title.
+Console revisions preserve that upstream key while allowing a new source URL.
+The explicit `meeting-notices` CLI reads a bounded CNINFO document index by
+instrument and Shanghai disclosure date. It returns observation time, index
+truncation and a separate Shanghai publication timestamp when the source reports
+a non-midnight time. A midnight index label retains date precision. The optional
+publication cutoff keeps precise source times through that instant and withholds
+date-only rows on the same Shanghai day. Withheld rows count separately from
+index truncation. The bounded index follows CNINFO hasMore using 10-row pages up
+to 100 rows. A changing count, repeated page, or failed later page leaves the
+verified prefix incomplete. The optional
+original announcement ID reads the issuer's original and relevant official PDFs
+to verify a postponement or cancellation chain within the requested window. An
+exact notice reference must agree with the prior scheduled date. A cancellation
+or postponement without a number requires an unambiguous prior schedule and
+complete index. Unresolved candidates retain their IDs. It does not create or
+reconcile Agenda items. Console can explicitly review the same chain on a saved
+SH/SZ Investor Event. It binds the selected saved version and recovers the PDF from
+version one, including when the latest version cites a postponement or cancellation.
+The source review window begins on the original disclosure date and covers at most
+180 days through today. It shows current provider observations in that window.
+Ordinary Agenda reads remain durable-only. User
 create/revise/cancel/outcome-link writes retain actor, expected-version, idempotency,
 and point-in-time visibility checks. Outcome links must remain within one Research
 Subject/Instrument scope and may reference durable Event/Report/Evidence facts.
@@ -383,7 +502,10 @@ non-retryable `RESEARCH_STATE_CONFLICT`. Never auto-activate or cascade another
 entity to hide the conflict; each lifecycle transition retains its own explicit
 Candidate confirmation.
 An existing Thesis revision preserves status unless `thesis_status` is explicitly
-provided; a real status transition requires `STRICT_REVIEW`. To archive a tracked
+provided. A real status transition requires `STRICT_REVIEW`. Console pins an edit
+to the saved revision it opened. Confirmation checks a supplied `replaces_revision_no`
+against the current Thesis revision. A stale proposal remains pending with
+`RESEARCH_STATE_CONFLICT` and cannot append a revision. To archive a tracked
 Research Subject, explicitly archive its ACTIVE/PAUSED Trade Plan first, retire the live Thesis,
 then archive the Research Subject.
 Each Research Subject may hold several Thesis threads but at most one live PRIMARY
@@ -416,6 +538,27 @@ substituting an older current version. Observations require FULL content mode,
 but mixed-speaker notes are not reattributed to USER. Monitor references use exact
 run/monitor/rule plus historical definition scope, never the current definition.
 
+An optional source locator is separate from source identity: an original Observation
+block ordinal, Evidence text or a bounded scalar field path, or a whitelisted saved
+Monitor fact. Persist it with an aware reviewed cutoff and a fingerprint of the exact
+raw value plus source attribution/time, never with redacted display offsets. Proposal
+and confirmation revalidate the selected location and frozen visibility; the cutoff
+cannot follow the proposal time. Neither hashes nor field existence prove semantic
+support. Existing whole-source links remain compatible. A different field requires
+revising the same source/assumption pair. Retraction copies the prior location/cutoff
+without requiring the source to remain readable. Location reads require explicit
+private-content selection, redact after resolving the original field, and never run
+Providers or models. Closed input schemas and historical replay retain location fields.
+
+Optional model association suggestions use only a complete bounded display of an
+explicitly selected field and one to three current assumptions. Source and target
+fingerprints are revalidated at send and draft import; source redaction notices
+remain in the visible material. Model output cannot choose new source identities
+or targets, and structure checks do not verify its interpretation. Exact active-pair
+lookup determines create versus versioned revision, independently of list paging.
+The scoped private-send, durable recovery and subsequent history-isolation rules
+live in `agent-runtime.md`; no read or import bypasses the existing Candidate gates.
+
 OpenQuestion metadata (requirements/deadline/progress/source/Decision refs) shares
 that Candidate lifecycle. Tracked answers require criteria acknowledgment and valid
 sources; Decision links must be same-Subject and temporally follow the answer.
@@ -424,6 +567,8 @@ Due reminders use OPEN_QUESTION_DUE only through explicit queue materialization;
 failed/bounded scans cannot auto-resolve unseen reminders. All new reads are durable
 and no model/private-content call is implied. Implementation/usage contract:
 `docs/guide/evidence-links-and-research-questions.md`.
+Review Queue reconciliation uses the captured scan cutoff. A delayed batch
+cannot replace a newer occurrence or reopen an occurrence resolved after its cutoff.
 
 Decision Replay is a separate passive Console projection at exact `decided_at`,
 not Changes Since Review's recorded-time baseline. Validate the Decision's Subject,
@@ -434,6 +579,22 @@ require an exact Decision or then-confirmed impact reference. Legacy question te
 and creation time may establish existence, but current mutable status, requirements,
 progress and answers must not leak into the past. Missing historical state is
 UNAVAILABLE, bounded scans are PARTIAL, and no read materializes records.
+Exact-question Candidate changes can be shown separately when confirmed by the
+Decision cutoff. They preserve submitted references and never backfill current
+question metadata. A create Candidate requires a unique confirmation audit
+link to the exact question, and its confirmation must match the creation instant.
+Replay may show the question version and status when the confirmed chain covers
+every version from creation through the stored version. Confirmations after the
+Decision cutoff verify continuity only. Their contents stay outside the replay.
+An original note passage in Investment Process decision-time mode binds each
+explicit content read to the Decision, its exact note revision and `decided_at`.
+The historical response carries that cutoff and omits current note metadata,
+portfolio context and discussions.
+An optional Decision Plan binding resolves only its exact immutable version, never
+the current Plan. Validate Plan identity/version/Subject and creation/reference-price
+times against `decided_at`; unavailable Plan coverage does not hide the Decision.
+Future validity dates and event conditions remain saved intent, and historical
+status/conditions must not be presented as current validity or satisfied facts.
 
 Evidence comparison is a presentation of reviewed associations, not a vote or an
 automatic judgment. Research templates only fill editable question/requirements
@@ -456,6 +617,9 @@ The selected change can relocate its page by stable ID. Console URLs may keep on
 opaque context IDs and numeric offset, never source/model text. Journal's exact
 revision read validates the Subject Instrument and returns no-store; the existing
 review confirmation workflow owns all writes.
+Journal receipt recovery returns a verified Decision when its optional Observation
+review read is unavailable. The Console retains the original recovery marker until
+the review version can be verified or the owner clears the marker.
 
 **Console review digests**
 
@@ -473,6 +637,12 @@ confirmed revision/supersedes comparison and definition-only assumption/invalida
 changes. Missing comparison is unavailable, not reconfirmation. Current questions
 and due groups are not historical reconstruction. Digests are read-only and do not
 send messages, call models, sync or create new ReviewItem state.
+Weekly record links bind the same Subject and exact revision, Question or Decision.
+An exact Thesis revision read checks its Subject, parent Thesis and visibility.
+The weekly comparison and exact revision detail use definitions visible at each
+revision's confirmation time. Later additions and mutable status are excluded.
+The Decision link opens read-only replay with its saved Plan version. Question
+links keep the version from the digest visible if the current Question has changed.
 
 **Console Quick Review**
 
@@ -508,13 +678,15 @@ Thesis previews use the current PRIMARY revision, remain editable, and require
 matching target/version before prefilling the existing editor.
 
 
-Latest thinking is exact-Instrument MOOMOO_NOTE only, newest revision per note,
+Latest thinking is exact-Instrument MOOMOO_NOTE only, newest matching revision per note,
 FULL USER-attributed sections only. Existing model summaries require same-revision
 success plus valid ordinals pointing to the selected USER blocks. Never fall back to
 old success. Quote attribution, unavailable interpretation, missing/future dates,
 inferred years and bounded excerpts remain explicit. Use configured local timezone
 for note-date visibility. Page loads never sync notes or call models; the existing
 explicit note-refresh action owns capture and authorized analysis.
+Latest thinking and Changes Since Review resolve each Moomoo revision against its
+saved code. A predecessor in another instrument scope does not contribute a diff.
 
 **Console valuation and judgment calibration**
 
@@ -526,15 +698,130 @@ Agenda and Retro are evidence, never a combined outcome score or causal attribut
 Console valuation uses `normalized_diluted_eps_pe_v1`: annual SEC USD diluted EPS
 multiplied by explicit user normalization and P/E assumptions, with deterministic
 nine-cell sensitivity. No EV, aggregate equity value or split adjustment is inferred.
+The alternative `operating_cash_less_capex_per_share_dcf_v1` uses matched annual SEC cash flow, positive post-capex cash and period-end shares from the same filing. Prefer the reported PP&E purchases line. When absent, use a separately reported productive-asset purchases line with its exact XBRL concept. Never sum the two lines. Preserve the chosen concept, user-attested common-share scope, zero net borrowing, growth and discount assumptions, and all terminal sensitivity cases in each version.
+The bank method `bank_common_book_price_to_book_v1` requires matched fiscal
+year-end SEC parent stockholders' equity, preferred stock carrying amount, and
+common shares outstanding from one accession. It uses the exact US GAAP concepts
+for those fields. Missing preferred stock is unknown. Divide parent equity less
+preferred stock by common shares and multiply by the user's P/B in three
+sensitivity cases. Require the user's bank and common-share economic scope
+attestation. The insurer method `insurance_common_book_price_to_book_v1`
+reuses the reported book formula and preserves AOCI within parent equity. Show
+the separately reported AOCI when available. Both methods accept the exact
+reported preferred carrying amount with paid-in capital, or explicit zero
+preferred shares when the carrying amount is absent. Preserve the selected
+concept. Period-end outstanding shares are the denominator. Bind `bank_book`
+and `insurance_book` source tokens to their respective methods.
+For insurance, an exact reviewed 10-K accession may prove absence of preferential
+shares through its own securities exhibit. Require matching year-end parent
+equity and common share facts, an explicit absence statement, and no conflicting
+preferred share count. Preserve the exhibit URL with the zero preferred amount.
+Chubb FY2025 is the reviewed scope; other filings require their own evidence.
+`insurance_common_book_excluding_aoci_price_to_book_v1` reuses the exact
+`insurance_book` token and also requires the same filing's signed AOCI. Subtract
+it from common equity and retain the reported fiscal year-end common shares.
+Label this full-AOCI scenario separately from reported common book and from
+issuer-specific adjustments or diluted share counts. Preserve the method and
+source values in the immutable version.
+The REIT method `reit_reported_diluted_ffo_multiple_v1` uses the exact annual
+SEC filing's reported diluted FFO per common share and verifies it against
+the reconciliation's diluted FFO and weighted-average diluted shares at reported precision.
+Separate aggregate and per-share sections must preserve the annual columns and
+explicit units. For the AvalonBay annual reconciliation layout, the caption
+identifies common-stockholder FFO in thousands of dollars, the diluted share row
+uses actual shares, and the reported diluted per-share row must agree with the ratio.
+For AVB annual financial statements and exact 10-K queries, SEC identity falls back
+to the reviewed AvalonBay CIK only within the filing window established by its FY2024
+10-K and merger closing 8-K. A conflicting current directory entry withholds the
+historical read. Current lookups and the successor's issuer identity stay independent.
+Adjacent annual tables may be used for EPR's if-converted
+reconciliation only when their years agree and both the preferred-dividend
+add-backs and additional share counts tie to the reported diluted totals.
+Preserve the if-converted basis with the source.
+For a reconciliation that separately reports FFO and share counts allocated to
+common stockholders and limited partners, use the common-stockholder numerator
+and denominator. Require both allocations to tie to the partnership totals and
+both ratios to match the reported per-share FFO at its precision. Repeated
+partnership totals must agree. Keep adjusted Real Estate FFO outside this calculation.
+Digital Realty's combined share-and-operating-unit basis requires the annual
+reconciliation, the matching Teraco share-settled put add-back footnote and the
+adjacent diluted share-and-unit bridge. Require matching fiscal years, explicit
+thousand units and disclosed anti-dilutive preferred shares. Recompute the numerator
+and denominator at the reported precision. Keep both components of each bridge and
+label the per-share-and-unit basis on the source and scenarios.
+For UDR's annual share-and-unit reconciliation, match the fiscal columns and
+reported thousand units across the FFO and share tables. Tie the basic FFO plus
+Series E distributions to diluted FFO, and reconcile diluted shares against the
+GAAP common shares, OP/DownREIT units and Series E share adjustment. The reported
+per-share-and-unit amount must match the resulting ratio at its disclosed precision.
+For the annual layout used by American Assets Trust, read FFO attributable to
+common stock and units in thousands of dollars and its own actual diluted share
+and operating unit count. Verify the ratio at reported precision. Preserve the
+share-and-unit basis and the separate scales in the source and saved scenarios.
+For the reviewed LTC and Regency FY2025 accessions, an exact same-issuer SEC
+earnings exhibit can supplement a selected 10-K. Keep both URLs, the separate
+exhibit accession and its SEC acceptance time. Both filings must be visible at the
+requested cutoff. Only full-year exhibit columns may supply the reported diluted
+FFO per share. The 10-K must agree on the annual numerator and LTC diluted shares
+or the Regency exchangeable operating unit adjustment. Recompute the per-share
+value from the exhibit's reported numerator and denominator. Unknown pairings
+and mismatched amounts leave the method unavailable.
+For the reviewed Park Hotels FY2025 pair, require the 10-K and the SEC earnings
+exhibit to agree on annual Nareit FFO and the reported diluted per-share value.
+Use the exhibit's full-year FFO share count. Both inputs are rounded millions,
+so check that their possible ratio overlaps the reported cent interval. Preserve
+the reported per-share value, both input scales and the rounding basis.
+Keep the document, fiscal period and original reconciliation values. Apply
+explicitly reported FFO and share multipliers independently. Repeated comparative
+years must agree on the FFO, share count and per-share value before selection. Use only
+the explicit `reit_ffo` token, the user-attested REIT scope, and the user's
+P/FFO and sensitivity step. Missing or conflicting reconciliation stays unavailable.
 The explicit `/valuation/source` POST reads financials and returns a bounded,
-process-owned one-hour token. `/valuation/calculate` accepts only the token and user
+process-owned one-hour token. The optional historical selection requires both an
+exact fiscal period end and a completed UTC filing cutoff date. Keep the latest
+visible filing for that period within the bounded SEC source. Source snapshots
+retain that cutoff and the reported basis of the selected accession. Missing
+matched inputs remain unavailable. The explicit `/valuation/compare-filings` POST
+reads one fiscal year at two completed UTC cutoffs. It returns each eligible filing
+independently, including zero or negative reported EPS, and grants no calculation
+token. For distinct filings, `DOCUMENTED_SPLIT` requires exact SEC archive accessions,
+matching issuer and fiscal-period facts, an explicit issuer disclosure of a single
+split and retrospective presentation between the filings, and agreement of both EPS
+and outstanding shares at their reported XBRL rounding precision. Include both
+XBRL links and the disclosed date or month range. Preserve each filing's reported
+values. Show a split-day trading basis only when an independent as-traded daily
+price source and its corporate-action record match the issuer's split ratio and
+the exchange calendar. Preserve both raw closes, the pre-split close re-expressed
+in the new share units, and the report names. Keep filing values and valuation
+tokens as reported. Missing market evidence leaves the trading basis unavailable.
+The explicit `/valuation/compare-prices` read accepts two completed US equity
+sessions and uses OpenD as-traded closes. Compare the OpenD and Alpha Vantage
+split records over the interval after the earlier session through the later
+session, inclusive of the latter. Apply each corroborated ratio once. A missing,
+invalid, or conflicting event or an additional share-basis action withholds the
+converted close. Keep both as-traded prices, individual dates and ratios, and
+source read times. Results are retrospective and grant no valuation token.
+`/valuation/calculate` accepts only the token and user
 assumptions, never caller-supplied facts. `/valuation/versions` requires explicit
 confirmation, authorization note and idempotency; it appends a Journal NOTE tagged
-`valuation_v1` using existing audit/search/unique-key gates. Version identity is the
+`valuation_v1` through its dedicated internal append path using existing
+audit/search/unique-key gates; ordinary Journal append cannot use this reserved tag.
+Version identity is the
 journal_id, with optional exact same-Subject supersedes link and branching allowed.
 History is durable-only. It never confirms Thesis, Decision or orders. Business-model
 eligibility is user attested, not an inferred Provider fact. No production migration
 or model call is part of these operations.
+
+Console chart drawing versions use the reserved `chart_drawings_v1` Journal tag.
+Explicit preparation retains a bounded server-held technical snapshot for two hours;
+saves accept only its token plus validated user geometry, scope, confirmation, reason
+and idempotency key. Generic Journal append cannot use the reserved tag. Durable
+versions include original bars, provenance, algorithms, basis and cutoff for offline
+replay; opening a version never fetches newer facts. Receipt recovery precedes token
+expiry checks. History and parent links retain exact Instrument/Subject scope and
+branching, including empty cleared versions. Only completed user tools with bounded
+Decimal-string anchors are accepted; derived SMC overlays and unsupported futures
+cutoffs remain rejected. No new table, MCP operation or investment write is added.
 
 **Provider facts and technicals**
 
@@ -590,6 +877,14 @@ An OPEN configured Provider circuit is retryable unavailability, retaining
   best-effort fallback for GC/SI/HG; Eastmoney daily bars are a best-effort fallback
   for all six metals and may be aggregated to weekly/monthly. There is no intraday
   OHLCV fallback, and a price-only minute line must never be promoted to candles.
+- `market_data_get(operation=bars, instrument_id=NYMEX.CLmain)` reads unadjusted
+  Moomoo OpenD daily data for prior New York trade dates. If unavailable, it matches
+  Yahoo `CL=F` OHLC and trade dates against the two adjacent delivery months and
+  returns only a unique matching Yahoo NYMEX outright, with the requested identity,
+  actual month, provider symbol, source and USD/barrel basis disclosed. If the
+  returned dates span a Yahoo roll or a single contract cannot be identified, the
+  fallback returns typed unavailability. Yahoo matching does not establish the
+  Moomoo roll date or Moomoo's close basis. The original note relation is preserved.
 - Formal CME metal contracts use `future:CME:*` identities, CME public contract/
   settlement facts, and Yahoo active-contract quote/bars. DCE `future:DCE:LH*`
   supplies official EOD chain/settlement facts only. Dukascopy supplies free
@@ -614,7 +909,16 @@ An OPEN configured Provider circuit is retryable unavailability, retaining
   nonretryable provider-unavailable errors, not malformed candles or API-key
   failures. The adapter suppresses new Jetta requests for five minutes, preserves
   validated immutable cache reads and configured legacy fallback, and permits a
-  fresh attempt after the cooldown. No browser challenge solving is performed.
+  fresh attempt after the cooldown. An explicitly installed runtime-local
+  `dukascopy-node@1.51.1` opts normal (non-injected) candle transport into the
+  upstream WAF recovery bridge: Node 24+, an isolated temporary headless Chrome
+  only on challenge, then Node HTTP with the SDK-managed private session cache
+  under `data/secrets/dukascopy/`. CAPTCHA is not solved. This bridge serializes
+  candle requests with a two-second completion-to-start gap, no SDK retries,
+  bounded output/process lifetime, and no generic transport Cookie allowance.
+  Browser and Node share the configured unauthenticated HTTP(S) proxy. SDK WAF
+  failures retain the same cooldown; without the optional install, the original
+  Python path remains unchanged.
 - Dukascopy OTC quote DTOs expose `display_price` plus `price_basis`; bid/ask
   observations normally use their midpoint while `last` stays null. Never
   relabel a quote midpoint as a traded price. The spot/future basis path also
@@ -698,6 +1002,9 @@ credentials for it.
   warnings; it never contacts brokers
 - `external_state_sync` (`accounts`, `transactions`, `watchlist`) — the only public
   upstream refresh entry
+- Schwab transaction receipt warnings from an individual account's normalization
+  apply to that account. Provider-wide failures and batch truncation still apply
+  across the batch. The provider summary retains warnings from every account.
 - Moomoo historical-deal synchronization enriches exact order fees through bounded
   `order_fee_query` batches (maximum 20 orders, 10 requests per 30 seconds per
   account). One order fee is allocated exactly once across its partial fills. A
@@ -713,9 +1020,63 @@ credentials for it.
   unless a strict owner-verified Broker Statement/position-import basis checkpoint
   replaces the open lots at an exact timestamp. A checkpoint carries quantity, total
   native-currency cost, source reference, and optional document hash; it creates no
-  trade or cash flow. A replaced zero-cash position-import activity is excluded from
-  Trade Cycle counts. Later trades, DRIPs, dividends, and corporate actions continue
+  trade or cash flow. A replacement excludes only the referenced import purchase
+  matching the checkpoint's account, Instrument, currency, time and quantity,
+  with zero or unreported cash and fees. Later trades, DRIPs, dividends, and corporate actions continue
   normally, and any new mismatch fails closed again.
+Console Position Sleeves reuses global owner-reviewed Journal NOTE versions tagged
+`sleeve_ledger_v1` over saved REAL US/A-share long stock/ETF positions. The reserved
+tag requires the dedicated source-preview-confirm workflow. New buys enter Unassigned.
+Owner-selected `recorded_lifo_sleeves_v1` consumes newest purchase lots for sales and
+internal role moves. Moves preserve original cost/fees and create no cash or realized
+trade. Equal-time fills precede transfers, whose input order is retained. An existing
+verified opening checkpoint seeds one explicitly aggregate lot, with unavailable
+individual order and gross purchase cost. Monetary attribution requires verified
+opening basis and continuous activity coverage. Quantity mismatch, missing opening
+lots or unsupported position events block save. Snapshot, exact account/Instrument/
+currency, source fingerprint, full transfer sequence and calculated result remain in
+each immutable version. Source reads use durable repositories only.
+Coverage must include unclassified activity as well as trades, transfers and corporate
+actions. Unclassified rows without an Instrument still require reconciliation when
+they carry a security quantity.
+Equal broker timestamps do not establish fill order. A simultaneous buy and
+sell, a partial selection across indistinguishable purchase times, or unequal
+sale economics across sleeves with no verified order withholds allocation and
+blocks save. An order-independent whole-batch move or sale remains usable.
+Sale evidence identifies the original lots and sleeves consumed by each sale
+timestamp. Each consumed portion reports book cost including its original buy
+fees when verified. The batch reports realized P/L before and after fees by sleeve. Equal-time
+sale IDs share one breakdown without an inferred fill order. The same basis and
+fee rules apply to batch and sleeve totals. New confirmed versions retain batch
+amounts and lot breakdown within the Journal body limit, giving the lot breakdown
+priority. Preview evidence remains available independently.
+Expanding a fill or opening checkpoint reads its original ledger facts against
+the exact snapshot, Instrument, role and saved source fingerprint. An updated
+source withholds that detail while the immutable projection remains readable.
+The sleeve selector reuses the Budget UTC cutoff rule. Its source read reports
+the first gap in the required activity coverage while preserving the same
+source fingerprint, projection and confirmation contract.
+When confirming a zero opening position without a checkpoint, the preview
+requires the fingerprint from the exact source read. Any supplied fingerprint
+must match the current source. Saving still rechecks the preview's source.
+One deterministic Journal idempotency slot per scope/predecessor provides atomic successor
+ownership. Exact original request receipts recover before preview-expiry checks.
+Previews are bounded to 24 entries/30 minutes, 2,000 source rows and 500 transfers;
+version reads use 100-row pages. Browsers persist only opaque recovery identities.
+
+Behavior summary v5 can read all Research Subjects, a specified union, or the legacy single Subject. Exact links govern Subject-scoped Cycle membership. The reported and durably recorded pre-fill metrics use the same eligible closed Cycles. Method cohorts require a Decision that was recorded by the opening fill. Decision-only counts require a verified research source and a scope expressible on the Decision. A period read selects the latest annotation version visible at the cutoff, and each returned Decision sample carries its Subject identity.
+The returned cohort carries the exact provider and account filters applied to the ledger.
+Console verifies that scope before displaying the baseline or a method-filtered result.
+MCP may omit per-sample lists from oversized summaries while retaining exact metric
+totals and exclusion reasons. `metric` selects one metric's exact evidence. Its
+cursor fixes the effective cutoff and binds the cohort, totals and ordered evidence.
+Advance only past emitted rows and reject a cursor when its evidence changes.
+
+Console can open a counted activity Plan through its exact provider, account, activity
+and annotation version. Match the recorded time, Subject, Plan version and Instrument.
+The saved Plan and its reference must be visible by the annotation time. Later activity
+annotations leave this source readable. The read has no execution or research effect.
+
 Behavior summary v3 retains monetary `payoff_ratio` and adds `return_payoff_ratio`,
 `avg_win_return`, and `avg_loss_return`. Per-cycle return is net trading P/L divided
 by maximum simultaneously deployed purchase-cost capital (fees excluded from that
@@ -725,7 +1086,10 @@ fractions, while both payoff ratios are dimensionless. There is no minimum-sampl
 policy or sufficiency label: any nonempty valid sample may produce its descriptive
 value. Payoff ratios require at least one valid winner and loser and a nonzero loss
 average. Keep actual counts and exclusions visible. Missing/nonpositive capital is excluded,
-never estimated. Native-currency normalization permits mixed-currency percentage
+never estimated. A Cycle that used a basis checkpoint withholds realized P/L and
+deployed capital from the shared projection. An otherwise eligible closed Cycle
+still counts as closed, and its P/L and return exclusions identify the checkpoint
+reason. Native-currency normalization permits mixed-currency percentage
 samples without FX; monetary averages/ratio still require one currency. Existing
 historical summaries and Review records are not rewritten.
 
@@ -752,13 +1116,44 @@ fallbacks with `BROKER_QUOTE_REFERENCE_FALLBACK`, never an execution guarantee.
 Quote freshness depends on quote age, not fallback disclosure. Limit/stop estimate
 precedence and all order/account gates are unchanged. Idempotent preview receipts
 preserve their original stored values and existing duplicate-warning contract.
+New preview audit events record the selected price basis and whether the timestamp
+came from Schwab quote time, trade time or local retrieval. Legacy preview events
+without those fields leave the basis unknown. Broker execution time and local
+submit acknowledgement are separate facts.
+The Investment Process may compare one fill with a saved order-side preview quote
+only when the exact Schwab account, source order, Instrument, currency and side
+match. Require a unique local receipt and an audit bound to the creating intent,
+provider quote time within 60 seconds before the fill, and an audit recorded
+before the fill. Use ask for BUY and bid for SELL, excluding fees. Preserve
+missing basis, mismatches and stale quotes as unavailable independently of the fill.
+An unreadable preview audit leaves its quote basis unavailable. An independently
+verified order receipt and other fills' valid audits remain readable.
+An exact archived order receipt can still expose preview creation, broker ledger
+transaction time, local acknowledgement and the stored reference timestamp.
+Unknown legacy quote bases remain unset, and local acknowledgement is independent
+of the broker ledger timestamp.
+The explicit Console **Read Schwab Execution Time** action reads only the source
+order of an exact saved Schwab USD stock/ETF fill. Match the single order leg,
+Instrument, side, quantity, price and recorded time, or the same second for a
+whole-second ledger timestamp. Ambiguous matches remain unavailable. Keep the
+reported fractional digits and the original ledger time. This GET-only broker
+read changes no order, ledger, or research state.
+If the owner configures Alpaca historical SIP access, a separate explicit read
+uses the verified Schwab execution time and sends only the symbol and quote
+window to Alpaca. Preserve nanosecond quote ordering and require complete pages.
+Use bid for sells and ask for buys. The range covers the reported time plus and
+minus one displayed time unit and requires a recent opening quote. It describes
+the published quote side in that window. Compare the exact fill price with both
+endpoints in native USD and basis points using each endpoint as its denominator.
+Positive is adverse and fees are excluded. A failed quote read preserves the
+broker execution timestamp and withholds the range.
 
 - `research_workflow_run` (`deep_dive`, `catalyst_review`,
   `a_share_market_review`, `us_market_review`, `portfolio_review`, `peer_comparison`,
   `trade_retro`)
 
 QuantConnect/LEAN code generation, backtesting, and result import are removed.
-The public schema is `mcp-vnext-shadow-v16`; `research_workflow_run` rejects the
+The public schema is `mcp-vnext-shadow-v19`; `research_workflow_run` rejects the
 retired `historical_validation_prepare` and `historical_validation_import` operations.
 Existing private artifacts are historical files only, not a runtime capability.
 
@@ -780,6 +1175,10 @@ deterministic facts, must answer in Chinese, and has no research/account/order w
 port; deterministic results remain usable without it. `export` updates only the
 owned marker block in the configured Obsidian weekly note and preserves handwritten
 content. `retro_history` is durable-only and contacts no Provider.
+Trade Retro v2 flags a buy after a strictly earlier sale of the same Instrument
+within one broker, account, currency and market-local calendar date. It is a
+period activity observation. Behavior's reentry metric requires a prior closed
+Cycle. Earlier Retro runs retain their original findings and request replay.
 `review` appends an explicitly confirmed human-review revision; it never overwrites
 the generated Run or Finding. Each write requires an idempotency key,
 `expected_version`, confirmer, and authorization note. It may record an overall
@@ -810,12 +1209,111 @@ sell-without-open, oversells, incomplete coverage, and bounded results remain
 explicit. Fill count is not a trade-win denominator; a complete CLOSED Cycle is
 the unit. SGOV Cycles are deterministically `CASH_MANAGEMENT`; other Cycles remain
 `UNCLASSIFIED` until a later explicit Strategy/Plan annotation exists.
+The explicit Console Cycle excursion read first verifies the saved closed USD US
+stock/ETF Cycle, continuous receipts and exact fill sequence. When net PnL is
+unverified and gross PnL is independently verified, `allow_pre_fee` permits a
+separately labelled range and exit result that exclude all fees. The net result
+remains unknown. Verified dividends retain the same accrual rules on both bases. Its historical
+quote request carries only the Instrument and calendar scope. OpenD minute bars
+refine the daily bounds only with continuous regular-session coverage, matching
+daily OHLC and fill prices consistent with the minute interval. Preserve the
+provider, reports, minute-session dates and ledger receipts. For regular-session
+fill dates that use daily bars, report whether minutes were outside the requested
+scope, unavailable, incomplete, inconsistent with daily OHLC or inconsistent
+with the recorded fill price. An identified corporate
+action blocks the calculation until the cash and share path is reconciled. The
+blocked read may include the source report, event dates, explicitly reported old
+and new share units, OpenD's reported ex-date and cash dividend per share, or
+exact scoped ledger evidence. Withhold conflicting per-share amounts. The
+price-source dividend carries no verified account payment or payout currency.
+When the public ex-date and per-share reports and exact broker credit agree,
+cash accrues before that date's regular-session fills using the pre-ex-date
+share count. Ex-date fills outside the regular session keep the evidence gap.
+The split price factor is never applied to account lots.
 `portfolio_get/performance_series` derives native-currency TWR, actual-timestamp
 MWR/XIRR, and maximum drawdown only from durable Broker net-assets snapshots and
 external-flow activities. Missing valuation boundaries, mixed currencies, or a
 non-unique XIRR remain unavailable. `portfolio_get/behavior_summary` has no
 aggregate score and retains numerator, denominator, exclusions, and exact refs.
-`portfolio_get/unlinked_activity` lists unmatched Broker trades. An explicit
+Requested-period returns require both requested valuation instants. A separately labeled
+covered window requires source-matched NAVs and continuous receipts covering transfers and
+other cash activity for the same broker and account. Its selection follows valuation timestamps. Keep retrospective and
+fetch-time caveats, use dated ledger transfers independently of legacy Daily Equity flow
+subtotals, and withhold a return that needs unproven same-instant transfer booking order.
+Combined transfer-free returns label each valuation source that uses local retrieval
+time. Establishing simultaneous broker valuations requires a broker valuation time for
+every account.
+Daily Equity v2 materializes NAV separately from transfer reconciliation. History uses the same
+activity coverage, resolves the previous source in the same native account, and includes only
+transfers in (previous, current].
+Preserve v1 receipts by exact ID and separate their stored subtotal from any verified value.
+The explicit Console transfer-evidence read reuses the same covered-window validation. It
+returns up to 20 original ledger rows with source type and mapping version. It uses durable
+data for every supported native currency.
+The explicit Console reference-return read pins the native window digest (all source NAVs,
+signed dated transfers, algorithm and receipt IDs). Recheck it locally before reading public
+data. Send only calendar-month catalogue bounds and official CELLAR item identifiers.
+Verify the English ECB issue and source file identity, retain the digest, fixing date,
+publication date and observation time. Use a fixing at most seven calendar days old from
+an issue published strictly before the event's Brussels date. Corrected or ambiguous issues,
+unverified files and unsupported currencies leave gaps at the dependent events. Derive ratios
+from the individually converted amounts with the shared return calculator.
+The Console fill-cycle read and MCP `portfolio_get/fill_cycle_review` share the same verified
+projection and require the exact broker/account/transaction key. The MCP read pages whole
+members (including explicit missing fills) followed by coverage receipts. Index pages by a
+digest of the original input facts and summary; exclude only the time of the read. On a
+changed digest, require a fresh first page. The optional fill-to-discussion preview contains
+only the ledger identity and a read question; prefill uses the existing explicit-Send boundary. A bounded response can only advance past rows
+actually delivered; withhold an indivisible page that cannot be delivered intact. Match its
+membership in the effective cycle projection. Show original fees separately and gate
+closed-cycle metrics on the original ordered fills, fee/capital basis and continuous
+eligible activity receipts. Missing fee coverage or unallocated fees withhold net
+PnL and return while keeping independently verified gross PnL and deployed capital.
+The original Schwab trade mapping defaulted absent fees to zero and could sum
+partial fee fields. Durable readers expose those legacy fees and zero fees on
+pre-provenance Schwab trades as unknown. The
+replacement mapping retains explicit zero and requires cash-fee components to
+reconcile with a single USD equity or ETF trade's reported net amount. A broker
+replay can enrich an unknown fee only when the exact activity and its other facts
+match. The existing fee and source identity take precedence once verified.
+Security transfers, unresolved corporate actions, tied fill times and manual changes
+requiring recomputation withhold the affected path metrics. A receipt gap reports the first uncovered interval for the exact account and
+requested activity kinds. A note's Instrument match provides context only.
+When the original trade path has continuous receipts but the same interval
+lacks full fee coverage, the review exposes the first missing fee interval as
+`fee_coverage_gap`. A general path coverage gap takes precedence. The MCP
+cursor includes the fee gap when present and omits the field otherwise.
+The displayed gap may carry `coverage_diagnosis` based on overlapping saved
+receipts for that account as of the read. It distinguishes a time gap,
+missing activity types, and receipts that are incomplete despite listing the
+required types. Overlapping receipt warnings remain context for the gap.
+For a missing activity-type gap, list each required type that individually lacks
+continuous coverage over the displayed interval. The same diagnosis applies to
+the excursion's dividend-through-payment receipt check.
+When each type is individually covered but no continuous receipt path covers
+all required types together, report `SPLIT_ACTIVITY_TYPES`.
+Incomplete receipts do not establish coverage.
+Cycle receipts must also cover unclassified activity. Transfer and unclassified
+rows carrying a security quantity require reconciliation even without an Instrument.
+The fill review and excursion gap identify the first blocking ledger activity
+in the exact account and Cycle window, retaining its recorded Instrument,
+quantity, cash amount and source type. Missing fields remain unknown.
+The Console excursion read uses that exact fill-cycle proof, verifies the selected ordered
+activity IDs and closing time, and returns all contributing ledger receipt IDs. A
+Schwab Cycle may reconcile multiple ordinary USD cash dividends. Each requires
+matching OpenD and Alpha Vantage declarations, an unambiguous opening ex-date holding,
+and one same-scope cash credit matching the unique public payment day and eligible
+shares. Require continuous eligible receipts through the Cycle and the end of the
+last payment day. The excursion accrues each verified cash amount from its ex-date. Preserve
+the fill-only realized result, separate dividend-inclusive result, declaration
+and ledger references, and actual booking time. Other income and unresolved
+corporate actions withhold the excursion.
+An entitlement failure for the Alpha Vantage combined report permits the compact
+as-traded daily report with independently verified split and dividend reports for
+the exact same Instrument. Match every expected regular session and record the
+actual source reports. An uncovered session or action report withholds the result.
+`portfolio_get/unlinked_activity` applies broker/account, trade kind and annotation
+absence before its page limit; continuation refers to additional matching trades. An explicit
 `research_memory_append/activity_annotation` revision may link one exact activity
 to an existing same-Subject Decision/Plan or classify it truthfully; it never edits
 the Broker fact or authorizes an order.
@@ -861,6 +1359,9 @@ Explicit refresh scans each source with stable private pagination, twice, within
 identities and frozen payload fingerprints must agree before that source can close
 absent items; failed, changing or truncated sources have no closure authority.
 This is a bounded, per-source observation window, not a cross-source DB snapshot.
+Explicit refresh holds the runtime Review Queue lock from the first scan through
+reconciliation and receipt persistence. Overlapping refreshes return a retryable
+conflict before reading sources.
 Reconciliation runs once, then a safe `REVIEW_ITEMS_REFRESHED` audit receipt stores
 source counts, statuses, warnings and times. Receipt persistence failure is PARTIAL
 and never retries reconciliation. Overview reads the last persisted receipt without
@@ -921,6 +1422,55 @@ ReviewItem through the same Console session/version/idempotency gate.
 - `monitor_read` (`definitions`, `dashboard`, `runs`, `events`)
 - `monitor_manage` (`create`, `update`, `resolve_event`)
 - `monitor_evaluate`
+
+The explicit Console held-pair read selects two distinct same-market long holdings
+in one exact saved snapshot. It compares 20 or 60 fully aligned daily
+adjusted-close returns and exposes the two sources, window and current policy
+version. Require both endpoints of each return interval to match. Missing
+history or zero variance leaves correlation and threshold status unavailable.
+The threshold compares absolute Pearson correlation. The read sends only the
+Instruments and market dates to data providers and has no execution effect.
+The Portfolio Correlation read takes 1–10 exact saved account snapshots and all
+2–16 eligible same-market, same-currency long stock and ETF identities. Multiple
+snapshots must come from distinct real accounts. Read the current complete 20 or
+60 session-return window once per Instrument with the same adjustment and
+calendar as the pair read. Sum the positive saved market values of the same
+Instrument across accounts before weighting each distinct pair by their product.
+Keep each valid coefficient, coverage and contributing snapshots
+when another pair is unavailable. The signed aggregate and absolute-policy
+breach weight require complete values and coefficients. The result discloses
+excluded positions, snapshot time and market window. If any selected snapshot
+has unverified holdings coverage, identify that snapshot and leave all aggregate
+weights and the signed aggregate unavailable. Retain the available pair
+coefficients and reported position sources. A verified empty account contributes
+no holdings.
+The held-liquidity read compares one exact saved USD long stock/ETF market value
+with mean reported OpenD RTH minute turnover across 20 completed US sessions.
+Require the full exchange minute grid, including early closes. Use reported
+turnover and retain the per-session facts, source, and policy version. Compare
+the policy threshold before display rounding. Missing price coverage or market
+value leaves the ratio unavailable. The read estimates neither executable depth
+nor market impact.
+The separate displayed order book read uses the same exact saved US long holding
+and runs only on explicit request in the regular exchange session. It temporarily
+subscribes through OpenD, verifies the symbol, book type and ordered positive
+levels, and retains up to ten levels per side plus the local read time. Compute
+the displayed spread only for two non-crossed sides. US source quote time is
+unknown for this feed. On the same explicit read, an optional positive decimal
+share quantity within the saved long position can be priced against the
+non-crossed displayed bids in order. Return the exact priced and unpriced shares,
+per-level size, gross displayed proceeds, weighted price and difference from
+the first displayed bid for the priced portion. There is no fill, fee, quote-age
+or execution-slippage estimate.
+The Console theme-exposure scenario uses selected held Instruments or an exact saved
+Theme membership version against exact saved account snapshots. It sums gross recorded market value separately
+by position currency, with a threshold check only for complete denominators.
+Keep exact member contributions, snapshot times and current policy version.
+Show saved members absent from the chosen snapshots. Theme membership versions
+use reserved global Journal entries and require an exact active Theme, reviewed
+Instrument set, expected predecessor and explicit owner confirmation. One request
+may occupy each predecessor slot. Read its exact receipt before retrying an unknown
+save. Research links and freeform tags do not assign membership.
 
 Every explicitly supplied Monitor rule requires a bounded human-readable
 `description` on create/update. The stable `rule_code` remains a machine identity;
@@ -995,6 +1545,11 @@ their durable Monitor events. Cards retain partial-outage and restoration status
 rule deduplication matches condition, meaning, severity and state rather than hiding
 different risks at the same threshold. Outbox delivery rechecks expiry before each
 message and starts provider backoff from the response time.
+Monitors whose data recovers without a new deterministic transition share one
+run-linked restoration notification per evaluation batch. Keep each Monitor's
+observations in the same transaction as the outbox entry. The notification
+shows the individual restoration details within its message limit and points
+to the saved run if the details exceed that limit.
 Monitor notifications use Telegram Bot API 10.1+
 Rich Messages and a native two-column table for state/severity plus the combined
 condition/meaning; generic/manual notifications remain regular HTML messages. Quiet
@@ -1057,7 +1612,14 @@ US-only v1 calculation to one shared A-share/US daily-and-weekly engine.
 
 Do **not** invent quotes or account balances. Phase 1E A-share tools are provider-backed and
 must preserve envelope source/freshness/warning semantics. Phase 1F US tools are
-provider-backed with Yahoo→Alpha Vantage routing. US breadth uses cached Yahoo
+provider-backed with Yahoo→Alpha Vantage routing. Explicit as-traded (`none`) US
+stock and ETF daily, weekly and monthly requests exclude Yahoo chart bars because
+their historical OHLC can already reflect splits. These requests use a distinct
+cache identity and fall through to other configured sources. Alpha Vantage
+uses one shared notice classifier for market, research and directory reads.
+Explicit premium-endpoint denials surface as non-retryable
+`PROVIDER_ENTITLEMENT_REQUIRED`; transient throttles retain their rate-limit code.
+A request can still try each configured key once and keep the successful key active. US breadth uses cached Yahoo
 Screener totals over a disclosed listed-security universe that may include ETFs
 and ADRs; sector rotation uses versioned Yahoo sector-index symbols. Neither is
 presented as official exchange common-stock breadth, and unavailable high/low or
@@ -1123,12 +1685,54 @@ Ordinary holdings, portfolio, and risk questions read the latest durable account
 snapshots. Broker refresh is explicit: only
 `external_state_sync(request={"operation":"accounts"})` may fetch and persist new account facts.
 Snapshot staleness is disclosed, not an implicit trigger.
+Account snapshot retries compare all saved facts within the same provider, environment,
+account and source instant, including balances, position facts, order progress and warnings.
+Moomoo funds details preserve report-currency cash on hold and named native-currency
+cash, withdrawable cash and cash buying power. Preserve zero and unknown separately.
+Cash on hold requires an observed report currency. These facts are displayed alongside
+book cash for budget review. Settled cash and individual order reserves require their
+own source fields. Older snapshots have no supplemental funds details.
+The budget may display remaining limit notional for a verified single-leg
+limit buy with observed fill progress and positive price. Moomoo adds verification
+only for USD ordinary share-quantity buys with a confirmed US stock/ETF correction,
+no combo legs, and strictly positive partial fills. The SDK may flatten an absent
+fill quantity to zero. Keep the original
+quantity, price and snapshot. Unknown order types and missing fills have unknown
+notional. Exclude this readout from budget cash and policy arithmetic.
+Account-wide buy counts include eligible saved orders on other Instruments.
+The aggregate limit notional covers the priced subset of verified USD
+stock and ETF buys. Keep the count with unknown amounts and leave the subtotal
+unknown when no order is priceable. A snapshot is bounded order evidence.
+Corrections append a new receipt. Latest selection uses source time, then observation time,
+then append order. Exact historical IDs keep their original values. Replaying a legacy
+receipt compares its saved contents. A later return to earlier values after a correction
+can therefore be recorded as a new observation.
 Transaction sync persists canonical native-currency account activities. Security
 trades, dividends, interest, fees, transfers, corporate actions, and other cash
 events share stable Provider event IDs; cash-only activities may omit
 `instrument_id`, and unavailable fees remain null rather than zero. Schwab long
 requests are accumulated through bounded 60-day windows. Moomoo history deals are
-trade-only and explicitly mark fees and other activity categories unavailable.
+trade-only. Bound the exchange-local request across US and A-share dates, then
+filter by the exact requested instants before applying the persistence limit.
+Trade rows preserve an exact reported source order reference under the same
+provider and account. Older fills can gain the missing reference on an exact
+replay with equal instrument and transaction facts. A conflicting order source
+fails the sync batch. Keep the original fill identity and financial facts.
+The local Investment Process read exposes the reference for the selected fill.
+Schwab Bank Sweep cash journals with verified broker descriptions and paired
+CASH/MARGIN journals within one account are internal cash movements. Retain the
+source type and native amounts, record their mapping versions under the existing
+Other activity kind, and exclude them from external cash flow. The subaccount
+pair requires the same instant, currency and opposite amounts, plus reciprocal
+source labels. Exact replay may correct the legacy Transfer classification only
+when all other saved facts match. A conflicting replay fails the batch.
+Unclassified cash-only activities with a nonzero or unavailable amount block the
+affected cash-flow subtotal and return window in native and reference currencies.
+Keep confirmed transfers separate and bind the window ID to the unresolved
+cash evidence. A separately covered interval may still support a return.
+Do not attest coverage past the read cutoff. Stock Connect fees stay null when
+their currency is unverified, and a selected Stock Connect deal without an OK
+status fails the batch before append. Previously saved facts remain intact.
 Each sync stores an append-only coverage receipt with event deduplication counts,
 effective window, snapshot density, mapping version, missing categories, and a
 machine-readable `COMPLETE`/`INCOMPLETE` status. `portfolio_get/coverage` is a
@@ -1184,6 +1788,105 @@ always disclosed until confirmed. A hypothetical addition is calculation-only;
 all risk results carry `execution_effect=false` and cannot invoke the separate
 confirmation-gated broker-order service.
 
+Console Budget's explicit calculation separately compares its before/after scenario
+values with the current saved policy by default. The single-account preview may opt in
+to the latest policy version saved by the selected snapshot's account-as-of time and
+returns that cutoff. An absent historical policy leaves thresholds unavailable.
+Single-security concentration divides by each
+side's gross security market value (not NAV); gross security and book cash ratios use
+the common revalued NAV. Compare exact Decimal cross-products before display rounding.
+This scoped comparison excludes pending orders, preserves policy identity/default
+state/times and missing inputs, and cannot claim the Risk Engine's overall verdict.
+Policy read failures leave independent budget results available. It never manufactures
+an AccountSnapshot, updates policy, refreshes a broker or causes execution.
+If Moomoo does not identify the funds report currency, these budget reads and the
+opportunity comparison may use only the separately reported cash for the exact
+scenario currency. Missing native cash stays unknown. Aggregate NAV, buying power
+and margin are unavailable in that case, along with any dependent weights or thresholds.
+
+Portfolio Opportunities compares independent allocations of one budget. Missing
+common valuation evidence leaves weights unavailable while preserving independent
+book-cash arithmetic for each supported same-currency candidate. Future account
+facts cannot establish funding.
+Its explicit account context can include each returned snapshot's recorded long
+stock or ETF identities with matching native currency and exact local master metadata.
+The selector exposes candidate identities only. Hypothetical prices still come
+from the user, and the comparison retains its account and candidate checks.
+
+Combined Return Between Transfers reads 2–10 exact real accounts.
+It uses common-time verified valuations within the current UTC year through the
+earliest selected snapshot and requires continuous coverage of transfers, other
+cash and corporate actions for each account. Transfers, unresolved cash and
+cash-affecting corporate actions prevent a return spanning the event, including
+at either endpoint. Unverified valuations are skipped and never interpolated.
+If a selected account has earlier snapshots in a different reporting currency,
+the last such snapshot is the exclusive valuation boundary. Search for common
+valuations after all such boundaries. Report the exact boundary snapshots, bind
+them into cash pagination, and retain the requested period's native cash activity.
+Same-currency reads default to native amounts. An explicit reference currency
+allows USD, EUR, CNY and HKD accounts to share the same verified valuation path.
+Convert each account valuation before summing it, using the EU Official Journal
+issue published before that valuation's Brussels calendar day. Preserve the
+source window and show per-valuation evidence if any required conversion fails.
+Withhold TWR when any combined valuation is missing or nonpositive. Preserve
+verified nonpositive valuations in the selected window in both currency modes.
+Schwab reports broker NAV directly as `liquidationValue`. Missing legacy open
+orders and positions outside the supported instrument types continue to limit
+order and position coverage. NAV verification uses the separately reported value,
+requires the matching Daily Equity projection, and retains the source warnings.
+Return and receipts are read-only. Cross-account transfers still interrupt the path.
+The first activity coverage gap per account explains whether saved receipts lack
+time coverage, required activity types or verified completeness. Where a required
+type individually lacks continuous coverage, identify that type using the same
+diagnosis as the fill-cycle read. The explanation uses that account's visible
+receipts and does not change the cash page identity.
+The requested-period coverage uses the same receipts and reports the first gap
+from the UTC year start to the selected cutoff, including outside common valuations.
+Changed gap endpoints invalidate the cash page identity.
+Cash activity pages remain scoped to the selected accounts and calculation evidence.
+Include qualifying activities in the requested period even when no verified
+common valuation interval spans the event. Their interruption interval list is empty.
+When either changes, reload the result before paging. Pages use native amounts and
+do not request FX rates.
+Verified within-account cash movements use the same paginated evidence scope and
+retain the broker row and mapping version. They do not interrupt return intervals.
+
+The combined Budget route accepts two to ten REAL same-currency account
+identities and up to three account-assigned buys. An empty buy list reads selected
+holdings at saved snapshot values and compares the current policy. It still
+requires complete positions and NAV for aggregate exposure. Reject repeated snapshot IDs or
+multiple versions of one `(provider, environment, account_ref)`; never silently deduplicate.
+Apply the global exact-Instrument price vector to every selected account, including
+hold-only accounts, while debiting only account-local buys. Preserve coverage/identity
+gates for reliably absent assets, including assumed-equity ETF ambiguity. Never pool
+cash to hide a local deficit; known deficits take precedence over unknown funding.
+Missing holdings/NAV blocks aggregate valuations, not independently reliable account
+cash arithmetic. Future account facts cannot establish funding. Aggregate policy
+checks cover concentration and gross exposure only; cash thresholds remain per account.
+Read the current policy once, retain per-account source times and ranges, and never
+claim that selected accounts are the complete portfolio or a common-time snapshot.
+The budget account selector can explicitly read the latest saved version per exact
+account at a UTC date cutoff. Both the broker's account timestamp and the local
+observation timestamp must be within the cutoff. The unqualified read still returns
+current saved versions. Refreshing choices retains already selected snapshot IDs.
+
+The separate selected-account reference holdings read accepts the same exact real
+snapshot identities and no buy inputs. It uses the latest qualifying EU Official
+Journal issue published before each snapshot's Brussels calendar day. Keep each
+account's native valuation and rate receipt. Reference NAV can remain available
+when position currency or coverage prevents consolidated securities exposure.
+Missing FX or positions cannot become zero or an implicit policy pass.
+
+The reference-budget route accepts one to three buys assigned to exact REAL
+snapshots. Each buy uses its assigned account's native currency. Apply the same
+Instrument prices to accounts in that currency and read one policy version for
+the native account comparisons. Translate revalued NAV, allocation and per-account
+residual cash using the same prior-publication rule as reference holdings. Sum
+unrounded reference NAV and allocation only when all corresponding values are
+known. A verified zero allocation requires no exchange rate. Preserve native
+funding, exact rate receipts and missing values. There is no aggregate cash
+balance, buying-power projection or combined policy verdict for this reference read.
+
 Phase 2C stores explicitly confirmed, append-only Monitor versions and evaluates
 active rules on demand or through the external `trading-partner-monitor-run` CLI.
 V1 supports A-share/US/KR `PRICE_ABOVE`/`PRICE_BELOW` rules and a portfolio
@@ -1198,8 +1901,12 @@ position, Risk Policy, or order, and every run carries `execution_effect=false`.
 Optional composite judgment policies may add a bounded Playbook, 1–12 reference
 Instruments, relative-strength pairs, and user-confirmed execution state. The
 runtime computes 1h/4h/1d/3d returns, rule state, provenance, and session alignment
-before a server-side LLM call. The owner-configured primary Monitor, event analysis,
-Trade Retro, and Console Agent default use OpenCode Go `deepseek-flash` at `max`.
+before a server-side LLM call. Hourly Monitor bars explicitly use the Provider's
+reported prices without applying an additional adjustment. A 1h or 4h return
+requires uninterrupted hourly timestamps over its entire window. Daily Monitor
+bars retain the instrument-specific adjustment default. The owner-configured
+primary Monitor, event analysis,
+Trade Retro, and Console Agent default use OpenCode Go `deepseek-v4.1-flash` at `max`.
 The independently configured Monitor failure fallback remains in place. Legacy
 Bailian configuration retains `deepseek-v4-flash-0731` through Chat Completions
 and its separately configured fallback; Agent model defaults remain separate.
@@ -1229,9 +1936,10 @@ with the same phase, WATCH urgency, no divergence, and zero quantity are one neu
 state and do not notify repeatedly. Consecutive model failures remain one interruption
 even when their typed error codes differ. Weekend-proxy judgments keep the requested
 XAUUSD Monitor identity but the title and market state must name PAXG/USDC or IG
-Weekend Gold explicitly and must not call the proxy a fresh OTC/LBMA quote. After primary failover,
-one malformed fallback payload may receive exactly one structure-only retry; a second
-invalid payload remains an explicit failed judgment. Never infer a fill or
+Weekend Gold explicitly and must not call the proxy a fresh OTC/LBMA quote. Each
+provider adapter owns at most one structure-only retry. The service invokes the
+configured fallback once with the same facts. Exhausted repair, request rejection,
+or invalid evidence from the fallback is recorded as a failed judgment. Never infer a fill or
 mutate confirmed state from an LLM result.
 
 Phase 2D derives standard indicators through the open-source TA-Lib backend and
@@ -1261,14 +1969,70 @@ standalone PNG charts include readable SMC limitation guidance.
 The explicit Chart-to-Research handoff retains SMC and source caveats in reviewed
 draft provenance through bounded optional version-1 session metadata; legacy
 contexts remain readable and no research write is automatic.
-`tp_technical_v3` additionally embeds independent deterministic `tp_smc_v1` output:
-confirmed internal/swing HH/HL/LH/LL, close-through BOS/CHoCH, Order Blocks, FVGs,
-EQH/EQL liquidity, and premium/equilibrium/discount zones. Preserve occurrence and
-confirmation times and zone status. The compatibility profile uses LuxAlgo's
-published default lengths and thresholds; describe it as core calculation
-compatibility on identical OHLC, not TradingView pixel parity or cross-provider bar
-equality. Do not claim institutional order knowledge, historical validation, Breaker
-Blocks, displacement, inducement, killzones, or automated signals.
+Current `tp_technical_v6` retains the signed latest-bar body / preceding ATR(14)
+reading and the original v3/v4 source and completion rules. Independent deterministic
+`tp_smc_v3` retains internal/swing HH/HL/LH/LL, close-through BOS/CHoCH, Order Blocks,
+FVGs, EQH/EQL and premium/equilibrium/discount zones. The `tp_breaker_close_v1`
+extension reuses originally valid order blocks and confirms opposite polarity at
+the first later close through the far boundary. Wick-only crossings leave it
+unconfirmed. A later close through the opposite boundary invalidates it. Preserve
+original formation time and the first flip-confirmation time. Up to four recent
+breaker zones retain snapshot status; interactive and PNG overlays begin at flip
+confirmation. Historical cutoff filters confirmation, while status remains labelled
+as belonging to the captured snapshot. Source date-label and partial-week caveats
+apply to breaker zones too. Legacy stored snapshots keep their algorithms and an
+unavailable breaker result. The rollback source combination retains the same closed
+forward-compatible DTO reader so both old and new chart archives remain readable;
+prior Web layers display their supported overlays with full source data retained.
+The `tp_liquidity_history_v1` profile extends existing EQH/EQL levels with the
+first post-confirmation breach beyond their ATR tolerance. Store its bar open,
+directional extreme and close, distinguishing wick reclaim, body reclaim,
+close-in-band and close-break. Follow the first close beyond the outer boundary
+until a later opposite wick crosses the original level with open on the breakout
+side and close outside the band, or a close returns to the original level/inside.
+These become break-retest or break-failed with an exact earlier breakout reference.
+Each level retains up to three source-bar observations. Historical cutoff gates
+each event at its own bar label; date-label futures retain their cutoff restriction.
+Interactive/PNG liquidity lines end at the latest visible observation, whose price
+facts pass through the existing reviewed chart handoff. Existing snapshot statuses
+and event times remain separately labelled. Legacy event history is unavailable.
+The rollback DTO reader accepts old and new archives with closed event variants
+and validated causal timestamps. No intrabar sequence or participant is inferred.
+The Console Charts workspace can explicitly inspect one retained daily USD US stock
+or ETF liquidity event via the existing prepared snapshot and chart scope. The
+read resolves the event against its historical cutoff and exact exchange close.
+OpenD's as-traded regular-session minutes must cover every exchange minute and
+reconcile to OpenD's own daily OHLC, including on an early close. With no reported
+corporate action on the selected session, it returns the first minute interval
+whose high or low matches the OpenD daily extreme. Retest and failure use the
+opposite extreme. An extended-hours read uses OpenD's ETH minute history only
+when its regular-session bars match the independently verified regular-only bars.
+The premarket and after-hours windows are checked separately for exact minute
+coverage. Zero-volume minutes establish grid coverage. Only positive-volume
+minutes contribute to their extreme. The after-hours result requires its full
+window to end by the snapshot and selected cutoff, including the 17:00 ET end on
+13:00 ET early-close days. The overnight observation covers the 20:00 ET before
+the event date through 04:00 ET on the event date. Both civil dates are shown.
+OpenD ALL history must cover all 480 minutes and match the independently read ETH
+premarket and regular overlap. Its extreme uses positive-volume minutes. A gap or
+mismatch withholds the overnight result. These observations keep their own prices and
+retrieval timestamp. The chart's adjusted price basis, event confirmation and
+saved drawing payload stay as captured. The read makes no research or Journal write.
+Charts also offers an explicit OpenD forward-adjusted daily source for USD US stocks
+and ETFs. It accepts only consecutive completed exchange sessions and uses the
+same technical engine. A snapshot records its distinct source and price basis.
+For that snapshot, freshly requested OpenD QFQ regular minutes must cover every
+exchange minute and aggregate to its retained daily OHLC before reporting the
+first positive-volume minute beyond the adjusted outer tolerance boundary. Retests
+use the original level with a strict opposite crossing. Failures allow equality
+at the original level. The minute result is an interval observed on the event day.
+Daily confirmation remains the exchange close. A later adjustment or differing
+minute history that changes the captured OHLC leaves the crossing unknown.
+The original core profile uses LuxAlgo's published default lengths and thresholds;
+its independently specified close-confirmed breaker extension has its own basis.
+Describe compatibility on identical OHLC only. Preserve `historically_validated=false`.
+Do not claim institutional order knowledge, intrabar liquidity evidence, inducement,
+killzones or automated signals.
 
 **Not public MCP tools:** `evidence_create`, `evidence_update`, `report_create`,
 `event_create`, `decision_update`, `journal_update`, `journal_delete`. Evidence /

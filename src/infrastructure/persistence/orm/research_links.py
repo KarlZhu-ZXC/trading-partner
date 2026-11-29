@@ -32,6 +32,11 @@ class EvidenceImpactRow(Base):
             "AND source_rule_code IS NULL)",
             name="ck_evidence_impacts_source_scope",
         ),
+        CheckConstraint(
+            "(source_locator_json IS NULL AND source_reviewed_as_of IS NULL) OR "
+            "(source_locator_json IS NOT NULL AND source_reviewed_as_of IS NOT NULL)",
+            name="ck_evidence_impacts_locator_pair",
+        ),
         Index("ix_evidence_impacts_subject", "case_id", "confirmed_at"),
         Index("ix_evidence_impacts_latest", "case_id", "impact_id", "version"),
     )
@@ -63,6 +68,8 @@ class EvidenceImpactRow(Base):
     source_id: Mapped[str] = mapped_column(Text, nullable=False)
     source_monitor_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_rule_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_locator_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_reviewed_as_of: Mapped[str | None] = mapped_column(Text, nullable=True)
     stance: Mapped[str] = mapped_column(Text, nullable=False)
     rationale: Mapped[str] = mapped_column(Text, nullable=False)
     state: Mapped[str] = mapped_column(Text, nullable=False)

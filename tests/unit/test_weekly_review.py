@@ -114,6 +114,7 @@ def test_user_no_action_included_and_future_agent_excluded():
     result = s.get()
     assert [d.decision_id for d in result.decisions] == ["good"]
     assert result.decisions[0].decision_type == "no_action"
+    assert result.decisions[0].href == "/research?subject_id=s1&section=evidence&decision_id=good"
 
 
 def test_current_open_and_stale_questions_only_no_future():
@@ -124,6 +125,7 @@ def test_current_open_and_stale_questions_only_no_future():
             status=NS(value=status),
             asked_at=at,
             text="Synthetic uncertainty",
+            version=3,
         )
 
     s, *_ = service(
@@ -134,7 +136,10 @@ def test_current_open_and_stale_questions_only_no_future():
             question("future", at=NOW + timedelta(days=1)),
         )
     )
-    assert {q.question_id for q in s.get().open_questions} == {"old", "stale"}
+    questions = s.get().open_questions
+    assert {q.question_id for q in questions} == {"old", "stale"}
+    assert all(f"section=thesis&question_id={q.question_id}&question_version=3" in q.href
+               for q in questions)
 
 
 def test_independent_failure_never_claims_all_clear():
@@ -180,7 +185,13 @@ def test_definition_change_detected_without_comparing_mutable_status():
         row = definitions(tid, number)[0]
         row.basis = "Same basis"
         row.status = "RETIRED" if number == 1 else "ACTIVE"
-        return (row,)
+        if number == 2:
+            return (row,)
+        late = NS(**(vars(row) | {
+            "statement": "Later confirmed addition",
+            "confirmed_at": one.confirmed_at + timedelta(microseconds=1),
+        }))
+        return (row, late)
 
     uow.assumptions.list_by_revision = same_definitions
     assert s.get().confirmed_views[0].kind == "RECONFIRMED"

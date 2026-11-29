@@ -30,7 +30,7 @@ path = "src/application/__init__.py"
 [project.optional-dependencies]
 market-data = ["yfinance>=1.4.1,<2", "exchange-calendars>=4.5,<5"]
 accounts-moomoo = ["moomoo-api>=10.9,<11"]
-accounts-schwab = ["schwab-py>=1.5,<2"]
+accounts-schwab = ["schwab-py>=1.5,<2", "httpx[socks]>=0.28.1"]
 technical = ["ta-lib>=0.6.8,<0.7"]
 tracing = [
     "opentelemetry-sdk>=1.30,<2",
@@ -51,6 +51,7 @@ all = [
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "moomoo-api>=10.9,<11",
     "schwab-py>=1.5,<2",
+    "httpx[socks]>=0.28.1",
     "matplotlib>=3.10,<4",
     "pypdf>=6.20.0,<7",
     "fastapi>=0.115,<1",
@@ -163,6 +164,7 @@ dev = [
     "types-defusedxml>=0.7.0",
     "moomoo-api>=10.9,<11",
     "schwab-py>=1.5,<2",
+    "httpx[socks]>=0.28.1",
     "matplotlib>=3.10,<4",
     "pypdf>=6.20.0,<7",
     "fastapi>=0.115,<1",
@@ -215,6 +217,7 @@ no_implicit_optional = true
 
 [[tool.mypy.overrides]]
 module = [
+    "authlib.*",
     "exchange_calendars.*",
     "uuid6.*",
     "moomoo.*",

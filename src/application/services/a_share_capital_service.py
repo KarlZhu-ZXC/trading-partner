@@ -70,7 +70,11 @@ from application.services.a_share_tool_policies import (
     CAPITAL_METRIC_CATEGORY,
     capital_metric_router_policy,
 )
-from application.services.component_settlement import settle_router_component
+from application.services.component_settlement import (
+    PUBLICATION_WARNING_MESSAGES,
+    merge_router_warnings,
+    settle_router_component,
+)
 from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import AShareComponentType, BarInterval, CapitalMetricType
 from domain.a_share.models import (
@@ -84,6 +88,7 @@ from domain.a_share.models import (
     ShareholderCountRecord,
     UnlockRecord,
 )
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import (
     AssetType,
     DataCategory,
@@ -91,21 +96,13 @@ from domain.common.enums import (
     ReliabilityLevel,
 )
 from domain.common.errors import DataContractError, TradingPartnerError
-from domain.common.time import require_aware_datetime
+from domain.common.time import require_aware_datetime, require_exact_date
 from domain.instruments.models import Instrument
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _DEFAULT_CURRENT_WINDOW_SECONDS = 300
-_ESTABLISHED_META_WARNING_CODES = frozenset(
-    {
-        "PUBLICATION_TIME_UNKNOWN_EXCLUDED",
-        "NORTHBOUND_DISCLOSURE_INCOMPLETE",
-        "LOW_RELIABILITY_MARKET_SIGNAL",
-        "DERIVED_CHIP_DISTRIBUTION",
-    }
-)
 _META_WARNING_MESSAGES: dict[str, str] = {
-    "PUBLICATION_TIME_UNKNOWN_EXCLUDED": ("Records with unknown publication time excluded"),
+    **PUBLICATION_WARNING_MESSAGES,
     "NORTHBOUND_DISCLOSURE_INCOMPLETE": (
         "Northbound disclosure is incomplete or non-authoritative"
     ),
@@ -142,15 +139,6 @@ _OP_BY_METRIC: dict[CapitalMetricType, str] = {
     CapitalMetricType.UNLOCK: OP_CORPORATE_ACTIONS,
     CapitalMetricType.DIVIDEND: OP_CORPORATE_ACTIONS,
 }
-
-
-def _require_exact_date(value: object, *, field: str) -> date:
-    if type(value) is not date:
-        raise DataContractError(
-            f"{field} must be a date (not datetime)",
-            details={"field": field, "rule": "exact_date_type"},
-        )
-    return value
 
 
 def _require_positive_limit(value: object, *, field: str) -> int:
@@ -434,22 +422,18 @@ class AShareCapitalService(AShareCapitalValidationMixin):
         # Single sampled now for composition decisions (publication cutoffs, etc.).
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         if start is not None:
-            start = _require_exact_date(start, field="start")
+            start = require_exact_date(start, field="start")
         if end is not None:
-            end = _require_exact_date(end, field="end")
+            end = require_exact_date(end, field="end")
         if start is not None and end is not None and end < start:
             raise DataContractError(
                 "end must be >= start",
                 details={"field": "end", "rule": "range_order"},
             )
         if trade_date is not None:
-            trade_date = _require_exact_date(trade_date, field="trade_date")
+            trade_date = require_exact_date(trade_date, field="trade_date")
 
         ordered_metrics, required_metrics, _explicit = self._resolve_metrics(metrics)
         self._require_instrument_rules(instrument, ordered_metrics)
@@ -503,7 +487,9 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                 )
         provenance = tuple(provenance_items)
         for metric in ordered_metrics:
-            self._merge_warnings(warnings, tasks[metric].result())
+            merge_router_warnings(
+                warnings, tasks[metric].result(), meta_messages=_META_WARNING_MESSAGES,
+            )
         for metric in ordered_metrics:
             result = tasks[metric].result()
             is_required = metric in required_metrics
@@ -607,26 +593,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                     details={"metric": metric},
                 )
             )
-
-    @staticmethod
-    def _merge_warnings(warnings: list[WarningInfo], result: RouterExecutionResult[object]) -> None:
-        """Propagate router + established meta warnings only (no invented codes)."""
-        for w in result.warnings:
-            if w not in warnings:
-                warnings.append(w)
-        if result.meta is not None:
-            for code in result.meta.warnings:
-                if code not in _ESTABLISHED_META_WARNING_CODES:
-                    continue
-                if any(x.code == code for x in warnings):
-                    continue
-                warnings.append(
-                    WarningInfo(
-                        code=code,
-                        message=_META_WARNING_MESSAGES[code],
-                        details={},
-                    )
-                )
 
     async def _fetch_metric(
         self,

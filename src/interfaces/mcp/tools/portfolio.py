@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from application.dto.account_transactions import (
     AccountGetActivityCoverageInput,
@@ -15,6 +15,7 @@ from application.dto.account_transactions import (
     TradeCycleQueryInput,
 )
 from application.dto.behavior import BehaviorSummaryQueryInput
+from application.dto.investment_process import ProcessActivityAnchor
 from application.dto.performance import PerformanceSeriesQueryInput
 from application.dto.performance_attribution import PerformanceAttributionInput
 from application.dto.portfolio import (
@@ -23,13 +24,22 @@ from application.dto.portfolio import (
     PortfolioAnalyzeInput,
     PortfolioSimulateAdditionInput,
 )
-from application.dto.tool_envelope import ToolEnvelope, WarningInfo
+from application.dto.tool_envelope import SourceReference, ToolEnvelope, WarningInfo
 from application.dto.trade_cycle_overrides import TradeCycleOverrideAppendInput
 from application.dto.trade_retro import TradeRetroHistoryInput
 from bootstrap import ApplicationContainer
-from domain.common.enums import Freshness, VendorId
+from domain.common.enums import Freshness, SourceRole, VendorId
+from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from interfaces.mcp.validation import unexpected_failure as _unexpected_failure
+from interfaces.shared.behavior_evidence import (
+    BehaviorEvidenceCursor,
+    BehaviorMetricName,
+    behavior_evidence_cutoff,
+    behavior_metric_page,
+)
+from interfaces.shared.durable_reads import run_sync_read
+from interfaces.shared.fill_cycle_page import FillCycleCursor, FillCyclePageSize, fill_cycle_page
 
 
 def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace:
@@ -247,13 +257,22 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
         classifications: tuple[str, ...] = (),
         start: datetime | None = None,
         end: datetime | None = None,
+        subject_ids: tuple[str, ...] = (),
+        metric: BehaviorMetricName | None = None,
+        cursor: BehaviorEvidenceCursor | None = None,
     ) -> dict[str, Any]:
-        """Calculate explainable behavior metrics without an aggregate score."""
+        """Read Behavior totals, or page exact evidence for one named metric."""
 
         try:
+            if cursor is not None:
+                if metric is None:
+                    raise DataContractError("A Behavior evidence cursor requires its metric name")
+                cutoff = behavior_evidence_cutoff(cursor)
+                end = min(end, cutoff) if end is not None else cutoff
             request = BehaviorSummaryQueryInput.model_validate(
                 {
                     "case_id": case_id,
+                    "subject_ids": subject_ids,
                     "providers": providers,
                     "account_refs": account_refs,
                     "instrument_ids": instrument_ids,
@@ -266,12 +285,67 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
                     "end": end,
                 }
             )
-            return container.services.account_transactions.get_behavior_summary(
+            if metric is not None and request.end is not None:
+                request = request.model_copy(update={"end": request.end.astimezone(UTC)})
+            envelope = container.services.account_transactions.get_behavior_summary(
                 request
             ).model_dump(mode="json")
+            if metric is not None and envelope["ok"]:
+                return {**envelope, "data": behavior_metric_page(envelope["data"], metric, cursor)}
+            return envelope
         except ValidationError:
             raise
         except Exception as exc:  # noqa: BLE001
+            return _unexpected_failure(container, exc)
+
+    async def portfolio_get_fill_cycle_review(
+        provider: Literal["schwab", "moomoo", "broker"],
+        account_ref: Annotated[str, Field(min_length=1, max_length=128)],
+        provider_transaction_id: Annotated[str, Field(min_length=1, max_length=256)],
+        cursor: FillCycleCursor | None = None,
+        page_size: FillCyclePageSize = 6,
+    ) -> dict[str, Any]:
+        """Review one saved fill's cycle, fee-adjusted return and paged ledger evidence."""
+        try:
+            anchor = ProcessActivityAnchor(
+                kind="activity",
+                provider=VendorId(provider),
+                account_ref=account_ref,
+                provider_transaction_id=provider_transaction_id,
+            )
+            review = await run_sync_read(
+                container.services.account_transactions.review_fill_cycle, anchor
+            )
+            if review.anchor != anchor:
+                raise DataContractError("The saved fill identity could not be verified")
+            data = fill_cycle_page(review, cursor, page_size)
+            return ToolEnvelope.success(
+                request_id=container.context.id_generator.new(EntityIdPrefix.REQ),
+                market=None,
+                as_of=review.read_at,
+                fetched_at=review.read_at,
+                freshness=Freshness.UNKNOWN,
+                sources=(
+                    SourceReference(
+                        name="Saved broker transaction ledger",
+                        role=SourceRole.PRIMARY,
+                        retrieved_at=review.read_at,
+                    ),
+                ),
+                data=data,
+                degraded=bool(review.warning_codes),
+                warnings=(
+                    WarningInfo(
+                        code="FILL_CYCLE_LIMITATIONS",
+                        message="See the cycle's individual coverage and reconstruction notes.",
+                    ),
+                )
+                if review.warning_codes
+                else (),
+            ).model_dump(mode="json")
+        except ValidationError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - use the shared redacted envelope
             return _unexpected_failure(container, exc)
 
     def portfolio_get_unlinked_activity(
@@ -612,6 +686,7 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
 
     return SimpleNamespace(
         account_get=account_get,
+        account_get_positions=account_get_positions,
         account_list_transactions=account_list_transactions,
         portfolio_analyze=portfolio_analyze,
         portfolio_simulate_addition=portfolio_simulate_addition,
@@ -619,6 +694,7 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
         portfolio_get_performance_summary=portfolio_get_performance_summary,
         portfolio_get_retro_history=portfolio_get_retro_history,
         portfolio_get_trade_cycles=portfolio_get_trade_cycles,
+        portfolio_get_fill_cycle_review=portfolio_get_fill_cycle_review,
         portfolio_get_performance_series=portfolio_get_performance_series,
         portfolio_get_behavior_summary=portfolio_get_behavior_summary,
         portfolio_get_unlinked_activity=portfolio_get_unlinked_activity,

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from domain.common.enums import ResearchSearchEntityType
+from domain.research.memory_models import evidence_occurred_at, stable_instrument_union
 from domain.research.models import (
     DecisionRecord,
     Evidence,
@@ -46,19 +47,6 @@ class SearchDocumentProjection:
     supersedes_entity_id: str | None
 
 
-def stable_instrument_union(*groups: tuple[str, ...]) -> tuple[str, ...]:
-    """Stable de-duplicated union preserving first-seen order across groups."""
-    seen: set[str] = set()
-    out: list[str] = []
-    for group in groups:
-        for instrument_id in group:
-            if instrument_id in seen:
-                continue
-            seen.add(instrument_id)
-            out.append(instrument_id)
-    return tuple(out)
-
-
 def instrument_ids_text(instrument_ids: tuple[str, ...]) -> str:
     """Space-join raw instrument IDs for diagnostic projection only."""
     return " ".join(instrument_ids)
@@ -80,14 +68,6 @@ def evidence_body_content(evidence: Evidence) -> str:
     if evidence.structured_data_json is not None:
         return evidence.structured_data_json
     return ""
-
-
-def evidence_occurred_at(evidence: Evidence) -> datetime:
-    if evidence.published_at is not None:
-        return evidence.published_at
-    if evidence.effective_from is not None:
-        return evidence.effective_from
-    return evidence.observed_at
 
 
 def project_evidence(

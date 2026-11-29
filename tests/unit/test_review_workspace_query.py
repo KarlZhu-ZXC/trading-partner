@@ -103,7 +103,6 @@ def _build_service(
 
     review_items = MagicMock(spec=ReviewItemService)
     review_items.list_open.return_value = ()
-    review_items.list_recent.return_value = ()
     review_items.metrics.return_value = _Dumpable(
         {
             "open_count": 0,
@@ -160,6 +159,7 @@ def test_read_is_read_only_and_filters_only_exact_active_source_keys() -> None:
         batch=batch,
         known_keys=frozenset({"active-key"}),
     )
+    review_items.list_recent.side_effect = RuntimeError("Review history unavailable")
 
     result = service.read()
 

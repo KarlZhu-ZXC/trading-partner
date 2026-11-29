@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { ErrorNote, ActionButton, Badge, Card, Disclosure, Empty, FormActions, displayJson, formatDate, formatDecimal, shortId,
+import { ActionGroup, ErrorNote, ActionButton, Badge, Card, DescriptionList, Disclosure, Empty, FormActions, displayJson, formatDate, formatDecimal, shortId,
   Button,
   Input,
   Select,
@@ -10,12 +10,15 @@ import { ErrorNote, ActionButton, Badge, Card, Disclosure, Empty, FormActions, d
   Table,
   LinkButton,
 } from "../components/ui";
-import { envelopeData, listOf, postApi } from "../lib/api";
+import { envelopeData, listOf, postApi, useApi } from "../lib/api";
 import { textDash as value } from "../lib/coerce";
 import { chartResearchProvenance, type ChartResearchContext } from "../lib/chart-research-context";
+import { historicalPlanVersion, historicalTime, type HistoricalPlan } from "../lib/historical-trade-plan";
 import type { ObservationResearchSeed } from "../lib/observation-research-draft";
 
 import { PlanWorkflow } from "./plan-workflow";
+import { PriorReviewActions } from "../components/prior-review-actions";
+import { SavedTradePlan } from "../components/historical-trade-plan";
 
 type Dict = Record<string, unknown>;
 
@@ -27,13 +30,13 @@ function split(value: string): string[] {
   return value.split(/[\n,\uFF0C]/).map((item) => item.trim()).filter(Boolean);
 }
 
-function localIso(): string {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-  return now.toISOString().slice(0, 16);
+function localIso(source?: string): string {
+  const at = source ? new Date(source) : new Date();
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-function asUtc(value: string): string {
+function asUtc(value: string, original?: unknown): string {
+  if (typeof original === "string" && localIso(original) === value) return original;
   return new Date(value).toISOString();
 }
 
@@ -50,6 +53,7 @@ type ConditionDraft = {
   comparator: string;
   threshold: string;
   unit: string;
+  originalFacts?: { instrument_id: string | null; max_fact_age_seconds: number | null; event_after: string | null };
 };
 
 const EMPTY_CONDITION: ConditionDraft = {
@@ -88,7 +92,24 @@ function planCondition(condition: Dict): string {
     : `${value(condition.fact_type)} · ${value(condition.metric_key)} ${comparator ?? "—"} ${formatDecimal(condition.threshold, 4)} ${value(condition.unit, "")}`;
 }
 
-function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observationSeed, reviewRequest, chartSeed, chartReviewRequest, onEditingChange }: { subject: Dict; state: Dict; onWrite: Write; onRefresh: () => void; busy: boolean; observationSeed: ObservationResearchSeed | null; reviewRequest: number; chartSeed: ChartResearchContext | null; chartReviewRequest: number; onEditingChange: (open: boolean) => void }) {
+function SavedPlanReview({ plan }: { plan: HistoricalPlan }) {
+  const [opened, setOpened] = useState(false);
+  const { subject_id, plan_id, version } = plan;
+  const reason = useApi<{ data: { subject_id: string; plan_id: string; version: number; proposal_reason: string | null } }>(
+    `/api/research/${encodeURIComponent(subject_id)}/plans/${encodeURIComponent(plan_id)}/versions/${version}/reason`,
+    { enabled: opened },
+  );
+  const saved = reason.data?.data;
+  const verified = saved?.subject_id === subject_id && saved.plan_id === plan_id && saved.version === version;
+  return <Disclosure title={`Read Saved Plan v${version}`} onToggle={open => { if (open) setOpened(true); }}>
+    {opened && (reason.loading ? <p role="status">Reading the saved proposal reason…</p> : reason.error || !verified
+      ? <><ErrorNote>The saved proposal reason could not be verified.</ErrorNote><Button onClick={reason.refresh}>Retry Proposal Reason</Button></>
+      : <DescriptionList items={[{ label: "Saved Proposal Reason", value: saved.proposal_reason ?? "No linked proposal reason" }]} />)}
+    <SavedTradePlan plan={plan} />
+  </Disclosure>;
+}
+
+function TradePlanWorkspace({ active, subject, state, onWrite, onRefresh, busy, observationSeed, reviewRequest, chartSeed, chartReviewRequest, onEditingChange }: { active: boolean; subject: Dict; state: Dict; onWrite: Write; onRefresh: () => void; busy: boolean; observationSeed: ObservationResearchSeed | null; reviewRequest: number; chartSeed: ChartResearchContext | null; chartReviewRequest: number; onEditingChange: (open: boolean) => void }) {
   const plans = listOf<Dict>(state, "trade_plan_versions");
   const current = state.current_trade_plan && typeof state.current_trade_plan === "object" ? state.current_trade_plan as Dict : null;
   const theses = listOf<Dict>(state, "theses");
@@ -110,12 +131,44 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
   const [riskBudget, setRiskBudget] = useState("");
   const [stop, setStop] = useState("");
   const [notes, setNotes] = useState("");
+  const [changeReason, setChangeReason] = useState("");
+  const [baseVersion, setBaseVersion] = useState<{ subject: unknown; plan: unknown; version: unknown } | null>(null);
   const [conditions, setConditions] = useState<ConditionDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const subjectId = value(subject.subject_id, "");
+  const planId = value(current?.plan_id, "");
+
+  useEffect(() => {
+    function restoreComparison() {
+      const query = new URLSearchParams(window.location.search);
+      setCompareVersion(query.get("subject_id") === subjectId && query.get("plan_id") === planId
+        ? query.get("compare_plan_version") ?? "" : "");
+    }
+    restoreComparison();
+    window.addEventListener("popstate", restoreComparison);
+    return () => window.removeEventListener("popstate", restoreComparison);
+  }, [subjectId, planId]);
+
+  function selectComparison(version: string) {
+    const url = new URL(window.location.href);
+    if (version) {
+      url.searchParams.set("subject_id", subjectId);
+      url.searchParams.set("section", "trade-plan");
+      url.searchParams.set("plan_id", planId);
+      url.searchParams.set("compare_plan_version", version);
+    } else {
+      url.searchParams.delete("plan_id");
+      url.searchParams.delete("compare_plan_version");
+    }
+    window.history.pushState(window.history.state, "", url);
+    setCompareVersion(version);
+  }
 
   function openEditor(fromReview = false, fromChart = false) {
     if (editing) return;
     setError(null);
+    setChangeReason("");
+    setBaseVersion({ subject: subject.subject_id, plan: current?.plan_id ?? null, version: current?.version ?? null });
     setThesisId(value(current?.thesis_id, value(liveTheses[0]?.thesis_id, "")));
     const useSeedForNewPlan = !fromChart && sourceMatches && !current;
     const appendReviewToExisting = sourceMatches && Boolean(current) && fromReview;
@@ -123,9 +176,9 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
     setStatus(value(current?.status, "DRAFT"));
     setCurrency(value(current?.currency, "USD"));
     setReferencePrice(value(current?.reference_price, ""));
-    setReferenceAt(current?.reference_price_at ? new Date(String(current.reference_price_at)).toISOString().slice(0, 16) : localIso());
-    setValidFrom(current?.valid_from ? new Date(String(current.valid_from)).toISOString().slice(0, 16) : localIso());
-    setValidUntil(current?.valid_until ? new Date(String(current.valid_until)).toISOString().slice(0, 16) : "");
+    setReferenceAt(localIso(current?.reference_price_at ? String(current.reference_price_at) : undefined));
+    setValidFrom(localIso(current?.valid_from ? String(current.valid_from) : undefined));
+    setValidUntil(current?.valid_until ? localIso(String(current.valid_until)) : "");
     setTarget(value(current?.target_position_percent, ""));
     setMaximum(value(current?.max_position_percent, ""));
     setRiskBudget(value(current?.risk_budget_percent, ""));
@@ -135,7 +188,12 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
     const notesToAppend = importedNotes && !existingNotes.includes(importedNotes) ? importedNotes : "";
     setNotes(appendReviewToExisting ? [existingNotes, notesToAppend].filter(Boolean).join("\n\n") : value(current?.notes, useSeedForNewPlan ? importedNotes : ""));
     const existingConditions = listOf<Dict>(current ?? {}, "conditions").map((item) => ({
-      conditionCode: value(item.condition_code, ""), phase: value(item.phase, "REVIEW"), mode: value(item.mode, "MANUAL"), description: value(item.description, ""), severity: value(item.severity, "MEDIUM"), factType: value(item.fact_type, "PRICE"), metricKey: value(item.metric_key, "last_price"), comparator: value(item.comparator, "GTE"), threshold: value(item.threshold, ""), unit: value(item.unit, "USD"),
+      conditionCode: value(item.condition_code, ""), phase: value(item.phase, "REVIEW"), mode: value(item.mode, "MANUAL"), description: value(item.description, ""), severity: value(item.severity, "MEDIUM"), factType: value(item.fact_type, "PRICE"), metricKey: value(item.metric_key, "last_price"), comparator: value(item.comparator, "GTE"), threshold: value(item.threshold, ""), unit: value(item.unit, ""),
+      originalFacts: item.mode === "MONITORABLE" ? {
+        instrument_id: typeof item.instrument_id === "string" ? item.instrument_id : null,
+        max_fact_age_seconds: typeof item.max_fact_age_seconds === "number" ? item.max_fact_age_seconds : null,
+        event_after: typeof item.event_after === "string" ? item.event_after : null,
+      } : undefined,
     }));
     const importedConditions = !fromChart && sourceMatches ? seedConditionDrafts(observationSeed) : [];
     const existingConditionCodes = new Set(existingConditions.map((item) => item.conditionCode).filter(Boolean));
@@ -164,6 +222,10 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
 
   async function propose() {
     setError(null);
+    if (!baseVersion || baseVersion.subject !== subject.subject_id || baseVersion.plan !== (current?.plan_id ?? null) || baseVersion.version !== (current?.version ?? null)) {
+      setError("The saved Plan changed while this draft was open. Review the current version before proposing a revision.");
+      return;
+    }
     if (!thesisId || !instrument || !referencePrice || !target || !maximum || !riskBudget || !notes.trim()) {
       setError("Thesis, instrument, reference price, position limits, risk budget, and notes are required.");
       return;
@@ -176,16 +238,16 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
     if (invalid) { setError("Each condition needs a machine code and clear meaning; monitorable conditions also need a complete fact comparison."); return; }
     const payload: Dict = {
       kind: "trade_plan",
-      plan_id: current?.plan_id ?? null,
-      expected_version: current?.version ?? null,
+      plan_id: baseVersion.plan,
+      expected_version: baseVersion.version,
       thesis_id: thesisId,
       instrument_id: instrument.trim(),
       status,
-      valid_from: asUtc(validFrom),
-      valid_until: validUntil ? asUtc(validUntil) : null,
+      valid_from: asUtc(validFrom, current?.valid_from),
+      valid_until: validUntil ? asUtc(validUntil, current?.valid_until) : null,
       currency: currency.trim().toUpperCase(),
       reference_price: referencePrice,
-      reference_price_at: asUtc(referenceAt),
+      reference_price_at: asUtc(referenceAt, current?.reference_price_at),
       target_position_percent: target,
       max_position_percent: maximum,
       risk_budget_percent: riskBudget,
@@ -193,12 +255,13 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
       conditions: conditions.map((item) => item.mode === "MANUAL" ? {
         condition_code: item.conditionCode.trim(), phase: item.phase, mode: item.mode, description: item.description.trim(), severity: item.severity,
       } : {
-        condition_code: item.conditionCode.trim(), phase: item.phase, mode: item.mode, description: item.description.trim(), severity: item.severity, fact_type: item.factType, metric_key: item.metricKey.trim(), comparator: item.comparator, threshold: item.comparator === "OCCURRED" ? null : item.threshold, unit: item.unit.trim() || null, instrument_id: instrument.trim(),
+        condition_code: item.conditionCode.trim(), phase: item.phase, mode: item.mode, description: item.description.trim(), severity: item.severity, fact_type: item.factType, metric_key: item.metricKey.trim(), comparator: item.comparator, threshold: item.comparator === "OCCURRED" ? null : item.threshold, unit: item.unit.trim() || null,
+        ...(item.originalFacts ?? { instrument_id: instrument.trim() }),
       }),
       notes: notes.trim(),
     };
     try {
-      await onWrite("research_judgment_propose", { operation: "research_state", case_id: value(subject.subject_id), payload, proposed_by: "user", proposed_by_rationale: "Trade Plan version proposed from the local Research workspace", idempotency_key: key("trade-plan") }, "research_judgment_propose");
+      await onWrite("research_judgment_propose", { operation: "research_state", case_id: value(subject.subject_id), payload, proposed_by: "user", proposed_by_rationale: changeReason.trim() || "Trade Plan version proposed from the local Research workspace", idempotency_key: key("trade-plan") }, "research_judgment_propose");
     } catch {
       return; // onWrite already surfaced the failure; keep the editor open.
     }
@@ -206,24 +269,51 @@ function TradePlanWorkspace({ subject, state, onWrite, onRefresh, busy, observat
     onRefresh();
   }
 
-  const compared = plans.find((item) => String(item.version) === compareVersion) ?? null;
-  const diffRows = current && compared ? [
-    ["Status", compared.status, current.status], ["Reference", compared.reference_price, current.reference_price], ["Target %", compared.target_position_percent, current.target_position_percent], ["Max %", compared.max_position_percent, current.max_position_percent], ["Risk %", compared.risk_budget_percent, current.risk_budget_percent], ["Stop", compared.stop_price, current.stop_price], ["Conditions", listOf<Dict>(compared, "conditions").length, listOf<Dict>(current, "conditions").length],
+  const history = current ? plans.filter(item => item.plan_id === current.plan_id
+    && typeof item.version === "number" && item.version < Number(current.version)) : [];
+  const compared = history.find(item => String(item.version) === compareVersion);
+  const cutoff = historicalTime(current?.created_at);
+  const savedPlan = compared && cutoff !== null ? historicalPlanVersion(compared, {
+    subjectId: value(subject.subject_id, ""), planId: value(current?.plan_id, ""),
+    version: Number(compareVersion), cutoff,
+  }) : null;
+  const diffRows = current && savedPlan ? [
+    ["Status", savedPlan.status, current.status], ["Reference", savedPlan.reference_price, current.reference_price], ["Target %", savedPlan.target_position_percent, current.target_position_percent], ["Max %", savedPlan.max_position_percent, current.max_position_percent], ["Risk %", savedPlan.risk_budget_percent, current.risk_budget_percent], ["Stop", savedPlan.stop_price, current.stop_price], ["Conditions", savedPlan.conditions.length, listOf<Dict>(current, "conditions").length],
   ] : [];
 
   const monitorHandoff = current?.status === "ACTIVE" ? `/monitors?trade_plan_id=${encodeURIComponent(value(current.plan_id, ""))}&trade_plan_version=${encodeURIComponent(value(current.version, ""))}&subject_id=${encodeURIComponent(value(subject.subject_id, ""))}&instrument_id=${encodeURIComponent(value(current.instrument_id, ""))}` : "";
 
-  return <Card id="research-section-plan" className="research-trade-plan-card" kicker="POSITION INTENT" title="Trade Plan" subtitle="Versioned sizing and review conditions · non-executing" action={<div className="research-detail-actions">{current && <Badge value={`V${value(current.version)} · ${value(current.status)}`} />}{monitorHandoff && <LinkButton className="close-button" href={monitorHandoff}>Create Monitor From Plan</LinkButton>}<ActionButton onClick={openEditor}>{current ? "Propose New Version" : "Create Trade Plan"}</ActionButton></div>}>
+  return <Card id="research-section-plan" className="research-trade-plan-card" kicker="POSITION INTENT" title="Trade Plan" subtitle="Versioned sizing and review conditions · non-executing" action={<ActionGroup className="research-detail-actions" align="end">{current && <Badge value={`V${value(current.version)} · ${value(current.status)}`} />}{monitorHandoff && <LinkButton className="close-button" href={monitorHandoff}>Create Monitor From Plan</LinkButton>}<ActionButton onClick={() => openEditor()}>{current ? "Propose New Version" : "Create Trade Plan"}</ActionButton></ActionGroup>}>
     {current ? <>
       <div className="trade-plan-identity"><div><span>Instrument</span><strong>{shortId(current.instrument_id)}</strong><small>{value(current.instrument_id)}</small></div><div><span>Plan ID</span><strong>{value(current.plan_id)}</strong><small>{plans.length} persisted versions</small></div><div><span>Thesis</span><strong>{shortId(current.thesis_id)}</strong><small>{value(current.thesis_id)}</small></div><div><span>Confirmed</span><strong>{formatDate(current.created_at)}</strong><small>{value(current.confirmed_by)}</small></div></div>
       <div className="trade-plan-metrics"><div className="trade-plan-price"><span>Reference Price</span><strong>{value(current.currency, "")} {formatDecimal(current.reference_price, 4)}</strong><small>{formatDate(current.reference_price_at)}</small></div><div><span>Target Position</span><strong>{formatDecimal(current.target_position_percent, 2)}%</strong></div><div><span>Max Position</span><strong>{formatDecimal(current.max_position_percent, 2)}%</strong></div><div><span>Risk Budget</span><strong>{formatDecimal(current.risk_budget_percent, 2)}%</strong></div><div><span>Stop Price</span><strong>{current.stop_price == null ? "—" : formatDecimal(current.stop_price, 4)}</strong></div></div>
-      <PlanWorkflow key={`${value(current.plan_id)}-${value(current.version)}-${listOf<Dict>(state, "latest_revisions").map(r => value(r.revision_id)).join("-")}`} subjectId={value(subject.subject_id)} plan={current} onEdit={() => openEditor()} />
+      <PlanWorkflow active={active} key={`${value(current.plan_id)}-${value(current.version)}-${listOf<Dict>(state, "latest_revisions").map(r => value(r.revision_id)).join("-")}`} subjectId={value(subject.subject_id)} plan={current} onEdit={() => openEditor()} />
       <div className="trade-plan-conditions">{listOf<Dict>(current, "conditions").map((condition) => <article key={value(condition.condition_code)}><header><span className="mono">{value(condition.condition_code)}</span><span className="trade-plan-mode">{value(condition.phase)} · {value(condition.mode)}</span></header><strong>{value(condition.description)}</strong><small>{planCondition(condition)}</small></article>)}</div>
-      {plans.length > 1 && <div className="trade-plan-diff"><label><span>Compare with History</span><Select value={compareVersion} onChange={(event) => setCompareVersion(event.target.value)}><option value="">Select Version</option>{plans.filter((item) => item.version !== current.version).map((item) => <option value={String(item.version)} key={String(item.version)}>v{value(item.version)} · {formatDate(item.created_at)}</option>)}</Select></label>{diffRows.length > 0 && <Table><thead><tr><th>Field</th><th>Prior v{compareVersion}</th><th>Current v{value(current.version)}</th></tr></thead><tbody>{diffRows.map(([label, before, after]) => <tr key={String(label)}><th>{String(label)}</th><td>{value(before)}</td><td className={String(before) !== String(after) ? "changed" : ""}>{value(after)}</td></tr>)}</tbody></Table>}</div>}
+      {history.length > 0 && <div className="trade-plan-diff">
+        <label><span>Compare with History</span><Select value={compared ? compareVersion : ""} onChange={(event) => selectComparison(event.target.value)}>
+          <option value="">Select Version</option>
+          {history.map(item => <option value={String(item.version)} key={String(item.version)}>v{value(item.version)} · {formatDate(item.created_at)}</option>)}
+        </Select></label>
+        {diffRows.length > 0 && <Table><thead><tr><th>Field</th><th>Prior v{compareVersion}</th><th>Current v{value(current.version)}</th></tr></thead><tbody>{diffRows.map(([label, before, after]) => <tr key={String(label)}><th>{String(label)}</th><td>{value(before)}</td><td className={String(before) !== String(after) ? "changed" : ""}>{value(after)}</td></tr>)}</tbody></Table>}
+        {savedPlan ? <SavedPlanReview key={compareVersion} plan={savedPlan} /> : compared && <ErrorNote>The selected Trade Plan version could not be verified.</ErrorNote>}
+      </div>}
     </> : <div className="research-trade-plan-empty"><strong>No Confirmed Trade Plan Yet</strong><span>Select a live Thesis, then propose the first non-executing plan candidate.</span></div>}
-    {editing && <div className="continuity-editor"><div className="research-form-grid"><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Bound Thesis</span><Select required value={thesisId} onChange={(event) => setThesisId(event.target.value)}><option value="">Select One</option>{liveTheses.map((item) => <option value={value(item.thesis_id)} key={value(item.thesis_id)}>{value(item.title)} · {shortId(item.thesis_id)}</option>)}</Select></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Plan Status</span><Select required value={status} onChange={(event) => setStatus(event.target.value)}>{["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"].map((item) => <option key={item}>{item}</option>)}</Select></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Execution / Position Instrument</span><Input required value={instrument} onChange={(event) => setInstrument(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Currency</span><Input required value={currency} onChange={(event) => setCurrency(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Reference Price</span><Input required type="number" step="any" value={referencePrice} onChange={(event) => setReferencePrice(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Reference Price Time</span><Input required type="datetime-local" value={referenceAt} onChange={(event) => setReferenceAt(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Valid From</span><Input required type="datetime-local" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} /></label><label className="research-field"><span>Valid Until</span><Input type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Target Position %</span><Input required type="number" min="0" max="100" step="any" value={target} onChange={(event) => setTarget(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Max Position %</span><Input required type="number" min="0" max="100" step="any" value={maximum} onChange={(event) => setMaximum(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Risk Budget %</span><Input required type="number" min="0" max="100" step="any" value={riskBudget} onChange={(event) => setRiskBudget(event.target.value)} /></label><label className="research-field"><span>Stop Price</span><Input type="number" step="any" value={stop} onChange={(event) => setStop(event.target.value)} /></label><label className="research-field research-field-wide"><span><b className="required-mark" aria-hidden="true">*</b>Plan Notes</span><Textarea required rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} /></label></div>
+    {current && <PriorReviewActions key={JSON.stringify([subjectId, planId, current.version])}
+      subject={subjectId} instrument={value(current.instrument_id, "")} target="plan" draft={editing ? changeReason : ""}
+      locked={busy || (editing && (baseVersion?.subject !== subject.subject_id || baseVersion?.plan !== current.plan_id
+        || baseVersion?.version !== current.version || instrument.trim() !== current.instrument_id))}
+      onAppend={reason => {
+        if (!editing) openEditor();
+        setChangeReason(existing => [existing.trimEnd(), reason].filter(Boolean).join("\n\n"));
+      }} />}
+    {editing && <div className="continuity-editor">
+      {current && <label className="research-field"><span>Reason for This Revision</span>
+        <Textarea maxLength={4000} value={changeReason} onChange={event => setChangeReason(event.target.value)}
+          placeholder="What changed since the previous Plan?" /></label>}
+      <div className="research-form-grid"><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Bound Thesis</span><Select required value={thesisId} onChange={(event) => setThesisId(event.target.value)}><option value="">Select One</option>{liveTheses.map((item) => <option value={value(item.thesis_id)} key={value(item.thesis_id)}>{value(item.title)} · {shortId(item.thesis_id)}</option>)}</Select></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Plan Status</span><Select required value={status} onChange={(event) => setStatus(event.target.value)}>{["DRAFT", "ACTIVE", "PAUSED", "ARCHIVED"].map((item) => <option key={item}>{item}</option>)}</Select></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Execution / Position Instrument</span><Input required value={instrument} onChange={(event) => setInstrument(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Currency</span><Input required value={currency} onChange={(event) => setCurrency(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Reference Price</span><Input required type="number" step="any" value={referencePrice} onChange={(event) => setReferencePrice(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Reference Price Time</span><Input required type="datetime-local" value={referenceAt} onChange={(event) => setReferenceAt(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Valid From</span><Input required type="datetime-local" value={validFrom} onChange={(event) => setValidFrom(event.target.value)} /></label><label className="research-field"><span>Valid Until</span><Input type="datetime-local" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Target Position %</span><Input required type="number" min="0" max="100" step="any" value={target} onChange={(event) => setTarget(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Max Position %</span><Input required type="number" min="0" max="100" step="any" value={maximum} onChange={(event) => setMaximum(event.target.value)} /></label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Risk Budget %</span><Input required type="number" min="0" max="100" step="any" value={riskBudget} onChange={(event) => setRiskBudget(event.target.value)} /></label><label className="research-field"><span>Stop Price</span><Input type="number" step="any" value={stop} onChange={(event) => setStop(event.target.value)} /></label><label className="research-field research-field-wide"><span><b className="required-mark" aria-hidden="true">*</b>Plan Notes</span><Textarea required rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} /></label></div>
       <div className="continuity-heading"><strong>{status === "ACTIVE" && <b className="required-mark" aria-hidden="true">*</b>}Plan Conditions</strong><Button type="button" className="close-button" onClick={() => setConditions((items) => [...items, { ...EMPTY_CONDITION }])}>Add Condition</Button></div>{conditions.map((item, index) => <div className="trade-plan-condition-editor" key={`${index}-${item.conditionCode}`}><Input required aria-label="Condition Code" placeholder="CONDITION_CODE" value={item.conditionCode} onChange={(event) => updateCondition(index, "conditionCode", event.target.value)} /><Select required aria-label="Phase" value={item.phase} onChange={(event) => updateCondition(index, "phase", event.target.value)}>{["ENTRY", "SCALE", "EXIT", "INVALIDATION", "REVIEW"].map((option) => <option key={option}>{option}</option>)}</Select><Select required aria-label="Mode" value={item.mode} onChange={(event) => updateCondition(index, "mode", event.target.value)}>{["MANUAL", "MONITORABLE"].map((option) => <option key={option}>{option}</option>)}</Select><Select required aria-label="Severity" value={item.severity} onChange={(event) => updateCondition(index, "severity", event.target.value)}>{["INFO", "MEDIUM", "HIGH"].map((option) => <option key={option}>{option}</option>)}</Select><Textarea required aria-label="Condition Meaning" placeholder="Specific, understandable condition meaning" value={item.description} onChange={(event) => updateCondition(index, "description", event.target.value)} />{item.mode === "MONITORABLE" && <><Select required aria-label="Fact Type" value={item.factType} onChange={(event) => updateCondition(index, "factType", event.target.value)}>{["PRICE", "VOLUME", "TECHNICAL", "FUNDAMENTAL", "COMPANY_EVENT", "MACRO", "SENTIMENT", "THESIS_STATE", "PORTFOLIO_RISK"].map((option) => <option key={option}>{option}</option>)}</Select><Input required aria-label="Metric Key" value={item.metricKey} onChange={(event) => updateCondition(index, "metricKey", event.target.value)} /><Select required aria-label="Comparator" value={item.comparator} onChange={(event) => updateCondition(index, "comparator", event.target.value)}>{["GT", "GTE", "LT", "LTE", "EQ", "OCCURRED"].map((option) => <option key={option}>{option}</option>)}</Select><Input required={item.comparator !== "OCCURRED"} aria-label="Threshold" type="number" step="any" disabled={item.comparator === "OCCURRED"} value={item.threshold} onChange={(event) => updateCondition(index, "threshold", event.target.value)} /><Input aria-label="Unit" value={item.unit} onChange={(event) => updateCondition(index, "unit", event.target.value)} /></>}<Button type="button" className="close-button warning-text" onClick={() => setConditions((items) => items.filter((_, itemIndex) => itemIndex !== index))}>Remove</Button></div>)}
-      <ErrorNote role="alert">{error}</ErrorNote><FormActions className="research-form-actions"><ActionButton busy={busy} onClick={() => { void propose(); }}>Propose Trade Plan Candidate</ActionButton><Button type="button" className="close-button" onClick={() => setEditing(false)}>Cancel</Button></FormActions><p className="trade-plan-disclaimer">This only creates a pending candidate; explicitly confirm it in Review Queue above to make it a new version.</p></div>}
+      <ErrorNote role="alert">{error}</ErrorNote><FormActions className="research-form-actions"><Button type="button" className="close-button" onClick={() => setEditing(false)}>Cancel</Button>
+<ActionButton busy={busy} onClick={() => { void propose(); }} primary>Propose Trade Plan Candidate</ActionButton></FormActions><p className="trade-plan-disclaimer">This only creates a pending candidate; explicitly confirm it in Review Queue above to make it a new version.</p></div>}
   </Card>;
 }
 
@@ -271,9 +361,10 @@ function ResearchMemoryWorkspace({ subject, onWrite, busy }: { subject: Dict; on
   }
 
   const items = listOf<Dict>(timeline, "items");
-  return <Card className={`research-memory-card research-collapsible-card${expanded ? " expanded" : ""}`} kicker="DURABLE MEMORY" title="Research History" subtitle="Timeline, journal entries, and confirmed decisions" action={<div className="research-detail-actions">{expanded && <><Button className="close-button" type="button" onClick={() => setMode("journal")}>Add Journal Entry</Button><Button className="close-button" type="button" onClick={() => setMode("decision")}>Record Decision</Button></>}<Button className="research-collapse-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "Collapse" : `Expand${timeline ? ` · ${items.length}` : ""}`}<ChevronDown aria-hidden="true" /></Button></div>}>
+  return <Card className={`research-memory-card research-collapsible-card${expanded ? " expanded" : ""}`} kicker="DURABLE MEMORY" title="Research History" subtitle="Timeline, journal entries, and confirmed decisions" action={<ActionGroup className="research-detail-actions" align="end">{expanded && <><Button className="close-button" type="button" onClick={() => setMode("journal")}>Add Journal Entry</Button><Button className="close-button" type="button" onClick={() => setMode("decision")}>Record Decision</Button></>}<Button className="research-collapse-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "Collapse" : `Expand${timeline ? ` · ${items.length}` : ""}`}<ChevronDown aria-hidden="true" /></Button></ActionGroup>}>
     {!expanded ? <p className="research-collapsed-hint">Durable journal entries, decisions, and the full subject timeline are hidden by default.</p> : <>
-    {mode && <div className="continuity-editor"><div className="research-form-grid"><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "Entry Type" : "Decision Type"}</span>{mode === "journal" ? <Select required value={entryType} onChange={(event) => setEntryType(event.target.value)}>{["note", "observation", "reflection", "postmortem", "question"].map((item) => <option key={item}>{item}</option>)}</Select> : <Select required value={decisionType} onChange={(event) => setDecisionType(event.target.value)}>{["watch", "no_action", "initiate_intent", "add_intent", "hold", "reduce_intent", "exit_intent", "avoid", "research_more"].map((item) => <option key={item}>{item}</option>)}</Select>}</label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Title</span><Input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="research-field research-field-wide"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "Body (Markdown)" : "Decision Rationale"}</span><Textarea required rows={5} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><FormActions className="research-form-actions"><ActionButton busy={busy} onClick={() => { void submit(); }}>Save</ActionButton><Button className="close-button" type="button" onClick={() => setMode(null)}>Cancel</Button></FormActions></div>}
+    {mode && <div className="continuity-editor"><div className="research-form-grid"><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "Entry Type" : "Decision Type"}</span>{mode === "journal" ? <Select required value={entryType} onChange={(event) => setEntryType(event.target.value)}>{["note", "observation", "reflection", "postmortem", "question"].map((item) => <option key={item}>{item}</option>)}</Select> : <Select required value={decisionType} onChange={(event) => setDecisionType(event.target.value)}>{["watch", "no_action", "initiate_intent", "add_intent", "hold", "reduce_intent", "exit_intent", "avoid", "research_more"].map((item) => <option key={item}>{item}</option>)}</Select>}</label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Title</span><Input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="research-field research-field-wide"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "Body (Markdown)" : "Decision Rationale"}</span><Textarea required rows={5} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><FormActions className="research-form-actions"><Button className="close-button" type="button" onClick={() => setMode(null)}>Cancel</Button>
+<ActionButton busy={busy} onClick={() => { void submit(); }} primary>Save</ActionButton></FormActions></div>}
     <ErrorNote>{error}</ErrorNote>{loading ? <Empty>Loading timeline…</Empty> : items.length === 0 ? <Empty>No timeline records yet.</Empty> : <div className="research-timeline">{items.map((item) => <article key={value(item.entity_id)}><div><Badge value={value(item.entity_type).toUpperCase()} /><time>{formatDate(item.occurred_at)}</time></div><strong>{value(item.title)}</strong><p>{value(item.summary)}</p><small className="mono">{value(item.entity_id)}{item.source_name ? ` · ${value(item.source_name)}` : ""}</small></article>)}</div>}
     </>}
   </Card>;
@@ -332,7 +423,7 @@ function ChallengeWorkspace({ subject }: { subject: Dict }) {
 export function ResearchContinuity({ activeModule, subject, state, onWrite, onRefresh, busy, observationSeed, planReviewRequest, chartSeed, chartReviewRequest, onPlanEditingChange }: { activeModule: string; subject: Dict; state: Dict; onWrite: Write; onRefresh: () => void; busy: boolean; observationSeed: ObservationResearchSeed | null; planReviewRequest: number; chartSeed: ChartResearchContext | null; chartReviewRequest: number; onPlanEditingChange: (open: boolean) => void }) {
   return <>
     <section id="research-panel-trade-plan" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-trade-plan" hidden={activeModule !== "trade-plan"}>
-    <TradePlanWorkspace subject={subject} state={state} onWrite={onWrite} onRefresh={onRefresh} busy={busy} observationSeed={observationSeed} reviewRequest={planReviewRequest} chartSeed={chartSeed} chartReviewRequest={chartReviewRequest} onEditingChange={onPlanEditingChange} />
+    <TradePlanWorkspace active={activeModule === "trade-plan"} subject={subject} state={state} onWrite={onWrite} onRefresh={onRefresh} busy={busy} observationSeed={observationSeed} reviewRequest={planReviewRequest} chartSeed={chartSeed} chartReviewRequest={chartReviewRequest} onEditingChange={onPlanEditingChange} />
     </section>
     <section id="research-panel-history" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-history" hidden={activeModule !== "history"}>
     <ResearchMemoryWorkspace subject={subject} onWrite={onWrite} busy={busy} />

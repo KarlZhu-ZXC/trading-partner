@@ -146,18 +146,12 @@ class SqlAlchemyAgentPendingActionRepository:
                 return existing
             raise IdempotencyConflict("Agent pending action id was reused") from exc
 
-    # ``create`` is intentionally a small compatibility alias for service code
-    # that treats all Agent durable records as repository aggregates.
-    create = create_pending_action
-
     def get_pending_action(self, action_id: str) -> AgentPendingAction | None:
         with Session(self._engine) as session:
             row = session.get(AgentPendingActionRow, action_id)
             return None if row is None else _pending(row)
 
-    get = get_pending_action
-
-    def get_pending_action_by_token_sha256(
+    def get_by_token_sha256(
         self,
         token_sha256: str,
     ) -> AgentPendingAction | None:
@@ -171,38 +165,28 @@ class SqlAlchemyAgentPendingActionRepository:
             )
             return None if row is None else _pending(row)
 
-    get_by_token_sha256 = get_pending_action_by_token_sha256
-
     def transition_exact(
         self,
         action_id: str,
-        status: AgentPendingActionStatus | None = None,
+        status: AgentPendingActionStatus,
         *,
-        target_status: AgentPendingActionStatus | None = None,
-        arguments_sha256: str | None = None,
-        arguments_hash: str | None = None,
-        channel: AgentChannel | None = None,
-        principal: str | None = None,
-        expected_version: int = 1,
+        arguments_sha256: str,
+        channel: AgentChannel,
+        principal: str,
+        expected_version: int,
         token_sha256: str | None = None,
-        token_hash: str | None = None,
         result_receipt_json: str | None = None,
         now: datetime | None = None,
     ) -> AgentPendingAction:
-        target = target_status or status
-        if target is None:
+        if status is None:
             raise DataContractError("pending action transition status is required")
-        if arguments_sha256 is None:
-            arguments_sha256 = arguments_hash
         if arguments_sha256 is None:
             raise DataContractError("pending action transition hash is required")
         if channel is None or principal is None:
             raise DataContractError("pending action transition identity is required")
-        if token_sha256 is None:
-            token_sha256 = token_hash
         if type(expected_version) is not int or expected_version < 1:
             raise DataContractError("expected_version must be a positive integer")
-        if not isinstance(target, AgentPendingActionStatus):
+        if not isinstance(status, AgentPendingActionStatus):
             raise DataContractError("pending action transition status is invalid")
         if not isinstance(channel, AgentChannel):
             raise DataContractError("pending action transition channel is invalid")
@@ -236,13 +220,13 @@ class SqlAlchemyAgentPendingActionRepository:
                 retryable=False,
                 code="AGENT_PENDING_ACTION_TOKEN_MISMATCH",
             )
-        if target not in _ALLOWED_TRANSITIONS[current.status]:
+        if status not in _ALLOWED_TRANSITIONS[current.status]:
             raise PersistenceError(
                 "Agent pending action transition is not allowed",
-                details={"from": current.status.value, "to": target.value},
+                details={"from": current.status.value, "to": status.value},
                 retryable=False,
             )
-        if target is not AgentPendingActionStatus.EXPIRED and timestamp >= current.expires_at:
+        if status is not AgentPendingActionStatus.EXPIRED and timestamp >= current.expires_at:
             # Mark expiry through the same version gate before reporting it.  A
             # caller cannot race an expired confirmation back into CONFIRMED.
             self._expire_if_current(current, timestamp)
@@ -265,7 +249,7 @@ class SqlAlchemyAgentPendingActionRepository:
                     AgentPendingActionRow.status == current.status.value,
                 )
                 .values(
-                    status=target.value,
+                    status=status.value,
                     version=expected_version + 1,
                     updated_at=timestamp.isoformat(),
                     result_receipt_json=(
@@ -565,7 +549,3 @@ class SqlAlchemyAgentPendingActionRepository:
                 row.updated_at = timestamp.isoformat()
             session.commit()
             return len(rows)
-
-
-# Shorter import name used by some composition code.
-AgentPendingActionRepositorySqlAlchemy = SqlAlchemyAgentPendingActionRepository

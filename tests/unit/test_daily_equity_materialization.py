@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 from application.dto.daily_equity import (
@@ -166,6 +167,30 @@ def test_shadow_and_dry_run_do_not_write_projection_rows() -> None:
     assert repository.list() == ()
 
 
+def test_backfill_previews_only_missing_saved_broker_nav_and_can_be_repeated() -> None:
+    repository, original, snapshots = _service()
+    existing = _snapshot("existing", 0, "100")
+    missing = _snapshot("missing", 1, "105")
+    no_nav = _snapshot("no-nav", 2, None)
+    other_provider = replace(_snapshot("other-provider", 1, "40"), provider=VendorId.MOOMOO)
+    for source in (existing, missing, no_nav, other_provider):
+        snapshots.append_account(source)
+    original.materialize(snapshots=(existing,), mode="PERSIST")
+    now = ORIGIN + timedelta(days=3)
+    service = DailyEquityMaterializationService(repository, snapshot_repository=snapshots,
+                                                clock=_Clock(now))
+    scope = {"provider": VendorId.SCHWAB, "start": ORIGIN, "end": now}
+    preview = service.backfill_missing(**scope)
+    assert preview.source_snapshot_ids == (missing.snapshot_id,)
+    assert preview.would_insert_count == 1
+    assert len(repository.list()) == 1
+    assert service.backfill_missing(**scope, apply=True).inserted_count == 1
+    assert service.backfill_missing(**scope, apply=True).inserted_count == 0
+    assert {row.source_snapshot_id: row.equity_value for row in repository.list()} == {
+        existing.snapshot_id: existing.net_assets, missing.snapshot_id: missing.net_assets,
+    }
+
+
 def test_activation_epoch_marks_pre_activation_rows_retrospective() -> None:
     repository, service, snapshots = _service()
     pre = _snapshot("source_pre", -2, "90")
@@ -216,3 +241,19 @@ def test_daily_equity_dto_preserves_source_ref_and_shadow_receipt_counts() -> No
     assert value.source_snapshot_id == "source_dto"
     assert value.equity_value == Decimal("100")
     assert receipt_dto.would_insert_count == 1
+
+
+def test_history_matches_offset_instants_and_respects_microseconds_before_limit() -> None:
+    repository, service, snapshots = _service()
+    source = _snapshot("older", 0, "1000")
+    eastern = ORIGIN.astimezone(timezone(timedelta(hours=8))) + timedelta(microseconds=1)
+    next_point = replace(source, snapshot_id="newer", account_as_of=eastern, fetched_at=eastern)
+    for row in (next_point, source):
+        snapshots.append_account(row)
+    service.materialize(snapshots=(next_point, source), mode="PERSIST", transactions=())
+    lower = ORIGIN + timedelta(microseconds=1)
+    actual = repository.list(start=lower, end=lower, limit=1)
+    assert [row.source_snapshot_id for row in actual] == ["newer"]
+    assert [
+        row.source_snapshot_id for row in repository.list(start=ORIGIN, end=lower, limit=1)
+    ] == ["older"]

@@ -31,6 +31,7 @@ class AccountSnapshotRow(Base):
     buying_power: Mapped[str | None] = mapped_column(Text)
     net_assets: Mapped[str | None] = mapped_column(Text)
     margin_used: Mapped[str | None] = mapped_column(Text)
+    funds_details_json: Mapped[str | None] = mapped_column(Text)
     open_orders_json: Mapped[str] = mapped_column(Text, nullable=False)
     degraded: Mapped[int] = mapped_column(Integer, nullable=False)
     warning_codes_json: Mapped[str] = mapped_column(Text, nullable=False)

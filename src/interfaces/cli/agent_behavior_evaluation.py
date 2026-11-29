@@ -264,14 +264,11 @@ class _PendingRepository:
     def get_pending_action(self, action_id: str) -> AgentPendingAction | None:
         return self.actions.get(action_id)
 
-    def get_pending_action_by_token_sha256(self, token_sha256: str) -> AgentPendingAction | None:
+    def get_by_token_sha256(self, token_sha256: str) -> AgentPendingAction | None:
         return next(
             (value for value in self.actions.values() if value.token_sha256 == token_sha256),
             None,
         )
-
-    def get_by_token_sha256(self, token_sha256: str) -> AgentPendingAction | None:
-        return self.get_pending_action_by_token_sha256(token_sha256)
 
     def transition_exact(
         self,

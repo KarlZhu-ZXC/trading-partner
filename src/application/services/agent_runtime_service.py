@@ -19,6 +19,7 @@ from application.dto.agent import (
     AgentTurnResult,
     EphemeralContext,
 )
+from application.dto.association_runtime import AssociationRequestReceipt, AssociationResultReceipt
 from application.dto.copilot_research import ResearchPhase, ResearchStopReason
 from application.dto.research_presentation import ResearchAnswerPresentation
 from application.ports.agent_action_gateway import AgentPendingActionGateway
@@ -67,6 +68,11 @@ from application.services.agent_runtime_receipts import (
     tool_error,
 )
 from application.services.agent_runtime_tools import AgentRuntimeToolHandler
+from application.services.association_finalization import (
+    ASSOCIATION_SYSTEM_PROMPT,
+    finalize_association,
+)
+from application.services.association_suggestion_service import AssociationSuggestionService
 from application.services.copilot_research_budget import ResearchBudget, ResearchBudgetExhausted
 from application.services.copilot_research_evidence import (
     guard_research_answer,
@@ -282,6 +288,7 @@ class AgentRuntimeService:
         telemetry: Telemetry | None = None,
         turn_lock_factory: Callable[[str], AgentTurnLock] | None = None,
         question_research: QuestionResearchService | None = None,
+        association_suggestions: AssociationSuggestionService | None = None,
         max_tool_rounds: int = 6,
         max_tool_result_bytes: int = 64_000,
     ) -> None:
@@ -308,6 +315,7 @@ class AgentRuntimeService:
         self._max_tool_result_bytes = max_tool_result_bytes
         self._model_execution = AgentModelExecution()
         self._question_research = question_research
+        self._association_suggestions = association_suggestions
         # Conversation turns are serialized at the core boundary so Console and
         # other callers cannot append interleaved messages.
         self._conversation_locks: dict[str, asyncio.Lock] = {}
@@ -915,6 +923,14 @@ class AgentRuntimeService:
             request.content
         ) > 64_000:
             raise DataContractError("Agent user message must contain text or an image")
+        association_context = None
+        association_result = None
+        if request.association_context_token is not None:
+            if self._association_suggestions is None or request.research_mode != "research":
+                raise DataContractError("Association suggestions are unavailable")
+            association_context = self._association_suggestions.resolve(
+                request.association_context_token, request.content, request.owner_principal
+            )
         question_context = None
         if request.question_context_token is not None:
             if self._question_research is None or request.research_mode == "standard":
@@ -948,6 +964,8 @@ class AgentRuntimeService:
             model_tools = (
                 _RESEARCH_TOOLS if self._web_search_provider is not None else _RESEARCH_CORE_TOOLS
             )
+        if association_context is not None:
+            model_tools = ()
         fallback_read_only = research_budget is not None
         if request.reasoning_effort not in {None, "low", "medium", "high", "max"}:
             raise DataContractError("Agent reasoning effort is unavailable")
@@ -965,17 +983,53 @@ class AgentRuntimeService:
             question_context = self._question_research.resolve(
                 request.question_context_token, request.content
             )
+        association_request = None
+        if association_context is not None:
+            assert self._association_suggestions is not None
+            assert request.association_context_token is not None
+            association_context = self._association_suggestions.resolve(
+                request.association_context_token, request.content, request.owner_principal
+            )
+            if (
+                not selected_model
+                or selected_model != request.model
+                or model_id != request.model_id
+            ):
+                raise DataContractError("Association model selection changed")
+            association_request = AssociationRequestReceipt(
+                context=association_context,
+                provider_id=model_id,
+                model=selected_model,
+                reasoning_effort=request.reasoning_effort,
+                private_content_authorized=request.private_content_authorized,
+                contributor_training_opt_in=request.contributor_training_opt_in,
+            )
         stored_attachments = self._store_attachments(request.attachments)
+        new_user_message_id = self._id_generator.new(EntityIdPrefix.AGENT_MESSAGE)
         candidate_message = AgentMessage(
-            message_id=self._id_generator.new(EntityIdPrefix.AGENT_MESSAGE),
+            message_id=new_user_message_id,
             conversation_id=conversation.conversation_id,
             role=AgentMessageRole.USER,
             content=request.content,
             channel=request.channel,
-            external_message_ref=request.external_message_ref,
+            external_message_ref=(
+                f"association:{new_user_message_id}"
+                if association_context is not None
+                else request.external_message_ref
+            ),
             attachments=stored_attachments,
             model_receipt_json=(
-                json.dumps({"research": research_budget.snapshot().model_dump()})
+                json.dumps(
+                    {
+                        "research": research_budget.snapshot().model_dump(),
+                        **(
+                            {"association": association_request.model_dump(mode="json")}
+                            if association_request is not None
+                            else {}
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
                 if research_budget is not None
                 else None
             ),
@@ -1031,17 +1085,25 @@ class AgentRuntimeService:
             request.conversation_id,
             request.owner_principal,
         )
-        messages = self._context.model_messages(
-            conversation=conversation,
-            system_prompt=self._system_prompt,
-        )
-        preferences_message = self._preferences_message(request.owner_principal)
-        if preferences_message is not None:
-            messages.append(preferences_message)
-        if request.ephemeral_context is not None:
-            if not isinstance(request.ephemeral_context, EphemeralContext):
-                raise DataContractError("Agent ephemeral context has an invalid type")
-            messages.append(_ephemeral_context_message(request.ephemeral_context))
+        if association_context is not None:
+            if turn is None:
+                raise DataContractError("Association suggestions require durable turn storage")
+            messages = [
+                ModelMessage(role="system", content=ASSOCIATION_SYSTEM_PROMPT),
+                ModelMessage(role="user", content=request.content),
+            ]
+        else:
+            messages = self._context.model_messages(
+                conversation=conversation,
+                system_prompt=self._system_prompt,
+            )
+            preferences_message = self._preferences_message(request.owner_principal)
+            if preferences_message is not None:
+                messages.append(preferences_message)
+            if request.ephemeral_context is not None:
+                if not isinstance(request.ephemeral_context, EphemeralContext):
+                    raise DataContractError("Agent ephemeral context has an invalid type")
+                messages.append(_ephemeral_context_message(request.ephemeral_context))
         receipts: list[AgentToolReceipt] = []
         tool_trace: list[str] = []
         artifact_urls: list[str] = []
@@ -1093,7 +1155,13 @@ class AgentRuntimeService:
                 model_request = ModelRequest(
                     messages=(
                         *messages,
-                        *_research_catalog_messages(research_budget, receipts, tool_payloads),
+                        *(
+                            ()
+                            if association_context is not None
+                            else _research_catalog_messages(
+                                research_budget, receipts, tool_payloads
+                            )
+                        ),
                     ),
                     tools=model_tools,
                     session_id=conversation.conversation_id,
@@ -1177,6 +1245,10 @@ class AgentRuntimeService:
                         raise
                 self._check_cancelled(turn.turn_id if turn is not None else None)
                 model_responses.append(response)
+                if association_context is not None and response.tool_calls:
+                    raise DataContractError(
+                        "Association tools are unavailable", code="ASSOCIATION_RESULT_INVALID"
+                    )
                 if not response.tool_calls:
                     final_response = response
                     if research_budget is not None:
@@ -1416,6 +1488,10 @@ class AgentRuntimeService:
                         )
                         await finish_tool_call(call, outcome)
         except ResearchBudgetExhausted as exhausted:
+            if association_context is not None:
+                raise DataContractError(
+                    "Association budget was exhausted", code="ASSOCIATION_RESULT_INVALID"
+                ) from None
             research_stop = exhausted.reason
             final_response = ModelResponse(
                 text="研究达到本轮预算，已停止。已完成的读取记录已保留；证据不足处不作结论。",
@@ -1481,11 +1557,16 @@ class AgentRuntimeService:
                 research_budget.stop_step("CHALLENGE")
                 research_extra_gaps.append("CHALLENGE_UNAVAILABLE")
         await research_progress("CHECKING")
-        answer_envelope = (
-            parse_research_answer(final_response.text)
-            if research_budget is not None
-            else parse_agent_answer(final_response.text)
-        )
+        if association_context is not None:
+            association_result, answer_envelope = finalize_association(
+                final_response, association_context
+            )
+        else:
+            answer_envelope = (
+                parse_research_answer(final_response.text)
+                if research_budget is not None
+                else parse_agent_answer(final_response.text)
+            )
         final_response = replace(
             final_response,
             text=render_agent_answer(answer_envelope),
@@ -1548,7 +1629,7 @@ class AgentRuntimeService:
             except Exception:  # noqa: BLE001 - retain safe marked answer on repair failure
                 pass
         final_response = replace(final_response, text=evidence_guard.text)
-        if research_budget is not None:
+        if research_budget is not None and association_context is None:
             finalized = finalize_research_answer(
                 final_response=final_response,
                 answer_envelope=answer_envelope,
@@ -1587,6 +1668,38 @@ class AgentRuntimeService:
                     },
                 ),
             )
+        if association_context is not None:
+            assert research_budget is not None
+            research_summary = research_budget.snapshot(
+                phase="FINISHED",
+                stop_reason="COMPLETED",
+                evidence_status="NOT_CHECKED",
+                gaps=["HUMAN_REVIEW_REQUIRED"],
+            ).model_dump()
+            await self._emit_event(
+                event_sink,
+                AgentTurnEvent(
+                    type="research_progress",
+                    data={
+                        "conversation_id": conversation.conversation_id,
+                        "turn_id": turn.turn_id if turn else None,
+                        "research": research_summary,
+                    },
+                ),
+            )
+            await self._emit_event(
+                event_sink,
+                AgentTurnEvent(
+                    type="text_delta",
+                    data={
+                        "conversation_id": conversation.conversation_id,
+                        "turn_id": turn.turn_id if turn else None,
+                        "text": final_response.text,
+                        "delta": final_response.text,
+                    },
+                ),
+            )
+        self._check_cancelled(turn.turn_id if turn is not None else None)
         combined_web_urls = tuple(
             dict.fromkeys((*final_response.web_source_urls, *sidecar_web_source_urls))
         )[:20]
@@ -1609,8 +1722,8 @@ class AgentRuntimeService:
                 # external reference and remains absent for Console turns that
                 # do not provide one.
                 external_message_ref=(
-                    f"{request.external_message_ref}:assistant"
-                    if request.external_message_ref is not None
+                    f"{user_message.external_message_ref}:assistant"
+                    if user_message.external_message_ref is not None
                     else None
                 ),
                 model=final_response.model,
@@ -1639,6 +1752,21 @@ class AgentRuntimeService:
                     additional_web_source_urls=tuple(sidecar_web_source_urls),
                     research=research_summary,
                     research_presentation=research_presentation,
+                    association=(
+                        AssociationResultReceipt(
+                            context=association_context,
+                            provider_id=model_id,
+                            model=selected_model or "",
+                            reasoning_effort=request.reasoning_effort,
+                            user_message_id=user_message.message_id,
+                            turn_id=turn.turn_id,
+                            result=association_result,
+                        )
+                        if association_result is not None
+                        and association_context is not None
+                        and turn is not None
+                        else None
+                    ),
                 ),
                 created_at=self._clock.now(),
             )
@@ -1848,7 +1976,7 @@ def _research_catalog_messages(
                 "多个ref会分别生成事实块；程序会按引用生成完整事实与时间口径，不要复写目录。也兼容逐字复制目录条目。"
                 "只选择回答问题所需的事实，单个事实已包含币种、时间、来源等上下文，"
                 "不要再为同一上下文逐个列块；解释保持简洁，不在正文写引用路径。"
-                "解释写成INFERENCE，缺失说明写成GAP；可附多个有效ref。解释需要数字或日期时，"
+                "解释写成INFERENCE，缺失说明写成GAP；可附多个有效ref。所有非事实块（包括SUMMARY和NEXT_STEP）出现数字、日期或报告期间时，"
                 "在相应位置写@evidence(目录中的完整ref)，可省略evidence_refs（程序会从标记提取），"
                 "程序会填入该字段及完整上下文；不要自行复述数字或日期。"
                 '两种格式不要混用：事实示例为{"kind":"FACT","text":"@evidence",'

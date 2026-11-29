@@ -1,10 +1,11 @@
 .button { min-height:var(--control-height); display:inline-flex; align-items:center; justify-content:center; gap:var(--space-2); padding:var(--space-2) var(--space-3); border:1px solid var(--line-strong); border-radius:var(--radius-control); font:600 var(--text-label)/1.3 var(--font-ui); color:var(--ink); background:var(--panel-solid); cursor:pointer; text-decoration:none; transition:background var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-fast); white-space:nowrap; }
 .button svg { width:16px; height:16px; flex-shrink:0; }
+.wrap { min-width:0; max-width:100%; white-space:normal; }
 .button:hover { border-color:var(--accent); background:var(--hover); }
 .button[aria-pressed="true"] { color:var(--accent); border-color:var(--active-border); background:var(--active-bg); }
 .button:focus-visible,.input:focus-visible,.row:focus-visible,.textLink:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); box-shadow:var(--shadow-control); }
-.primary:hover { background:var(--accent-hover); color:var(--on-accent); }
+.primary { background:var(--primary-bg); border-color:var(--primary-bg); color:var(--primary-ink); box-shadow:var(--shadow-control); }
+.primary:hover { background:var(--primary-hover); color:var(--primary-ink); }
 .secondary { background:var(--surface-subtle); }
 .danger { color:var(--red); border-color:var(--danger-border); background:var(--danger-bg); }
 .button:disabled { opacity:.48; cursor:not-allowed; box-shadow:none; }
@@ -25,7 +26,7 @@
 .textarea { resize:vertical; min-height:100px; }
 .field { display:grid; gap:var(--space-2); min-width:0; }
 .field > span { font-size:var(--text-label); color:var(--muted); }
-.filterBar { position:relative; z-index:2; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:var(--space-3); align-items:end; padding:var(--space-4); background:var(--panel-solid); border:1px solid var(--line); border-radius:var(--radius-panel); }
+.filterBar { position:relative; z-index:2; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:var(--space-3); align-items:end; padding:var(--space-3); background:var(--panel-solid); border:1px solid var(--line); border-radius:var(--radius-panel); }
 .row { display:block; width:100%; min-width:0; text-align:left; padding:var(--space-3); border:1px solid var(--line); border-radius:var(--radius-control); color:var(--ink); background:var(--panel-solid); cursor:pointer; transition:background var(--motion-fast),border-color var(--motion-fast); }
 .row:hover { background:var(--hover); border-color:var(--line-strong); }
 .row.selected { background:var(--active-bg); border-color:var(--accent); }
@@ -53,3 +54,14 @@
 .resizeHandle { position:absolute; inset:0 auto 0 0; width:12px; height:100%; min-width:0; min-height:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--accent); cursor:col-resize; touch-action:none; }
 .resizeHandle::before { content:""; position:absolute; inset:0 auto 0 0; width:2px; background:var(--line-strong); }
 .resizeHandle:hover::before,.resizeHandle:focus-visible::before { background:var(--accent); }.resizeHandle:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }.resizeHandle svg { width:10px; height:16px; }
+
+.cardTrigger { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); width:100%; min-width:0; padding:var(--space-4); border:0; border-radius:var(--radius-panel); background:transparent; color:var(--ink); text-align:left; font:inherit; cursor:pointer; text-decoration:none; }
+.cardTriggerContent { display:grid; gap:var(--space-2); min-width:0; overflow-wrap:anywhere; }
+.cardTriggerContent > strong { font-size:var(--text-body); line-height:1.5; }
+.cardTriggerContent > small { color:var(--muted); line-height:1.6; }
+.cardTrigger:hover { background:var(--hover); }
+.cardTrigger:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
+.cardTrigger > svg { flex:0 0 18px; width:18px; height:18px; color:var(--muted); }
+.cardTrigger[aria-expanded="true"] > .cardChevron { transform:rotate(180deg); }
+.cardTrigger:disabled { cursor:not-allowed; opacity:.48; }
+.cardLink { border:1px solid var(--line); background:var(--surface-subtle); }

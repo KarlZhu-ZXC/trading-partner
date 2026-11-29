@@ -26,6 +26,7 @@ from domain.common.enums import (
 from domain.common.errors import (
     DataContractError,
     NoMarketData,
+    ProviderEntitlementError,
     ProviderNotConfigured,
     ProviderRateLimitError,
 )
@@ -334,9 +335,13 @@ async def test_rate_limit_error_message_secret_redaction() -> None:
     assert API_KEY not in err_blob
 
 
+@pytest.mark.parametrize("notice", [
+    "API call frequency rate limit reached",
+    "This is a premium endpoint. You may subscribe to a premium plan to use it.",
+])
 @pytest.mark.asyncio
-async def test_rate_limited_key_fails_over_and_successful_key_stays_active() -> None:
-    rate_body = json.dumps({"Note": "API call frequency rate limit reached"}).encode()
+async def test_unavailable_key_fails_over_and_successful_key_stays_active(notice: str) -> None:
+    rate_body = json.dumps({"Information": notice}).encode()
     success_body = json.dumps(_global_quote()).encode()
     transport = ScriptedTransport([rate_body, success_body, success_body])
     adapter = _adapter(transport, api_keys=(API_KEY, SECOND_API_KEY))
@@ -348,6 +353,64 @@ async def test_rate_limited_key_fails_over_and_successful_key_stays_active() -> 
     assert used_keys == [API_KEY, SECOND_API_KEY, SECOND_API_KEY]
     assert API_KEY not in repr(adapter._key_pool)  # noqa: SLF001
     assert SECOND_API_KEY not in repr(adapter._key_pool)  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_premium_daily_report_is_a_non_retryable_entitlement_gap() -> None:
+    payload = json.dumps({"Information": f"This is a premium endpoint. API key {API_KEY}."})
+    adapter = _adapter(ScriptedTransport([payload.encode(), payload.encode()]))
+    with pytest.raises(ProviderEntitlementError) as error:
+        await adapter.execution_prices(_instrument(), AS_OF.date(), AS_OF.date(), AS_OF)
+    assert not error.value.retryable
+    _assert_no_secret(error.value)
+
+
+@pytest.mark.asyncio
+async def test_execution_prices_can_read_raw_daily_bars_with_separate_actions() -> None:
+    raw_rows = {
+        day: {**{key: row[key] for key in ("1. open", "2. high", "3. low", "4. close")},
+              "5. volume": row["6. volume"]}
+        for day, row in _success_rows().items()
+    }
+    transport = ScriptedTransport([
+        json.dumps(body).encode()
+        for body in (
+            {"Information": "This is a premium endpoint."},
+            _daily_series(raw_rows),
+            {"symbol": "NVDA", "data": [{"effective_date": "2024-06-10", "split_factor": "10"}]},
+            {"symbol": "NVDA", "data": [{"ex_dividend_date": "2026-07-14", "amount": "0.1"}]},
+        )
+    ])
+    prices = await _adapter(transport).execution_prices(
+        _instrument(), date(2026, 7, 13), date(2026, 7, 14), AS_OF,
+    )
+    assert [row.close for row in prices.bars] == [
+        Decimal(raw_rows[day]["4. close"]) for day in ("2026-07-13", "2026-07-14")
+    ]
+    assert prices.corporate_action_dates == (date(2026, 7, 14),)
+    assert prices.source_reports == ("TIME_SERIES_DAILY", "SPLITS", "DIVIDENDS")
+    assert [request.params["function"] for request in transport.requests] == [
+        "TIME_SERIES_DAILY_ADJUSTED", *prices.source_reports,
+    ]
+    assert transport.requests[1].params["outputsize"] == "compact"
+
+
+@pytest.mark.asyncio
+async def test_raw_execution_bars_cannot_substitute_for_missing_action_data() -> None:
+    raw = {"2026-07-13": {**_success_rows()["2026-07-13"], "5. volume": "1000000"}}
+    transport = ScriptedTransport([
+        json.dumps(body).encode()
+        for body in (
+            {"Information": "This is a premium endpoint."},
+            _daily_series(raw),
+            {"symbol": "NVDA", "data": []},
+            {"symbol": "NVDA"},
+        )
+    ])
+    with pytest.raises(DataContractError, match="Split or dividend report"):
+        await _adapter(transport).execution_prices(
+            _instrument(), date(2026, 7, 13), date(2026, 7, 13), AS_OF,
+        )
 
 
 @pytest.mark.asyncio
@@ -672,3 +735,28 @@ async def test_future_quote_date_is_rejected_before_calendar_lookup() -> None:
     )
     with pytest.raises(NoMarketData):
         await adapter.get_quote(_instrument(), as_of)
+
+
+@pytest.mark.asyncio
+async def test_dividend_declaration_checks_exact_ex_and_unambiguous_payment_day() -> None:
+    row = {
+        "ex_dividend_date": "2026-07-17", "record_date": "2026-07-17",
+        "payment_date": "2026-08-01", "amount": "0.35",
+    }
+    later = row | {
+        "ex_dividend_date": "2026-08-17", "record_date": "2026-08-17",
+        "payment_date": "2026-09-01", "amount": "0.40",
+    }
+    ambiguous = row | {"ex_dividend_date": "2026-07-16"}
+    adapter = _adapter(ScriptedTransport([
+        json.dumps({"symbol": "NVDA", "data": rows}).encode()
+        for rows in ([row, later], [row, ambiguous])
+    ]))
+    dates = (AS_OF.date(), date(2026, 8, 17))
+    verified = await adapter.cash_dividend_declarations(_instrument(), dates)
+    assert [(row.ex_date, row.payment_date, row.per_share) for row in verified] == [
+        (dates[0], date(2026, 8, 1), Decimal("0.35")),
+        (dates[1], date(2026, 9, 1), Decimal("0.40")),
+    ]
+    with pytest.raises(DataContractError, match="payable date"):
+        await adapter.cash_dividend_declarations(_instrument(), dates[:1])

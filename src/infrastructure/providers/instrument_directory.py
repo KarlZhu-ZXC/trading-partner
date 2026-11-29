@@ -25,6 +25,7 @@ from domain.common.errors import (
     InvalidInstrument,
     NoMarketData,
     ProviderAuthenticationError,
+    ProviderEntitlementError,
     ProviderNotConfigured,
     ProviderRateLimitError,
     ProviderUnavailableError,
@@ -35,7 +36,7 @@ from domain.instruments.models import Instrument
 from domain.instruments.normalize import canonical_us_index_symbol, normalize_symbol_input
 from infrastructure.providers.us.alpha_vantage_key_pool import (
     AlphaVantageKeyPool,
-    classify_alpha_vantage_notice,
+    alpha_vantage_notice_error,
 )
 
 _YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
@@ -302,6 +303,7 @@ class AlphaVantageInstrumentDirectoryAdapter:
         require_aware_datetime(as_of, field_name="as_of")
         payload: Mapping[str, object] | None = None
         last_rate_limit: ProviderRateLimitError | None = None
+        last_entitlement: ProviderEntitlementError | None = None
         for key_index, api_key in self._key_pool.ordered_candidates():
             response = await self._transport.send(
                 HttpRequest(
@@ -320,37 +322,19 @@ class AlphaVantageInstrumentDirectoryAdapter:
                     candidate_payload.get("Information")
                 )
                 if notice is not None:
-                    notice_kind = classify_alpha_vantage_notice(notice)
-                    if notice_kind == "rate_limit":
-                        raise ProviderRateLimitError(
-                            "Alpha Vantage instrument directory rate limited",
-                            details={
-                                "vendor": self.vendor_id.value,
-                                "operation": "instrument_lookup",
-                            },
-                        )
-                    if notice_kind == "api_key":
-                        raise ProviderNotConfigured(
-                            "Alpha Vantage API key invalid or missing",
-                            details={
-                                "vendor": self.vendor_id.value,
-                                "operation": "instrument_lookup",
-                            },
-                        )
-                    raise ProviderUnavailableError(
-                        "Alpha Vantage instrument directory returned a notice",
-                        details={
-                            "vendor": self.vendor_id.value,
-                            "operation": "instrument_lookup",
-                        },
-                    )
+                    raise alpha_vantage_notice_error(notice, operation="instrument_lookup")
             except ProviderRateLimitError as exc:
                 last_rate_limit = exc
+                continue
+            except ProviderEntitlementError as exc:
+                last_entitlement = exc
                 continue
             self._key_pool.mark_success(key_index)
             payload = candidate_payload
             break
         if payload is None:
+            if last_rate_limit is None and last_entitlement is not None:
+                raise last_entitlement from None
             assert last_rate_limit is not None
             raise ProviderRateLimitError(
                 "Alpha Vantage instrument key pool exhausted by rate limits",

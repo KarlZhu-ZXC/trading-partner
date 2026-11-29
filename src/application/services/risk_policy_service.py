@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from application.dto.risk import RiskPolicyUpdateInput
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
@@ -27,7 +29,12 @@ class RiskPolicyService:
         self._clock = clock
         self._ids = id_generator
 
-    def get_current(self) -> RiskPolicy:
+    def get_current(self, *, as_of: datetime | None = None) -> RiskPolicy:
+        if as_of is not None:
+            historical = self._repository.get_current(as_of=as_of)
+            if historical is None:
+                raise RiskPolicyNotFound("No risk policy was saved by the requested time")
+            return historical
         policy = self._repository.get_current()
         if policy is None:
             raise RiskPolicyNotFound(

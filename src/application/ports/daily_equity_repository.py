@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from domain.common.enums import VendorId
 from domain.performance.daily_equity import (
     DailyEquityMaterializationWriteResult,
     DailyEquitySnapshot,
     JournalActivation,
 )
+from domain.portfolio.enums import AccountEnvironment
+
+
+@dataclass(frozen=True, slots=True)
+class EquitySourceIdentity:
+    snapshot_id: str
+    provider: VendorId
+    environment: AccountEnvironment
+    account_ref: str
+    currency: str
+    as_of: datetime
+    fetched_at: datetime
 
 
 class JournalActivationRepository(Protocol):
@@ -32,14 +46,20 @@ class DailyEquityRepository(Protocol):
         self,
         *,
         source_snapshot_id: str,
-        algorithm_version: str = "daily_equity_v1",
+        algorithm_version: str | None = None,
     ) -> DailyEquitySnapshot | None: ...
+
+    def source_identities(
+        self, snapshot_ids: tuple[str, ...]
+    ) -> dict[str, EquitySourceIdentity]: ...
 
     def list(
         self,
         *,
         account_refs: tuple[str, ...] = (),
         currencies: tuple[str, ...] = (),
+        source_snapshot_ids: tuple[str, ...] | None = None,
+        include_superseded: bool = False,
         start: datetime | None = None,
         end: datetime | None = None,
         limit: int | None = None,

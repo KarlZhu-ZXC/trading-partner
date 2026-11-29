@@ -1,5 +1,6 @@
 """Durable current-week views and current questions, with independent source coverage."""
 
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
@@ -14,6 +15,7 @@ from application.dto.weekly_review import (
 )
 from application.ports.clock import Clock
 from application.ports.research_unit_of_work import ResearchUnitOfWork
+from application.services.thesis_revision_definitions import read_thesis_revision_definitions
 from application.services.today_review_service import TodayReviewService
 from domain.research.models import ResearchSubject
 
@@ -176,39 +178,13 @@ class WeeklyReviewService:
                     comparison_available = previous is not None
                     if previous is not None:
                         try:
-                            for label, repository, attributes in (
-                                (
-                                    "assumptions",
-                                    uow.assumptions,
-                                    ("statement", "basis", "falsifiability"),
-                                ),
-                                (
-                                    "invalidations",
-                                    uow.invalidations,
-                                    ("description", "observable", "severity"),
-                                ),
-                            ):
-                                definitions = []
-                                for exact in (previous, revision):
-                                    rows = repository.list_by_revision(
-                                        thesis.thesis_id, exact.revision_no
-                                    )
-                                    if any(
-                                        row.subject_id != subject.subject_id
-                                        or row.thesis_id != thesis.thesis_id
-                                        or row.revision_no != exact.revision_no
-                                        or row.confirmed_at > exact.confirmed_at
-                                        for row in rows
-                                    ):
-                                        raise ValueError("Invalid definition scope")
-                                    definitions.append(
-                                        sorted(
-                                            tuple(str(getattr(row, field)) for field in attributes)
-                                            for row in rows
-                                        )
-                                    )
-                                if definitions[0] != definitions[1]:
-                                    fields += (label,)
+                            before = read_thesis_revision_definitions(uow, previous)
+                            after = read_thesis_revision_definitions(uow, revision)
+                            fields += tuple(
+                                label for label, rows in before.items()
+                                if Counter(tuple(row.items()) for row in rows)
+                                != Counter(tuple(row.items()) for row in after[label])
+                            )
                         except Exception:
                             comparison_available = False
                             warnings.append(
@@ -234,7 +210,9 @@ class WeeklyReviewService:
                             before_statement=previous.statement if previous else None,
                             after_statement=revision.statement,
                             changed_fields=fields,
-                            href=_href(subject.subject_id, revision_id=revision.revision_id),
+                            href=_href(
+                                subject.subject_id, "thesis", revision_id=revision.revision_id,
+                            ),
                         )
                     )
         return result
@@ -253,7 +231,7 @@ class WeeklyReviewService:
                     rationale=d.rationale,
                     recorded_at=d.recorded_at,
                     review_due_at=d.review_due_at,
-                    href=_href(subject.subject_id, decision_id=d.decision_id),
+                    href=_href(subject.subject_id, "evidence", decision_id=d.decision_id),
                 )
                 for d in uow.decisions.list_by_subject(subject.subject_id, as_of=now)
                 if d.subject_id == subject.subject_id
@@ -270,7 +248,10 @@ class WeeklyReviewService:
                     text=q.text,
                     asked_at=q.asked_at,
                     status=q.status.value,
-                    href=_href(subject.subject_id, question_id=q.question_id),
+                    href=_href(
+                        subject.subject_id, "thesis", question_id=q.question_id,
+                        question_version=str(q.version),
+                    ),
                 )
                 for q in uow.questions.list_by_subject(subject.subject_id)
                 if q.subject_id == subject.subject_id
@@ -279,7 +260,5 @@ class WeeklyReviewService:
             ]
 
 
-def _href(subject_id: str, **references: str) -> str:
-    return "/research?" + urlencode(
-        {"subject_id": subject_id, "section": "quick-review", **references}
-    )
+def _href(subject_id: str, section: str, **references: str) -> str:
+    return "/research?" + urlencode({"subject_id": subject_id, "section": section, **references})

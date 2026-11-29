@@ -144,13 +144,15 @@ def test_v7_retains_every_operation_schema_default_and_policy() -> None:
     assert contracts["operation_count"] == 109
     assert len(expected_operations) == contracts["operation_count"]
     assert len({(item[0], item[1]) for item in expected_operations}) == 109
-    assert len(descriptors) == contracts["operation_count"]
+    # The compatibility fixture covers all original operations and records migrations.
+    v18_additions = {("portfolio_get", "fill_cycle_review")}
+    assert len(descriptors) == contracts["operation_count"] + len(v18_additions)
 
     actual = {
         (descriptor.capability, descriptor.operation): descriptor for descriptor in descriptors
     }
     expected_keys = {(item[2], item[1]) for item in expected_operations}
-    assert set(actual) == expected_keys
+    assert set(actual) == expected_keys | v18_additions
 
     for old_capability, operation, new_capability, schema_sha256, policy in expected_operations:
         descriptor = actual[(new_capability, operation)]
@@ -187,7 +189,10 @@ def test_v7_portfolio_get_reserves_discriminator_and_forwards_adapter_operation(
         item[1] for item in contracts["operations"] if item[2] == "portfolio_get"
     ]
 
-    assert request_schema["properties"]["operation"]["enum"] == portfolio_operations
+    assert request_schema["properties"]["operation"]["enum"] == [
+        *portfolio_operations,
+        "fill_cycle_review",
+    ]
     assert request_schema["required"] == ["operation"]
 
     exact_schema = registry.find_operation(
@@ -232,10 +237,7 @@ def test_v7_merged_validation_preserves_defaults_none_and_paging() -> None:
     positions_none = registry.validate_operation(
         "portfolio_get", "positions", {"snapshot_id": None}
     )
-    assert positions_default == positions_none == {
-        "snapshot_id": None,
-        "operation": "positions",
-    }
+    assert positions_default == positions_none == {"snapshot_id": None}
 
     macro_default = registry.validate_operation("us_get_facts", "macro", {})
     macro_none = registry.validate_operation("us_get_facts", "macro", {"as_of": None})
@@ -247,9 +249,14 @@ def test_v7_merged_validation_preserves_defaults_none_and_paging() -> None:
 @pytest.mark.asyncio
 async def test_v7_merged_dispatch_forwards_defaults_none_and_paging() -> None:
     container = _container()
+    container.services.portfolio.get_account_positions.return_value = _Envelope()
     container.services.research_subjects.list_subjects.return_value = _Envelope()
     container.services.us_context.get_macro_context = AsyncMock(return_value=_Envelope())
     registry = create_capability_registry(container)
+    for fields in ({}, {"snapshot_id": None}, {"snapshot_id": "synthetic_snapshot"}):
+        await registry.invoke("portfolio_get", {"request": {"operation": "positions", **fields}})
+        read_input = container.services.portfolio.get_account_positions.call_args.args[0]
+        assert read_input.snapshot_id == fields.get("snapshot_id")
 
     await registry.invoke(
         "research_get",

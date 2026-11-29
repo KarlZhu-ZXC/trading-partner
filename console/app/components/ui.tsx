@@ -1,6 +1,6 @@
 import { Button, LinkButton, Input, Textarea, IconButton, MenuItem, SortButton } from "./ui/controls";
 import patternStyles from "./ui/patterns.module.css";
-export { Button, LinkButton, IconButton, TextLink, Input, Select, Textarea, DateRange, FilterBar, FilterChip, Tag, Table, SelectableRow } from "./ui/controls";
+export { CardTrigger, CardLink, Button, LinkButton, IconButton, TextLink, Input, Select, Textarea, DateRange, FilterBar, FilterChip, Tag, Table, SelectableRow } from "./ui/controls";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, EllipsisVertical } from "lucide-react";
 
@@ -11,6 +11,7 @@ export type PageActionItem = {
   icon?: ReactNode;
   disabled?: boolean;
   onSelect: () => void;
+  primary?: boolean;
 };
 
 export function QuickLink({
@@ -86,14 +87,18 @@ export function PageActionMenu({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const primary = items.find((item) => item.primary);
+  const secondary = items.filter((item) => !item.primary);
 
   useEffect(() => {
     if (!open) return;
+    rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
     function closeOnOutsidePointer(event: PointerEvent) {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     }
     function closeOnEscape(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") { setOpen(false); triggerRef.current?.focus(); }
     }
     window.addEventListener("pointerdown", closeOnOutsidePointer);
     window.addEventListener("keydown", closeOnEscape);
@@ -103,14 +108,24 @@ export function PageActionMenu({
     };
   }, [open]);
 
-  return <div className="page-action-menu" ref={rootRef}>
-    <IconButton className="page-action-trigger" type="button" aria-label={`Open ${ariaLabel}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+  return <div className={patternStyles.pageActions}>
+    {primary && <Button variant="primary" wrap disabled={primary.disabled} onClick={primary.onSelect}>{primary.icon}{primary.label}</Button>}
+    {secondary.length > 0 && <div className="page-action-menu" ref={rootRef}>
+    <IconButton ref={triggerRef} className="page-action-trigger" type="button" aria-label={`Open ${ariaLabel}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       <EllipsisVertical aria-hidden="true" />
     </IconButton>
-    {open ? <div className="page-action-list" role="menu" aria-label={ariaLabel}>{items.map((item) => <MenuItem key={item.id} type="button" role="menuitem" disabled={item.disabled} onClick={() => { item.onSelect(); setOpen(false); }}>
+    {open ? <div className="page-action-list" role="menu" aria-label={ariaLabel} onKeyDown={(event) => {
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+      const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    }}>{secondary.map((item) => <MenuItem key={item.id} type="button" role="menuitem" disabled={item.disabled} onClick={() => { setOpen(false); triggerRef.current?.focus(); item.onSelect(); }}>
       {item.icon ?? <span aria-hidden="true" />}
       <span><strong>{item.label}</strong>{item.description != null && <small>{item.description}</small>}</span>
     </MenuItem>)}</div> : null}
+    </div>}
   </div>;
 }
 
@@ -151,9 +166,15 @@ export function ErrorNote({ children, role }: { children: ReactNode; role?: stri
   return <div className="inline-error" role={role}>{children}</div>;
 }
 
-/** Shared action row that preserves each owning form's layout class. */
-export function FormActions({ children, className = "form-actions" }: { children: ReactNode; className?: string }) {
-  return <div className={className}>{children}</div>;
+/** Reading tools stay with their content; form submissions use the footer variant. */
+export function ActionGroup({ children, className = "", align = "start", footer = false }: {
+  children: ReactNode; className?: string; align?: "start" | "end"; footer?: boolean;
+}) {
+  return <div className={`${patternStyles.actions} ${align === "end" ? patternStyles.actionsEnd : ""} ${footer ? patternStyles.formActions : ""} ${className}`}>{children}</div>;
+}
+
+export function FormActions({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <ActionGroup align="end" footer className={className}>{children}</ActionGroup>;
 }
 
 /** Reusable label/value/supporting-copy shape for summary and metric grids. */
@@ -179,6 +200,7 @@ type DialogProps = {
   confirmLabel?: string;
   cancelLabel?: string;
   busy?: boolean;
+  cancelDisabled?: boolean;
   tone?: "default" | "warning";
   onConfirm: () => void;
   onCancel: () => void;
@@ -198,6 +220,7 @@ export function ConfirmationDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   busy = false,
+  cancelDisabled = false,
   tone = "default",
   onConfirm,
   onCancel,
@@ -216,7 +239,7 @@ export function ConfirmationDialog({
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onCancelRef.current();
+      if (event.key === "Escape" && !busy && !cancelDisabled) onCancelRef.current();
       if (event.key === "Tab" && dialogRef.current) {
         const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
           'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary[tabindex]'
@@ -242,7 +265,7 @@ export function ConfirmationDialog({
       document.removeEventListener("keydown", onKeyDown);
       previous?.focus?.();
     };
-  }, [busy, open]);
+  }, [busy, cancelDisabled, open]);
 
   if (!open) return null;
   return (
@@ -258,12 +281,12 @@ export function ConfirmationDialog({
       >
         <header className="dialog-header">
           <h2 id={titleId}>{title}</h2>
-          <IconButton onClick={onCancel} disabled={busy} aria-label="Close Dialog">×</IconButton>
+          <IconButton onClick={onCancel} disabled={busy || cancelDisabled} aria-label="Close Dialog">×</IconButton>
         </header>
         {description && <p id={descriptionId} className="dialog-description">{description}</p>}
         {children}
         <div className="dialog-actions">
-          <Button onClick={onCancel} disabled={busy}>{cancelLabel}</Button>
+          <Button onClick={onCancel} disabled={busy || cancelDisabled}>{cancelLabel}</Button>
           <Button variant={tone === "warning" ? "danger" : "primary"} onClick={onConfirm} busy={busy}>{confirmLabel}</Button>
         </div>
       </div>
@@ -414,7 +437,7 @@ export function HorizontalTabs<T extends string>({
 }
 
 export function SectionHeader({ title, subtitle, kicker, action }: { title?: string; subtitle?: string; kicker?: string; action?: ReactNode }) {
-  return <header className={`${patternStyles.cardHead} card-head`}><div className="card-heading-copy">{kicker && <p className="card-kicker">{kicker}</p>}{title && <h2>{title}</h2>}{!kicker && subtitle && <p className="card-subtitle">{subtitle}</p>}</div>{action}</header>;
+  return <header className={`${patternStyles.cardHead} card-head`}><div className="card-heading-copy">{kicker && <p className="card-kicker">{kicker}</p>}{title && <h2>{title}</h2>}{!kicker && subtitle && <p className="card-subtitle">{subtitle}</p>}</div>{action != null && <div className={patternStyles.headerActions}>{action}</div>}</header>;
 }
 
 export function Card({
@@ -498,6 +521,7 @@ export function ActionButton({
   disabled = false,
   busyLabel = "Working…",
   tone = "default",
+  primary = false,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -505,8 +529,9 @@ export function ActionButton({
   disabled?: boolean;
   busyLabel?: string;
   tone?: "default" | "warning";
+  primary?: boolean;
 }) {
-  return <Button variant={tone === "warning" ? "danger" : "secondary"} className="action-button" onClick={onClick} busy={busy} busyLabel={busyLabel} disabled={disabled}>{children}</Button>;
+  return <Button variant={tone === "warning" ? "danger" : primary ? "primary" : "secondary"} className="action-button" onClick={onClick} busy={busy} busyLabel={busyLabel} disabled={disabled}>{children}</Button>;
 }
 
 export function displayJson(value: unknown): string {

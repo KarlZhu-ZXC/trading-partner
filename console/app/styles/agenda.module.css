@@ -45,7 +45,6 @@
 .root :global(.agenda-editor-grid label > span) { display: block; color: var(--muted); font-size: var(--text-label); margin-bottom: 6px; }
 .root :global(.agenda-textarea-field) { grid-column: 1/-1; }
 .root :global(.agenda-editor-grid textarea) { resize: vertical; }
-.root :global(.agenda-editor-actions) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 
 .root :global(.agenda-note) { margin: 0 0 14px; color: var(--muted); font-size: var(--text-label); line-height: 1.5; }
 
@@ -60,7 +59,6 @@
 .root :global(.agenda-item-grid span) { display: block; color: var(--muted); font-size: var(--text-label); }
 .root :global(.agenda-item-grid strong) { display: block; margin-top: 5px; color: var(--ink-soft); font-size: var(--text-label); overflow-wrap: anywhere; }
 .root :global(.agenda-item-grid small) { display: block; margin-top: 4px; color: var(--dim); font-size: var(--text-label); overflow-wrap: anywhere; }
-.root :global(.agenda-item-actions) { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 .root :global(.agenda-versions) { margin: 10px 0 0; }
 .root :global(.agenda-versions ul) { margin:0 0 0 16px; padding:0; display:grid; gap:6px; }

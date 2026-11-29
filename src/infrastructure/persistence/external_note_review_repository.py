@@ -45,6 +45,7 @@ def _same_payload(left: ExternalNoteReview, right: ExternalNoteReview) -> bool:
     return (
         left.note_revision_id == right.note_revision_id
         and left.note_id == right.note_id
+        and left.version == right.version
         and left.status == right.status
         and left.subject_id == right.subject_id
         and left.decision_id == right.decision_id
@@ -169,6 +170,26 @@ class SqlAlchemyExternalNoteReviewRepository(ExternalNoteReviewRepository):
                 .limit(1)
             )
             return _domain(row) if row is not None else None
+
+    def latest_for_revisions(
+        self, note_revision_ids: tuple[str, ...]
+    ) -> dict[str, ExternalNoteReview]:
+        if not note_revision_ids:
+            return {}
+        row = ExternalNoteReviewRevisionRow
+        latest = (
+            select(row.note_revision_id, func.max(row.version).label("version"))
+            .where(row.note_revision_id.in_(note_revision_ids))
+            .group_by(row.note_revision_id)
+            .subquery()
+        )
+        with Session(self._engine) as session:
+            values = session.scalars(select(row).join(
+                latest,
+                (row.note_revision_id == latest.c.note_revision_id)
+                & (row.version == latest.c.version),
+            ))
+            return {value.note_revision_id: _domain(value) for value in values}
 
     def get_by_idempotency_key(self, idempotency_key: str) -> ExternalNoteReview | None:
         with Session(self._engine) as session:

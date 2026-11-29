@@ -55,6 +55,7 @@ from domain.cross_asset.futures_models import (
     FuturesProductDefinition,
 )
 from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.response_values import content_type_matches
 from infrastructure.providers.cross_asset.cme_metal_product_seeds import (
     CME_GLOBEX_PRODUCT_IDS,
     SEED_SOURCE,
@@ -88,7 +89,6 @@ _SEED_WARNINGS = (
     "FUTURES_CONTRACT_NOT_SPOT",
 )
 _JSON_CONTENT = ("application/json", "text/json", "text/plain", "*/*")
-_CONTINUOUS_METHODOLOGY = "tp_continuous_v1"
 
 
 def _meta(
@@ -116,16 +116,6 @@ def _meta(
         data_delay_seconds=data_delay_seconds,
         warnings=warnings,
     )
-
-
-def _content_type_ok(headers: dict[str, str] | object) -> bool:
-    if not isinstance(headers, dict):
-        return False
-    raw = headers.get("content-type") or headers.get("Content-Type")
-    if not isinstance(raw, str) or not raw.strip():
-        return False
-    lowered = raw.split(";", 1)[0].strip().casefold()
-    return any(token in lowered for token in _JSON_CONTENT)
 
 
 def _product_key_parts(product_key: str) -> tuple[str, str]:
@@ -268,7 +258,7 @@ class CmePublicAdapter:
         fetched_at = self._clock.now()
         require_aware_datetime(fetched_at, field_name="fetched_at")
         self._raise_for_http_status(response.status_code, operation=operation)
-        if not _content_type_ok(dict(response.headers)):
+        if not content_type_matches(response.headers, _JSON_CONTENT):
             raise DataContractError(
                 "CME public response Content-Type is not acceptable",
                 details={
@@ -643,7 +633,9 @@ class CmePublicAdapter:
                 },
             )
         root = next(iter(by_root))
-        product_id_globex = CME_GLOBEX_PRODUCT_IDS[root]
+        product_id_globex = CME_GLOBEX_PRODUCT_IDS.get(root)
+        if product_id_globex is None:
+            raise NoMarketData("CME public settlements are unavailable for this product")
         path = _SETTLEMENTS_PATH.format(product_id=product_id_globex)
         # CME tradeDate wire form: MM/DD/YYYY
         trade_date_param = f"{trade_date.month:02d}/{trade_date.day:02d}/{trade_date.year:04d}"

@@ -21,6 +21,7 @@ from domain.common.enums import (
     ResearchReportType,
     ResearchSearchEntityType,
 )
+from domain.research.memory_models import stable_instrument_union
 from domain.research.models import (
     RESEARCH_SCHEMA_VERSION,
     DecisionRecord,
@@ -40,7 +41,6 @@ from infrastructure.persistence.repositories._research_search_projection import 
     project_evidence,
     project_journal,
     project_report,
-    stable_instrument_union,
 )
 from infrastructure.persistence.repositories.research_search_index import (
     SqlAlchemyResearchSearchIndex,

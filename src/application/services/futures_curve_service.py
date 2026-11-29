@@ -59,7 +59,6 @@ _DCE_DEFAULT_WARNINGS = (
         message="Exchange futures contracts are not OTC spot metals.",
     ),
 )
-_DEFAULT_WARNINGS = _CME_DEFAULT_WARNINGS
 
 
 def _default_warnings_for(product_key: str) -> tuple[WarningInfo, ...]:

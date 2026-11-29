@@ -190,6 +190,11 @@ class BehaviorActionObservationDTO(_DTO):
         return cls.model_validate(value)
 
 
+class PreviousBehaviorObservationDTO(_DTO):
+    cohort: BehaviorReviewCohortDTO
+    observation: BehaviorActionObservationDTO
+
+
 class BehaviorReviewRunDTO(_DTO):
     run_id: str
     cohort: BehaviorReviewCohortDTO
@@ -231,4 +236,5 @@ __all__ = [
     "BehaviorReviewCohortDTO",
     "BehaviorReviewRunDTO",
     "BehaviorReviewRunInput",
+    "PreviousBehaviorObservationDTO",
 ]

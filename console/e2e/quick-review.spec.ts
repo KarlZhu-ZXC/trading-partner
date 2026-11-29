@@ -92,6 +92,25 @@ test("latest USER thinking prefills only on request and never replaces an open d
   await expect(statement).toHaveValue("Investigate demand before changing judgment.");
   expect(await editor.getByRole("textbox", { name: /Rationale/ }).inputValue()).toContain("note_revision_synthetic");
   await statement.fill("My edited working draft");
+  expect(api.reads.filter(path => path.startsWith("/api/note-desk/"))).toHaveLength(0);
+  const noteRevision = "note_revision_synthetic";
+  const noteReads: URL[] = [];
+  await page.route(`**/api/console/api/note-desk/${noteRevision}?*`, async route => {
+    noteReads.push(new URL(route.request().url()));
+    const matches = noteReads.length > 1;
+    await route.fulfill({ json: { data: {
+      note_revision_id: noteRevision, instrument_id: matches ? INSTRUMENT : "equity:US:OTHER",
+      coverage: "FULL", blocks: [], content: { block_index: 0, text_offset: 0,
+        speaker_kind: "USER", text: matches ? "Original synthetic passage" : "Wrong instrument passage" },
+    } } });
+  });
+  await editor.locator("summary").filter({ hasText: "Read Original Note" }).press("Enter");
+  const retry = editor.getByRole("button", { name: "Retry Original Passage", exact: true });
+  await expect(retry).toBeVisible();
+  await expect(editor.getByText("Wrong instrument passage")).toHaveCount(0);
+  await retry.click();
+  await expect(editor.getByText("Original synthetic passage")).toBeVisible();
+  expect(noteReads.map(url => url.href)).toEqual(Array(2).fill(noteReads[0].href));
   await page.getByRole("button", { name: "Return to Quick Review" }).click();
   await page.getByRole("button", { name: "Review Thinking in Thesis", exact: true }).click();
   await page.getByRole("button", { name: "Use Edited Draft", exact: true }).click();

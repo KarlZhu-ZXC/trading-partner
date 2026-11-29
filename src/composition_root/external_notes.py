@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
@@ -10,6 +11,7 @@ from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.external_note_review_repository import ExternalNoteReviewRepository
 from application.ports.id_generator import IdGenerator
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.monitor_repository import MonitorRepository
 from application.services._research_support import UowFactory
 from application.services.external_note_interpretation_service import (
@@ -62,6 +64,7 @@ def build_external_note_services(
     clock: Clock,
     id_generator: IdGenerator,
     resilience: LLMResilienceController,
+    instruments: Callable[[], InstrumentUnitOfWork],
 ) -> ExternalNotesBundle:
     config = settings.resolved_external_note_analysis_config
     review_config = settings.resolved_external_note_review_config
@@ -69,6 +72,28 @@ def build_external_note_services(
     review_provider: AgentModelProvider | None = None
     interpretation: ExternalNoteInterpretationService | None = None
     if config is not None:
+        fallback: ExternalNoteInterpretationService | None = None
+        if settings.external_note_cli_fallback_enabled:
+            cli_models = [settings.external_note_cli_fallback_model]
+            secondary_model = settings.external_note_cli_secondary_fallback_model
+            if secondary_model is not None and secondary_model not in cli_models:
+                cli_models.append(secondary_model)
+            for model in reversed(cli_models):
+                fallback = ExternalNoteInterpretationService(
+                    OpenCodeCliNoteProvider(
+                        model=model,
+                        executable=settings.external_note_cli_executable,
+                        timeout_seconds=config.timeout_seconds,
+                        proxy_url=settings.provider_proxy_url,
+                    ),
+                    provider_name="opencode_cli",
+                    model=model,
+                    reasoning_effort="provider_default",
+                    clock=clock,
+                    id_generator=id_generator,
+                    timeout_seconds=config.timeout_seconds,
+                    fallback=fallback,
+                )
         provider = RoutedAgentModelProvider(
             OpenCodeGoModelProvider(config, proxy_url=settings.provider_proxy_url),
             vendor=VendorId.OPENCODE_GO,
@@ -78,27 +103,11 @@ def build_external_note_services(
             provider,
             provider_name="opencode_go",
             model=config.model,
+            reasoning_effort=settings.external_note_analysis_reasoning_effort or "max",
             clock=clock,
             id_generator=id_generator,
             timeout_seconds=config.timeout_seconds,
-            fallback=(
-                ExternalNoteInterpretationService(
-                    OpenCodeCliNoteProvider(
-                        model=settings.external_note_cli_fallback_model,
-                        executable=settings.external_note_cli_executable,
-                        timeout_seconds=config.timeout_seconds,
-                        proxy_url=settings.provider_proxy_url,
-                    ),
-                    provider_name="opencode_cli",
-                    model=settings.external_note_cli_fallback_model,
-                    reasoning_effort="provider_default",
-                    clock=clock,
-                    id_generator=id_generator,
-                    timeout_seconds=config.timeout_seconds,
-                )
-                if settings.external_note_cli_fallback_enabled
-                else None
-            ),
+            fallback=fallback,
         )
     if review_config is not None:
         review_provider = RoutedAgentModelProvider(
@@ -118,7 +127,7 @@ def build_external_note_services(
             timeout_seconds=settings.moomoo_notes_request_timeout_seconds,
             max_stock_ids=settings.moomoo_notes_remote_max_stock_ids,
             max_notes=settings.moomoo_notes_remote_max_notes,
-            proxy_url=settings.provider_proxy_url,
+            proxy_url=settings.moomoo_notes_proxy_url or settings.provider_proxy_url,
         )
         if settings.moomoo_notes_remote_enabled
         else None
@@ -134,6 +143,7 @@ def build_external_note_services(
         research_uow_factory,
         clock,
         id_generator,
+        instruments,
     )
     view_review_service = ViewReviewService(
         repository,
@@ -141,11 +151,16 @@ def build_external_note_services(
         research_uow_factory,
         account_snapshots,
         monitors,
+        instruments,
     )
     review_draft_service = ExternalNoteReviewDraftService(
         review_provider,
         provider_name="opencode_go",
-        model=(review_config.model if review_config is not None else "deepseek-flash"),
+        model=(
+            review_config.model
+            if review_config is not None
+            else settings.external_note_review_model
+        ),
         reviews=review_repository,
         notes=repository,
         view_reviews=view_review_service,
@@ -169,6 +184,7 @@ def build_external_note_services(
             clock,
             id_generator,
             interpretation,
+            instruments=instruments,
             capture_store=OwnerOnlyObservationCaptureStore(inbox_dir),
             process_lock=ProcessFileLock(
                 settings.post_market_sync_lock_path.parent / "observations.lock"
@@ -178,9 +194,7 @@ def build_external_note_services(
                 review_service if settings.observation_review_workflow_enabled else None
             ),
             deep_reviewer=(
-                review_draft_service
-                if settings.observation_review_workflow_enabled
-                else None
+                review_draft_service if settings.observation_review_workflow_enabled else None
             ),
         ),
         reviews=review_service,

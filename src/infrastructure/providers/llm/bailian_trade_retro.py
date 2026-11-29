@@ -19,6 +19,7 @@ from domain.common.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from infrastructure.providers.llm.structured_output import response_text, strip_json_fence
 
 _SYSTEM_PROMPT = """你是只读交易纪律复盘系统的解释层。
 只使用输入中的已持久化成交、事前计划快照、Decision Record 和确定性 finding。
@@ -80,9 +81,9 @@ class BailianTradeRetroNarrativeProvider:
             "max_output_tokens": self._max_output_tokens,
         }
         raw = await self._post(payload)
-        content = _response_text(raw)
+        content = response_text(raw)
         try:
-            result = _Response.model_validate_json(_strip_json_fence(content))
+            result = _Response.model_validate_json(strip_json_fence(content))
         except (TypeError, ValueError, ValidationError) as exc:
             raise DataContractError(
                 "Model Studio returned an invalid Trade Retro narrative"
@@ -125,28 +126,3 @@ class BailianTradeRetroNarrativeProvider:
     async def aclose(self) -> None:
         if self._owns_client:
             await self._client.aclose()
-
-
-def _response_text(payload: dict[str, Any]) -> str:
-    direct = payload.get("output_text")
-    if isinstance(direct, str) and direct.strip():
-        return direct
-    parts: list[str] = []
-    for item in payload.get("output", ()):
-        if not isinstance(item, dict) or item.get("type") != "message":
-            continue
-        for content in item.get("content", ()):
-            if isinstance(content, dict) and content.get("type") == "output_text":
-                text = content.get("text")
-                if isinstance(text, str):
-                    parts.append(text)
-    return "".join(parts)
-
-
-def _strip_json_fence(value: str) -> str:
-    stripped = value.strip()
-    if stripped.startswith("```json") and stripped.endswith("```"):
-        return stripped[7:-3].strip()
-    if stripped.startswith("```") and stripped.endswith("```"):
-        return stripped[3:-3].strip()
-    return stripped

@@ -1,5 +1,5 @@
 {
-  "surface_schema_version": "mcp-vnext-shadow-v16",
+  "surface_schema_version": "mcp-vnext-shadow-v17",
   "operation_count": 109,
   "tool_renames": {
     "investment_case_read": "research_get",
@@ -142,9 +142,9 @@
       "current_contract_sha256": "725f3c9a83c4ae8d289849a092481e560d1ac369c6ff5330b51013c8b263edeb"
     },
     "portfolio_analyze:behavior_summary": {
-      "reason": "v9 removes the Behavior minimum_sample_size request policy; all valid nonempty samples are calculated.",
+      "reason": "v9 removes minimum_sample_size; v17 adds subject_ids for an exact multi-Subject cohort; v19 adds optional metric and cursor to page evidence.",
       "legacy_contract_sha256": "ef73839c17b556697a7c10e38d457568486b535d2fc54329f9fc87b2164debe3",
-      "current_contract_sha256": "6a31b314e98b2bbcea7f52d897b58fb94282bebaf5506ebd8f4fa86bae8fad7c"
+      "current_contract_sha256": "0066124fe9ba5da2766b7994f5cb7c7886cab0d9feb357fb14ce6aa5d8090824"
     },
     "technical_get_snapshot": {
       "reason": "v12 adds opt-in bars for the complete Console chart result; ordinary calls keep bars disabled.",
@@ -1038,7 +1038,7 @@
       "portfolio_analyze",
       "behavior_summary",
       "portfolio_get",
-      "6a31b314e98b2bbcea7f52d897b58fb94282bebaf5506ebd8f4fa86bae8fad7c",
+      "0066124fe9ba5da2766b7994f5cb7c7886cab0d9feb357fb14ce6aa5d8090824",
       [
         "READ_DURABLE",
         false,

@@ -36,8 +36,9 @@ export type EntityBrowserProps<T> = {
   filteredItems: readonly T[];
   selectedId: string | null;
   getId: (item: T) => string;
-  onSelect: (id: string) => void;
+  onSelect: (id: string) => void | boolean;
   onClearSelection?: () => void;
+  autoSelect?: boolean;
   hashToId?: (hash: string) => string | null;
   search?: SearchFilter;
   status?: StatusFilter;
@@ -77,6 +78,7 @@ export function EntityBrowser<T>({
   getId,
   onSelect,
   onClearSelection,
+  autoSelect = true,
   hashToId,
   search,
   status,
@@ -125,6 +127,7 @@ export function EntityBrowser<T>({
   }, [responsivePageSize]);
 
   useEffect(() => {
+    if (!autoSelect) return;
     if (items.length === 0) {
       onClearSelection?.();
       return;
@@ -139,7 +142,7 @@ export function EntityBrowser<T>({
       const firstId = getId(first);
       if (firstId) onSelect(firstId);
     }
-  }, [filteredItems, getId, hashToId, items, onClearSelection, onSelect, selectedId]);
+  }, [autoSelect, filteredItems, getId, hashToId, items, onClearSelection, onSelect, selectedId]);
 
   useEffect(() => {
     const selectedIndex = filteredItems.findIndex((item) => getId(item) === selectedId);
@@ -151,7 +154,7 @@ export function EntityBrowser<T>({
   }, [filteredItems, getId, pageCount, pageSize, selectedId]);
 
   function selectEntity(id: string): void {
-    onSelect(id);
+    if (onSelect(id) === false) return;
     replaceHash(`${hashKey}-${id}`);
   }
 

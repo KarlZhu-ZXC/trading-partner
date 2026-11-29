@@ -5,6 +5,14 @@ The brand mark remains unchanged. Body text is 14px and supporting labels are
 12px; tabular numbers and code use the monospace family. A saved theme wins over
 the default light theme. Reduced-motion preferences suppress decorative animation.
 
+## Brand mark
+
+`console/public/assets/trading-partner-brand/logo.png` is the 256 × 256 navigation
+mark, derived from `docs/assets/readme/hero.png`. Use the complete mark at least
+32 × 32 px, without recoloring, cropping, an extra border or enclosing tile. Pair
+it with the Trading Partner wordmark in expanded navigation; use it alone when
+collapsed. Theme, typography and spacing remain owned by `console/app/tokens.css`.
+
 ## Ownership and composition
 
 - `console/app/tokens.css` owns colors, typography, spacing, radii, surfaces and motion.
@@ -12,6 +20,7 @@ the default light theme. Reduced-motion preferences suppress decorative animatio
   `components/ui.tsx` remains the compatibility export for existing callers.
 - Use `Button` (primary/secondary/danger, sm/md), `LinkButton`, `TextLink` and
   accessible `IconButton`. Navigation uses links; mutations use buttons.
+  Use the shared `wrap` option for reading actions inside narrow nested panels.
 - Use `Input`, `Select`, `Textarea`, `DateRange`, `FormField`, `FilterBar` and
   `MultiSelectAutosuggest`. The latter owns its embedded, borderless input variant.
 - Use `Card`/`SectionHeader`, `Metric`, `DescriptionList`, `Table`, `Tabs`, `Dialog`,
@@ -69,9 +78,10 @@ selected in its banner. In ordinary production, the gallery is not in navigation
 and the preview API returns 404 unless explicitly enabled. Real notes and account
 values must never enter fixtures, screenshots, source code or documentation.
 
-Production uses the ordinary build with preview flags disabled. After successful
-UI verification, build `console/.next` and restart only the Console Web process for
-a frontend-only release; the data API and scheduled jobs do not need a restart.
+Production uses an ordinary build with preview flags disabled. Build in a separate
+`CONSOLE_BUILD_DIR`, verify that artifact, then promote it to `console/.next` while
+retaining the previous build for rollback. Restart only Console Web for a
+frontend-only release; the data API and scheduled jobs do not need a restart.
 
 ### Journal query and recovery semantics
 
@@ -82,6 +92,12 @@ their closing timestamp, open Cycles their opening timestamp, and activity rows 
 occurrence timestamp, with inclusive endpoints. Behavior uses the same Cycle cohort.
 The UI paginates the selected local result; transport cursor pagination is not added.
 Local read completeness never implies complete broker activity or known cost basis.
+Timeline reads saved annotations for the activities in its selected history by
+broker, account, and transaction ID. If annotation coverage is unavailable,
+the Timeline retains the transaction facts and marks the link status as unknown.
+Open Saved Fill uses that same identity to open Investment Process. The saved
+Decision and exact linked Plan version are available from that detail when the
+activity has those relationships.
 
 Notes do not inherit hidden account/date filters. Their source refresh status and
 read-only context use shared Card, DescriptionList, Button and LinkButton components.
@@ -111,19 +127,61 @@ remain distinct from numeric zero and from a literal string value named `null`.
 
 Specialist pages share the Research workspace composition; Overview retains its dashboard composition. Agent conversations use the shared Rail, and `/chat` redirects to `/?agent=open`.
 
+Desktop navigation starts as a compact icon rail. Notes, Journal, Research and
+Portfolio are the primary destinations; specialist tools remain directly available
+below them. Each icon has an accessible name, hover title and current-page state.
+Expanding labels applies to the current view. Narrow screens use a closed drawer;
+returning to desktop restores the compact rail. Theme choice persists independently.
+Opening the narrow navigation drawer moves keyboard focus into it, keeps background
+content inactive, and restores focus when it closes. A visible close action and
+Escape both dismiss it.
+
+Journal places its section tabs before the current section's filters. Notes use a
+horizontal source selector and a full-width detail. The on-demand comparison places
+exact source passages, interpretation drafts and current Thesis revisions side by
+side; narrower screens stack these with explicit labels. Saved trades and holdings
+follow with distinct provider/account identity, native currency and source times.
+
+The shared `ActivityTimeline` groups Journal activity and note thinking history by
+the viewer's calendar date. It preserves source ordering and every row, including
+unavailable timestamps. Note history keeps private text behind explicit reads;
+paging/reload clears the open entry. Dates do not imply that a note caused a trade.
+
+The page header, note comparison, account ledger and diary respond to their actual
+container width, including when Copilot is expanded. Nested historical readers keep
+their observation time and all account facts readable inside the available column.
+
 ## Page hierarchy
 
-1. The global header owns navigation collapse, environment state, theme, and Agent
-   rail controls.
-2. The compact page header contains one canonical page name from
-   `CONSOLE_PAGE_LABELS`. It has no kicker or explanatory paragraph.
-3. Infrequent page-level actions such as Create, Sync, Run Due, and Refresh belong in
-   the shared vertical `PageActionMenu` at the right of the page header.
+1. One compact global header owns navigation collapse, the wordmark, current page,
+   environment state, theme, and Agent rail controls.
+2. The current page uses one canonical name from `CONSOLE_PAGE_LABELS`, with no
+   kicker or explanatory paragraph and no second page-header band.
+3. The main page entry (Create Subject, New Monitor, Create Agenda Item, Record
+   Decision, Generate Scorecard) stays visible at the right of the page header.
+   `PageActionMenu` marks it with `primary`; secondary operations such as Sync,
+   Run Due and Refresh remain in the adjacent menu. Do not duplicate the main
+   action inside that menu.
 4. Search, status, date, and current-object selectors are view controls. Keep them in
    a compact `workspace-controls` bar adjacent to the content they filter; do not mix
    them with page-level actions.
 5. Peer modules use the shared `HorizontalTabs`. Master collections use the shared
    `EntityBrowser`; the selected object's detail receives the full available width.
+
+## Action placement
+
+Use `ActionGroup` for contextual tools and row actions, and `FormActions` for
+completion below the fields. Card/object actions align to the right of their
+heading; reading tools align to the left of the content they affect. Form footers
+align right with Cancel before the single primary submit in DOM and visual order.
+Do not use CSS ordering to contradict keyboard order. Destructive operations use
+the danger variant and remain separate from primary submission. On narrow screens
+groups wrap within their own section; they never float across unrelated content.
+
+Opening a Thesis editor selects its Thesis tab. A draft has an explicit Activate
+Thesis action; it stages a reviewed Active revision, still requiring exact Candidate
+confirmation. Pending Candidates remain accessible across Research tabs. Creating
+a Thesis from a note does not require a Trade Plan or a position budget.
 
 ## Section and Card headers
 
@@ -200,7 +258,11 @@ Source bars and SMC come from one validated `technical_get_snapshot` read using
 complete Console result mode. Derived overlays use the locked `derived:smc` group;
 user drawings use the editable `user:drawing` group. Chart-library indicators are
 visual aids and must not replace the sourced snapshot or create Monitor/Decision/order
-facts. Drawings are session-only until a versioned local persistence contract exists.
+facts. Charts offers explicit Journal-backed drawing versions bound to the original
+server-held snapshot; only complete user drawings are serialized. Saved versions
+replay their original bars and basis without provider access. The capability workbench
+remains session-only. Preserve unsaved-change prompts and prevent edits while a
+replacement snapshot is loading; failed reads leave the existing canvas available.
 Keep the Matplotlib PNG path for Agent/MCP artifacts and portable export.
 
 
@@ -210,3 +272,23 @@ above sticky actions. They also cover the narrow Research Question handoff and
 Plan readiness action, not just empty route layouts. Tab-local review drafts retain
 conflicted input for an explicit saved-versus-draft comparison; changing a local
 basis never submits automatically.
+
+### Reading cached notes
+
+Clicking a note card or a historical note card is an explicit private-text read: opening the reader
+loads that exact revision immediately, without a second read button. List loading
+and browser reload do not open a reader automatically. The source edit time and sync
+time remain separate. SUMMARY_ONLY displays available cached original text with
+unverified completeness and attribution; it never substitutes an older full body
+or enables full-source confirmation. Copy Codex Request for these notes authorizes
+reading the cached text while retaining these limits.
+
+### Whole-card reading and navigation
+
+A card with one reading destination uses `CardTrigger` or `CardLink` across its
+summary surface; do not append a redundant Open button. Notes, note-history entries,
+saved drawing versions and individual review destinations share these primitives.
+A reading trigger shows its object identity and an expansion indicator and supports
+Enter/Space. Expanded readers and forms are siblings of the trigger: selecting text
+or editing inside them must not collapse the card. Keep unsaved-draft checks and
+exact revision scope. Saved-data writes retain separate explicit action buttons.

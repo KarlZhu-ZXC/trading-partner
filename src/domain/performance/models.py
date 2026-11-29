@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+from domain.common.enums import VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.performance.enums import PerformanceComputationStatus, PerformanceStatus
@@ -28,15 +29,11 @@ def _decimal(value: Decimal | None, field: str) -> None:
         raise DataContractError(f"{field} must be a finite Decimal")
 
 
-def _codes(values: tuple[str, ...], field: str) -> None:
+def _unique_strings(values: tuple[str, ...], field: str, maximum: int = 128) -> None:
     if not isinstance(values, tuple) or len(values) != len(set(values)):
         raise DataContractError(f"{field} must be a unique tuple")
     for value in values:
-        _text(value, field, 128)
-
-
-def _ids(values: tuple[str, ...], field: str) -> None:
-    _codes(values, field)
+        _text(value, field, maximum)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,8 +109,8 @@ class CyclePerformance:
             raise DataContractError("maximum_deployed_capital must be nonnegative")
         if self.initial_planned_risk is not None and self.initial_planned_risk <= 0:
             raise DataContractError("initial_planned_risk must be positive")
-        _ids(self.activity_ids, "activity_ids")
-        _codes(self.warning_codes, "warning_codes")
+        _unique_strings(self.activity_ids, "activity_ids", 256)
+        _unique_strings(self.warning_codes, "warning_codes")
         _text(self.algorithm_version, "algorithm_version", 64)
 
     @property
@@ -143,7 +140,7 @@ class DailyEquityPoint:
     source_snapshot_as_of: datetime
     source_fetched_at: datetime
     coverage_status: PerformanceStatus
-    net_external_cash_flow_since_previous: Decimal = Decimal(0)
+    net_external_cash_flow_since_previous: Decimal | None = Decimal(0)
     external_flow_ids: tuple[str, ...] = ()
     warning_codes: tuple[str, ...] = ()
     valuation_basis: str = "BROKER_NET_ASSETS"
@@ -166,8 +163,8 @@ class DailyEquityPoint:
             raise DataContractError("source_snapshot_as_of must be <= source_fetched_at")
         if not isinstance(self.coverage_status, PerformanceStatus):
             raise DataContractError("coverage_status is invalid")
-        _ids(self.external_flow_ids, "external_flow_ids")
-        _codes(self.warning_codes, "warning_codes")
+        _unique_strings(self.external_flow_ids, "external_flow_ids", 256)
+        _unique_strings(self.warning_codes, "warning_codes")
         _text(self.valuation_basis, "valuation_basis", 64)
 
     # Compatibility/readability aliases used by callers that refer to the
@@ -185,7 +182,7 @@ class DailyEquityPoint:
         return self.source_fetched_at
 
     @property
-    def net_external_cash_flow(self) -> Decimal:
+    def net_external_cash_flow(self) -> Decimal | None:
         return self.net_external_cash_flow_since_previous
 
     @property
@@ -237,6 +234,7 @@ class PerformanceSeries:
     fee_drag_status: PerformanceComputationStatus = PerformanceComputationStatus.UNAVAILABLE
     cycle_performance: tuple[CyclePerformance, ...] = ()
     input_cycle_ids: tuple[str, ...] = ()
+    provider: VendorId | None = None
 
     def __post_init__(self) -> None:
         _text(self.account_ref, "account_ref", 128)
@@ -284,13 +282,13 @@ class PerformanceSeries:
         for field_name in ("income_return_status", "fee_drag_status"):
             if not isinstance(getattr(self, field_name), PerformanceComputationStatus):
                 raise DataContractError(f"{field_name} is invalid")
-        _ids(self.input_snapshot_ids, "input_snapshot_ids")
+        _unique_strings(self.input_snapshot_ids, "input_snapshot_ids")
         if len(self.input_snapshot_times) != len(self.input_snapshot_ids):
             raise DataContractError("input_snapshot_times must align with input_snapshot_ids")
         for value in self.input_snapshot_times:
             require_aware_datetime(value, field_name="input_snapshot_time")
-        _ids(self.input_activity_ids, "input_activity_ids")
-        _codes(self.warning_codes, "warning_codes")
+        _unique_strings(self.input_activity_ids, "input_activity_ids", 256)
+        _unique_strings(self.warning_codes, "warning_codes")
         _text(self.algorithm_version, "algorithm_version", 64)
         if not isinstance(self.cycle_performance, tuple) or any(
             not isinstance(item, CyclePerformance) for item in self.cycle_performance
@@ -301,7 +299,7 @@ class PerformanceSeries:
             for item in self.cycle_performance
         ):
             raise DataContractError("cycle performance has mismatched identity")
-        _ids(self.input_cycle_ids, "input_cycle_ids")
+        _unique_strings(self.input_cycle_ids, "input_cycle_ids", 160)
         if self.input_cycle_ids != tuple(item.cycle_id for item in self.cycle_performance):
             raise DataContractError("input_cycle_ids must align with cycle_performance")
 

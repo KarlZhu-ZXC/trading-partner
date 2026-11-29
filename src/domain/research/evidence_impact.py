@@ -14,6 +14,7 @@ from datetime import datetime
 from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
+from domain.research.source_locator import ResearchSourceLocator
 from domain.research.validation import _require_entity_id
 
 _SOURCE_KINDS = frozenset({"EVIDENCE", "OBSERVATION", "MONITOR"})
@@ -161,6 +162,8 @@ class EvidenceImpact:
     confirmed_at: datetime
     confirmed_by: str
     candidate_id: str
+    source_locator: ResearchSourceLocator | None = None
+    source_reviewed_as_of: datetime | None = None
 
     def __post_init__(self) -> None:
         _require_entity_id(self.impact_id, field="impact_id", prefix=EntityIdPrefix.EVIDENCE_IMPACT)
@@ -185,6 +188,20 @@ class EvidenceImpact:
         if self.confirmed_by not in _ACTORS:
             raise DataContractError("confirmed_by must be user or external_agent")
         _require_entity_id(self.candidate_id, field="candidate_id", prefix=EntityIdPrefix.RUN)
+        if (self.source_locator is None) != (self.source_reviewed_as_of is None):
+            raise DataContractError("Source locator and reviewed cutoff must be supplied together")
+        if self.source_locator is not None:
+            if (
+                not isinstance(self.source_locator, ResearchSourceLocator)
+                or self.source_locator.source_kind != self.source.kind
+            ):
+                raise DataContractError("Source locator does not match the source kind")
+            cutoff = self.source_reviewed_as_of
+            if cutoff is None:
+                raise DataContractError("Source review cutoff is required")
+            require_aware_datetime(cutoff, field_name="source_reviewed_as_of")
+            if cutoff > self.confirmed_at:
+                raise DataContractError("Source review cannot be later than impact confirmation")
 
 
 __all__ = ["EvidenceImpact", "ResearchSourceRef", "ResearchSourceSnapshot"]

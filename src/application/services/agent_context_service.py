@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 
+from application.dto.association_runtime import has_association_marker
 from application.ports.agent_attachment_store import AgentAttachmentStore
 from application.ports.agent_conversation_repository import AgentConversationRepository
 from application.ports.agent_model_provider import ModelMessage, ModelRequest
@@ -113,7 +114,11 @@ class AgentContextService:
             limit=self._recent_message_limit,
             newest_first=True,
         )
-        recent = stored
+        recent = tuple(
+            item
+            for item in stored
+            if not has_association_marker(item.model_receipt_json, item.external_message_ref)
+        )
         messages = [ModelMessage(role="system", content=system_prompt)]
         if conversation.rolling_summary:
             messages.append(
@@ -147,19 +152,39 @@ class AgentContextService:
         return messages
 
     def summary_request(self, conversation: AgentConversation) -> tuple[ModelRequest, int] | None:
-        messages = self._repository.list_messages(
-            conversation.conversation_id,
-            after_sequence=conversation.summary_through_sequence,
-            limit=self._summary_threshold + 1,
-        )
+        messages: list[AgentMessage] = []
+        through_sequence = conversation.summary_through_sequence
+        # Scoped private history does not consume the ordinary summary window.
+        # Walk reference-ordered pages without ever adding excluded text to a request.
+        while len(messages) <= self._summary_threshold:
+            page = self._repository.list_messages(
+                conversation.conversation_id,
+                after_sequence=through_sequence,
+                limit=self._summary_threshold + 1,
+            )
+            if not page:
+                break
+            previous_sequence = through_sequence
+            for item in page:
+                if item.sequence <= through_sequence:
+                    continue
+                through_sequence = item.sequence
+                if not has_association_marker(item.model_receipt_json, item.external_message_ref):
+                    messages.append(item)
+                if len(messages) > self._summary_threshold:
+                    break
+            if through_sequence <= previous_sequence or len(page) <= self._summary_threshold:
+                break
         if len(messages) <= self._summary_threshold:
             return None
-        through_sequence = messages[-1].sequence
         transcript = "\n".join(
             f"{item.role.value}: {item.content}"
             + (f" [image attachments: {len(item.attachments)}]" if item.attachments else "")
             for item in messages
+            if not has_association_marker(item.model_receipt_json, item.external_message_ref)
         )
+        if not transcript:
+            return None
         prompt = (
             "请把以下对话压缩成简体中文摘要，只保留用户目标、明确偏好、未解决问题和"
             "引用 ID。不得把价格、持仓、成交、研究状态或模型推断写成当前事实。"

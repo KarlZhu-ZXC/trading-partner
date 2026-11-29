@@ -22,6 +22,11 @@ class TableCountDTO(_DTO):
     rows: int = Field(ge=0)
 
 
+class BackupInventoryDTO(_DTO):
+    backup_files: int = Field(ge=0)
+    latest_backup_at: datetime | None
+
+
 class MaintenanceStatusDTO(_DTO):
     generated_at: datetime
     database_filename: str
@@ -29,7 +34,7 @@ class MaintenanceStatusDTO(_DTO):
     table_counts: tuple[TableCountDTO, ...]
     provider_cache_total: int = Field(ge=0)
     provider_cache_expired: int = Field(ge=0)
-    backup_files: int = Field(ge=0)
+    backup_files: int | None = Field(ge=0)
     latest_backup_at: datetime | None
     retention_rules: tuple[RetentionRuleDTO, ...]
     monitor_scheduler_plist_present: bool = False

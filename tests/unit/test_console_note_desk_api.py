@@ -1,5 +1,6 @@
 """The Console reads saved discussions through the existing note privacy boundary."""
 
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -12,22 +13,63 @@ from interfaces.console.research_links_api import router
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("include_content", [False, True])
-async def test_discussion_route_passes_explicit_read_and_keeps_no_store(include_content):
+async def test_account_context_route_cannot_request_private_content():
     desk = MagicMock()
-    desk.note.return_value = {"discussion_content": None}
+    desk.account_context.return_value = {
+        "note_revision_id": "revision_synthetic",
+        "portfolio_context": {
+            "items": [{"transaction": {"price": Decimal("100.000000000000000001")}}],
+        },
+    }
     app = FastAPI()
     app.include_router(router)
     app.state.container = SimpleNamespace(services=SimpleNamespace(note_desk=desk))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test",
     ) as client:
-        response = await client.get("/api/note-desk/revision_synthetic", params={
-            "journal_id": "journal_synthetic", "text_offset": 6000,
-            "include_content": str(include_content).lower(),
-        })
+        route = "/api/note-desk/revision_synthetic?scope=account_context&context_cursor=first"
+        response = await client.get(route)
+        assert (await client.get(route + "&include_content=true")).status_code == 422
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
+    assert response.json()["data"]["portfolio_context"]["items"][0]["transaction"]["price"] == (
+        "100.000000000000000001"
+    )
+    desk.account_context.assert_called_once_with("revision_synthetic", cursor="first")
+    desk.note.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_content", [False, True])
+async def test_discussion_route_passes_explicit_read_and_keeps_no_store(include_content):
+    desk = MagicMock()
+    desk.note.return_value = {
+        "discussion_content": None,
+        "portfolio_context": {
+            "items": [{"transaction": {"price": Decimal("100.000000000000000001")}}]
+        },
+    }
+    app = FastAPI()
+    app.include_router(router)
+    app.state.container = SimpleNamespace(services=SimpleNamespace(note_desk=desk))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.get(
+            "/api/note-desk/revision_synthetic",
+            params={
+                "journal_id": "journal_synthetic",
+                "text_offset": 6000,
+                "include_content": str(include_content).lower(),
+            },
+        )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert (
+        response.json()["data"]["portfolio_context"]["items"][0]["transaction"]["price"]
+        == "100.000000000000000001"
+    )
     desk.note.assert_called_once_with(
         "revision_synthetic", include_content=include_content,
         private_content_authorized=include_content, block_index=0, text_offset=6000,

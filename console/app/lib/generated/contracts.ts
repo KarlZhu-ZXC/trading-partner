@@ -400,10 +400,12 @@ export namespace AgentResetPreferencesRequestTypes {
 export type AgentResetPreferencesRequest = AgentResetPreferencesRequestTypes.AgentResetPreferencesRequest;
 
 export namespace AgentSendMessageRequestTypes {
+  export type AssociationContextToken = string | null;
   export type DataUrl = string;
   export type Name = string | null;
   export type Attachments = ImageAttachmentRequest[];
   export type Content = string;
+  export type ContributorTrainingOptIn = boolean;
   export type ActiveTab = string | null;
   export type ContentExcerpt = string | null;
   export type Location = string | null;
@@ -417,6 +419,7 @@ export namespace AgentSendMessageRequestTypes {
   export type ExternalMessageRef = string | null;
   export type Model = string | null;
   export type ModelId = string | null;
+  export type PrivateContentAuthorized = boolean;
   export type QuestionContextToken = string | null;
   export type ReasoningEffort = ("low" | "medium" | "high" | "max") | null;
   export type ResearchMaxModelCalls = number;
@@ -425,12 +428,15 @@ export namespace AgentSendMessageRequestTypes {
   export type ResearchMode = "standard" | "research" | "challenge";
 
   export interface AgentSendMessageRequest {
+    association_context_token?: AssociationContextToken;
     attachments?: Attachments;
     content?: Content;
+    contributor_training_opt_in?: ContributorTrainingOptIn;
     ephemeral_context?: EphemeralContextRequest | null;
     external_message_ref?: ExternalMessageRef;
     model?: Model;
     model_id?: ModelId;
+    private_content_authorized?: PrivateContentAuthorized;
     question_context_token?: QuestionContextToken;
     reasoning_effort?: ReasoningEffort;
     research_max_model_calls?: ResearchMaxModelCalls;

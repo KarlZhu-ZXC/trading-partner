@@ -18,21 +18,16 @@ from domain.agent.enums import (
     AgentChannel,
     AgentConversationStatus,
     AgentMessageRole,
-    AgentPendingActionStatus,
     AgentTurnStatus,
 )
 from domain.agent.models import (
     AgentChannelBinding,
     AgentConversation,
     AgentMessage,
-    AgentPendingAction,
     AgentToolReceipt,
     AgentTurn,
 )
 from domain.common.errors import DataContractError, IdempotencyConflict, PersistenceError
-from infrastructure.persistence.agent_pending_action_repository import (
-    SqlAlchemyAgentPendingActionRepository,
-)
 from infrastructure.persistence.orm import (
     AgentChannelBindingRow,
     AgentConversationRow,
@@ -801,68 +796,3 @@ class SqlAlchemyAgentConversationRepository(AgentConversationRepository):
         if value is None:
             raise PersistenceError("Agent conversation was not found", retryable=False)
         return value
-
-    # Pending actions share the same engine but remain a separate protocol so
-    # Agent-A cannot accidentally acquire an execution port.
-    def create_pending_action(self, value: AgentPendingAction) -> AgentPendingAction:
-        return SqlAlchemyAgentPendingActionRepository(self._engine).create_pending_action(value)
-
-    def get_pending_action(self, action_id: str) -> AgentPendingAction | None:
-        return SqlAlchemyAgentPendingActionRepository(self._engine).get_pending_action(action_id)
-
-    def transition_exact(
-        self,
-        action_id: str,
-        status: AgentPendingActionStatus,
-        *,
-        arguments_sha256: str,
-        channel: AgentChannel,
-        principal: str,
-        expected_version: int,
-        token_sha256: str | None = None,
-        result_receipt_json: str | None = None,
-        now: datetime | None = None,
-    ) -> AgentPendingAction:
-        return SqlAlchemyAgentPendingActionRepository(self._engine).transition_exact(
-            action_id,
-            status,
-            arguments_sha256=arguments_sha256,
-            channel=channel,
-            principal=principal,
-            expected_version=expected_version,
-            token_sha256=token_sha256,
-            result_receipt_json=result_receipt_json,
-            now=now,
-        )
-
-    def list_pending_actions(
-        self,
-        conversation_id: str,
-        *,
-        channel: AgentChannel | None = None,
-        principal: str | None = None,
-        include_terminal: bool = False,
-        limit: int = 100,
-    ) -> tuple[AgentPendingAction, ...]:
-        return SqlAlchemyAgentPendingActionRepository(self._engine).list_pending_actions(
-            conversation_id,
-            channel=channel,
-            principal=principal,
-            include_terminal=include_terminal,
-            limit=limit,
-        )
-
-    def expire_due_pending_actions(
-        self,
-        *,
-        now: datetime | None = None,
-        limit: int = 100,
-    ) -> int:
-        return SqlAlchemyAgentPendingActionRepository(self._engine).expire_due(
-            now=now,
-            limit=limit,
-        )
-
-
-# Compatibility spelling used by some infrastructure imports.
-AgentConversationRepositorySqlAlchemy = SqlAlchemyAgentConversationRepository

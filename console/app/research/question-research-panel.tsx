@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import {
+import { ActionGroup,
   ActionButton,
   Badge,
   Button,
@@ -18,10 +18,13 @@ import {
   TextLink,
   formatDate,
 } from "../components/ui";
-import { getJson } from "../lib/api";
+import { ProspectiveQuestion } from "./prospective-question";
+import { EvidenceSourceReader } from "./evidence-source-reader";
+import { getJson, useApi } from "../lib/api";
+import { historicalTime } from "../lib/historical-trade-plan";
 import { offerQuestionResearch, type PreparedQuestionResearch } from "../lib/question-research";
 import { asObject, textDash as text } from "../lib/coerce";
-import { applyResearchQuestionTemplate, getResearchQuestionTemplate, RESEARCH_QUESTION_TEMPLATES } from "../lib/research-question-templates";
+import { applyResearchQuestionTemplate, forecastReminder, getResearchQuestionTemplate, hasProbabilityTerms, probabilityAnswer, RESEARCH_QUESTION_TEMPLATES } from "../lib/research-question-templates";
 import type { EvidenceSourceRef } from "./evidence-impact-panel";
 
 type Dict = Record<string, unknown>;
@@ -75,6 +78,8 @@ type Question = {
 
 type QuestionMode = "create" | "update_research" | "answer" | "link_decision" | "close";
 
+export type QuestionReference = { questionId: string; version: number | null };
+
 type QuestionDraft = {
   mode: QuestionMode;
   questionId: string | null;
@@ -83,8 +88,11 @@ type QuestionDraft = {
   text: string;
   evidenceRequirements: string;
   dueAt: string;
+  savedReminder?: { date: string; instant: string };
   progressNote: string;
   answerSummary: string;
+  probabilityOutcome: string;
+  outcomeObservedAt: string;
   closedReason: string;
   sourceKeys: string[];
   decisionIds: string[];
@@ -99,6 +107,7 @@ type Props = {
   onWrite: (toolName: string, request: Dict, confirmation?: string) => Promise<Dict>;
   onRefresh: () => void;
   busy: boolean;
+  reference?: QuestionReference | null;
   linksRead?: import("./evidence-impact-panel").SharedEvidenceLinksRead;
 };
 
@@ -187,12 +196,15 @@ function toDateInput(value: string | null): string {
   return value.slice(0, 10);
 }
 
-function toDueAt(value: string): string | null {
-  return value.trim() ? `${value.trim()}T23:59:59Z` : null;
+function toDueAt(draft: QuestionDraft, forecast: ReturnType<typeof forecastReminder>): string | null {
+  if (!draft.dueAt) return null;
+  if (draft.savedReminder?.date === draft.dueAt) return draft.savedReminder.instant;
+  if (forecast?.date === draft.dueAt) return forecast.cutoff;
+  return `${draft.dueAt}T23:59:59Z`;
 }
 
 function emptyDraft(subjectId: string): QuestionDraft {
-  return { mode: "create", questionId: null, expectedVersion: null, templateId: "", text: "", evidenceRequirements: "", dueAt: "", progressNote: "", answerSummary: "", closedReason: "", sourceKeys: [], decisionIds: [], criteriaMet: false, attemptKey: attemptKey("open-question", subjectId) };
+  return { mode: "create", questionId: null, expectedVersion: null, templateId: "", text: "", evidenceRequirements: "", dueAt: "", progressNote: "", answerSummary: "", probabilityOutcome: "", outcomeObservedAt: "", closedReason: "", sourceKeys: [], decisionIds: [], criteriaMet: false, attemptKey: attemptKey("open-question", subjectId) };
 }
 
 function historyReferences(payload: Dict): string {
@@ -201,8 +213,54 @@ function historyReferences(payload: Dict): string {
   return [...(refs.length > 0 ? [`Sources · ${refs.join(" · ")}`] : []), ...(decisions.length > 0 ? [`Decisions · ${decisions.join(" · ")}`] : [])].join(" · ");
 }
 
-export function QuestionResearchPanel({ subjectId, questions: questionValues, onWrite, onRefresh, busy, linksRead }: Props) {
+function HistoricalQuestion({ subjectId, questionId, version }: {
+  subjectId: string; questionId: string; version: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const path = `/api/research/${encodeURIComponent(subjectId)}/questions/${encodeURIComponent(questionId)}/versions/${version}`;
+  const read = useApi<{ data: Dict }>(path, { enabled: open });
+  const row = read.dataRoute === path ? read.data?.data : undefined;
+  const details = asObject(row?.details);
+  const sourcesAsOf = typeof row?.sources_as_of === "string" ? row.sources_as_of : "";
+  const sourceTime = historicalTime(sourcesAsOf), versionTime = historicalTime(row?.confirmed_at);
+  const references = Array.isArray(row?.source_refs) ? row.source_refs.map(sourceRef) : [];
+  const verified = row?.subject_id === subjectId && row.question_id === questionId && row.version === version
+    && versionTime !== null && Array.isArray(details.evidence_requirements);
+  return <Disclosure title={`Read Saved Question v${version}`} variant="compact" onToggle={setOpen}>
+    {open && (read.loading ? <p role="status">Reading the saved version…</p> : read.error || !verified ? <>
+      <ErrorNote>The requested question version could not be verified.</ErrorNote>
+      <Button onClick={read.refresh}>Retry Saved Question Version</Button>
+    </> : <>
+      <p>{text(row.text)}</p>
+      <DescriptionList items={[
+        { label: "Version Status", value: text(row.status) },
+        { label: "Confirmed At", value: String(row.confirmed_at) },
+        { label: "Deadline", value: text(details.due_at) },
+        { label: "Evidence Requirements", value: (details.evidence_requirements as string[]).join(" · ") || "—" },
+        { label: "Progress", value: text(details.progress_note) },
+        { label: "Confirmed Answer", value: text(details.answer_summary) },
+        ...(details.closed_reason ? [{ label: "Closure Reason", value: text(details.closed_reason) }] : []),
+      ]} />
+      {sourceTime !== null && versionTime !== null && sourceTime <= versionTime && references.map(ref => ref &&
+        <div key={sourceKey(ref)}>
+          <p>{[ref.kind, ref.source_id, ref.monitor_id, ref.rule_code].filter(Boolean).join(" · ")}</p>
+          <EvidenceSourceReader subjectId={subjectId} source={ref} asOf={sourcesAsOf} showLocations={false} />
+        </div>)}
+    </>)}
+  </Disclosure>;
+}
+
+export function QuestionResearchPanel({ subjectId, questions: questionValues, onWrite, onRefresh, busy, linksRead, reference }: Props) {
   const questions = useMemo(() => questionValues.map((item) => questionFrom(item, subjectId)).filter((item) => item.question_id), [questionValues, subjectId]);
+  const referenced = reference && questions.find(question =>
+    question.subject_id === subjectId && question.question_id === reference.questionId);
+  const focusId = referenced ? `question-${referenced.question_id}` : null;
+  useEffect(() => {
+    if (!focusId) return;
+    const row = document.getElementById(focusId);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center" });
+  }, [focusId, reference]);
   const [researchQuestion, setResearchQuestion] = useState<Question | null>(null);
   const [researchTarget, setResearchTarget] = useState("");
   const [preparing, setPreparing] = useState(false);
@@ -270,7 +328,9 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
     const seen = new Set(values.map((item) => sourceKey(item.source)));
     for (const question of questions) for (const ref of question.source_refs) {
       const key = sourceKey(ref);
-      if (!seen.has(key)) values.push(historicalSource(ref));
+      if (seen.has(key)) continue;
+      seen.add(key);
+      values.push(historicalSource(ref));
     }
     return values;
   }, [linksRead, questions, snapshot]);
@@ -289,6 +349,9 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
   function startExisting(mode: Exclude<QuestionMode, "create">, question: Question) {
     setWriteError(null);
     setWriteSuccess(null);
+    const forecast = forecastReminder(question.text);
+    const dueAt = question.due_at && forecast && Date.parse(question.due_at) === Date.parse(forecast.cutoff)
+      ? forecast.date : toDateInput(question.due_at);
     setDraft({
       mode,
       questionId: question.question_id,
@@ -296,9 +359,12 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
       templateId: "",
       text: question.text,
       evidenceRequirements: question.evidence_requirements.join("\n"),
-      dueAt: toDateInput(question.due_at),
+      dueAt,
+      savedReminder: question.due_at ? { date: dueAt, instant: question.due_at } : undefined,
       progressNote: question.progress_note ?? "",
       answerSummary: question.answer_summary ?? "",
+      probabilityOutcome: "",
+      outcomeObservedAt: "",
       closedReason: "",
       sourceKeys: question.source_refs.map(sourceKey),
       decisionIds: [...question.decision_ids],
@@ -339,6 +405,12 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
     return selectedSources().map((source) => source.source).sort((a, b) => sourceKey(a).localeCompare(sourceKey(b)));
   }
 
+  const insufficientEvidence = draft?.mode === "answer"
+    && hasProbabilityTerms(draft.text) && draft.probabilityOutcome === "INSUFFICIENT_EVIDENCE";
+  const requiresAnswerCriteria = draft?.mode === "answer" && !insufficientEvidence
+    && draft.evidenceRequirements.split(/\n/).some(item => item.trim());
+  const forecast = draft && forecastReminder(draft.text);
+
   async function submitQuestion() {
     if (!draft || readLoading || readError) return;
     setWriteError(null);
@@ -349,7 +421,7 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
       if (!draft.text.trim()) { setWriteError("Question text is required."); return; }
       common.text = draft.text.trim();
       common.evidence_requirements = requirements;
-      common.due_at = toDueAt(draft.dueAt);
+      common.due_at = toDueAt(draft, forecast);
       common.progress_note = draft.progressNote.trim() || null;
       common.source_refs = selectedRefs();
     } else if (!draft.questionId || draft.expectedVersion === null) {
@@ -359,18 +431,26 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
       common.question_id = draft.questionId;
       common.expected_version = draft.expectedVersion;
       common.evidence_requirements = requirements;
-      common.due_at = toDueAt(draft.dueAt);
+      common.due_at = toDueAt(draft, forecast);
       common.progress_note = draft.progressNote.trim() || null;
       common.source_refs = selectedRefs();
     } else if (draft.mode === "answer") {
       if (!draft.answerSummary.trim()) { setWriteError("An answer summary is required."); return; }
-      if (requirements.length > 0 && !draft.criteriaMet) { setWriteError("Confirm that the explicit answer criteria are met before proposing an answer."); return; }
-      if (requirements.length > 0 && selectedRefs().length === 0) { setWriteError("At least one source is required to answer a tracked question."); return; }
+      if (requiresAnswerCriteria && !draft.criteriaMet) { setWriteError("Confirm that the explicit answer criteria are met before proposing an answer."); return; }
+      if (requiresAnswerCriteria && selectedRefs().length === 0) { setWriteError("At least one source is required to answer a tracked question."); return; }
       common.question_id = draft.questionId;
       common.expected_version = draft.expectedVersion;
-      common.answer_summary = draft.answerSummary.trim();
+      const answer = hasProbabilityTerms(draft.text)
+        ? probabilityAnswer(draft.answerSummary, draft.probabilityOutcome, draft.outcomeObservedAt)
+        : draft.answerSummary.trim();
+      if (answer === null) {
+        setWriteError(insufficientEvidence ? "Keep the complete answer within 4,000 characters."
+          : "Enter a valid UTC observation time and keep the complete answer within 4,000 characters.");
+        return;
+      }
+      common.answer_summary = answer;
       common.source_refs = selectedRefs();
-      common.criteria_met = draft.criteriaMet;
+      common.criteria_met = !insufficientEvidence && draft.criteriaMet;
     } else if (draft.mode === "link_decision") {
       const existingLinks = questions.find((question) => question.question_id === draft.questionId)?.decision_ids ?? [];
       if (!draft.decisionIds.some((id) => !existingLinks.includes(id))) { setWriteError("Select at least one additional Decision to link."); return; }
@@ -407,7 +487,11 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
 
   const openCount = questions.filter((question) => question.status === "OPEN").length;
   return <Card id="research-section-questions" className="research-context-card" kicker="INVESTIGATION" title="Research Questions" description="Turn an unresolved question into explicit evidence requirements, progress, and a reviewed conclusion.">
-    <div className="research-form-actions"><ActionButton onClick={startCreate} disabled={Boolean(draft)}>Add Research Question</ActionButton><Button type="button" disabled={readLoading} onClick={() => { if (linksRead) linksRead.refresh(); else setReload((value) => value + 1); }}>{readLoading ? "Refreshing…" : "Refresh Sources"}</Button></div>
+    {reference && !referenced && <ErrorNote role="status">The referenced research question is unavailable in this Research Subject.</ErrorNote>}
+    {reference && reference.version !== null && reference.version !== referenced?.version &&
+      <HistoricalQuestion key={JSON.stringify([subjectId, reference.questionId, reference.version])}
+        subjectId={subjectId} questionId={reference.questionId} version={reference.version} />}
+    <ActionGroup className="research-form-actions"><ActionButton onClick={startCreate} disabled={Boolean(draft)}>Add Research Question</ActionButton><Button type="button" disabled={readLoading} onClick={() => { if (linksRead) linksRead.refresh(); else setReload((value) => value + 1); }}>{readLoading ? "Refreshing…" : "Refresh Sources"}</Button></ActionGroup>
     <DescriptionList columns={3} items={[{ label: "Open", value: openCount }, { label: "Answered", value: questions.filter((question) => question.status === "ANSWERED").length }, { label: "Source Timestamp", value: formatDate(currentSnapshot?.as_of) }]} />
     {readLoading && <p role="status">Loading durable source and Decision choices…</p>}
     {readError && <ErrorNote role="alert">Source and Decision choices could not be read. Question writes are blocked until this scope is available. {readError}</ErrorNote>}
@@ -418,18 +502,52 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
     {draft && <section className="continuity-editor" aria-label={`${draft.mode} research question`}>
       <div className="continuity-heading"><div><p className="card-kicker">CANDIDATE DRAFT</p><h3>{draft.mode === "create" ? "New Research Question" : draft.mode === "update_research" ? "Update Research Plan" : draft.mode === "answer" ? "Answer Research Question" : draft.mode === "link_decision" ? "Link Decisions" : "Close Research Question"}</h3></div><Badge value="PENDING REVIEW" /></div>
       {draft.mode === "create" && <div className="research-form-grid" aria-label="Research Question Templates"><FormField label="Question Template"><Select aria-label="Question Template" disabled={busy} value={draft.templateId} onChange={(event) => setDraft({ ...draft, templateId: event.target.value })}><option value="">Custom question</option>{RESEARCH_QUESTION_TEMPLATES.map((template) => <option value={template.id} key={template.id}>{template.title} · v{template.version}</option>)}</Select></FormField><div className="research-field"><span>Template action</span><Button type="button" disabled={busy || !draft.templateId} onClick={() => { void applyTemplate(Boolean(draft.text.trim() || draft.evidenceRequirements.trim())); }}>{draft.text.trim() || draft.evidenceRequirements.trim() ? "Replace Draft with Template" : "Apply Template"}</Button><p className="card-note">Fills the question and evidence requirements. Review and edit before proposing.</p></div></div>}
+      {draft.mode === "create" && <ProspectiveQuestion key={draft.attemptKey} busy={busy}
+        replacing={Boolean(draft.text || draft.dueAt || draft.evidenceRequirements)}
+        apply={fields => { setWriteError(null); setDraft({ ...draft, ...fields, templateId: "" }); }} />}
       {draft.mode === "create" ? <FormField label="Question" required><Textarea disabled={busy} required aria-required="true" rows={3} value={draft.text} onChange={(event) => setDraft({ ...draft, text: event.target.value })} placeholder="What must be known before this Thesis can change?" /></FormField> : <div className="research-field"><span>Question</span><p>{draft.text}</p></div>}
-      {(draft.mode === "create" || draft.mode === "update_research") && <div className="research-form-grid"><FormField label="Evidence Requirements"><Textarea disabled={busy} rows={3} value={draft.evidenceRequirements} onChange={(event) => setDraft({ ...draft, evidenceRequirements: event.target.value })} placeholder="One requirement per line" /></FormField><FormField label="Deadline"><Input disabled={busy} type="date" value={draft.dueAt} onChange={(event) => setDraft({ ...draft, dueAt: event.target.value })} /></FormField><FormField label="Progress Note" className="research-field-wide"><Textarea disabled={busy} rows={3} value={draft.progressNote} onChange={(event) => setDraft({ ...draft, progressNote: event.target.value })} placeholder="What has been checked so far?" /></FormField></div>}
-      {(draft.mode === "create" || draft.mode === "update_research" || draft.mode === "answer") && <fieldset className="research-field" aria-required={draft.mode === "answer" && draft.evidenceRequirements.split(/\n/).some((item) => item.trim()) || undefined}><legend><span>{draft.mode === "answer" && draft.evidenceRequirements.split(/\n/).some((item) => item.trim()) ? <b className="required-mark" aria-hidden="true">*</b> : null}Source References</span></legend>{currentSnapshot?.sources.length ? <div className="research-selection-list">{sourceOptions.map((source) => { const key = sourceKey(source.source); return <label className="research-selection-item" key={key}><span><Input disabled={busy} type="checkbox" checked={draft.sourceKeys.includes(key)} onChange={() => toggleSource(key)} /><strong>{source.title}</strong><small>{source.source.kind} · {source.source.source_id}{source.source.monitor_id ? ` · monitor ${source.source.monitor_id}` : ""}</small></span></label>; })}</div> : <p className="muted">No selectable sources are available.</p>}{currentSnapshot?.sources_has_more && <small className="muted">The source list is bounded; historical IDs on this question remain available.</small>}</fieldset>}
-      {draft.mode === "answer" && <><FormField label="Answer Summary" required><Textarea disabled={busy} required aria-required="true" rows={4} value={draft.answerSummary} onChange={(event) => setDraft({ ...draft, answerSummary: event.target.value })} placeholder="State the conclusion and what the evidence means." /></FormField>{draft.evidenceRequirements.split(/\n/).some((item) => item.trim()) && <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Answer Criteria</span><span><Input disabled={busy} type="checkbox" required checked={draft.criteriaMet} onChange={(event) => setDraft({ ...draft, criteriaMet: event.target.checked })} /> I reviewed the stated evidence requirements and the selected sources meet them.</span></label>}</>}
+      {(draft.mode === "create" || draft.mode === "update_research") && <div className="research-form-grid"><FormField label="Evidence Requirements"><Textarea disabled={busy} rows={3} value={draft.evidenceRequirements} onChange={(event) => setDraft({ ...draft, evidenceRequirements: event.target.value })} placeholder="One requirement per line" /></FormField><FormField label={forecast ? "Reminder Date (UTC)" : "Deadline"}><Input disabled={busy} type="date" value={draft.dueAt} onChange={(event) => setDraft({ ...draft, dueAt: event.target.value })} /></FormField><FormField label="Progress Note" className="research-field-wide"><Textarea disabled={busy} rows={3} value={draft.progressNote} onChange={(event) => setDraft({ ...draft, progressNote: event.target.value })} placeholder="What has been checked so far?" /></FormField></div>}
+      {(draft.mode === "create" || draft.mode === "update_research" || draft.mode === "answer") && <fieldset className="research-field" aria-required={requiresAnswerCriteria || undefined}>
+        <legend><span>{requiresAnswerCriteria && <b className="required-mark" aria-hidden="true">*</b>}Source References</span></legend>
+        {sourceOptions.length ? <div className="research-selection-list">
+          {sourceOptions.map(({ source, title }) => {
+            const key = sourceKey(source);
+            return <label className="research-selection-item" key={key}>
+              <span>
+                <Input disabled={busy} type="checkbox" checked={draft.sourceKeys.includes(key)} onChange={() => toggleSource(key)} />
+                <strong>{title}</strong>
+                <small>{source.kind} · {source.source_id}{source.monitor_id ? ` · monitor ${source.monitor_id}` : ""}</small>
+              </span>
+            </label>;
+          })}
+        </div> : <p className="muted">No selectable sources are available.</p>}
+        {currentSnapshot?.sources_has_more && <small className="muted">The source list is bounded; historical IDs on this question remain available.</small>}
+      </fieldset>}
+      {draft.mode === "answer" && <>
+        {hasProbabilityTerms(draft.text) && <div className="research-form-grid">
+          <FormField label="Probability Outcome"><Select disabled={busy} value={draft.probabilityOutcome} onChange={event => setDraft({ ...draft, probabilityOutcome: event.target.value })}>
+            <option value="">Unclassified</option>
+            <option value="INSUFFICIENT_EVIDENCE">Insufficient evidence</option>
+            <option value="OCCURRED">Occurred within the original window</option>
+            <option value="DID_NOT_OCCUR">Did not occur by the original deadline</option>
+          </Select></FormField>
+          {draft.probabilityOutcome && !insufficientEvidence && <FormField label="Outcome Observation Time (UTC)" required><Input required disabled={busy} type="datetime-local" step="1" value={draft.outcomeObservedAt} onChange={event => setDraft({ ...draft, outcomeObservedAt: event.target.value })} /></FormField>}
+          {insufficientEvidence
+            ? <p>After the original window ends, explain which evidence was missing. This answer is excluded from calibration.</p>
+            : <p>Use the original resolution rule. For non-occurrence, enter the time through which the full window was checked and cite evidence dated at or after its end.</p>}
+        </div>}
+        <FormField label="Answer Summary" required><Textarea disabled={busy} required aria-required="true" rows={4} value={draft.answerSummary} onChange={(event) => setDraft({ ...draft, answerSummary: event.target.value })} placeholder="State the conclusion and what the evidence means." /></FormField>
+        {requiresAnswerCriteria && <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Answer Criteria</span><span><Input disabled={busy} type="checkbox" required checked={draft.criteriaMet} onChange={(event) => setDraft({ ...draft, criteriaMet: event.target.checked })} /> I reviewed the stated evidence requirements and the selected sources meet them.</span></label>}
+      </>}
       {draft.mode === "link_decision" && <fieldset className="research-field" aria-required="true"><legend><span><b className="required-mark" aria-hidden="true">*</b>Decisions</span></legend><p className="card-note">Existing links are retained. Select additional Decisions recorded after the answer.</p>{currentSnapshot?.decisions.length ? <div className="research-selection-list">{currentSnapshot.decisions.map((decision) => <label className="research-selection-item" key={decision.decision_id}><span><Input disabled={busy || (questions.find((question) => question.question_id === draft.questionId)?.decision_ids.includes(decision.decision_id) ?? false)} type="checkbox" checked={draft.decisionIds.includes(decision.decision_id)} onChange={() => toggleDecision(decision.decision_id)} /><strong>{decision.title}</strong><small>{formatDate(decision.decided_at)} · {decision.decision_id}</small></span></label>)}</div> : <p className="muted">No Decisions are available to link.</p>}</fieldset>}
       {draft.mode === "close" && <FormField label="Close Reason" required><Textarea disabled={busy} required aria-required="true" rows={3} value={draft.closedReason} onChange={(event) => setDraft({ ...draft, closedReason: event.target.value })} placeholder="Explain why this question is no longer actionable." /></FormField>}
-      <FormActions className="research-form-actions"><ActionButton onClick={() => { void submitQuestion(); }} busy={busy} disabled={readLoading || Boolean(readError) || (currentSnapshot?.coverage.sources === "UNAVAILABLE" && (draft.mode === "answer" || draft.sourceKeys.length > 0))}>Propose Candidate</ActionButton><Button type="button" disabled={busy} onClick={() => setDraft(null)}>Cancel</Button></FormActions>
+      <FormActions className="research-form-actions"><Button type="button" disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
+<ActionButton onClick={() => { void submitQuestion(); }} busy={busy} disabled={readLoading || Boolean(readError) || (currentSnapshot?.coverage.sources === "UNAVAILABLE" && ((draft.mode === "answer" && !insufficientEvidence) || draft.sourceKeys.length > 0))} primary>Propose Candidate</ActionButton></FormActions>
     </section>}
     {preparationMessage && <p role="status">{preparationMessage}</p>}
     {researchQuestion && <section aria-label="Prepare Question Research"><h3>{researchQuestion.text}</h3><p>Version {researchQuestion.version}. Preparing reads durable context only; Copilot Send starts the model.</p><FormField label="Research Assumption"><Select value={researchTarget} disabled={preparing} onChange={(event) => setResearchTarget(event.target.value)}><option value="">No specific assumption</option>{currentSnapshot?.targets?.map((target) => <option key={`${target.thesis_revision_id}|${target.assumption_id}`} value={`${target.thesis_revision_id}|${target.assumption_id}`}>{target.statement}</option>)}</Select></FormField><Button disabled={preparing} onClick={() => { void prepareResearch(); }}>Prepare in Copilot</Button><Button disabled={preparing} onClick={() => setResearchQuestion(null)}>Cancel Research Preparation</Button></section>}
     <div className="research-selection-subhead"><strong>Tracked Questions · {questions.length}</strong></div>
-    {questions.length === 0 ? <Empty>No open research questions.</Empty> : <div className="research-selection-list">{questions.map((question) => <article id={`question-${question.question_id}`} className="research-selection-item" key={question.question_id}><div><strong>{question.text}</strong><small>v{question.version} · asked {formatDate(question.asked_at)}{question.due_at ? ` · due ${formatDate(question.due_at)}` : ""}</small>{question.evidence_requirements.length > 0 && <><small>Evidence requirements</small><ul>{question.evidence_requirements.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul></>}{question.progress_note && <p><strong>Progress</strong> · {question.progress_note}</p>}{question.answer_summary && <p><strong>Answer</strong> · {question.answer_summary}</p>}{question.source_refs.length > 0 && <small>Sources · {question.source_refs.map((ref) => `${ref.kind}:${ref.source_id}`).join(" · ")}</small>}{question.decision_ids.length > 0 && <div><small>User-linked Decisions</small><ul>{question.decision_ids.map((id) => <li key={id}><TextLink href={`/decision-workbench?subject_id=${encodeURIComponent(subjectId)}`}>{currentSnapshot?.decisions.find((decision) => decision.decision_id === id)?.title ?? "Historical Decision"}</TextLink><small> · {id}</small></li>)}</ul></div>}{question.closed_reason && <p><strong>Closed</strong> · {question.closed_reason}</p>}</div><div className="research-selection-actions"><Badge value={question.status} />{question.status === "OPEN" && <><Button disabled={Boolean(draft) || busy || preparing} onClick={() => { setResearchQuestion(question); setResearchTarget(""); setPreparationMessage(null); }}>Research with Copilot</Button><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("update_research", question)}>Update Plan</Button><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("answer", question)}>Answer</Button></>}{question.status === "ANSWERED" && <Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("link_decision", question)}>Link Decision</Button>}{question.status === "OPEN" && <Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("close", question)}>Close</Button>}</div></article>)}</div>}
+    {questions.length === 0 ? <Empty>No open research questions.</Empty> : <div className="research-selection-list">{questions.map((question) => <article id={`question-${question.question_id}`} tabIndex={-1} className="research-selection-item" key={question.question_id}><div><strong>{question.text}</strong>{reference && referenced === question && reference.version !== null && reference.version !== question.version && <p role="status">The review link refers to v{reference.version}. The current question is v{question.version}.</p>}<small>v{question.version} · asked {formatDate(question.asked_at)}{question.due_at ? ` · due ${formatDate(question.due_at)}` : ""}</small>{question.evidence_requirements.length > 0 && <><small>Evidence requirements</small><ul>{question.evidence_requirements.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul></>}{question.progress_note && <p><strong>Progress</strong> · {question.progress_note}</p>}{question.answer_summary && <p><strong>Answer</strong> · {question.answer_summary}</p>}{question.source_refs.length > 0 && <small>Sources · {question.source_refs.map((ref) => `${ref.kind}:${ref.source_id}`).join(" · ")}</small>}{question.decision_ids.length > 0 && <div><small>User-linked Decisions</small><ul>{question.decision_ids.map((id) => <li key={id}><TextLink href={`/research?${new URLSearchParams({ subject_id: subjectId, section: "evidence", decision_id: id })}`} target="_blank" rel="noopener noreferrer">{currentSnapshot?.decisions.find((decision) => decision.decision_id === id)?.title ?? "Historical Decision"}</TextLink><small> · {id}</small></li>)}</ul></div>}{question.closed_reason && <p><strong>Closed</strong> · {question.closed_reason}</p>}</div><ActionGroup className="research-selection-actions" align="end"><Badge value={question.status} />{question.status === "OPEN" && <><Button disabled={Boolean(draft) || busy || preparing} onClick={() => { setResearchQuestion(question); setResearchTarget(""); setPreparationMessage(null); }}>Research with Copilot</Button><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("update_research", question)}>Update Plan</Button><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("answer", question)}>Answer</Button></>}{question.status === "ANSWERED" && <Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("link_decision", question)}>Link Decision</Button>}{question.status === "OPEN" && <Button type="button" disabled={Boolean(draft) || busy} onClick={() => startExisting("close", question)}>Close</Button>}</ActionGroup></article>)}</div>}
     {currentSnapshot?.question_history.length ? <Disclosure className="research-question-history" variant="compact" title={`Question History · ${currentSnapshot.question_history.length}`}><div className="research-timeline">{currentSnapshot.question_history.map((item) => <article key={item.candidate_id}><div><strong>{item.action.replaceAll("_", " ").toUpperCase()}</strong><time>{formatDate(item.reviewed_at)}</time></div><small>Question {item.question_id} · Candidate {item.candidate_id} · reviewed by {item.reviewed_by ?? "unknown"}</small><p>{typeof item.payload.answer_summary === "string" ? item.payload.answer_summary : typeof item.payload.progress_note === "string" ? item.payload.progress_note : typeof item.payload.closed_reason === "string" ? item.payload.closed_reason : "Confirmed research question update."}</p>{historyReferences(item.payload) && <small>{historyReferences(item.payload)}</small>}</article>)}</div></Disclosure> : null}
   </Card>;
 }

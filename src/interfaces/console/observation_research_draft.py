@@ -29,6 +29,7 @@ def _source(
         "note_revision_id": revision.note_revision_id,
         "note_id": revision.note_id,
         "note_version": revision.version,
+        "coverage": revision.coverage.value,
         "title": revision.title,
         "instrument_id": item.identity.primary_instrument_id,
         "observed_at": revision.observed_at.isoformat(),
@@ -131,7 +132,7 @@ def project_observation_research_draft(
     warnings: list[str] = []
     if item.identity.note_id != item.revision.note_id:
         return {
-            "source": _source(item),
+            "source": _source(item) | {"instrument_id": None},
             "payload": None,
             "warnings": ["OBSERVATION_RESEARCH_DRAFT_IDENTITY_MISMATCH"],
         }

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,7 +35,10 @@ class _Registry:
         self,
         name: str,
         arguments: dict[str, Any],
+        *,
+        confirmation: str | None = None,
     ) -> dict[str, Any]:
+        assert confirmation is None
         self.calls.append((name, arguments))
         operation = arguments.get("request", {}).get("operation")
         if self.fail_dashboard and operation == "dashboard":
@@ -66,7 +71,6 @@ class _Workspace:
             "workflow_attention": [],
             "review_items": [],
             "review_item_metrics": None,
-            "review_item_history": [],
             "review_items_error": None,
             "review_coverage": {
                 "sources": dict(self.coverage),
@@ -410,3 +414,61 @@ async def test_note_overview_skips_archive_and_maintenance_reads(
     assert statuses.maintenance.calls == statuses.post_market_sync.calls == 0
     assert statuses.notifications.calls == 1
     assert len(registry.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_backup_scan_does_not_block_console_reads_or_overlap_another_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_state(monkeypatch)
+    state = console_api.app.state
+    statuses = state.container.operations
+    statuses.post_market_sync.recent_runs = lambda limit: ()
+    statuses.notifications.recent_entries = lambda limit: ()
+    state.container.services.external_note_reviews = SimpleNamespace(metrics=_Status().status)
+    monkeypatch.setattr(state, "maintenance_read_lock", None, raising=False)
+    monkeypatch.setattr(
+        console_api, "_runtime_identity", lambda request: {"schema_compatible": True},
+    )
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = Event()
+    scans = 0
+
+    def slow_status(*, include_backups: bool = True) -> _Status:
+        nonlocal scans
+        if not include_backups:
+            return _Status("FAST")
+        scans += 1
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return _Status("READY")
+
+    statuses.maintenance.status = slow_status
+    statuses.maintenance.backup_inventory = slow_status
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=console_api.app),
+        base_url="http://127.0.0.1:8765",
+    ) as client:
+        operations = asyncio.create_task(client.get("/api/operations"))
+        inventory = None
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            inventory = asyncio.create_task(client.get("/api/maintenance/backups"))
+            identity, notes, fast = await asyncio.wait_for(asyncio.gather(
+                client.get("/api/runtime-identity"), client.get("/api/overview?scope=notes"),
+                client.get("/api/operations?include_backups=false"),
+            ), timeout=2)
+            assert identity.json() == {"runtime_identity": {"schema_compatible": True}}
+            assert identity.headers["cache-control"] == "no-store"
+            assert notes.status_code == 200 and "maintenance" not in notes.json()
+            assert fast.json()["maintenance"] == {"status": "FAST"}
+            assert scans == 1 and not operations.done()
+        finally:
+            release.set()
+            responses = await asyncio.gather(
+                operations, *([inventory] if inventory else []),
+            )
+    assert len(responses) == scans == 2
+    assert responses[0].json()["maintenance"] == {"status": "READY"}
+    assert responses[1].json()["data"] == {"status": "READY"}

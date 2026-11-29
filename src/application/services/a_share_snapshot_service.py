@@ -67,7 +67,10 @@ from application.services.a_share_tool_policies import (
     SNAPSHOT_OPTIONAL_FUNDAMENTALS_POLICY,
     SNAPSHOT_SUMMARY_POLICY,
 )
-from application.services.component_settlement import settle_router_component
+from application.services.component_settlement import (
+    merge_router_warnings,
+    settle_router_component,
+)
 from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import (
     AShareComponentType,
@@ -84,6 +87,7 @@ from domain.a_share.models import (
     NewsItem,
     UnlockRecord,
 )
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import AssetType, DataCategory, Market, ReliabilityLevel
 from domain.common.errors import DataContractError, TradingPartnerError
 from domain.common.time import require_aware_datetime
@@ -319,11 +323,7 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
                 "financial statements support A-share equities only",
                 details={"field": "instrument", "rule": "asset_type"},
             )
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         routed = await self._fetch_statements(
             instrument,
             as_of,
@@ -388,11 +388,7 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
         # Single sampled now for the whole snapshot composition (atomic clock).
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         if not isinstance(detail, AShareSnapshotDetail):
             raise DataContractError(
                 "detail must be AShareSnapshotDetail",
@@ -513,7 +509,7 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
         # order before selecting any required failure.
         for _component, result in component_results:
             if result is not None:
-                self._merge_warnings(warnings, result)
+                merge_router_warnings(warnings, result)
         if not quote_res.ok or quote_res.value is None:
             return AShareSnapshotResult(
                 ok=False,
@@ -532,11 +528,11 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
             fund_res = fund_task.result()
             if fund_res.ok and fund_res.value is not None:
                 fundamentals = fund_res.value
-                self._merge_warnings(warnings, fund_res)
+                merge_router_warnings(warnings, fund_res)
                 if detail is AShareSnapshotDetail.FULL and not fund_res.value:
                     self._partial(warnings, "fundamentals")
             elif require_fundamentals:
-                self._merge_warnings(warnings, fund_res)
+                merge_router_warnings(warnings, fund_res)
                 return AShareSnapshotResult(
                     ok=False,
                     data=None,
@@ -550,18 +546,18 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
                 )
             else:
                 self._partial(warnings, "fundamentals")
-                self._merge_warnings(warnings, fund_res)
+                merge_router_warnings(warnings, fund_res)
 
         statements: tuple[FinancialStatementLine, ...] = ()
         if stmt_task is not None:
             stmt_res = stmt_task.result()
             if stmt_res.ok and stmt_res.value is not None:
                 statements = stmt_res.value
-                self._merge_warnings(warnings, stmt_res)
+                merge_router_warnings(warnings, stmt_res)
                 if detail is AShareSnapshotDetail.FULL and not stmt_res.value:
                     self._partial(warnings, "statements")
             elif require_statements:
-                self._merge_warnings(warnings, stmt_res)
+                merge_router_warnings(warnings, stmt_res)
                 return AShareSnapshotResult(
                     ok=False,
                     data=None,
@@ -575,37 +571,37 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
                 )
             else:
                 self._partial(warnings, "statements")
-                self._merge_warnings(warnings, stmt_res)
+                merge_router_warnings(warnings, stmt_res)
 
         f10_sections: tuple[F10Section, ...] = ()
         if f10_task is not None:
             f10_res = f10_task.result()
             if f10_res.ok and f10_res.value is not None:
                 f10_sections = f10_res.value
-                self._merge_warnings(warnings, f10_res)
+                merge_router_warnings(warnings, f10_res)
             else:
                 self._partial(warnings, "f10")
-                self._merge_warnings(warnings, f10_res)
+                merge_router_warnings(warnings, f10_res)
 
         announcements: tuple[AnnouncementItem, ...] = ()
         if ann_task is not None:
             ann_res = ann_task.result()
             if ann_res.ok and ann_res.value is not None:
                 announcements = ann_res.value
-                self._merge_warnings(warnings, ann_res)
+                merge_router_warnings(warnings, ann_res)
             else:
                 self._partial(warnings, "announcements")
-                self._merge_warnings(warnings, ann_res)
+                merge_router_warnings(warnings, ann_res)
 
         news: tuple[NewsItem, ...] = ()
         if news_task is not None:
             news_res = news_task.result()
             if news_res.ok and news_res.value is not None:
                 news = news_res.value
-                self._merge_warnings(warnings, news_res)
+                merge_router_warnings(warnings, news_res)
             else:
                 self._partial(warnings, "news")
-                self._merge_warnings(warnings, news_res)
+                merge_router_warnings(warnings, news_res)
 
         unlocks: list[UnlockRecord] = []
         dividends: list[DividendRecord] = []
@@ -617,10 +613,10 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
                         unlocks.append(item)
                     elif isinstance(item, DividendRecord):
                         dividends.append(item)
-                self._merge_warnings(warnings, act_res)
+                merge_router_warnings(warnings, act_res)
             else:
                 self._partial(warnings, "corporate_actions")
-                self._merge_warnings(warnings, act_res)
+                merge_router_warnings(warnings, act_res)
 
         dto = AShareCompositeSnapshotDTO(
             instrument_id=instrument.instrument_id,
@@ -660,26 +656,6 @@ class AShareSnapshotService(AShareSnapshotValidationMixin):
                     details={"component": component},
                 )
             )
-
-    @staticmethod
-    def _merge_warnings(
-        warnings: list[WarningInfo], result: RouterExecutionResult[object]
-    ) -> None:
-        for w in result.warnings:
-            if w not in warnings:
-                warnings.append(w)
-        if result.meta is not None:
-            for code in result.meta.warnings:
-                if code == "PUBLICATION_TIME_UNKNOWN_EXCLUDED" and not any(
-                    x.code == code for x in warnings
-                ):
-                    warnings.append(
-                        WarningInfo(
-                            code=code,
-                            message="Records with unknown publication time excluded",
-                            details={},
-                        )
-                    )
 
     # --- component fetches ----------------------------------------------------
 

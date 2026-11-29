@@ -19,6 +19,7 @@ from typing import Annotated, Any, Protocol, get_args, get_origin
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, WithJsonSchema, create_model
 
 from application.ports.capability_usage import CapabilityUsageStore
+from interfaces.shared.durable_reads import run_sync_read
 
 from .policy import CapabilityEffect, CapabilityPolicy, ConfirmationPolicy
 from .schemas import exact_schema
@@ -404,6 +405,14 @@ class CompactCapabilityRegistry:
         policy: CapabilityPolicy,
         register_direct: bool = True,
     ) -> None:
+        if policy.effect is CapabilityEffect.READ_DURABLE and not _is_async_callable(fn):
+            original = fn
+
+            @functools.wraps(original)
+            async def threaded_read(*args: Any, **kwargs: Any) -> Any:
+                return await run_sync_read(original, *args, **kwargs)
+
+            fn = threaded_read
         tool = RegisteredTool.from_function(fn, name=name, description=description)
         if tool.name in self._capabilities:
             raise RuntimeError(f"compact capability already exists: {tool.name}")

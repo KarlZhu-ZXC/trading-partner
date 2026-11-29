@@ -1,7 +1,8 @@
 # Contributing to Trading Partner
 
 Thanks for helping improve Trading Partner. Contributions are welcome when they
-preserve the project's local-first, evidence-first, and non-executing boundary.
+preserve the project's local-first workflow, reviewed research, and exact
+order-authorization boundaries.
 
 ## Before you start
 
@@ -26,8 +27,12 @@ git clone https://github.com/KarlZhu-ZXC/trading-partner.git
 cd trading-partner
 uv sync
 cp .env.example .env
-uv run alembic upgrade head
 ```
+
+Initialize only a new development database with `uv run alembic upgrade head`,
+after checking that configuration targets that database. An installed owner's
+runtime is separate; use the authorized upgrade procedure in the
+[maintenance guide](../docs/operations/local-console-and-maintenance.md).
 
 The default configuration should remain useful without private broker credentials.
 Tests must use deterministic fakes or redacted, repository-safe fixtures.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -76,6 +76,20 @@ async def test_cli_honors_provider_filter(
     assert request is not None
     assert request.providers == (VendorId.SCHWAB,)
     assert request.limit == 25
+
+
+async def test_cli_supports_a_share_local_trade_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    container = _Container()
+    monkeypatch.setattr(lifecycle, "build_default_application", lambda: container)
+
+    assert await cli._run([
+        "--date", "2026-07-21", "--timezone", "Asia/Shanghai", "--provider", "moomoo",
+    ]) == 0
+
+    request = container.services.account_transactions.request
+    assert request.providers == (VendorId.MOOMOO,)
+    assert request.start.astimezone(UTC) == datetime(2026, 7, 20, 16, tzinfo=UTC)
+    assert request.end.astimezone(UTC) == datetime(2026, 7, 21, 15, 59, 59, 999999, tzinfo=UTC)
 
 
 async def test_cli_supports_bounded_backfill_window(

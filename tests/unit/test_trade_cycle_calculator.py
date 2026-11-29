@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from application.services.performance_calculator import PerformanceCalculator
 from application.services.trade_cycle_calculator import TradeCycleCalculator
 from domain.attribution.models import PositionBasisCheckpoint
 from domain.behavior.calculator import BehaviorSummaryCalculator
@@ -155,6 +157,62 @@ def test_missing_fee_preserves_gross_but_hides_net() -> None:
     assert "TRANSACTION_FEES_UNAVAILABLE" in cycle.warning_codes
 
 
+def test_same_account_reference_keeps_provider_lots_and_reentry_separate() -> None:
+    schwab = (
+        _trade("open", AccountTransactionSide.BUY, "2", "100", "0", day=1),
+        _trade("close", AccountTransactionSide.SELL, "2", "110", "0", day=3),
+        _trade("reentry", AccountTransactionSide.BUY, "1", "120", "0", day=5),
+    )
+    moomoo = tuple(replace(item, provider=VendorId.MOOMOO) for item in (
+        _trade("open", AccountTransactionSide.BUY, "3", "50", "0", day=2),
+        _trade("close", AccountTransactionSide.SELL, "3", "70", "0", day=4),
+    ))
+    combined = _calculate(*schwab, *moomoo)
+    separate = (*_calculate(*schwab).cycles, *_calculate(*moomoo).cycles)
+
+    assert {cycle.cycle_id: cycle for cycle in combined.cycles} == {
+        cycle.cycle_id: cycle for cycle in separate
+    }
+    assert len(combined.cycles) == 3
+
+
+def test_basis_checkpoint_replacement_is_scoped_to_provider_and_account() -> None:
+    checkpoint = PositionBasisCheckpoint(
+        checkpoint_id="basis_scoped",
+        provider=VendorId.SCHWAB,
+        account_ref="account_a",
+        instrument_id="equity:US:ABC",
+        currency="USD",
+        effective_at=T0 + timedelta(days=2),
+        quantity=Decimal("10"),
+        total_cost_basis=Decimal("900"),
+        source_type="BROKER_POSITION_IMPORT",
+        source_ref="synthetic_import",
+        replaces_activity_id="import",
+    )
+    imported = _trade("import", AccountTransactionSide.BUY, "10", "50", "0", day=2)
+    others = (
+        replace(imported, provider=VendorId.MOOMOO),
+        replace(imported, account_ref="account_b"),
+    )
+    calculator = TradeCycleCalculator((checkpoint,))
+    result = calculator.calculate(
+        transactions=(
+            _trade("open", AccountTransactionSide.BUY, "1", "100", "0", day=1),
+            imported, *others,
+        ),
+        as_of=T0 + timedelta(days=30),
+        coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    )
+    by_account = {(cycle.provider, cycle.account_ref): cycle for cycle in result.cycles}
+    assert len(by_account) == 3
+    assert by_account[VendorId.SCHWAB, "account_a"].current_average_cost == Decimal("90")
+    for item in others:
+        cycle = by_account[item.provider, item.account_ref]
+        assert cycle.activity_ids == ("import",)
+        assert cycle.current_average_cost == Decimal("50")
+
+
 def test_missing_price_and_oversell_fail_closed_without_short_cycle() -> None:
     missing = _calculate(
         _trade("buy-no-price", AccountTransactionSide.BUY, "2", None, "0", day=1),
@@ -285,10 +343,53 @@ def test_basis_checkpoint_rebases_open_cycle_without_counting_import_as_trade() 
     assert cycle.activity_ids == ("open", "sell")
     assert cycle.add_count == 0
     assert cycle.ending_quantity == Decimal("6")
-    assert cycle.gross_realized_pnl == Decimal("120")
-    assert cycle.net_realized_pnl == Decimal("116")
-    assert cycle.maximum_deployed_capital == Decimal("900")
+    assert cycle.gross_realized_pnl is None
+    assert cycle.net_realized_pnl is None
+    assert cycle.maximum_deployed_capital is None
     assert cycle.current_average_cost == Decimal("90")
+
+    # A later fill cannot be replaced by the opening checkpoint, even if
+    # its identity was entered as the import reference.
+    result = TradeCycleCalculator((replace(checkpoint, replaces_activity_id="sell"),)).calculate(
+        transactions=(
+            _trade("open", AccountTransactionSide.BUY, "3", "100", "0", day=1),
+            _trade("sell", AccountTransactionSide.SELL, "4", "120", "4", day=3),
+        ),
+        as_of=T0 + timedelta(days=30),
+        coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    )
+    assert result.cycles[0].activity_ids == ("open", "sell")
+    assert result.cycles[0].ending_quantity == Decimal("6")
+
+    closed = TradeCycleCalculator((checkpoint,)).calculate(
+        transactions=(
+            _trade("open", AccountTransactionSide.BUY, "3", "100", "0", day=1),
+            _trade("import", AccountTransactionSide.BUY, "10", "50", "0", day=2),
+            _trade("close", AccountTransactionSide.SELL, "10", "120", "4", day=3),
+            _trade("reopen", AccountTransactionSide.BUY, "1", "100", "0", day=4),
+            _trade("reclose", AccountTransactionSide.SELL, "1", "90", "0", day=5),
+        ),
+        as_of=T0 + timedelta(days=30),
+        coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    )
+    ordinary, rebased = closed.cycles
+    assert rebased.status is TradeCycleStatus.CLOSED
+    assert rebased.basis_checkpoint_ids == ("basis_1",)
+    assert rebased.activity_ids == ("open", "close")
+    performance = PerformanceCalculator.cycle_performance([rebased])[0]
+    assert performance.gross_realized_pnl is None
+    assert performance.net_realized_pnl is None
+    assert performance.maximum_deployed_capital is None
+    assert performance.cycle_return is None
+
+    summary = BehaviorSummaryCalculator().calculate(closed.cycles, ())
+    assert summary.closed_active_trade_cycles.numerator == 2
+    assert summary.win_rate.numerator == 0
+    assert summary.win_rate.denominator == 1
+    assert summary.win_rate.eligible_cycle_ids == (ordinary.cycle_id,)
+    reason = ((rebased.cycle_id, "CYCLE_COST_BASIS_REBASED"),)
+    assert summary.win_rate.excluded_cycle_reasons == reason
+    assert summary.avg_loss_return.excluded_cycle_reasons == reason
 
 
 def test_current_average_cost_tracks_remaining_fifo_lots_without_fees() -> None:

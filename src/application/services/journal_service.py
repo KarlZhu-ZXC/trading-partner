@@ -6,14 +6,17 @@ append after the user explicitly requests a durable journal entry.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 
+from application.dto.playbook import PlaybookSaveInput, PlaybookSnapshot, PlaybookVersion
 from application.dto.research_memory import (
     JournalEntryDTO,
     JournalSearchPageDTO,
     ResearchSearchQuery,
 )
 from application.dto.tool_envelope import DUPLICATE_IDEMPOTENCY_KEY, ToolEnvelope
+from application.dto.trade_retro import RETRO_ACTION_FOLLOW_UP_TAG
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.id_generator import IdGenerator
@@ -35,9 +38,11 @@ from application.services._research_support import (
     normalize_idempotency_key,
     require_confirm_reviewer,
 )
+from application.services.playbook_versions import PLAYBOOK_HEADER, decode_playbook, read_playbook
 from domain.common.enums import JournalEntryType, ResearchSearchEntityType
-from domain.common.errors import DuplicateIdempotencyKey, InputValidationError
+from domain.common.errors import DataContractError, DuplicateIdempotencyKey, InputValidationError
 from domain.common.ids import EntityIdPrefix
+from domain.common.time import require_aware_datetime
 from domain.research.models import JournalEntry
 
 
@@ -56,6 +61,72 @@ class JournalService:
         self._id_generator = id_generator
         self._redactor = secret_redactor
 
+    def playbook_versions(
+        self, *, offset: int = 0, cutoff: datetime | None = None,
+    ) -> dict[str, object]:
+        as_of = self._playbook_as_of(cutoff)
+        with self._uow_factory() as uow:
+            entries = uow.journal.list_tagged_notes(
+                "playbook_v1", limit=100, offset=offset, recorded_by=as_of,
+            )
+            has_more = len(entries) == 100 and bool(
+                uow.journal.list_tagged_notes(
+                    "playbook_v1", limit=1, offset=offset + 100, recorded_by=as_of,
+                )
+            )
+        versions = [decode_playbook(entry, as_of) for entry in entries]
+        return {
+            "as_of": as_of.isoformat(), "offset": offset, "has_more": has_more,
+            "unavailable_count": sum(version is None for version in versions),
+            "items": [version.model_dump(mode="json") for version in versions if version],
+        }
+
+    def playbook_receipt(self, request_id: str) -> PlaybookVersion | None:
+        with self._uow_factory() as uow:
+            entry = uow.journal.get_by_idempotency_key(request_id)
+        return decode_playbook(entry, self._clock.now()) if entry else None
+
+    def playbook_version(
+        self, version_id: str, cutoff: datetime | None = None,
+    ) -> PlaybookVersion:
+        as_of = self._playbook_as_of(cutoff)
+        with self._uow_factory() as uow:
+            return read_playbook(uow, version_id, as_of)
+
+    def _playbook_as_of(self, cutoff: datetime | None) -> datetime:
+        now = self._clock.now()
+        as_of = require_aware_datetime(cutoff, field_name="cutoff") if cutoff else now
+        if as_of > now:
+            raise DataContractError("Playbook cutoff must be visible at this read")
+        return as_of
+
+    def save_playbook(self, request: PlaybookSaveInput) -> PlaybookVersion:
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            parent = (
+                read_playbook(uow, request.supersedes_version_id, now)
+                if request.supersedes_version_id else None
+            )
+        code = parent.snapshot.method_code if parent else (
+            "playbook:" + hashlib.sha256(request.idempotency_key.encode()).hexdigest()
+        )
+        snapshot = PlaybookSnapshot(
+            applicability=request.applicability, rules=request.rules, status=request.status,
+            method_code=code, authorization_note=request.authorization_note,
+        )
+        saved = self.append(
+            subject_id=None, entry_type=JournalEntryType.NOTE, title=request.title,
+            body_markdown=PLAYBOOK_HEADER + snapshot.model_dump_json(indent=2) + "\n```",
+            authored_by="user", confirmed_by="user", instrument_ids=request.instrument_ids,
+            topic_tags=("playbook_v1",), related_entity_type=None, related_entity_id=None,
+            supersedes_journal_id=request.supersedes_version_id,
+            idempotency_key=request.idempotency_key,
+        )
+        if not saved.ok or saved.data is None:
+            raise DataContractError("Playbook version could not be saved with this exact request")
+        with self._uow_factory() as uow:
+            return read_playbook(uow, saved.data.journal_id, self._clock.now())
+
     def append(
         self,
         *,
@@ -71,6 +142,170 @@ class JournalService:
         related_entity_id: str | None,
         supersedes_journal_id: str | None,
         idempotency_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        return self._append(
+            subject_id=subject_id,
+            entry_type=entry_type,
+            title=title,
+            body_markdown=body_markdown,
+            authored_by=authored_by,
+            confirmed_by=confirmed_by,
+            instrument_ids=instrument_ids,
+            topic_tags=topic_tags,
+            related_entity_type=related_entity_type,
+            related_entity_id=related_entity_id,
+            supersedes_journal_id=supersedes_journal_id,
+            idempotency_key=idempotency_key,
+            allow_chart_version=False,
+            allow_catalyst_impact=False,
+            allow_valuation=False,
+        )
+
+    def append_chart_version(
+        self,
+        *,
+        subject_id: str | None,
+        title: str,
+        body_markdown: str,
+        instrument_id: str,
+        parent_journal_id: str | None,
+        idempotency_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        """Internal trusted-capture write path; never exposed by a capability DTO."""
+        return self._append(
+            subject_id=subject_id,
+            entry_type=JournalEntryType.NOTE,
+            title=title,
+            body_markdown=body_markdown,
+            authored_by="user",
+            confirmed_by="user",
+            instrument_ids=(instrument_id,),
+            topic_tags=("chart_drawings_v1",),
+            related_entity_type=None,
+            related_entity_id=None,
+            supersedes_journal_id=parent_journal_id,
+            idempotency_key=idempotency_key,
+            allow_chart_version=True,
+            allow_catalyst_impact=False,
+            allow_valuation=False,
+        )
+
+    def append_catalyst_impact(
+        self,
+        *,
+        subject_id: str | None,
+        body_markdown: str,
+        instrument_ids: tuple[str, ...],
+        idempotency_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        """Internal exact-event review path; not exposed by generic Journal inputs."""
+        return self._append(
+            subject_id=subject_id,
+            entry_type=JournalEntryType.NOTE,
+            title="Catalyst outcome impact review",
+            body_markdown=body_markdown,
+            authored_by="user",
+            confirmed_by="user",
+            instrument_ids=instrument_ids,
+            topic_tags=("catalyst_impact_v1",),
+            related_entity_type=None,
+            related_entity_id=None,
+            supersedes_journal_id=None,
+            idempotency_key=idempotency_key,
+            allow_chart_version=False,
+            allow_catalyst_impact=True,
+            allow_valuation=False,
+        )
+
+    def append_valuation(
+        self,
+        *,
+        subject_id: str,
+        body_markdown: str,
+        instrument_id: str,
+        supersedes_journal_id: str | None,
+        idempotency_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        """Internal validated valuation write; no caller-supplied facts via generic Journal."""
+        return self._append(
+            subject_id=subject_id,
+            entry_type=JournalEntryType.NOTE,
+            title="Valuation assumption snapshot",
+            body_markdown=body_markdown,
+            authored_by="user",
+            confirmed_by="user",
+            instrument_ids=(instrument_id,),
+            topic_tags=("valuation_v1",),
+            related_entity_type=None,
+            related_entity_id=None,
+            supersedes_journal_id=supersedes_journal_id,
+            idempotency_key=idempotency_key,
+            allow_chart_version=False,
+            allow_catalyst_impact=False,
+            allow_valuation=True,
+        )
+
+    def append_sleeve_ledger(
+        self, *, body_markdown: str, instrument_id: str, scope_tag: str, account_tag: str,
+        parent_id: str | None, slot_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        return self._append(
+            subject_id=None, entry_type=JournalEntryType.NOTE, title="Position sleeve ledger",
+            body_markdown=body_markdown, authored_by="user", confirmed_by="user",
+            instrument_ids=(instrument_id,),
+            topic_tags=("sleeve_ledger_v1", scope_tag, account_tag),
+            related_entity_type=None, related_entity_id=None, supersedes_journal_id=parent_id,
+            idempotency_key=slot_key, allow_chart_version=False, allow_catalyst_impact=False,
+            allow_valuation=False, allow_sleeves=True,
+        )
+
+    def append_theme_membership(
+        self, *, body_markdown: str, instrument_ids: tuple[str, ...],
+        scope_tag: str, parent_id: str | None, slot_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        return self._append(
+            subject_id=None, entry_type=JournalEntryType.NOTE, title="Theme membership",
+            body_markdown=body_markdown, authored_by="user", confirmed_by="user",
+            instrument_ids=instrument_ids, topic_tags=("theme_membership_v1", scope_tag),
+            related_entity_type=None, related_entity_id=None, supersedes_journal_id=parent_id,
+            idempotency_key=slot_key, allow_chart_version=False, allow_catalyst_impact=False,
+            allow_valuation=False, allow_theme_membership=True,
+        )
+
+    def append_retro_action_follow_up(
+        self, *, scope: str, status: str, note: str, idempotency_key: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        return self._append(
+            subject_id=None, entry_type=JournalEntryType.NOTE,
+            title="Period review action follow-up",
+            body_markdown=note, authored_by="user", confirmed_by="user", instrument_ids=(),
+            topic_tags=(RETRO_ACTION_FOLLOW_UP_TAG, scope, status.lower()),
+            related_entity_type=None, related_entity_id=None, supersedes_journal_id=None,
+            idempotency_key=idempotency_key, allow_chart_version=False, allow_catalyst_impact=False,
+            allow_valuation=False, allow_retro_action=True,
+        )
+
+    def _append(
+        self,
+        *,
+        subject_id: str | None,
+        entry_type: JournalEntryType,
+        title: str,
+        body_markdown: str,
+        authored_by: str,
+        confirmed_by: str,
+        instrument_ids: tuple[str, ...],
+        topic_tags: tuple[str, ...],
+        related_entity_type: str | None,
+        related_entity_id: str | None,
+        supersedes_journal_id: str | None,
+        idempotency_key: str,
+        allow_chart_version: bool,
+        allow_catalyst_impact: bool,
+        allow_valuation: bool,
+        allow_sleeves: bool = False,
+        allow_theme_membership: bool = False,
+        allow_retro_action: bool = False,
     ) -> ToolEnvelope[JournalEntryDTO]:
         request_id = self._id_generator.new(EntityIdPrefix.REQ)
         try:
@@ -98,6 +333,35 @@ class JournalService:
             body_r = redact_required_text(body_markdown, self._redactor, field="body_markdown")
             instruments = stable_dedupe_strs(instrument_ids)
             tags = prepare_topic_tags(topic_tags, self._redactor)
+            if "chart_drawings_v1" in tags and not allow_chart_version:
+                raise InputValidationError(
+                    "Chart drawing versions require the dedicated trusted snapshot workflow."
+                )
+
+            if "catalyst_impact_v1" in tags and not allow_catalyst_impact:
+                raise InputValidationError(
+                    "Catalyst impact notes require the dedicated exact-event review workflow."
+                )
+
+            if "valuation_v1" in tags and not allow_valuation:
+                raise InputValidationError(
+                    "Valuation versions require the dedicated validated valuation workflow."
+                )
+
+            if "sleeve_ledger_v1" in tags and not allow_sleeves:
+                raise InputValidationError(
+                    "Sleeve ledger versions require their dedicated reviewed source workflow."
+                )
+
+            if "theme_membership_v1" in tags and not allow_theme_membership:
+                raise InputValidationError(
+                    "Theme membership versions require their dedicated confirmation workflow."
+                )
+
+            if RETRO_ACTION_FOLLOW_UP_TAG in tags and not allow_retro_action:
+                raise InputValidationError(
+                    "Period review action records require the exact action follow-up workflow."
+                )
 
             rel_type = related_entity_type.strip() if related_entity_type is not None else None
             rel_id = related_entity_id.strip() if related_entity_id is not None else None

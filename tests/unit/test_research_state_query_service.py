@@ -9,7 +9,9 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 
 from application.dto.research import (
+    AssumptionCandidatePayload,
     AssumptionPayload,
+    InvalidationPayload,
     SubjectUpdateCandidatePayload,
     ThesisRevisionCandidatePayload,
 )
@@ -20,11 +22,13 @@ from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import (
     ConfidenceBand,
     ConfirmationMode,
+    InvalidationSeverity,
     InvestmentRating,
     ResearchSubjectStatus,
     ResearchSubjectType,
     ThesisRole,
 )
+from domain.common.errors import DataContractError
 from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
@@ -57,6 +61,7 @@ def harness(tmp_path):  # type: ignore[no-untyped-def]
         ResearchStateQueryService(factory, clock, ids, redactor),
         ResearchSubjectService(factory, clock, ids, redactor),
         ThesisRevisionService(factory, clock, ids, redactor),
+        clock,
     )
     eng.dispose()
 
@@ -69,7 +74,7 @@ def test_get_state_not_found(harness) -> None:  # type: ignore[no-untyped-def]
 
 
 def test_get_state_includes_children(harness) -> None:  # type: ignore[no-untyped-def]
-    query, subjects, thesis = harness
+    query, subjects, thesis, clock = harness
     created = subjects.create_subject(
         subject_type=ResearchSubjectType.COMPANY,
         title="NVDA",
@@ -115,6 +120,11 @@ def test_get_state_includes_children(harness) -> None:  # type: ignore[no-untype
                     falsifiability="F",
                 ),
             ),
+            invalidations=(InvalidationPayload(
+                description="Original condition",
+                observable="Original observable",
+                severity=InvalidationSeverity.HARD,
+            ),),
             thesis_role=ThesisRole.PRIMARY,
         ),
         confirmation_mode=ConfirmationMode.NORMAL,
@@ -140,9 +150,9 @@ def test_get_state_includes_children(harness) -> None:  # type: ignore[no-untype
             thesis_role=ThesisRole.BEAR,
         ),
         confirmation_mode=ConfirmationMode.NORMAL,
-        proposed_by="codex",
+        proposed_by="user",
         proposed_by_rationale="pending",
-        idempotency_key="qs-pending",
+        idempotency_key="console-thesis-propose-0123456789abcdef0123456789abcdef",
     )
     assert pending.ok
 
@@ -152,5 +162,69 @@ def test_get_state_includes_children(harness) -> None:  # type: ignore[no-untype
     assert state.data.subject.subject_id == subject_id
     assert len(state.data.theses) == 1
     assert len(state.data.latest_revisions) == 1
+    revision = state.data.latest_revisions[0]
+    assert query.read_thesis_revision(subject_id, revision.revision_id) == revision
+    original_detail = {
+        **revision.model_dump(mode="json"),
+        "assumptions": [{"statement": "A", "basis": "B", "falsifiability": "F"}],
+        "invalidations": [{
+            "description": "Original condition", "observable": "Original observable",
+            "severity": "hard",
+        }],
+    }
+    assert query.read_thesis_revision_detail(subject_id, revision.revision_id) == original_detail
+    clock.advance()
+    added = thesis.propose_assumption(
+        subject_id=subject_id, thesis_id=revision.thesis_id, revision_no=revision.revision_no,
+        payload=AssumptionCandidatePayload(
+            thesis_id=revision.thesis_id, revision_no=revision.revision_no,
+            statement="Later assumption", basis="Later evidence", falsifiability="Later check",
+        ),
+        proposed_by="user", proposed_by_rationale="Recorded after the Thesis",
+        idempotency_key="later-assumption",
+    )
+    assert added.ok and added.data is not None
+    assert thesis.confirm_candidate(added.data.candidate_id, reviewed_by="user").ok
+    assert query.read_thesis_revision_detail(subject_id, revision.revision_id) == original_detail
+    with pytest.raises(DataContractError):
+        query.read_thesis_revision("case_other", revision.revision_id)
     assert len(state.data.assumptions) == 1
     assert len(state.data.pending_candidates) >= 1
+    assert pending.data is not None
+    key = pending.data.idempotency_key
+    assert query.thesis_proposal_receipt(subject_id, key) == {
+        "candidate_id": pending.data.candidate_id, "status": "proposed",
+    }
+    assert query.thesis_proposal_receipt("case_other", key) is None
+    assert query.thesis_proposal_receipt(subject_id, "qs-prop") is None  # Agent-authored
+    accepted = thesis.confirm_candidate(pending.data.candidate_id, reviewed_by="user")
+    assert accepted.ok and accepted.data is not None
+    assert query.thesis_proposal_receipt(subject_id, key) == {
+        "candidate_id": pending.data.candidate_id, "status": "confirmed",
+        "revision_id": accepted.data.affected_entity_id,
+    }
+
+    note_id = "external_note_revision_019ff000-0000-7000-8000-000000000004"
+    from_note = thesis.propose_revision(
+        subject_id=subject_id, thesis_id=revision.thesis_id,
+        payload=proposed.data.payload,
+        proposed_by="user", proposed_by_rationale=(
+            f"Thesis draft based on Observation revision {note_id}; "
+            "user reviewed and proposed this candidate."
+        ),
+        idempotency_key="note-thesis-2",
+    )
+    assert from_note.ok and from_note.data is not None
+    confirmed = thesis.confirm_candidate(from_note.data.candidate_id, reviewed_by="user")
+    assert confirmed.ok and confirmed.data is not None
+    new_id = confirmed.data.affected_entity_id
+    assert new_id is not None
+    receipt = query.thesis_proposal_receipt(subject_id, key)
+    assert receipt is not None and receipt["revision_id"] == accepted.data.affected_entity_id
+    new_detail = query.read_thesis_revision_detail(subject_id, new_id)
+    assert new_detail["previous_revision_id"] == revision.revision_id
+    assert new_detail["source_note"] == {
+        "revision_id": note_id, "instrument_id": "equity:US:NVDA",
+        "candidate_id": from_note.data.candidate_id,
+    }
+    assert "source_note" not in query.read_thesis_revision_detail(subject_id, revision.revision_id)

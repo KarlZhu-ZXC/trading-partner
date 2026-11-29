@@ -58,6 +58,9 @@ is a compatibility export, not a second visual implementation. Page CSS Modules 
 layout and domain content, never a competing button/input/select/status skin. Add
 component variants centrally. Navigation uses LinkButton/TextLink; actions use Button;
 status dots, noun Tags, removable FilterChips and SelectableRows are distinct.
+Single-destination reading cards use shared CardTrigger/CardLink with the object
+identity as visible text and an accessible opening action. Their complete summary
+is the hit target; expanded content and write controls stay outside that trigger.
 
 All Console routes and the Copilot rail have migrated. Ordinary native controls are
 forbidden outside the shared primitive/widget layer; there is no page allowlist.
@@ -74,11 +77,30 @@ Current component usage and preview instructions: `docs/guide/console-design-sys
 The Market & Technical Lens uses KLineChart only inside a mounted client component.
 Fetch bars through the validated technical snapshot with complete Console result
 mode. Keep `derived:smc` overlays locked and `user:drawing` overlays editable and
-session-only. Built-in chart indicators are visual aids; backend technical DTOs remain
+session-only in the capability workbench. Charts can explicitly save immutable drawing
+versions together with their server-held source snapshot; historical replay reads
+that stored snapshot, never silently reapplies drawings to a new price basis. Built-in
+chart indicators are visual aids; backend technical DTOs remain
 the authoritative facts. Retain the Matplotlib PNG path for MCP/Agent artifacts.
+
+Decision replay offers instrument-only archives for additional observation Instruments
+in the exact saved Plan conditions. The API verifies the pinned Plan, its cutoff,
+the requested archive scope and the snapshot's saved price basis. Cross-Instrument
+fills retain their original price and currency in the list without a chart marker.
+
+Decision-time replay uses original source availability, recorded time and exact versions. Follow-up confirmations and retractions use only assumption identities visible at that cutoff. The archive reader returns saved bars and drawings without staging an editable chart. Place time-only labels on unambiguous exchange days and keep execution prices in their native-currency records.
+
+Execution review may compare a fill with the Decision's pinned original Plan
+reference when the Plan and reference predate the fill and the instrument,
+currency, direction and active window match. A conflicting explicit activity Plan
+version withholds the comparison. Use recorded decimal values and the reference
+as the basis-point denominator. Keep fees and market slippage separate.
 
 Research/Monitor link to `/charts` with exact Instrument/Subject IDs. Explicit chart
 retrieval binds responses to the active selection; no Provider work on page load.
+Probability Calibration links to the exact Question within the same Research
+Subject and identifies any difference between its reported and current versions.
+Opening or restoring this link leaves the Question editor and Candidate untouched.
 SMC cutoff filters confirmation time, not historical invalidation status. For
 futures with date-only source labels and unknown completion, historical cutoff
 is disabled and cutoff-based handoffs fail closed. Current snapshots remain

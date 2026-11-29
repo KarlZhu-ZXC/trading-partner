@@ -41,8 +41,7 @@ class XnysMarketSessionCalendar:
         session_date = moment.astimezone(_NEW_YORK).date()
         if not self._calendar.is_session(session_date):
             return None
-        close_at = self._calendar.session_close(session_date).to_pydatetime().astimezone(UTC)
-        return MarketSession(session_date=session_date, close_at=close_at)
+        return self._session(session_date)
 
     def session_on_or_before(self, moment: datetime) -> MarketSession | None:
         require_aware_datetime(moment, field_name="moment")
@@ -60,4 +59,5 @@ class XnysMarketSessionCalendar:
 
     def _session(self, session_date: date) -> MarketSession:
         close_at = self._calendar.session_close(session_date).to_pydatetime().astimezone(UTC)
-        return MarketSession(session_date=session_date, close_at=close_at)
+        open_at = self._calendar.session_open(session_date).to_pydatetime().astimezone(UTC)
+        return MarketSession(session_date=session_date, close_at=close_at, open_at=open_at)

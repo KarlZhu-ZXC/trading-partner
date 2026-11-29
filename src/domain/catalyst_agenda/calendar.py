@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 from domain.catalyst_agenda.enums import (
     AgendaDateCertainty,
@@ -12,9 +13,10 @@ from domain.catalyst_agenda.enums import (
     AgendaSyncProviderStatus,
     AgendaSyncStatus,
 )
-from domain.common.enums import VendorId
+from domain.common.enums import AssetType, Market, VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
+from domain.common.values import parse_instrument_id
 
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 
@@ -45,7 +47,7 @@ class CatalystCalendarCandidate:
     historical_vintage: bool
 
     def __post_init__(self) -> None:
-        if self.vendor not in {VendorId.YFINANCE, VendorId.FRED}:
+        if self.vendor not in {VendorId.YFINANCE, VendorId.FRED, VendorId.CNINFO}:
             raise DataContractError("calendar candidate vendor is unsupported")
         if self.vendor is VendorId.YFINANCE and self.instrument_id is None:
             raise DataContractError("Yahoo calendar candidate requires instrument_id")
@@ -62,6 +64,41 @@ class CatalystCalendarCandidate:
             raise DataContractError("calendar candidate window is reversed")
         if self.source_visible_at > self.last_verified_at:
             raise DataContractError("source_visible_at must be <= last_verified_at")
+        if self.vendor is VendorId.CNINFO:
+            self._validate_cninfo_reservation()
+
+    def _validate_cninfo_reservation(self) -> None:
+        if not isinstance(self.instrument_id, str):
+            raise DataContractError("CNINFO reservation requires an Instrument")
+        asset, market, symbol = parse_instrument_id(self.instrument_id)
+        if (
+            asset is not AssetType.EQUITY
+            or market is not Market.A_SHARE
+            or re.fullmatch(r"[0-9]{6}\.(SH|SZ)", symbol) is None
+        ):
+            raise DataContractError("CNINFO reservation requires an SH/SZ A-share equity")
+        period = self.fiscal_period
+        if not isinstance(period, str) or re.fullmatch(
+            r"[0-9]{4}-(03-31|06-30|09-30|12-31)", period
+        ) is None:
+            raise DataContractError("CNINFO reservation requires a quarterly report period")
+        try:
+            date.fromisoformat(period)
+        except ValueError as exc:
+            raise DataContractError("CNINFO report period is invalid") from exc
+        if self.upstream_event_key != period:
+            raise DataContractError("CNINFO reservation identity must equal report period")
+        if (
+            self.kind is not AgendaItemKind.FILING
+            or self.historical_vintage is not False
+            or self.timezone != "Asia/Shanghai"
+            or self.date_certainty is not AgendaDateCertainty.ESTIMATED
+        ):
+            raise DataContractError("CNINFO reservation must be a current scheduled filing")
+        zone = ZoneInfo("Asia/Shanghai")
+        start, end = self.window_start.astimezone(zone), self.window_end.astimezone(zone)
+        if start.date() != end.date() or start.time() != time.min or end.time() != time.max:
+            raise DataContractError("CNINFO reservation must span one full Shanghai day")
 
 
 @dataclass(frozen=True, slots=True)

@@ -583,14 +583,7 @@ class SgovShadowPlanService:
                 f"阶段：{_blocked_stage_label(result.blocked_stage)}",
                 f"错误：{', '.join(result.error_codes or ('UNKNOWN',))}",
             ]
-            if result.provider_diagnostics:
-                lines.append(
-                    "诊断："
-                    + ", ".join(
-                        f"{item.error_code}/{item.provider}"
-                        for item in result.provider_diagnostics
-                    )
-                )
+            lines.extend(_diagnostic_lines(result.provider_diagnostics))
             return "\n".join(lines)
 
         submitted = sum(

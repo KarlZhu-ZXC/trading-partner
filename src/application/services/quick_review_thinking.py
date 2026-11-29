@@ -2,52 +2,68 @@
 
 import json
 import re
+from collections.abc import Callable
 from datetime import date, datetime
 from difflib import SequenceMatcher
+from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
+from application.services.note_instrument_scope import revision_matches_instrument
 from domain.external_note.enums import NoteCoverage, NoteSpeakerKind
-from domain.external_note.models import AttributedNoteBlock, ExternalNoteRevision
+from domain.external_note.models import (
+    AttributedNoteBlock,
+    ExternalNoteIdentity,
+    ExternalNoteRevision,
+)
 
 
 class LatestThinkingReader:
-    def __init__(self, notes: ExternalNoteRepository, clock: Clock, timezone: str = "UTC") -> None:
+    def __init__(
+        self, notes: ExternalNoteRepository, clock: Clock, timezone: str = "UTC",
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
+    ) -> None:
         self._notes = notes
         self._clock = clock
         self._zone = ZoneInfo(timezone)
+        self._instruments = instruments
 
     def get(self, instrument_id: str | None) -> list[dict[str, object]]:
         if instrument_id is None:
             return []
         now = self._clock.now()
         revisions = self._notes.list_revisions_for_instrument(instrument_id, observed_through=now)
-        latest: dict[str, ExternalNoteRevision] = {}
+        get_identity = cache(self._notes.get)
+        latest: dict[str, tuple[ExternalNoteRevision, ExternalNoteIdentity]] = {}
         for revision in revisions:
             if revision.observed_at > now:
                 continue
-            previous = latest.get(revision.note_id)
-            if previous is None or revision.version > previous.version:
-                latest[revision.note_id] = revision
-        eligible = []
-        for revision in latest.values():
-            identity = self._notes.get(revision.note_id)
+            identity = get_identity(revision.note_id)
             if (
-                identity is not None
-                and identity.source == "MOOMOO_NOTE"
-                and identity.primary_instrument_id == instrument_id
+                identity is None or identity.source != "MOOMOO_NOTE"
+                or not revision_matches_instrument(
+                    identity, revision, instrument_id, self._instruments,
+                )
             ):
-                eligible.append(revision)
+                continue
+            previous = latest.get(revision.note_id)
+            if previous is None or revision.version > previous[0].version:
+                latest[revision.note_id] = revision, identity
+        eligible = list(latest.values())
         eligible.sort(
-            key=lambda r: (r.source_timestamp or r.observed_at, r.observed_at, r.note_id),
+            key=lambda pair: (
+                pair[0].source_timestamp or pair[0].observed_at,
+                pair[0].observed_at, pair[0].note_id,
+            ),
             reverse=True,
         )
         result = []
-        for revision in eligible[:50]:
+        for revision, identity in eligible[:50]:
             item = self._extract(revision, now)
-            self._describe_change(item, revision, now)
+            self._describe_change(item, revision, now, identity, instrument_id)
             result.append(item)
         # Thought dates outrank edit/capture metadata when the note supplies them.
         result.sort(
@@ -74,7 +90,8 @@ class LatestThinkingReader:
         return result
 
     def _describe_change(
-        self, item: dict[str, object], revision: ExternalNoteRevision, now: datetime
+        self, item: dict[str, object], revision: ExternalNoteRevision, now: datetime,
+        identity: ExternalNoteIdentity, instrument_id: str,
     ) -> None:
         item.update(
             {
@@ -113,6 +130,7 @@ class LatestThinkingReader:
             or previous.version >= revision.version
             or previous.observed_at > revision.observed_at
             or previous.coverage is not NoteCoverage.FULL
+            or not revision_matches_instrument(identity, previous, instrument_id, self._instruments)
         ):
             item["comparison_basis"] = "PREVIOUS_REVISION_NOT_COMPARABLE"
             return

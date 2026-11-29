@@ -368,7 +368,7 @@ export default function JudgmentScorecardsPage() {
 
   return (
     <ConsoleShell active="scorecards" pageActions={<PageActionMenu ariaLabel="Scorecards Page Actions" items={[
-      { id: "generate", label: busy === "generate" ? "Generating…" : "Generate Scorecard", description: "Create a read-only scorecard for the selected Thesis", icon: <Sparkles aria-hidden="true" />, disabled: busy === "generate" || !canGenerate, onSelect: () => { void generate(); } },
+      { id: "generate", primary: true, label: busy === "generate" ? "Generating…" : "Generate Scorecard", description: "Create a read-only scorecard for the selected Thesis", icon: <Sparkles aria-hidden="true" />, disabled: busy === "generate" || !canGenerate, onSelect: () => { void generate(); } },
       { id: "refresh", label: scorecardsApi.loading ? "Refreshing…" : "Refresh", description: "Reload durable Judgment Scorecards", icon: <RefreshCw aria-hidden="true" className={scorecardsApi.loading ? "spin" : undefined} />, disabled: scorecardsApi.loading, onSelect: scorecardsApi.refresh },
     ]} />}>
       <DataBoundary loading={scorecardsApi.loading} error={scorecardsApi.error}>

@@ -190,6 +190,7 @@ def test_collect_is_read_only_and_apply_forwards_the_immutable_batch() -> None:
     projections, kwargs = review_items.calls[0]
     assert projections == batch.projections
     assert kwargs == {
+        "observed_at": batch.observed_at,
         "observed_source_types": batch.observed_source_types,
         "authoritative_source_refs": batch.authoritative_source_refs,
         "fully_observed_source_types": batch.fully_observed_source_types,

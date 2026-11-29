@@ -146,8 +146,8 @@ def test_yahoo_rejects_invalid_cme_root() -> None:
     transport = RecordingTransport(b"{}")
     adapter = YahooFinanceAdapter(transport, clock=_FixedClock())
     bad = Instrument(
-        instrument_id="future:CME:CLZ26",
-        symbol="CLZ26",
+        instrument_id="future:CME:NGZ26",
+        symbol="NGZ26",
         name="bad",
         market=Market.CME,
         exchange="NYMEX",

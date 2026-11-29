@@ -2,21 +2,21 @@
 
 import type { ComponentProps, ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, LoaderCircle, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, ChevronDown, LoaderCircle, X } from "lucide-react";
 import controlStyles from "./controls.module.css";
 
 export type ButtonVariant = "primary" | "secondary" | "danger";
 export type ControlSize = "sm" | "md";
-type ButtonProps = ComponentProps<"button"> & { variant?: ButtonVariant; size?: ControlSize; busy?: boolean; busyLabel?: string };
+type ButtonProps = ComponentProps<"button"> & { variant?: ButtonVariant; size?: ControlSize; busy?: boolean; busyLabel?: string; wrap?: boolean };
 
-export function Button({ variant = "secondary", size = "md", busy = false, busyLabel = "Working…", disabled, className = "", children, type = "button", ...props }: ButtonProps) {
-  return <button {...props} type={type} disabled={disabled || busy} aria-busy={busy || undefined} className={`${controlStyles.button} ${controlStyles[variant]} ${controlStyles[size]} ${className}`}>
+export function Button({ variant = "secondary", size = "md", busy = false, busyLabel = "Working…", disabled, className = "", children, type = "button", wrap = false, ...props }: ButtonProps) {
+  return <button {...props} type={type} disabled={disabled || busy} aria-busy={busy || undefined} className={`${controlStyles.button} ${controlStyles[variant]} ${controlStyles[size]} ${wrap ? controlStyles.wrap : ""} ${className}`}>
     {busy && <LoaderCircle className={controlStyles.spinner} aria-hidden="true" />}{busy ? busyLabel : children}
   </button>;
 }
 
-export function LinkButton({ href, children, className = "", size = "md", external = false, ...props }: Omit<ComponentProps<"a">, "href"> & { href: string; size?: ControlSize; external?: boolean }) {
-  const classes = `${controlStyles.button} ${controlStyles.secondary} ${controlStyles[size]} ${className}`;
+export function LinkButton({ href, children, className = "", size = "md", external = false, wrap = false, ...props }: Omit<ComponentProps<"a">, "href"> & { href: string; size?: ControlSize; external?: boolean; wrap?: boolean }) {
+  const classes = `${controlStyles.button} ${controlStyles.secondary} ${controlStyles[size]} ${wrap ? controlStyles.wrap : ""} ${className}`;
   const content = <><span>{children}</span>{external ? <ArrowUpRight aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}</>;
   // Native hash navigation emits hashchange for existing tab controllers.
   return href.startsWith("#")
@@ -50,6 +50,20 @@ export function DateRange({ start, end, onStartChange, onEndChange, invalid = fa
 export function SelectableRow({ selected, className = "", type = "button", ...props }: ComponentProps<"button"> & { selected?: boolean }) {
   return <button {...props} type={type} className={`${controlStyles.row} ${selected ? controlStyles.selected : ""} ${className}`} />;
 }
+/** Full-surface reader trigger. Expanded content remains a sibling, never nested controls. */
+export function CardTrigger({ children, className = "", type = "button", ...props }: ComponentProps<"button">) {
+  return <button {...props} type={type} className={`${controlStyles.cardTrigger} ${className}`}>
+    <span className={controlStyles.cardTriggerContent}>{children}</span>
+    {props["aria-expanded"] != null ? <ChevronDown className={controlStyles.cardChevron} aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
+  </button>;
+}
+
+export function CardLink({ children, className = "", ...props }: ComponentProps<typeof Link>) {
+  return <Link {...props} className={`${controlStyles.cardTrigger} ${controlStyles.cardLink} ${className}`}>
+    <span className={controlStyles.cardTriggerContent}>{children}</span><ArrowRight aria-hidden="true" />
+  </Link>;
+}
+
 export function Tag({ children }: { children: ReactNode }) { return <span className={controlStyles.tag}>{children}</span>; }
 export function FilterChip({ children, onRemove, label, title }: { children: ReactNode; onRemove: () => void; label: string; title?: string }) {
   return <span className={controlStyles.chip} title={title}><span>{children}</span><IconButton size="sm" aria-label={`Remove ${label}`} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X aria-hidden="true" /></IconButton></span>;

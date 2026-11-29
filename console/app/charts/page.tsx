@@ -1,19 +1,34 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ChartDrawingVersions, chartScopeQuery, type ChartVersionReceipt } from "../components/chart-drawing-versions";
+import { canvasFingerprint, type DrawingCanvas, type UserChartDrawing } from "../lib/chart-drawings";
 import { ConsoleShell } from "../components/console-shell";
 import { InteractiveTechnicalChart, type InteractiveTechnicalScene } from "../components/interactive-technical-chart";
-import { ActionButton, Button, Card, Disclosure, ErrorNote, FieldLabel, Input, LinkButton, Select, Textarea } from "../components/ui";
-import { postApi, useApi } from "../lib/api";
+import { FormActions, ActionButton, Button, Card, Disclosure, ErrorNote, FieldLabel, Input, LinkButton, Select, Textarea } from "../components/ui";
+import { API_BASE, postApi, useApi } from "../lib/api";
 import { chartSceneMatches, stageChartResearchContext, type ChartStructure } from "../lib/chart-research-context";
 import { chartWarningDisclosures, smcDisclosures, type ChartDisclosure, type TechnicalChartWarning } from "../lib/technical-disclosures";
 import styles from "../styles/technical-chart.module.css";
 
+const OPEND_BASIS = "opend_forward_adjusted_daily_close";
+type ChartPeriod = "1d" | "1w" | "opend_forward_adjusted";
+
 export default function ChartsPage() {
   const [instrument, setInstrument] = useState("");
   const [subject, setSubject] = useState("");
-  const [interval, setInterval] = useState<"1d" | "1w">("1d");
+  const [period, setPeriod] = useState<ChartPeriod>("1d");
+  const opend = period === "opend_forward_adjusted";
+  const interval = opend ? "1d" : period;
   const [scene, setScene] = useState<InteractiveTechnicalScene | null>(null);
+  const [preparation, setPreparation] = useState<{ id: string; expiresAt: string } | null>(null);
+  const [parentId, setParentId] = useState<string | null>(null);
+  const [initialDrawings, setInitialDrawings] = useState<UserChartDrawing[]>([]);
+  const [initialCutoff, setInitialCutoff] = useState<string | null>(null);
+  const [canvas, setCanvas] = useState<DrawingCanvas>({ drawings: [], cutoff: null, error: null });
+  const [baseline, setBaseline] = useState(canvasFingerprint({ drawings: [], cutoff: null }));
+  const [formDirty, setFormDirty] = useState(false);
+  const dirty = formDirty || Boolean(canvas.error) || (canvasFingerprint(canvas) !== baseline && (canvas.drawings.length > 0 || JSON.parse(baseline).drawings.length > 0));
   const [sourceNotes, setSourceNotes] = useState<ChartDisclosure[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,29 +47,59 @@ export default function ChartsPage() {
     setSubject(query.get("subject_id") ?? "");
     return () => { generation.current += 1; controller.current?.abort(); };
   }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    const navigation = (event: MouseEvent) => {
+      const link = (event.target as Element | null)?.closest("a");
+      if (!link || link.target === "_blank" || link.hasAttribute("download") || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+      if (link.href !== window.location.href && !window.confirm("Unsaved chart drawings or save details will be lost. Continue?")) { event.preventDefault(); event.stopPropagation(); }
+    };
+    window.addEventListener("beforeunload", unload); document.addEventListener("click", navigation, true);
+    return () => { window.removeEventListener("beforeunload", unload); document.removeEventListener("click", navigation, true); };
+  }, [dirty]);
+  function confirmDiscard() { return !dirty || window.confirm("Unsaved chart drawings or save details will be lost. Continue?"); }
   function reset() {
-    generation.current += 1; controller.current?.abort(); setBusy(false); setScene(null); setSourceNotes([]); setSelection(null); setNote(""); setError(null);
+    generation.current += 1; controller.current?.abort(); setBusy(false); setScene(null); setPreparation(null); setParentId(null); setFormDirty(false); setCanvas({ drawings: [], cutoff: null, error: null }); setBaseline(canvasFingerprint({ drawings: [], cutoff: null })); setSourceNotes([]); setSelection(null); setNote(""); setError(null);
   }
-  async function openChart() {
+  type PreparedChart = { preparation_id: string; expires_at: string; snapshot: InteractiveTechnicalScene & { warnings?: TechnicalChartWarning[]; fetched_at: string; freshness: string; sources: Array<{ name: string; retrieved_at?: string }> }; drawings?: UserChartDrawing[]; cutoff?: string | null; journal_id?: string };
+  function applyPrepared(data: PreparedChart) {
+    setScene(data.snapshot); setSourceNotes(chartWarningDisclosures(data.snapshot.warnings ?? []));
+    setPreparation({ id: data.preparation_id, expiresAt: data.expires_at });
+    setParentId(data.journal_id ?? null); setInitialDrawings(data.drawings ?? []); setInitialCutoff(data.cutoff ?? null);
+    const next = { drawings: data.drawings ?? [], cutoff: data.cutoff ?? null, error: null };
+    setCanvas(next); setBaseline(canvasFingerprint(next)); setFormDirty(false); setSelection(null); setNote("");
+    setPeriod(data.snapshot.price_basis === OPEND_BASIS ? "opend_forward_adjusted" : data.snapshot.bars_interval);
+  }
+  async function openChart(journalId?: string) {
     const identity = instrument.trim();
     if (!identity) { setError("Choose an Instrument first."); return; }
-    reset(); const requestId = generation.current;
-    const abort = new AbortController(); controller.current = abort; setBusy(true);
+    if (!confirmDiscard()) return;
+    generation.current += 1; controller.current?.abort();
+    const requestId = generation.current;
+    const abort = new AbortController(); controller.current = abort; setBusy(true); setError(null);
     try {
-      const response = await postApi<{ result?: { ok?: boolean; data?: InteractiveTechnicalScene; warnings?: TechnicalChartWarning[] } }>("/api/tools/invoke", {
-        tool_name: "technical_get_snapshot", preserve_full_result: true,
-        arguments: { instrument_id: identity, intervals: [interval], lookback_sessions: interval === "1w" ? 1000 : 500, include_bars: true },
-      }, { signal: abort.signal });
+      let response: { data: PreparedChart };
+      if (journalId) {
+        const result = await fetch(`${API_BASE}/api/chart-drawings/versions/${encodeURIComponent(journalId)}?${chartScopeQuery(identity, subject)}`, { signal: abort.signal });
+        if (!result.ok) throw new Error("Saved chart unavailable. Retry reading this exact version.");
+        response = await result.json();
+      } else {
+        response = await postApi<{ data: PreparedChart }>("/api/chart-drawings/prepare", {
+          instrument_id: identity, subject_id: subject || null, interval,
+          ...(opend ? { daily_source: "opend_forward_adjusted" } : {}),
+        }, { signal: abort.signal });
+      }
       if (requestId !== generation.current) return;
-      const data = response.result?.data;
-      if (!response.result?.ok || !data || !Array.isArray(data.bars) || !Array.isArray(data.timeframes) || !chartSceneMatches(data, identity, interval) || !data.price_basis) throw new Error("No matching chart snapshot is available. Retry Open Chart.");
-      setScene(data);
-      setSourceNotes(chartWarningDisclosures(response.result?.warnings ?? []));
+      const data = response.data;
+      if (!data?.preparation_id || !data.snapshot || !Array.isArray(data.snapshot.bars) || !Array.isArray(data.snapshot.timeframes) || !chartSceneMatches(data.snapshot, identity, journalId ? data.snapshot.bars_interval : interval, !journalId && opend ? OPEND_BASIS : undefined) || !data.snapshot.price_basis) throw new Error("No matching chart snapshot is available. Retry Open Chart.");
+      applyPrepared(data);
     } catch (cause) { if (requestId === generation.current) setError(cause instanceof Error ? cause.message : "Chart unavailable"); }
     finally { if (requestId === generation.current) setBusy(false); }
   }
+  function saved(receipt: ChartVersionReceipt, fingerprint: string) { setParentId(receipt.journal_id); setBaseline(fingerprint); }
   function stage() {
-    if (!scene || !selection || !subject || !scene.as_of || !scene.algorithm_version) return;
+    if (!scene || !selection || !subject || !scene.as_of || !scene.algorithm_version || !confirmDiscard()) return;
     const smc = scene.timeframes.find((frame) => frame.interval === scene.bars_interval)?.smart_money;
     const smcVersion = smc?.algorithm_version;
     if (!smcVersion) { setError("Missing SMC algorithm provenance."); return; }
@@ -72,11 +117,12 @@ export default function ChartsPage() {
   return <ConsoleShell active="charts"><Card kicker="SOURCED TECHNICALS" title="Chart Workspace">
     <p>Open Chart explicitly retrieves provider bars. Adjustment basis is determined by the provider and disclosed in the snapshot. SMC is derived evidence; a reviewed Thesis and formal Trade Plan remain separate.</p>
     <div className={styles.toolbar}>
-      <label><FieldLabel required>Instrument ID</FieldLabel><Input required value={instrument} onChange={(event) => { reset(); setInstrument(event.target.value); }} /></label>
-      <label><FieldLabel required>Chart Period</FieldLabel><Select required value={interval} onChange={(event) => { reset(); setInterval(event.target.value as "1d" | "1w"); }}><option value="1d">Daily</option><option value="1w">Weekly</option></Select></label>
+      <label><FieldLabel required>Instrument ID</FieldLabel><Input required value={instrument} onChange={(event) => { if (!confirmDiscard()) return; reset(); setInstrument(event.target.value); if (opend) setPeriod("1d"); }} /></label>
+      <label><FieldLabel required>Chart Period</FieldLabel><Select required value={period} onChange={(event) => { if (!confirmDiscard()) return; reset(); setPeriod(event.target.value as ChartPeriod); }}><option value="1d">Daily</option><option value="1w">Weekly</option><option value="opend_forward_adjusted" disabled={!/^(equity|etf):US:/.test(instrument.trim())}>Daily (OpenD Forward Adjusted)</option></Select></label>
       <ActionButton busy={busy} onClick={() => { void openChart(); }}>Open Chart</ActionButton>
     </div>
     <ErrorNote>{error}</ErrorNote>
+    {scene && <p>Original source: {scene.sources?.map((source) => source.name).join(", ") || "unavailable"} · Retrieved {scene.fetched_at ?? "unavailable"} · Freshness when captured: {scene.freshness ?? "unknown"}. Reading a saved version does not refresh its market facts.</p>}
     {scene && sourceNotes.length > 0 && <div className={styles.help} role="note" aria-label="Chart Source Notes">
       <p>Chart Source Notes</p>
       <ul>{sourceNotes.map((notice) => <li key={notice.code}>
@@ -84,7 +130,10 @@ export default function ChartsPage() {
         <Disclosure title="Source Detail" variant="compact"><code>{notice.code}</code></Disclosure>
       </li>)}</ul>
     </div>}
-    {scene && <InteractiveTechnicalChart key={`${scene.instrument_id}:${scene.bars_interval}:${scene.price_basis}:${scene.algorithm_version}:${scene.as_of}`} scene={scene} onContextReset={() => { setSelection(null); setNote(""); }} onSelectStructure={(structure, cutoff) => { setSelection({ structure, cutoff }); setNote(""); }} />}
+    <div inert={busy}>
+    {scene && <InteractiveTechnicalChart key={preparation?.id} scene={scene} initialDrawings={initialDrawings} initialCutoff={initialCutoff} preparedScope={preparation ? { id: preparation.id, subjectId: subject || null } : undefined} onCanvasChange={setCanvas} onContextReset={() => { setSelection(null); setNote(""); }} onSelectStructure={(structure, cutoff) => { setSelection({ structure, cutoff }); setNote(""); }} />}
+    <ChartDrawingVersions key={`${instrument.trim()}:${subject}:${preparation?.id ?? "history"}`} instrument={instrument.trim()} subject={subject} preparationId={preparation?.id ?? null} expiresAt={preparation?.expiresAt ?? null} parentId={parentId} canvas={canvas} dirty={dirty} onSaved={saved} onOpen={(id) => { void openChart(id); }} onFormDirty={setFormDirty} />
+    </div>
     {subject && <Card kicker="REVIEWED INTENT" title="Formal Trade Plan">
       <p>Separate from derived SMC. Plan prices have no comparable adjustment basis in this contract, so they are not drawn on the chart.</p>
       {research.loading ? <p>Loading durable Plan…</p> : research.error ? <ErrorNote>{research.error}</ErrorNote> : !subjectState ? <p>This Subject does not match the selected Instrument.</p> : !subjectState.state.ok ? <ErrorNote>Research state is unavailable.</ErrorNote> : matchingPlan ? <div>
@@ -99,8 +148,9 @@ export default function ChartsPage() {
       {!subject && <p>Open this chart from a Research Subject to bind the context to that subject.</p>}
       <label><span>Draft Destination</span><Select value={target} onChange={(event) => setTarget(event.target.value as "thesis" | "plan")}><option value="thesis">Thesis</option><option value="plan">Trade Plan</option></Select></label>
       <label><span>Your Interpretation</span><Textarea maxLength={8000} value={note} onChange={(event) => setNote(event.target.value)} /></label>
-      <Button disabled={!subject || !scene?.as_of || !scene?.algorithm_version} onClick={stage}>Continue in Research</Button>
-      <Button onClick={() => setSelection(null)}>Discard Context</Button>
+      <FormActions><Button onClick={() => setSelection(null)}>Discard Context</Button>
+      <Button variant="primary" disabled={!subject || !scene?.as_of || !scene?.algorithm_version} onClick={stage}>Continue in Research</Button>
+      </FormActions>
     </Card>}
   </Card></ConsoleShell>;
 }

@@ -4,7 +4,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 from sqlalchemy import create_engine
+from test_note_relative_strength import BENCHMARK, SUBJECT
 
+from application.services.quick_review_thinking import LatestThinkingReader
 from application.services.research_changes_service import ResearchChangesService
 from domain.common.errors import DataContractError
 from domain.external_note.enums import NoteCoverage, NoteSpeakerKind
@@ -221,6 +223,40 @@ def test_instrument_scoped_repository_has_no_global_cap(migrated_sqlite_url):
     assert notes.list_revisions_for_instrument("equity:US:OTHER") == ()
     assert notes.list_revisions_for_instrument("equity:US:TEST", observed_after=NOW) == ()
     engine.dispose()
+
+
+def test_rebound_observation_stays_in_original_research_scope(migrated_sqlite_url):
+    engine = create_engine(migrated_sqlite_url)
+    notes = SqlAlchemyExternalNoteRepository(engine)
+    notes.append_identity(ExternalNoteIdentity(
+        "n1", "MOOMOO_NOTE", "e1", "Synthetic", BENCHMARK.instrument_id, BEFORE, NOW,
+    ))
+    notes.append_revision(revision(1, related_provider_codes=(f"US.{SUBJECT.symbol}",)))
+    notes.append_revision(revision(2, related_provider_codes=(f"US.{BENCHMARK.symbol}",)))
+    instruments = NS(find_by_symbol=lambda *_: (SUBJECT,))
+    uow = NS(subjects=NS(get=lambda instrument_id: NS(primary_instrument_id=instrument_id)),
+             decisions=NS(list_by_subject=lambda _: ()))
+    clock = NS(now=lambda: NOW)
+    factory = lambda: nullcontext(NS(instruments=instruments))  # noqa: E731
+    changes = ResearchChangesService(
+        notes, lambda: nullcontext(uow), NS(list_current=lambda: ()),
+        NS(list_visible=lambda **_: ()), clock, factory,
+    )
+    thinking = LatestThinkingReader(notes, clock, instruments=factory)
+    try:
+        assert [r.note_revision_id for r in changes.get(SUBJECT.instrument_id).items] == ["r1"]
+        new = changes.get(BENCHMARK.instrument_id).items
+        assert [r.note_revision_id for r in new] == ["r2"]
+        assert new[0].previous_source_id is None and new[0].old_value is None
+        assert [r["note_revision_id"] for r in thinking.get(SUBJECT.instrument_id)] == ["r1"]
+        latest = thinking.get(BENCHMARK.instrument_id)
+        assert [r["note_revision_id"] for r in latest] == ["r2"]
+        assert latest[0]["previous_revision_id"] is None
+        instruments.find_by_symbol = lambda *_: (SUBJECT, BENCHMARK)
+        assert not changes.get(SUBJECT.instrument_id).items
+        assert not thinking.get(SUBJECT.instrument_id)
+    finally:
+        engine.dispose()
 
 
 def test_explicit_none_keeps_unreviewed_baseline_after_new_decision():

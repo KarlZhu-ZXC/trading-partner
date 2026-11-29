@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import asdict
+from datetime import UTC, datetime
 from decimal import Decimal
+from itertools import batched
 
-from sqlalchemy import select
+from sqlalchemy import Integer, and_, func, literal_column, select, tuple_
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from domain.common.enums import VendorId
 from domain.common.errors import PersistenceError
+from domain.common.time import require_aware_datetime
 from domain.portfolio.enums import (
     AccountEnvironment,
     AccountOpenOrderSide,
@@ -21,6 +27,8 @@ from domain.portfolio.enums import (
     AccountPositionSide,
 )
 from domain.portfolio.models import (
+    AccountFundsDetails,
+    AccountNativeCash,
     AccountOpenOrder,
     AccountPosition,
     AccountSnapshot,
@@ -47,6 +55,40 @@ def _fingerprint(value: object) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def _fact_json(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    if isinstance(value, Decimal):
+        # Decimal.normalize() can round long coefficients under the caller's context.
+        if not value:
+            return "0"
+        sign, digits, exponent = value.as_tuple()
+        coefficient = "".join(map(str, digits))
+        significant = coefficient.rstrip("0")
+        return [sign, significant, int(exponent) + len(coefficient) - len(significant)]
+    raise TypeError("Unsupported account snapshot fact")
+
+
+def _account_facts(snapshot: AccountSnapshot) -> str:
+    facts = asdict(snapshot)
+    del facts["snapshot_id"], facts["fetched_at"]
+    facts["positions"] = sorted(facts["positions"], key=lambda row: row["instrument_id"])
+    for row in facts["open_orders"]:
+        if not row["single_limit_verified"]:
+            del row["single_limit_verified"]
+    facts["open_orders"] = sorted(
+        json.dumps(row, sort_keys=True, default=_fact_json) for row in facts["open_orders"]
+    )
+    facts["warning_codes"] = sorted(facts["warning_codes"])
+    if facts["funds_details"] is None:
+        del facts["funds_details"]
+    else:
+        facts["funds_details"]["native_cash"] = sorted(
+            facts["funds_details"]["native_cash"], key=lambda row: row["currency"],
+        )
+    return json.dumps(facts, separators=(",", ":"), sort_keys=True, default=_fact_json)
+
+
 def _orders(value: tuple[AccountOpenOrder, ...]) -> str:
     return json.dumps(
         [
@@ -57,6 +99,8 @@ def _orders(value: tuple[AccountOpenOrder, ...]) -> str:
                 "status": item.status.value,
                 "quantity": str(item.quantity),
                 "filled_quantity": str(item.filled_quantity),
+                "filled_quantity_reported": item.filled_quantity_reported,
+                **({"single_limit_verified": True} if item.single_limit_verified else {}),
                 "limit_price": _number(item.limit_price),
                 "submitted_at": item.submitted_at.isoformat() if item.submitted_at else None,
             }
@@ -124,9 +168,17 @@ class SqlAlchemyAccountSnapshotRepository:
         self._engine = engine
 
     def append_account(self, snapshot: AccountSnapshot) -> AccountSnapshot:
-        fingerprint = self._account_fingerprint(snapshot)
+        facts = _account_facts(snapshot)
+        fingerprint = "v2:" + _fingerprint([facts, _fact_json(snapshot.fetched_at)])
         try:
             with Session(self._engine) as session, session.begin():
+                # Serialize the replay check with the append. Two observations of
+                # unchanged facts can arrive concurrently with different fetch times.
+                if self._engine.dialect.name == "sqlite":
+                    session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                existing = self._account_replay(session, snapshot, facts)
+                if existing is not None:
+                    return existing
                 session.add(
                     AccountSnapshotRow(
                         snapshot_id=snapshot.snapshot_id,
@@ -141,6 +193,9 @@ class SqlAlchemyAccountSnapshotRepository:
                         buying_power=_number(snapshot.buying_power),
                         net_assets=_number(snapshot.net_assets),
                         margin_used=_number(snapshot.margin_used),
+                        funds_details_json=json.dumps(
+                            asdict(snapshot.funds_details), default=str, separators=(",", ":"),
+                        ) if snapshot.funds_details is not None else None,
                         open_orders_json=_orders(snapshot.open_orders),
                         degraded=int(snapshot.degraded),
                         warning_codes_json=json.dumps(snapshot.warning_codes),
@@ -174,34 +229,118 @@ class SqlAlchemyAccountSnapshotRepository:
             return snapshot
         except IntegrityError as exc:
             with Session(self._engine) as session:
-                row = session.scalar(
-                    select(AccountSnapshotRow).where(AccountSnapshotRow.fingerprint == fingerprint)
-                )
-                if row is not None:
-                    return self._account(session, row)
-            raise _persistence_integrity_error(
-                exc,
-                entity="account_snapshot",
-            ) from None
+                existing = self._account_replay(session, snapshot, facts)
+                if existing is not None:
+                    return existing
+            raise _persistence_integrity_error(exc, entity="account_snapshot") from None
+
+    def _account_replay(
+        self,
+        session: Session,
+        snapshot: AccountSnapshot,
+        facts: str,
+    ) -> AccountSnapshot | None:
+        by_id = session.get(AccountSnapshotRow, snapshot.snapshot_id)
+        if by_id is not None:
+            existing = self._account(session, by_id)
+            if _account_facts(existing) == facts:
+                return existing
+            raise PersistenceError(
+                "account snapshot id conflict",
+                details={"entity": "account_snapshot", "conflict_type": "snapshot_id"},
+                retryable=True,
+            )
+        # Old fingerprints omit cash and orders. Inspect the saved facts, including
+        # legacy offset timestamps. SQLite's coarse date comparison only narrows
+        # the candidates; aware instants below retain all six fractional digits.
+        query = select(AccountSnapshotRow, literal_column("rowid", Integer).label("arrival")).where(
+            AccountSnapshotRow.account_ref == snapshot.account_ref,
+            AccountSnapshotRow.provider == snapshot.provider.value,
+            AccountSnapshotRow.environment == snapshot.environment.value,
+            func.julianday(AccountSnapshotRow.account_as_of)
+            == func.julianday(snapshot.account_as_of.isoformat()),
+        )
+        preceding: tuple[datetime, int, AccountSnapshotRow] | None = None
+        for row, arrival in session.execute(query):
+            fetched = datetime.fromisoformat(row.fetched_at)
+            if (
+                datetime.fromisoformat(row.account_as_of) != snapshot.account_as_of
+                or fetched > snapshot.fetched_at
+            ):
+                continue
+            if fetched == snapshot.fetched_at:
+                existing = self._account(session, row)
+                if _account_facts(existing) == facts:
+                    return existing
+            if preceding is None or (fetched, arrival) > preceding[:2]:
+                preceding = (fetched, arrival, row)
+        if preceding is not None:
+            existing = self._account(session, preceding[2])
+            if _account_facts(existing) == facts:
+                return existing
+        return None
 
     def get_account(self, snapshot_id: str) -> AccountSnapshot | None:
         with Session(self._engine) as session:
             row = session.get(AccountSnapshotRow, snapshot_id)
             return None if row is None else self._account(session, row)
 
-    def latest_accounts(self) -> tuple[AccountSnapshot, ...]:
+    def get_accounts(self, snapshot_ids: tuple[str, ...]) -> dict[str, AccountSnapshot]:
         with Session(self._engine) as session:
+            return self._accounts_by_id(session, snapshot_ids)
+
+    @classmethod
+    def _accounts_by_id(
+        cls, session: Session, snapshot_ids: Iterable[str],
+    ) -> dict[str, AccountSnapshot]:
+        accounts: dict[str, AccountSnapshot] = {}
+        for ids in batched(snapshot_ids, 400, strict=False):
             rows = session.scalars(
-                select(AccountSnapshotRow).order_by(
+                select(AccountSnapshotRow).where(AccountSnapshotRow.snapshot_id.in_(ids))
+            )
+            for snapshot in cls._accounts(session, rows):
+                accounts[snapshot.snapshot_id] = snapshot
+        return accounts
+
+    def latest_accounts(
+        self, *, visible_through: datetime | None = None,
+    ) -> tuple[AccountSnapshot, ...]:
+        if visible_through is not None:
+            require_aware_datetime(visible_through, field_name="visible_through")
+        with Session(self._engine) as session:
+            # Compare actual instants rather than legacy ISO strings. Fetch time
+            # selects the most recent observation of a corrected source instant.
+            rows = session.execute(
+                select(
+                    AccountSnapshotRow.provider,
+                    AccountSnapshotRow.environment,
                     AccountSnapshotRow.account_ref,
-                    AccountSnapshotRow.account_as_of.desc(),
+                    AccountSnapshotRow.account_as_of,
+                    AccountSnapshotRow.fetched_at,
+                    AccountSnapshotRow.snapshot_id,
+                    literal_column("rowid", Integer).label("arrival"),
                 )
             )
-            latest: dict[str, AccountSnapshot] = {}
+            latest: dict[tuple[str, str, str], tuple[datetime, datetime, int, str]] = {}
             for row in rows:
-                if row.account_ref not in latest:
-                    latest[row.account_ref] = self._account(session, row)
-            return tuple(latest.values())
+                identity = (row.provider, row.environment, row.account_ref)
+                rank = (
+                    datetime.fromisoformat(row.account_as_of),
+                    datetime.fromisoformat(row.fetched_at),
+                    row.arrival,
+                    row.snapshot_id,
+                )
+                if visible_through is not None and max(rank[0], rank[1]) > visible_through:
+                    continue
+                if identity not in latest or rank > latest[identity]:
+                    latest[identity] = rank
+            if not latest:
+                return ()
+            ranked = sorted(latest, key=latest.__getitem__, reverse=True)
+            ranked.sort(key=lambda scope: scope[2])
+            ids = [latest[scope][3] for scope in ranked]
+            by_id = self._accounts_by_id(session, ids)
+            return tuple(by_id[key] for key in ids)
 
     def list_account_history(
         self,
@@ -209,17 +348,46 @@ class SqlAlchemyAccountSnapshotRepository:
         account_ref: str,
         start: datetime,
         end: datetime,
+        provider: VendorId | None = None,
     ) -> tuple[AccountSnapshot, ...]:
-        with Session(self._engine) as session:
-            rows = session.scalars(
-                select(AccountSnapshotRow)
-                .where(AccountSnapshotRow.account_ref == account_ref)
-                .order_by(AccountSnapshotRow.account_as_of)
+        scope = AccountSnapshotRow.account_ref == account_ref
+        if provider is not None:
+            scope = and_(scope, AccountSnapshotRow.provider == provider.value)
+        return self._list_account_history(scope, start, end)
+
+    def list_account_histories(
+        self, *, account_keys: tuple[tuple[VendorId, str], ...], start: datetime, end: datetime,
+    ) -> tuple[AccountSnapshot, ...]:
+        # Match pairs so the same reference at another broker never enters the read.
+        identities = tuple(dict.fromkeys((provider.value, ref) for provider, ref in account_keys))
+        histories = (
+            row
+            for keys in batched(identities, 400, strict=False)
+            for row in self._list_account_history(
+                tuple_(AccountSnapshotRow.provider, AccountSnapshotRow.account_ref).in_(keys),
+                start, end,
             )
-            values = [self._account(session, row) for row in rows]
-        return tuple(
-            item for item in values if start <= item.account_as_of <= end
         )
+        return tuple(sorted(histories, key=lambda row: (row.account_as_of, row.fetched_at)))
+
+    def _list_account_history(
+        self, scope: ColumnElement[bool], start: datetime, end: datetime,
+    ) -> tuple[AccountSnapshot, ...]:
+        statement = select(AccountSnapshotRow).where(
+            scope,
+            func.julianday(AccountSnapshotRow.account_as_of).between(
+                func.julianday(start.isoformat()), func.julianday(end.isoformat())
+            ),
+        )
+        with Session(self._engine) as session:
+            rows = session.scalars(statement.order_by(literal_column("rowid", Integer)))
+            selected = (
+                row
+                for row in rows
+                if start <= datetime.fromisoformat(row.account_as_of) <= end
+            )
+            values = tuple(self._accounts(session, selected))
+        return tuple(sorted(values, key=lambda item: (item.account_as_of, item.fetched_at)))
 
     def append_portfolio(self, snapshot: PortfolioSnapshot) -> PortfolioSnapshot:
         payload = self._portfolio_payload(snapshot)
@@ -242,46 +410,54 @@ class SqlAlchemyAccountSnapshotRepository:
                 )
             return snapshot
         except IntegrityError as exc:
-            with Session(self._engine) as session:
-                row = session.scalar(
-                    select(PortfolioSnapshotRow).where(
-                        PortfolioSnapshotRow.fingerprint == fingerprint
-                    )
-                )
-                if row is not None:
-                    return self._portfolio(row)
+            existing = self._portfolio_by_fingerprint(fingerprint)
+            if existing is not None:
+                return existing
             raise _persistence_integrity_error(
                 exc,
                 entity="portfolio_snapshot",
             ) from None
+
+    def find_matching_portfolio(self, snapshot: PortfolioSnapshot) -> PortfolioSnapshot | None:
+        return self._portfolio_by_fingerprint(_fingerprint(self._portfolio_payload(snapshot)))
+
+    def _portfolio_by_fingerprint(self, fingerprint: str) -> PortfolioSnapshot | None:
+        with Session(self._engine) as session:
+            row = session.scalar(
+                select(PortfolioSnapshotRow).where(PortfolioSnapshotRow.fingerprint == fingerprint)
+            )
+            return None if row is None else self._portfolio(row)
 
     def get_portfolio(self, snapshot_id: str) -> PortfolioSnapshot | None:
         with Session(self._engine) as session:
             row = session.get(PortfolioSnapshotRow, snapshot_id)
             return None if row is None else self._portfolio(row)
 
-    @staticmethod
-    def _account_fingerprint(snapshot: AccountSnapshot) -> str:
-        return _fingerprint(
-            {
-                "account_ref": snapshot.account_ref,
-                "provider": snapshot.provider.value,
-                "account_as_of": snapshot.account_as_of.isoformat(),
-                "positions": [
-                    [item.instrument_id, str(item.quantity), _number(item.market_value)]
-                    for item in snapshot.positions
-                ],
-            }
-        )
+    @classmethod
+    def _account(cls, session: Session, row: AccountSnapshotRow) -> AccountSnapshot:
+        return next(cls._accounts(session, (row,)))
+
+    @classmethod
+    def _accounts(
+        cls, session: Session, rows: Iterable[AccountSnapshotRow]
+    ) -> Iterator[AccountSnapshot]:
+        for batch in batched(rows, 400, strict=False):
+            positions: dict[str, list[AccountPositionRow]] = defaultdict(list)
+            for position in session.scalars(
+                select(AccountPositionRow)
+                .where(AccountPositionRow.snapshot_id.in_(row.snapshot_id for row in batch))
+                .order_by(AccountPositionRow.snapshot_id, AccountPositionRow.instrument_id)
+            ):
+                positions[position.snapshot_id].append(position)
+            for row in batch:
+                yield cls._hydrate_account(row, positions.get(row.snapshot_id, ()))
 
     @staticmethod
-    def _account(session: Session, row: AccountSnapshotRow) -> AccountSnapshot:
-        positions = session.scalars(
-            select(AccountPositionRow)
-            .where(AccountPositionRow.snapshot_id == row.snapshot_id)
-            .order_by(AccountPositionRow.instrument_id)
-        )
+    def _hydrate_account(
+        row: AccountSnapshotRow, positions: Iterable[AccountPositionRow]
+    ) -> AccountSnapshot:
         raw_orders = json.loads(row.open_orders_json)
+        funds = json.loads(row.funds_details_json) if row.funds_details_json is not None else None
         return AccountSnapshot(
             snapshot_id=row.snapshot_id,
             account_ref=row.account_ref,
@@ -294,6 +470,15 @@ class SqlAlchemyAccountSnapshotRepository:
             buying_power=_decimal(row.buying_power),
             net_assets=_decimal(row.net_assets),
             margin_used=_decimal(row.margin_used),
+            funds_details=AccountFundsDetails(
+                _decimal(funds["cash_on_hold"]),
+                tuple(
+                    AccountNativeCash(
+                        item["currency"], _decimal(item["cash"]),
+                        _decimal(item["withdrawable_cash"]), _decimal(item["cash_buying_power"]),
+                    ) for item in funds["native_cash"]
+                ),
+            ) if funds is not None else None,
             positions=tuple(
                 AccountPosition(
                     item.instrument_id,
@@ -321,6 +506,8 @@ class SqlAlchemyAccountSnapshotRepository:
                     Decimal(item["filled_quantity"]),
                     _decimal(item["limit_price"]),
                     datetime.fromisoformat(item["submitted_at"]) if item["submitted_at"] else None,
+                    filled_quantity_reported=item.get("filled_quantity_reported"),
+                    single_limit_verified=item.get("single_limit_verified", False),
                 )
                 for item in raw_orders
             ),

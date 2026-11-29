@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from application.dto.market import DecimalWire
 from domain.common.enums import VendorId
@@ -27,7 +28,7 @@ class DailyEquityPointDTO(_DTO):
     source_snapshot_as_of: datetime
     source_fetched_at: datetime
     coverage_status: PerformanceStatus
-    net_external_cash_flow_since_previous: DecimalWire
+    net_external_cash_flow_since_previous: DecimalWire | None
     external_flow_ids: tuple[str, ...]
     warning_codes: tuple[str, ...]
     valuation_basis: str
@@ -73,7 +74,59 @@ class CyclePerformanceDTO(_DTO):
         return self.cycle_return
 
 
+class ReturnTransferDTO(_DTO):
+    provider_transaction_id: str
+    occurred_at: datetime
+    cash_amount: DecimalWire | None
+    currency: str
+
+
+class RecordedFlowDifferenceDTO(_DTO):
+    source_snapshot_id: str
+    valuation_at: datetime
+    recorded: DecimalWire
+    verified: DecimalWire
+
+
+class TransferFreeReturnDTO(_DTO):
+    window_id: str
+    period_start: datetime
+    period_end: datetime
+    opening_snapshot_id: str
+    closing_snapshot_id: str
+    valuation_count: int
+    coverage_receipt_ids: tuple[str, ...]
+    twr: DecimalWire
+
+
+class CoveredReturnWindowDTO(_DTO):
+    window_id: str
+    provider: VendorId
+    account_ref: str
+    currency: str
+    period_start: datetime
+    period_end: datetime
+    opening_snapshot_id: str
+    closing_snapshot_id: str
+    valuation_count: int
+    coverage_receipt_ids: tuple[str, ...]
+    external_flow_ids: tuple[str, ...]
+    transfers: tuple[ReturnTransferDTO, ...]
+    recorded_flow_difference_count: int
+    recorded_flow_differences: tuple[RecordedFlowDifferenceDTO, ...]
+    twr: DecimalWire | None
+    xirr: DecimalWire | None
+    maximum_drawdown: DecimalWire | None
+    twr_status: PerformanceComputationStatus
+    xirr_status: PerformanceComputationStatus
+    drawdown_status: PerformanceComputationStatus
+    warning_codes: tuple[str, ...]
+    algorithm_version: str
+    transfer_free_return: TransferFreeReturnDTO | None = None
+
+
 class PerformanceSeriesDTO(_DTO):
+    provider: VendorId | None = None
     account_ref: str
     currency: str
     period_start: datetime
@@ -102,6 +155,7 @@ class PerformanceSeriesDTO(_DTO):
     fee_drag_status: PerformanceComputationStatus
     cycle_performance: tuple[CyclePerformanceDTO, ...]
     input_cycle_ids: tuple[str, ...]
+    covered_window: CoveredReturnWindowDTO | None = None
 
     @classmethod
     def from_domain(cls, value: PerformanceSeries) -> PerformanceSeriesDTO:
@@ -152,6 +206,19 @@ class PerformanceSeriesDTO(_DTO):
 
 class PerformanceSeriesCollectionDTO(_DTO):
     series: tuple[PerformanceSeriesDTO, ...]
+
+
+class ReturnWindowRequest(_DTO):
+    provider: Literal[VendorId.SCHWAB, VendorId.MOOMOO]
+    account_ref: str = Field(min_length=1, max_length=128)
+    currency: str = Field(min_length=1, max_length=16)
+    opening_snapshot_id: str = Field(min_length=1, max_length=160)
+    closing_snapshot_id: str = Field(min_length=1, max_length=160)
+    window_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ReturnReferenceRequest(ReturnWindowRequest):
+    currency: Literal["USD", "CNY", "HKD", "EUR"]
 
 
 class PerformanceSeriesQueryInput(_DTO):

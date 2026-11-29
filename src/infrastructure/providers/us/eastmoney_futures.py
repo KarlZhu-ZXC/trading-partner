@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
 from application.ports.clock import Clock
 from application.ports.http_transport import HttpRequest, HttpResponse, HttpTransport
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import (
     AdjustmentMethod,
     AssetType,
@@ -319,11 +320,7 @@ class EastmoneyMetalFuturesAdapter:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         if type(start) is not date or type(end) is not date or end < start:
             raise DataContractError(
                 "start/end must be ordered date values",

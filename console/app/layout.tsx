@@ -1,3 +1,4 @@
+import { evidenceImpactHistoryBoundaryScript } from "./lib/evidence-impact-history-boundary";
 import { DesignPreviewNotice } from "./components/design-preview-notice";
 import { commonScope } from "./styles/scopes";
 import type { Metadata } from "next";
@@ -28,10 +29,10 @@ const appearanceInitScript = `
   try {
     var overlayViewport = window.matchMedia("(max-width: 1100px)").matches;
     var agentRequested = new URLSearchParams(window.location.search).get("agent") === "open";
-    var sidebarCollapsed = agentRequested && overlayViewport || overlayViewport || localStorage.getItem("trading-partner-sidebar-collapsed") === "true";
+    var sidebarCollapsed = true;
     document.documentElement.classList.toggle("sidebar-collapsed", sidebarCollapsed);
   } catch (_) {
-    document.documentElement.classList.remove("sidebar-collapsed");
+    document.documentElement.classList.add("sidebar-collapsed");
   }
 
   try {
@@ -54,6 +55,7 @@ export default function RootLayout({
   return (
     <html data-theme="light" lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: evidenceImpactHistoryBoundaryScript }} />
         <script dangerouslySetInnerHTML={{ __html: appearanceInitScript }} />
       </head>
       <body className={commonScope}><AccountAliasesProvider><DesignPreviewNotice />{children}</AccountAliasesProvider></body>

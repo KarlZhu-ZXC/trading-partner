@@ -10,8 +10,20 @@ from domain.review_item.models import ReviewItem, ReviewItemMetrics, ReviewItemP
 
 
 class ReviewItemRepository(Protocol):
+    def read_source(
+        self, source_key: str, *, as_of: datetime,
+    ) -> tuple[ReviewItem, ReviewItemStatus | None] | None:
+        """Read the current item and its status at the cutoff when history supports it."""
+        ...
+
     def known_active_source_keys(self, keys: tuple[str, ...]) -> frozenset[str]:
         """Keys still active at source, including explicitly resolved items."""
+        ...
+
+    def decision_reminder_actions(
+        self, decision_ids: tuple[str, ...], *, as_of: datetime,
+    ) -> dict[tuple[str | None, str], tuple[ReviewItemStatus, datetime | None]]:
+        """Return exact manual resolutions and deadline changes visible by the cutoff."""
         ...
 
     def reconcile(

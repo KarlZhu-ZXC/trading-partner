@@ -11,9 +11,9 @@ download only official ``static.cninfo.com.cn/finalpage/*.PDF`` bodies through
 the shared transport, extract text with pypdf, and parse with a versioned
 generic Chinese text parser. Raw PDF bytes/text never leave this adapter.
 
-Corporate actions are **not** claimed (Eastmoney-owned). The protocol method
-exists only so ``isinstance(..., AShareDisclosureProvider)`` can narrow; it
-raises a typed unsupported contract error.
+Ordinary corporate actions remain Eastmoney-owned. CORPORATE_ACTIONS support
+serves only the explicit filing-reservation calendar route; the ordinary
+corporate-actions method still raises a typed unsupported contract error.
 
 OrgId resolution uses the official static CNINFO inventory (vendored map).
 Runtime never synthesizes orgId from code.
@@ -26,11 +26,13 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from html import unescape
 from importlib.util import find_spec
 from urllib.parse import urlencode, urlsplit
 
+from application.dto.catalyst_agenda_sync import MeetingNoticeDTO, MeetingNoticeIndexDTO
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
 from application.ports.clock import Clock
 from application.ports.http_transport import HttpRequest, HttpTransport
@@ -44,6 +46,7 @@ from domain.a_share.models import (
     InteractiveQAItem,
     UnlockRecord,
 )
+from domain.catalyst_agenda.calendar import CatalystCalendarBatch
 from domain.common.enums import (
     AssetType,
     CacheDisposition,
@@ -59,6 +62,7 @@ from domain.common.errors import (
     NoMarketData,
     ProviderNotConfigured,
     ProviderRateLimitError,
+    ProviderTimeoutError,
     ProviderUnavailableError,
 )
 from domain.common.time import require_aware_datetime
@@ -66,6 +70,7 @@ from domain.common.values import parse_instrument_id
 from domain.instruments.models import Instrument
 from domain.market.session import infer_session_basic
 from infrastructure.providers.a_share._parsing import (
+    SHANGHAI,
     content_type_matches,
     loads_json_decimal,
     parse_shanghai_datetime,
@@ -74,6 +79,12 @@ from infrastructure.providers.a_share._parsing import (
     require_nonnegative_exact_int,
     sanitize_public_url,
 )
+from infrastructure.providers.a_share.cninfo_calendar import (
+    fetch_reservation_calendar,
+    require_calendar_instrument,
+    require_calendar_window,
+)
+from infrastructure.providers.a_share.cninfo_meeting_notices import review_meeting_revisions
 from infrastructure.providers.a_share.cninfo_org_map import (
     load_cninfo_org_map,
     require_org_id,
@@ -124,6 +135,7 @@ _SUPPORTED_CATEGORIES = frozenset(
         DataCategory.ANNOUNCEMENTS,
         DataCategory.INTERACTIVE_QA,
         DataCategory.COMPANY_OPERATING_METRICS,
+        DataCategory.CORPORATE_ACTIONS,
     }
 )
 
@@ -262,30 +274,30 @@ class CninfoAShareAdapter:
             )
         return org_id, column
 
-    async def get_announcements(
-        self, instrument: Instrument, *, limit: int, as_of: datetime
-    ) -> ProviderSuccess[tuple[AnnouncementItem, ...]]:
-        self._require_configured()
-        now = self._require_as_of(as_of)
-        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > 100:
-            raise DataContractError(
-                "limit must be an int in 1..100",
-                details={"field": "limit", "rule": "range"},
-            )
-        code6, suffix = require_a_share_instrument(instrument)
-        # Fail before network when mapping is missing.
-        org_id, column = self._resolve_org(code6, suffix)
+    async def _announcement_page(
+        self,
+        code6: str,
+        org_id: str,
+        column: str,
+        *,
+        limit: int,
+        operation: str,
+        category: str = "",
+        date_window: str = "",
+        searchkey: str = "",
+        page: int = 1,
+    ) -> object:
         # Strict POST form contract (application/x-www-form-urlencoded).
         form = {
             "stock": f"{code6},{org_id}",
             "tabName": "fulltext",
             "pageSize": str(limit),
-            "pageNum": "1",
+            "pageNum": str(page),
             "column": column,
-            "category": "",
+            "category": category,
             "plate": "",
-            "seDate": "",
-            "searchkey": "",
+            "seDate": date_window,
+            "searchkey": searchkey,
             "secid": "",
             "sortName": "",
             "sortType": "",
@@ -307,17 +319,34 @@ class CninfoAShareAdapter:
                 timeout_seconds=self._timeout_seconds,
             )
         )
-        self._raise_for_http_status(response.status_code, operation="announcements")
+        self._raise_for_http_status(response.status_code, operation=operation)
         if not content_type_matches(response.headers, allowed_substrings=_JSON_CONTENT):
             raise DataContractError(
                 "Cninfo response Content-Type is not acceptable",
                 details={
                     "vendor": self.vendor_id.value,
-                    "operation": "announcements",
+                    "operation": operation,
                     "rule": "content_type",
                 },
             )
-        payload = loads_json_decimal(response.body)
+        return loads_json_decimal(response.body)
+
+    async def get_announcements(
+        self, instrument: Instrument, *, limit: int, as_of: datetime
+    ) -> ProviderSuccess[tuple[AnnouncementItem, ...]]:
+        self._require_configured()
+        now = self._require_as_of(as_of)
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > 100:
+            raise DataContractError(
+                "limit must be an int in 1..100",
+                details={"field": "limit", "rule": "range"},
+            )
+        code6, suffix = require_a_share_instrument(instrument)
+        # Fail before network when mapping is missing.
+        org_id, column = self._resolve_org(code6, suffix)
+        payload = await self._announcement_page(
+            code6, org_id, column, limit=limit, operation="announcements"
+        )
         items, unknown_excluded = self._parse_announcements(
             payload, limit=limit, as_of=as_of, now=now
         )
@@ -331,6 +360,162 @@ class CninfoAShareAdapter:
             value=tuple(items),
             meta=self._meta(as_of=as_of, fetched_at=fetched_at, warnings=warnings),
         )
+
+    async def get_meeting_notices(
+        self, instrument: Instrument, *, start: date, end: date, as_of: datetime,
+        original_id: str | None = None, publication_cutoff: datetime | None = None,
+    ) -> ProviderSuccess[MeetingNoticeIndexDTO]:
+        self._require_configured()
+        self._require_as_of(as_of)
+        require_calendar_window(start, end)
+        if publication_cutoff is not None:
+            require_aware_datetime(publication_cutoff, field_name="publication_cutoff")
+            if publication_cutoff > as_of:
+                raise DataContractError("CNINFO meeting notice cutoff is in the future")
+        cutoff = (publication_cutoff or as_of).astimezone(SHANGHAI)
+        if (end - start).days >= 180 or end > cutoff.date():
+            raise DataContractError("CNINFO meeting notices require up to 180 days through cutoff")
+        code6, suffix = require_calendar_instrument(instrument)
+        org_id, column = self._resolve_org(code6, suffix)
+        limit = 10
+        pages_read, count, has_more = 0, 0, True
+        notices: dict[str, MeetingNoticeDTO] = {}
+        for page in range(1, 11):
+            try:
+                payload = await self._announcement_page(
+                    code6, org_id, column, limit=limit, page=page,
+                    operation="meeting_notices", category="category_gddh_szsh",
+                    date_window=f"{start.isoformat()}~{end.isoformat()}",
+                )
+            except (ProviderRateLimitError, ProviderTimeoutError, ProviderUnavailableError):
+                if not pages_read:
+                    raise
+                break
+            page_count, more, page_rows = self._parse_meeting_notice_page(
+                payload, limit=limit, code6=code6, org_id=org_id, start=start, end=end,
+            )
+            if pages_read and (page_count != count or notices.keys() & page_rows.keys()):
+                break
+            pages_read += 1
+            count, has_more = page_count, more
+            notices.update(page_rows)
+            if not has_more or len(page_rows) != limit or len(notices) >= count:
+                break
+
+        truncated = has_more or count != len(notices)
+        ambiguous = False
+        visible = []
+        for notice in notices.values():
+            if notice.published_at is not None and notice.published_at > cutoff:
+                continue
+            if (
+                publication_cutoff is not None and notice.published_at is None
+                and notice.disclosure_date == cutoff.date()
+            ):
+                ambiguous = True
+                continue
+            visible.append(notice)
+        ordered = tuple(sorted(
+            visible,
+            key=lambda row: (row.disclosure_date, row.published_at.timestamp() if row.published_at
+                             else 0, row.announcement_id),
+        ))
+        review = None
+        if original_id is not None:
+            review = await review_meeting_revisions(
+                ordered, original_id=original_id, code=code6, truncated=truncated or ambiguous,
+                read=self._read_meeting_pdf,
+            )
+        observed_at = self._clock.now()
+        return ProviderSuccess(
+            value=MeetingNoticeIndexDTO(
+                instrument_id=instrument.instrument_id,
+                start=start,
+                end=end,
+                observed_at=observed_at,
+                reported_count=count,
+                truncated=truncated,
+                notices=ordered,
+                revision_review=review,
+                pages_read=pages_read,
+                publication_cutoff=cutoff if publication_cutoff is not None else None,
+                withheld_by_cutoff=len(notices) - len(ordered),
+            ),
+            meta=self._meta(as_of=as_of, fetched_at=observed_at),
+        )
+
+    @staticmethod
+    def _parse_meeting_notice_page(
+        payload: object, *, limit: int, code6: str, org_id: str, start: date, end: date,
+    ) -> tuple[int, bool, dict[str, MeetingNoticeDTO]]:
+        if not isinstance(payload, dict):
+            raise DataContractError("CNINFO meeting notice index is not an object")
+        count = payload.get("totalRecordNum")
+        has_more = payload.get("hasMore")
+        rows = payload.get("announcements")
+        if type(count) is not int or count < 0 or type(has_more) is not bool:
+            raise DataContractError("CNINFO meeting notice index has unknown page coverage")
+        if rows is None and count == 0:
+            rows = []
+        if not isinstance(rows, list) or len(rows) > min(limit, count):
+            raise DataContractError("CNINFO meeting notice index has inconsistent page coverage")
+        notices: dict[str, MeetingNoticeDTO] = {}
+        for row in rows:
+            if not isinstance(row, dict) or (row.get("secCode"), row.get("orgId")) != (
+                code6,
+                org_id,
+            ):
+                raise DataContractError("CNINFO meeting notice has a foreign issuer identity")
+            identifier, path, title = (
+                row.get("announcementId"),
+                row.get("adjunctUrl"),
+                row.get("announcementTitle"),
+            )
+            label = parse_shanghai_datetime(row.get("announcementTime"), field="announcement_date")
+            if (
+                not isinstance(identifier, str)
+                or not identifier.isascii()
+                or not identifier.isdecimal()
+                or not isinstance(path, str)
+                or label is None
+                or not isinstance(title, str)
+            ):
+                raise DataContractError("CNINFO meeting notice is missing index evidence")
+            local = label.astimezone(SHANGHAI)
+            day = local.date()
+            clean_title = unescape(_SEARCH_HIGHLIGHT_TAG.sub("", title)).strip()
+            stem = f"finalpage/{day.isoformat()}/{identifier}"
+            if (
+                not start <= day <= end
+                or path not in (f"{stem}.PDF", f"{stem}.pdf")
+                or identifier in notices
+                or not clean_title
+            ):
+                raise DataContractError("CNINFO meeting notice identity or date is inconsistent")
+            notices[identifier] = MeetingNoticeDTO(
+                announcement_id=identifier,
+                title=clean_title,
+                disclosure_date=day,
+                source_url=f"https://{_OFFICIAL_PDF_HOST}/{path}",
+                published_at=local if local.time() != time.min else None,
+            )
+        return count, has_more, notices
+
+    async def _read_meeting_pdf(self, url: str) -> str:
+        if find_spec("pypdf") is None:
+            raise ProviderNotConfigured(
+                "CNINFO PDF extraction is unavailable; install trading-partner[company-pdf]"
+            )
+        if not self._is_official_finalpage_pdf(url):
+            raise DataContractError("Meeting notices require an official CNINFO PDF")
+        body, content_type = await self._download_pdf(url)
+        if not self._validate_pdf_body(body, content_type=content_type):
+            raise DataContractError("CNINFO returned an invalid meeting notice PDF")
+        try:
+            text, _ = self._extract_pdf_text(body)
+        except Exception:
+            raise DataContractError("CNINFO meeting notice text is unavailable") from None
+        return text
 
     def _parse_announcements(
         self,
@@ -481,6 +666,54 @@ class CninfoAShareAdapter:
         # Deterministic order: published_at desc, key asc.
         items.sort(key=lambda a: (-a.published_at.timestamp(), a.announcement_key))
         return items, unknown_excluded
+
+    async def get_catalyst_calendar(
+        self,
+        instrument: Instrument | None,
+        *,
+        start: date,
+        end: date,
+        as_of: datetime,
+        release_ids: tuple[int, ...] = (),
+    ) -> ProviderSuccess[CatalystCalendarBatch]:
+        self._require_configured()
+        now = self._require_as_of(as_of)
+        if (now - as_of).total_seconds() > self._current_window_seconds:
+            raise DataContractError(
+                "CNINFO filing reservations do not support historical cutoffs",
+                details={"vendor": self.vendor_id.value, "rule": "current_only"},
+            )
+        if release_ids:
+            raise DataContractError("CNINFO filing reservations do not accept release_ids")
+        code, suffix = require_calendar_instrument(instrument)
+        require_calendar_window(start, end)
+        org_id, _ = self._resolve_org(code, suffix)
+        assert instrument is not None  # narrowed by the exact Instrument guard
+        batch, fetched_at = await fetch_reservation_calendar(
+            transport=self._transport,
+            clock=self._clock,
+            instrument=instrument,
+            code=code,
+            org_id=org_id,
+            start=start,
+            end=end,
+            now=now,
+            as_of=as_of,
+            timeout_seconds=self._timeout_seconds,
+            user_agent=self._user_agent,
+            check_status=lambda status: self._raise_for_http_status(
+                status, operation="catalyst_calendar"
+            ),
+        )
+        return ProviderSuccess(
+            batch,
+            self._meta(
+                as_of=as_of,
+                fetched_at=fetched_at,
+                category=DataCategory.CORPORATE_ACTIONS,
+                warnings=batch.limitation_codes,
+            ),
+        )
 
     async def get_corporate_actions(
         self,
@@ -887,46 +1120,16 @@ class CninfoAShareAdapter:
         unknown_excluded = False
         date_window = f"{period_floor.isoformat()}~{as_of.date().isoformat()}"
         for term in _OPERATING_SEARCH_TERMS:
-            form = {
-                "stock": f"{code6},{org_id}",
-                "tabName": "fulltext",
-                "pageSize": "30",
-                "pageNum": "1",
-                "column": column,
-                "category": "",
-                "plate": "",
-                "seDate": date_window,
-                "searchkey": term,
-                "secid": "",
-                "sortName": "",
-                "sortType": "",
-                "isHLtitle": "true",
-            }
             try:
-                response = await self._transport.send(
-                    HttpRequest(
-                        method="POST",
-                        url=_ANNOUNCEMENTS_URL,
-                        params={},
-                        headers={
-                            "Accept": "application/json,text/plain,*/*",
-                            "Content-Type": ("application/x-www-form-urlencoded; charset=UTF-8"),
-                            "User-Agent": self._user_agent,
-                            "Referer": "http://www.cninfo.com.cn/",
-                        },
-                        body=urlencode(form).encode("utf-8"),
-                        timeout_seconds=self._timeout_seconds,
-                    )
-                )
-                self._raise_for_http_status(
-                    response.status_code,
+                payload = await self._announcement_page(
+                    code6,
+                    org_id,
+                    column,
+                    limit=30,
                     operation="company_operating_announcements",
+                    date_window=date_window,
+                    searchkey=term,
                 )
-                if not content_type_matches(response.headers, allowed_substrings=_JSON_CONTENT):
-                    raise DataContractError(
-                        "Cninfo operating-announcement Content-Type is not acceptable"
-                    )
-                payload = loads_json_decimal(response.body)
                 items, excluded = self._parse_announcements(
                     payload,
                     limit=30,

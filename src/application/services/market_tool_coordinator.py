@@ -18,7 +18,6 @@ from typing import Any
 from application.dto.cross_asset import BasisSnapshotDTO
 from application.dto.error_mapper import to_error_info, to_error_info_from_exception
 from application.dto.market_batch import MarketBatchQuoteItemDTO, MarketBatchQuotesDTO
-from application.dto.provider_routing import ProviderResultMeta
 from application.dto.tool_envelope import (
     ErrorInfo,
     SourceReference,
@@ -34,12 +33,13 @@ from application.dto.us_market import (
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import FRESHNESS_ORDER
+from application.services._router_envelope_support import FRESHNESS_ORDER, provider_sources
 from application.services.commodity_spot_service import CommoditySpotService
 from application.services.futures_curve_service import FuturesCurveService
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.us_market_data_service import USMarketDataService
 from application.services.us_tool_coordinator import USToolCoordinator
+from application.services.wti_daily_bars import WtiDailyBars
 from domain.common.enums import (
     AdjustmentMethod,
     AssetType,
@@ -55,6 +55,7 @@ from domain.common.errors import (
 )
 from domain.common.ids import EntityIdPrefix
 from domain.cross_asset.basis_service import BasisLeg, build_basis_snapshot
+from domain.cross_asset.cme_identity import WTI_MAIN_INSTRUMENT_ID
 from domain.cross_asset.enums import OfferSide, PriceBasis
 from domain.instruments.models import Instrument
 from domain.us_market.enums import USBarInterval
@@ -109,19 +110,6 @@ def _futures_price_unit(symbol: str) -> str:
     return "contract_price"
 
 
-def _source(meta: ProviderResultMeta | None) -> tuple[SourceReference, ...]:
-    if meta is None:
-        return ()
-    return (
-        SourceReference(
-            name=meta.vendor.value,
-            role=meta.role,
-            retrieved_at=meta.fetched_at,
-            data_delay_seconds=meta.data_delay_seconds,
-        ),
-    )
-
-
 class MarketToolCoordinator:
     """Routes generalized market tools across US, CME, OTC, and curve/basis ops."""
 
@@ -136,6 +124,7 @@ class MarketToolCoordinator:
         data_service: USMarketDataService,
         commodity_spot_service: CommoditySpotService | None = None,
         futures_curve_service: FuturesCurveService | None = None,
+        wti_daily_bars: WtiDailyBars | None = None,
     ) -> None:
         self._instrument_access = instrument_access
         self._clock = clock
@@ -145,6 +134,7 @@ class MarketToolCoordinator:
         self._data_service = data_service
         self._commodity_spot = commodity_spot_service
         self._futures_curve = futures_curve_service
+        self._wti_daily_bars = wti_daily_bars
 
     async def get_market_snapshot(self, request: MarketGetSnapshotInput) -> ToolEnvelope[Any]:
         request_id, effective_as_of = self._begin(request.as_of)
@@ -232,6 +222,8 @@ class MarketToolCoordinator:
     async def get_market_bars(self, request: MarketGetBarsInput) -> ToolEnvelope[Any]:
         request_id, effective_as_of = self._begin(request.as_of)
         try:
+            if request.instrument_id == WTI_MAIN_INSTRUMENT_ID and self._wti_daily_bars is not None:
+                return await self._wti_daily_bars.get(request, request_id, effective_as_of)
             instrument = await self._instrument_access.get(
                 request.instrument_id, as_of=effective_as_of
             )
@@ -310,7 +302,7 @@ class MarketToolCoordinator:
             as_of=effective_as_of,
             fetched_at=result.meta.fetched_at if result.meta else self._clock.now(),
             freshness=result.meta.freshness if result.meta else Freshness.UNKNOWN,
-            sources=_source(result.meta),
+            sources=provider_sources(result.meta),
             data=result.data,
             degraded=(
                 result.meta is None
@@ -369,7 +361,7 @@ class MarketToolCoordinator:
             as_of=effective_as_of,
             fetched_at=result.meta.fetched_at if result.meta else self._clock.now(),
             freshness=result.meta.freshness if result.meta else Freshness.UNKNOWN,
-            sources=_source(result.meta),
+            sources=provider_sources(result.meta),
             data=result.data,
             degraded=(
                 result.meta is None

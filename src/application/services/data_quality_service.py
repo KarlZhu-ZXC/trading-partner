@@ -40,7 +40,9 @@ from domain.monitoring.enums import (
 from domain.monitoring.models import MonitorDefinition
 from domain.portfolio.enums import AccountActivityCoverageStatus
 from domain.portfolio.models import AccountActivityCoverageReceipt, AccountSnapshot
+from domain.research.models import Thesis
 from domain.trade_plan.enums import TradePlanStatus
+from domain.trade_plan.models import TradePlan
 
 
 class DataQualityService:
@@ -290,9 +292,26 @@ class DataQualityService:
                     limit=page_size,
                     offset=offset,
                 )
+                if not subjects:
+                    break
+                subject_ids = tuple(subject.subject_id for subject in subjects)
+                theses_by_subject: dict[str, tuple[Thesis, ...]] | None
+                plans_by_subject: dict[str, TradePlan] | None
+                try:
+                    theses_by_subject = uow.theses.list_by_subjects(subject_ids)
+                    plans_by_subject = uow.trade_plans.get_current_by_subjects(subject_ids)
+                except Exception:  # noqa: BLE001 - preserve earlier healthy rows on batch failure
+                    theses_by_subject = plans_by_subject = None
                 for subject in subjects:
-                    theses = uow.theses.list_by_subject(subject.subject_id)
-                    plan = uow.trade_plans.get_current_by_subject(subject.subject_id)
+                    subject_id = subject.subject_id
+                    theses = (
+                        theses_by_subject.get(subject_id, ()) if theses_by_subject is not None
+                        else uow.theses.list_by_subject(subject_id)
+                    )
+                    plan = (
+                        plans_by_subject.get(subject_id) if plans_by_subject is not None
+                        else uow.trade_plans.get_current_by_subject(subject_id)
+                    )
                     live_theses = tuple(
                         thesis for thesis in theses if thesis.status in LIVE_THESIS_STATUSES
                     )

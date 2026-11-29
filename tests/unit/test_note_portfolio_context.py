@@ -18,7 +18,7 @@ from domain.portfolio.enums import (
     AccountTransactionSide,
 )
 from domain.portfolio.models import AccountPosition, AccountSnapshot, AccountTransaction
-from domain.portfolio.note_instruments import option_symbol_context
+from domain.portfolio.note_instruments import option_symbol_context, recorded_option_series
 from infrastructure.persistence.account_transaction_repository import (
     SqlAlchemyAccountTransactionRepository,
 )
@@ -221,6 +221,28 @@ def test_durable_receipt_windows_keep_exact_sources_and_do_not_certify_full_hist
         engine.dispose()
 
 
+def test_unrelated_provider_account_pairs_do_not_consume_note_receipt_budget():
+    engine, repository, snapshots, context = service()
+    try:
+        snapshots.latest_accounts.return_value = (
+            account("one", (position(),)),
+            replace(account("two", (position(),)), provider=VendorId.MOOMOO),
+        )
+        expected = coverage_receipt("older_exact_receipt", at=NOW - timedelta(days=1))
+        repository.append_coverage(
+            (expected, *(
+                coverage_receipt(f"wrong_scope_{i}", provider=VendorId.MOOMOO)
+                for i in range(context.COVERAGE_SCAN_LIMIT + 1)
+            ))
+        )
+        # These same-reference receipts are newer but belong to another provider.
+        coverage = context.get(STOCK, now=NOW)["transaction_coverage"]
+        assert [item["receipt_id"] for item in coverage["receipts"]] == [expected.receipt_id]
+        assert coverage["status"] == "AVAILABLE" and not coverage["has_more"]
+    finally:
+        engine.dispose()
+
+
 def test_coverage_backfill_invalidates_existing_context_cursor_and_is_bounded():
     engine, repository, _, context = service()
     try:
@@ -263,6 +285,24 @@ def test_coverage_failure_does_not_erase_positions_or_transactions(monkeypatch):
         engine.dispose()
 
 
+def test_repeated_coverage_read_revalidates_changed_saved_row():
+    engine, repository, _, context = service()
+    try:
+        repository.append_coverage((coverage_receipt("synthetic_receipt"),))
+        before = context.get(STOCK, now=NOW)["transaction_coverage"]
+        assert before["status"] == "AVAILABLE"
+        assert context.get(STOCK, now=NOW)["transaction_coverage"] == before
+        with engine.begin() as connection:
+            connection.execute(text(
+                "UPDATE account_activity_coverage_receipts SET supported_kinds_json = 'invalid'"
+            ))
+        after = context.get(STOCK, now=NOW)["transaction_coverage"]
+        assert after["status"] == "UNAVAILABLE"
+        assert after["warning_codes"] == ["ACTIVITY_COVERAGE_UNAVAILABLE"]
+    finally:
+        engine.dispose()
+
+
 def test_coverage_scan_overflow_remains_partial_and_caps_transport(monkeypatch):
     engine, repository, _, context = service()
     try:
@@ -281,14 +321,26 @@ def test_coverage_scan_overflow_remains_partial_and_caps_transport(monkeypatch):
         engine.dispose()
 
 
-def test_streaming_read_still_validates_corrupt_future_candidates():
+@pytest.mark.parametrize("instrument", [STOCK, OPTION, "option:US:SYNM1261218C00120000"])
+@pytest.mark.parametrize("days", [-1, 1])
+def test_streaming_read_still_validates_corrupt_past_and_future_candidates(instrument, days):
     engine, repository, _, _ = service()
     try:
-        repository.append_many((replace(transaction(1), occurred_at=NOW + timedelta(days=1)),))
+        repository.append_many(
+            (
+                replace(transaction(1, instrument), occurred_at=NOW + timedelta(days=days)),
+                transaction(2, instrument),
+            )
+        )
         with engine.begin() as connection:
-            connection.execute(text("UPDATE account_transactions SET quantity = '0'"))
+            connection.execute(text(
+                "UPDATE account_transactions SET quantity = '0' WHERE provider_transaction_id='1'"
+            ))
         with pytest.raises(DataContractError, match="positive"):
-            repository.list_for_note(STOCK, end=NOW, limit=1)
+            repository.list_for_note(
+                STOCK, end=NOW, limit=1,
+                related_instrument_ids=("option:US:SYNM1261218C00120000",),
+            )
     finally:
         engine.dispose()
 
@@ -332,6 +384,47 @@ def test_legacy_timezone_and_future_facts_are_filtered_by_instant():
 )
 def test_ambiguous_adjusted_or_other_option_roots_do_not_match(symbol):
     assert option_symbol_context(symbol, STOCK) is None
+
+
+@pytest.mark.parametrize("instrument_id", [
+    "option:US:SYNM1261218C120000",  # adjusted, without the fixed-width strike
+    "option:US:SYNM1260230P00120000",
+    "option:HK:SYNM1261218C00120000",
+    "equity:US:SYNM1261218C00120000",
+])
+def test_unreadable_or_foreign_series_does_not_infer_contract_fields(instrument_id):
+    assert recorded_option_series(instrument_id) is None
+
+
+def test_compact_ledger_strike_is_still_a_hint_for_the_matching_stock():
+    option = option_symbol_context("option:US:SYNM261218P7500", STOCK)
+    assert option is not None
+    assert option["strike"] == "7.5"
+    assert option["identity_basis"] == "CANONICAL_SYMBOL_DERIVED_UNVERIFIED"
+    assert option["multiplier"] is None
+
+
+def test_exact_option_note_keeps_saved_facts_when_master_and_deliverable_are_unknown():
+    engine, repository, snapshots, context = service()
+    exact = "option:US:SYNM2261218P00007500"
+    snapshots.latest_accounts.return_value = (
+        account("synthetic", (position(exact), position(OPTION), position(STOCK))),
+    )
+    repository.append_many((transaction(1, exact), transaction(2, OPTION)))
+    rows = context.get(exact, now=NOW)["items"]
+    assert {row["kind"] for row in rows} == {"POSITION", "TRANSACTION"}
+    assert len(rows) == 2
+    for row in rows:
+        option = row["option"]
+        assert option["identity_basis"] == "EXACT_RECORDED_INSTRUMENT"
+        assert option["underlying_instrument_id"] is None and option["multiplier"] is None
+        assert option["option_root"] == "SYNM2" and option["option_type"] == "put"
+        assert option["expiration_date"] == "2026-12-18" and option["strike"] == "7.5"
+        assert option["terms_basis"] == "SYMBOL_HINTS_ONLY"
+    holding = next(row for row in rows if row["kind"] == "POSITION")
+    assert "BROKER_COST_PNL_BASIS_MISMATCH" not in holding["warning_codes"]
+    assert holding["position"]["unrealized_pnl"] == Decimal("17")
+    engine.dispose()
 
 
 def test_compaction_never_preserves_cursor_after_dropping_financial_rows():
@@ -442,6 +535,71 @@ def test_streaming_order_preserves_microseconds_offsets_and_cross_account_ties()
     engine.dispose()
 
 
+def test_note_candidates_use_instrument_index_and_preserve_conservative_relations():
+    engine, repository, _, _ = service()
+    explicit = "option:US:OTHER1261218C00120000"
+    excluded = "option:US:SYNM261218P00120000"
+    rejected = (
+        "option:US:SYNMORE261218C00120000",
+        "option:US:synm261218c00120000",
+        "option:US:SYNM261332C00120000",
+        "option:US:SYNM1261218C00120000",
+        "equity:US:OTHER",
+    )
+    statements = []
+
+    def captured(connection, cursor, statement, parameters, context, many):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append((statement, parameters))
+
+    try:
+        repository.append_many(
+            tuple(transaction(index, identity) for index, identity in enumerate(
+                (STOCK, OPTION, explicit, excluded, *rejected)
+            ))
+        )
+        # LIKE used to admit lowercase/noncanonical options as SQL candidates;
+        # they still must not be treated as related or reach domain hydration.
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE account_transactions SET quantity='0' "
+                     "WHERE provider_transaction_id >= '4'")
+            )
+        event.listen(engine, "before_cursor_execute", captured)
+        rows = repository.list_for_note(
+            STOCK, end=NOW, limit=20, related_instrument_ids=(explicit,),
+            excluded_instrument_ids=(excluded,),
+        )
+        event.remove(engine, "before_cursor_execute", captured)
+        assert tuple(row.instrument_id for row in rows) == (explicit, OPTION, STOCK)
+        with engine.connect() as connection:
+            statement, parameters = statements[0]
+            plan = connection.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, parameters)
+            details = [row[3] for row in plan]
+        assert any("ix_account_transactions_instrument" in detail for detail in details)
+        assert not any("SCAN account_transactions" in detail for detail in details)
+        assert tuple(row.instrument_id for row in repository.list_for_note(
+            STOCK, end=NOW, limit=20, related_instrument_ids=(explicit,),
+            include_symbol_options=False,
+        )) == (explicit, STOCK)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("symbol", ["SYN_M", "SYN%M", "BRK.B", "synm", "\U0010ffff"])
+def test_note_instrument_prefix_does_not_treat_sql_wildcards_or_case_as_aliases(symbol):
+    engine, repository, _, _ = service()
+    identity = f"equity:US:{symbol}"
+    option = f"option:US:{symbol}261218C00120000"
+    try:
+        repository.append_many((transaction(1, identity), transaction(2, option)))
+        rows = repository.list_for_note(identity, end=NOW, limit=10)
+        expected = (option, identity) if symbol == "BRK.B" else (identity,)
+        assert tuple(row.instrument_id for row in rows) == expected
+    finally:
+        engine.dispose()
+
+
 def test_durable_option_master_includes_adjusted_contracts_and_excludes_conflicting_roots():
     from conftest import FixedClock
     from domain.common.enums import AssetType, Market
@@ -490,8 +648,17 @@ def test_durable_option_master_includes_adjusted_contracts_and_excludes_conflict
     for row in result["items"]:
         assert row["option"]["identity_basis"] == "DURABLE_INSTRUMENT_MASTER"
         assert row["option"]["multiplier"] == "25"
-        assert row["option"]["expiration_date"] is None
-        assert row["option"]["strike"] is None and row["option"]["delta"] is None
+        assert row["option"]["option_root"] == "SYNM1"
+        assert row["option"]["expiration_date"] == "2026-12-18"
+        assert row["option"]["strike"] == "120" and row["option"]["option_type"] == "call"
+        assert row["option"]["delta"] is None
+        assert row["option"]["terms_basis"] == "SYMBOL_HINTS_ONLY"
+    direct = context.get(adjusted, now=NOW)
+    assert len(direct["items"]) == 2
+    for row in direct["items"]:
+        assert row["option"]["identity_basis"] == "EXACT_RECORDED_INSTRUMENT"
+        assert row["option"]["underlying_instrument_id"] == STOCK
+        assert row["option"]["multiplier"] == "25"
     engine.dispose()
 
 

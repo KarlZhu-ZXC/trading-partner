@@ -11,24 +11,32 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from itertools import pairwise
 from typing import Literal, cast
 
 from application.dto.decision_replay import (
     CoverageStatus,
+    DecisionFollowupDTO,
     DecisionReplayAssumptionDTO,
     DecisionReplayDTO,
     DecisionReplayExcludedReferenceDTO,
     DecisionReplayImpactDTO,
+    DecisionReplayInvalidationDTO,
+    DecisionReplayQuestionChangeDTO,
+    DecisionReplayQuestionDetailsDTO,
     DecisionReplayQuestionDTO,
     DecisionReplayRevisionDTO,
     DecisionReplaySourceDTO,
+    LaterAssumptionChangeDTO,
     ReplayWarningCode,
 )
-from application.dto.research_links import ResearchSourcePayload
+from application.dto.research import OpenQuestionCandidatePayload, parse_candidate_payload
+from application.dto.research_links import ResearchSourceLocatorPayload, ResearchSourcePayload
 from application.ports.clock import Clock
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.services._research_support import UowFactory
-from domain.common.enums import AssumptionStatus
+from application.services.decision_trade_plan import resolve_decision_trade_plan
+from domain.common.enums import AssumptionStatus, CandidateKind, CandidateStatus
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.research.evidence_impact import (
@@ -49,6 +57,166 @@ class DecisionReplayService:
     def __init__(self, uow_factory: UowFactory, clock: Clock) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
+
+    @classmethod
+    def answered_question_version(
+        cls, uow: ResearchUnitOfWork, subject_id: str, question_id: str,
+        *, asked_at: datetime, answered_at: datetime, answer_summary: str | None,
+        latest_version: int,
+    ) -> int | None:
+        """Pin a forecast to its confirmed answer even after a later Decision link."""
+        changes, complete = cls._question_changes(
+            uow, subject_id, {question_id: asked_at}, answered_at, lambda _: None,
+            question_id=question_id, before_version=latest_version,
+        )
+        history = changes.get(question_id, ())
+        answers = [
+            change.expected_version + 1
+            for change in history
+            if change.action == "answer" and change.reviewed_at == answered_at
+            and change.answer_summary == answer_summary and change.expected_version is not None
+        ]
+        if not complete or len(answers) != 1:
+            return None
+        version = answers[0]
+        prefix = tuple(row for row in history if (row.expected_version or 0) < version)
+        state = cls._question_state(prefix, (), version)
+        return version if state is not None and state[1] == "answered" else None
+
+    def question_version(
+        self, subject_id: str, question_id: str, version: int,
+    ) -> dict[str, object]:
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            question = uow.questions.get(question_id)
+            if (question is None or question.question_id != question_id
+                or question.subject_id != subject_id or question.asked_at > now
+                or not 1 <= version <= question.version):
+                raise DataContractError("The exact question version is unavailable")
+            history, complete = self._question_changes(
+                uow, subject_id, {question_id: question.asked_at}, now,
+                lambda _: None, question_id=question_id, before_version=version,
+            )
+            prefix = history.get(question_id, ())
+            state = self._question_state(prefix, (), version) if complete else None
+            if state is None:
+                raise DataContractError("The exact question version is unavailable")
+            source_changes = tuple(
+                row for row in prefix if row.action in {"create", "update_research", "answer"}
+            )
+            source_change = max(
+                source_changes,
+                key=lambda row: row.expected_version or 0,
+            )
+            source_refs = max(
+                (row for row in source_changes if "source_refs" in row.model_fields_set),
+                key=lambda row: row.expected_version or 0,
+            ).source_refs
+        return {"subject_id": subject_id, "question_id": question_id, "version": version,
+                "text": question.text, "status": state[1], "details": state[2],
+                "source_refs": source_refs,
+                "sources_as_of": source_change.reviewed_at,
+                "confirmed_at": max(row.reviewed_at for row in prefix)}
+
+    @staticmethod
+    def _decision(
+        uow: ResearchUnitOfWork, subject_id: str, decision_id: str, now: datetime
+    ) -> DecisionRecord:
+        subject = uow.subjects.get(subject_id)
+        if subject is None or subject.subject_id != subject_id:
+            raise DataContractError("Research Subject not found")
+        decision = uow.decisions.get(decision_id)
+        if decision.decision_id != decision_id or decision.subject_id != subject_id:
+            raise DataContractError("Decision does not belong to this Research Subject")
+        if not decision.decided_at <= decision.recorded_at <= now:
+            raise DataContractError("Decision replay cannot use a future or inconsistent Decision")
+        return decision
+
+    def followup(self, subject_id: str, decision_id: str) -> DecisionFollowupDTO:
+        """Later confirmations are a separate read tied to assumption identities known at cutoff."""
+        now = require_aware_datetime(self._clock.now(), field_name="now")
+        issues: list[str] = []
+        changes: list[LaterAssumptionChangeDTO] = []
+        with self._uow_factory() as uow:
+            decision = self._decision(uow, subject_id, decision_id, now)
+            cutoff = decision.decided_at
+            warnings: list[ReplayWarningCode] = []
+            revisions, _, coverage = self._revisions(
+                uow,
+                decision,
+                subject_id=subject_id,
+                cutoff=cutoff,
+                warn=warnings.append,
+                exclude=lambda key, reason: issues.append(reason),
+            )
+            targets = {
+                (rev.revision_id, rev.thesis_id, item.assumption_id)
+                for rev in revisions
+                for item in rev.assumptions
+            }
+            if not targets:
+                if coverage == "COMPLETE":
+                    coverage = "PARTIAL" if warnings or issues else "NOT_APPLICABLE"
+            else:
+                try:
+                    records = uow.evidence_impacts.list_target_history(
+                        subject_id, targets, through=now, after=cutoff,
+                        limit=_MAX_IMPACT_HISTORY + 1,
+                    )
+                except Exception:  # noqa: BLE001 - an unavailable later read cannot alter the original
+                    records = ()
+                    coverage = "UNAVAILABLE"
+                if len(records) > _MAX_IMPACT_HISTORY:
+                    issues.append("HISTORY_LIMIT")
+                rows = sorted(
+                    (
+                        row
+                        for row in records[:_MAX_IMPACT_HISTORY]
+                        if row.subject_id == subject_id
+                        and (row.thesis_revision_id, row.thesis_id, row.assumption_id) in targets
+                        and cutoff < row.confirmed_at <= now
+                    ),
+                    key=lambda row: (row.confirmed_at, row.impact_id, row.version),
+                )
+                # Show the most recent changes in chronological order, including retractions.
+                if len(rows) > 50:
+                    issues.append("OUTPUT_LIMIT")
+                for row in rows[-50:]:
+                    source = self._impact_source_at_review(uow, row)
+                    if source is None:
+                        issues.append("SOURCE_UNAVAILABLE")
+                    changes.append(
+                        LaterAssumptionChangeDTO(
+                            impact_id=row.impact_id,
+                            version=row.version,
+                            thesis_revision_id=row.thesis_revision_id,
+                            assumption_id=row.assumption_id,
+                            source=_source_payload(row.source),
+                            source_snapshot=_source_dto(source) if source else None,
+                            source_locator=(
+                                ResearchSourceLocatorPayload.model_validate(row.source_locator)
+                                if row.source_locator is not None else None
+                            ),
+                            source_reviewed_as_of=row.source_reviewed_as_of,
+                            stance=cast(
+                                Literal["supports", "contradicts", "uncertain"], row.stance
+                            ),
+                            state=cast(Literal["ACTIVE", "RETRACTED"], row.state),
+                            rationale=row.rationale,
+                            confirmed_by=row.confirmed_by,
+                            confirmed_at=row.confirmed_at,
+                        )
+                    )
+                if coverage != "UNAVAILABLE" and (issues or warnings):
+                    coverage = "PARTIAL"
+        return DecisionFollowupDTO(
+            subject_id=subject_id,
+            decision_id=decision_id,
+            cutoff=cutoff,
+            as_of=now,
+            coverage=coverage,
+            changes=tuple(changes),
+        )
 
     def get(self, subject_id: str, decision_id: str) -> DecisionReplayDTO:
         """Return a bounded historical projection for ``decision_id``.
@@ -80,19 +248,23 @@ class DecisionReplayService:
                         reason=reason,
                     )
                 )
+            else:
+                warn("EXCLUDED_REFERENCES_TRUNCATED")
 
         with self._uow_factory() as uow:
             # Keep the subject lookup explicit: a Decision ID is not a scope
             # selector and must never be used to disclose another Subject.
-            subject = uow.subjects.get(subject_id)
-            if subject is None or getattr(subject, "subject_id", subject_id) != subject_id:
-                raise DataContractError("Research Subject not found")
-            decision = uow.decisions.get(decision_id)
-            if decision.subject_id != subject_id:
-                raise DataContractError("Decision does not belong to this Research Subject")
-            if decision.decided_at > now or decision.recorded_at > now:
-                raise DataContractError("Decision replay cannot use a future Decision")
+            decision = self._decision(uow, subject_id, decision_id, now)
             cutoff = require_aware_datetime(decision.decided_at, field_name="cutoff")
+
+            trade_plan, plan_warning = resolve_decision_trade_plan(uow, decision)
+            trade_plan_coverage: CoverageStatus = "NOT_APPLICABLE"
+            if trade_plan is not None:
+                trade_plan_coverage = "COMPLETE"
+            elif plan_warning:
+                warn(plan_warning)
+                exclude(decision.trade_plan_id or decision.decision_id, plan_warning)
+                trade_plan_coverage = "UNAVAILABLE"
 
             revisions, visible_revision_ids, assumption_coverage = self._revisions(
                 uow,
@@ -102,6 +274,7 @@ class DecisionReplayService:
                 warn=warn,
                 exclude=exclude,
             )
+            revisions, invalidation_coverage = self._invalidations(uow, revisions, cutoff, warn)
 
             impact_rows, impact_coverage = self._impacts(
                 uow,
@@ -119,7 +292,7 @@ class DecisionReplayService:
                 warn=warn,
                 exclude=exclude,
             )
-            sources, source_by_ref, source_coverage = self._sources(
+            sources, source_coverage = self._sources(
                 uow,
                 subject_id=subject_id,
                 cutoff=cutoff,
@@ -128,30 +301,38 @@ class DecisionReplayService:
                 exclude=exclude,
             )
 
-            impacts = [
-                self._impact_dto(row, source_by_ref.get(row.source))
-                for row in impact_rows[:_MAX_ROWS]
-            ]
+            impacts = []
+            for row in impact_rows:
+                reviewed = self._impact_source_at_review(uow, row)
+                source = _source_dto(reviewed) if reviewed is not None else None
+                if source is None:
+                    warn("IMPACT_SOURCE_UNAVAILABLE_AT_REVIEW")
+                    exclude(row.impact_id, "IMPACT_SOURCE_UNAVAILABLE_AT_REVIEW")
+                    impact_coverage = "PARTIAL"
+                impacts.append(self._impact_dto(row, source))
 
             questions, question_coverage = self._questions(
                 uow,
                 subject_id=subject_id,
                 cutoff=cutoff,
+                now=now,
                 warn=warn,
                 exclude=exclude,
             )
 
         coverage: dict[str, CoverageStatus] = {
+            "trade_plan": trade_plan_coverage,
             "revisions": (
                 "PARTIAL"
-                if any(item.reason.startswith("REVISION_") for item in excluded)
+                if any(reason.startswith("REVISION_") for _, reason in excluded_keys)
                 else "COMPLETE"
             ),
             "assumptions": assumption_coverage,
+            "invalidations": invalidation_coverage,
             "sources": (
                 "PARTIAL"
                 if source_coverage == "COMPLETE"
-                and any(item.reason.startswith("SOURCE_") for item in excluded)
+                and any(reason.startswith("SOURCE_") for _, reason in excluded_keys)
                 else source_coverage
             ),
             "impacts": impact_coverage,
@@ -163,11 +344,15 @@ class DecisionReplayService:
         return DecisionReplayDTO(
             subject_id=subject_id,
             decision_id=decision.decision_id,
+            external_note_revision_id=decision.external_note_revision_id,
             cutoff=cutoff,
             recorded_at=decision.recorded_at,
             title=decision.title,
             rationale=decision.rationale,
             generated_at=now,
+            trade_plan_id=decision.trade_plan_id,
+            trade_plan_version=decision.trade_plan_version,
+            trade_plan=trade_plan,
             revisions=revisions,
             sources=sources,
             impacts=impacts,
@@ -293,6 +478,50 @@ class DecisionReplayService:
         return revisions, visible_revision_ids, coverage
 
     @staticmethod
+    def _invalidations(
+        uow: ResearchUnitOfWork,
+        revisions: list[DecisionReplayRevisionDTO],
+        cutoff: datetime,
+        warn: Callable[[ReplayWarningCode], None],
+    ) -> tuple[list[DecisionReplayRevisionDTO], CoverageStatus]:
+        if not revisions:
+            return revisions, "NOT_APPLICABLE"
+        remaining = _MAX_ROWS
+        coverage: CoverageStatus = "COMPLETE"
+        enriched = []
+        for revision in revisions:
+            try:
+                rows = uow.invalidations.list_by_revision(revision.thesis_id, revision.revision_no)
+            except Exception:  # noqa: BLE001 - retain the other replay sections
+                warn("INVALIDATIONS_UNAVAILABLE")
+                coverage = "PARTIAL"
+                enriched.append(revision)
+                continue
+            scope = (revision.subject_id, revision.thesis_id, revision.revision_no)
+            eligible = []
+            for row in rows:
+                if (row.subject_id, row.thesis_id, row.revision_no) != scope:
+                    warn("INVALIDATION_SCOPE_INVALID")
+                    coverage = "PARTIAL"
+                elif revision.confirmed_at <= row.confirmed_at <= cutoff:
+                    eligible.append(row)
+            if len(eligible) > remaining:
+                warn("INVALIDATION_OUTPUT_CAP_REACHED")
+                coverage = "PARTIAL"
+            selected = eligible[:remaining]
+            remaining -= len(selected)
+            enriched.append(revision.model_copy(update={"invalidations": [
+                DecisionReplayInvalidationDTO(
+                    invalidation_id=row.invalidation_id,
+                    description=row.description,
+                    observable=row.observable,
+                    severity=row.severity,
+                    confirmed_at=row.confirmed_at,
+                ) for row in selected
+            ]}))
+        return enriched, coverage
+
+    @staticmethod
     def _impacts(
         uow: ResearchUnitOfWork,
         *,
@@ -305,25 +534,25 @@ class DecisionReplayService:
     ) -> tuple[list[EvidenceImpact], CoverageStatus]:
         add_warning = warn
         add_excluded = exclude
-        try:
-            raw = uow.evidence_impacts.list_by_subject(
-                subject_id,
-                include_history=True,
-                limit=_MAX_IMPACT_HISTORY + 1,
-            )
-        except Exception:  # noqa: BLE001 - impacts are an independent projection
-            add_warning("IMPACTS_UNAVAILABLE")
-            return [], "UNAVAILABLE"
-
-        partial = len(raw) > _MAX_IMPACT_HISTORY
-        rows = raw[:_MAX_IMPACT_HISTORY]
-        latest: dict[str, EvidenceImpact] = {}
         visible_target_refs = {
             (revision.revision_id, revision.thesis_id, assumption.assumption_id)
             for revision in revisions
             for assumption in revision.assumptions
         }
-        for row in rows:
+        if not visible_target_refs:
+            return [], "NOT_APPLICABLE"
+        try:
+            raw = uow.evidence_impacts.list_target_history(
+                subject_id, visible_target_refs, through=cutoff,
+                active_at_cutoff=True, limit=_MAX_ROWS + 1,
+            )
+        except Exception:  # noqa: BLE001 - impacts are an independent projection
+            add_warning("IMPACTS_UNAVAILABLE")
+            return [], "UNAVAILABLE"
+
+        partial = False
+        visible: list[EvidenceImpact] = []
+        for row in raw:
             if row.subject_id != subject_id:
                 add_warning("IMPACT_SCOPE_INVALID")
                 add_excluded(row.impact_id, "IMPACT_SCOPE_INVALID")
@@ -339,20 +568,7 @@ class DecisionReplayService:
                 add_excluded(row.impact_id, "IMPACT_UNAVAILABLE")
                 partial = True
                 continue
-            if confirmed_at > cutoff:
-                # A later version must never hide a version that was visible at
-                # the cutoff; simply omit this future version from the vintage.
-                continue
-            prior = latest.get(row.impact_id)
-            if prior is None or row.version > prior.version:
-                latest[row.impact_id] = row
-
-        visible: list[EvidenceImpact] = []
-        for row in latest.values():
-            if row.state != "ACTIVE":
-                # A RETRACTED version visible at cutoff is intentionally not
-                # projected.  An earlier ACTIVE version wins when a later
-                # retraction happened after the cutoff.
+            if confirmed_at > cutoff or row.state != "ACTIVE":
                 continue
             if row.thesis_revision_id not in visible_revision_ids:
                 add_warning("IMPACT_REVISION_UNAVAILABLE")
@@ -431,11 +647,7 @@ class DecisionReplayService:
         requested_sources: list[ResearchSourceRef],
         warn: Callable[[ReplayWarningCode], None],
         exclude: Callable[[str, str], None],
-    ) -> tuple[
-        list[DecisionReplaySourceDTO],
-        dict[ResearchSourceRef, DecisionReplaySourceDTO],
-        CoverageStatus,
-    ]:
+    ) -> tuple[list[DecisionReplaySourceDTO], CoverageStatus]:
         add_warning = warn
         add_excluded = exclude
         list_failed = False
@@ -447,8 +659,11 @@ class DecisionReplayService:
                 subject_id,
                 as_of=cutoff,
                 limit=_MAX_ROWS,
+                include_observations=False,
             )
             list_partial = len(raw_sources) > _MAX_ROWS
+            if list_partial:
+                add_warning("SOURCE_OUTPUT_CAP_REACHED")
             for listed_snapshot in raw_sources[:_MAX_ROWS]:
                 # Current Instrument-based observation scope is not historical
                 # proof.  Keep observations only when the Decision or a
@@ -496,16 +711,21 @@ class DecisionReplayService:
                     add_warning("SOURCE_AFTER_CUTOFF")
                     candidate_snapshot = None
             if candidate_snapshot is None:
+                list_partial = True
                 add_warning(_SOURCE_WARNING)
                 add_excluded(ref.source_id, "SOURCE_NOT_AVAILABLE_AT_CUTOFF")
                 continue
             source_by_ref[ref] = candidate_snapshot
 
-        # Render every historically scoped EVIDENCE/MONITOR plus exact
-        # observation references, in stable newest-first order.
+        # Reserve the bounded output for exact references first. Present the
+        # selected rows newest-first regardless of how they were retrieved.
         ordered_snapshots = sorted(
             source_by_ref.values(),
-            key=lambda item: (item.recorded_at, _source_key(_source_payload(item.source))),
+            key=lambda item: (
+                item.source in requested_set,
+                item.recorded_at,
+                _source_key(_source_payload(item.source)),
+            ),
             reverse=True,
         )
         if len(ordered_snapshots) > _MAX_ROWS:
@@ -518,9 +738,6 @@ class DecisionReplayService:
                 )
             ordered_snapshots = ordered_snapshots[:_MAX_ROWS]
         rendered = [_source_dto(snapshot) for snapshot in ordered_snapshots]
-        rendered_by_ref = {
-            snapshot.source: _source_dto(snapshot) for snapshot in ordered_snapshots
-        }
         # ``list_failed`` is intentionally visible even when exact fallbacks
         # succeeded: the caller must not mistake a degraded source listing for
         # a complete historical source universe.
@@ -528,14 +745,9 @@ class DecisionReplayService:
             key=lambda item: (item.recorded_at, _source_key(item.source)),
             reverse=True,
         )
-        status: CoverageStatus = (
-            "PARTIAL"
-            if list_failed or list_partial or len(rendered) < len(requested_sources)
-            else "COMPLETE"
-        )
         if list_failed:
-            status = "UNAVAILABLE"
-        return rendered[:_MAX_ROWS], rendered_by_ref, status
+            return rendered, "UNAVAILABLE"
+        return rendered, "PARTIAL" if list_partial else "COMPLETE"
 
     @staticmethod
     def _questions(
@@ -543,6 +755,7 @@ class DecisionReplayService:
         *,
         subject_id: str,
         cutoff: datetime,
+        now: datetime,
         warn: Callable[[ReplayWarningCode], None],
         exclude: Callable[[str, str], None],
     ) -> tuple[list[DecisionReplayQuestionDTO], CoverageStatus]:
@@ -554,19 +767,19 @@ class DecisionReplayService:
             add_warning("QUESTIONS_UNAVAILABLE")
             return [], "UNAVAILABLE"
 
-        # The current OpenQuestion row is enough to prove existence, but its
-        # mutable answer/progress/status cannot be reconstructed at a Decision
-        # cutoff.  That limitation makes this dimension partial even when the
-        # question list is empty and the read itself succeeds.
         questions: list[DecisionReplayQuestionDTO] = []
+        versions: dict[str, int] = {}
+        partial = False
         for question in sorted(raw_questions, key=lambda item: (item.asked_at, item.question_id)):
             if question.subject_id != subject_id:
+                partial = True
                 add_warning("QUESTION_SCOPE_INVALID")
                 add_excluded(question.question_id, "QUESTION_SCOPE_INVALID")
                 continue
             try:
                 asked_at = require_aware_datetime(question.asked_at, field_name="question.asked_at")
             except Exception:  # noqa: BLE001
+                partial = True
                 add_warning("QUESTIONS_UNAVAILABLE")
                 add_excluded(question.question_id, "QUESTION_UNAVAILABLE")
                 continue
@@ -581,13 +794,216 @@ class DecisionReplayService:
                     asked_at=asked_at,
                 )
             )
+            versions[question.question_id] = question.version
         if len(questions) > _MAX_ROWS:
+            partial = True
             add_warning("QUESTION_OUTPUT_CAP_REACHED")
             for rendered_question in questions[_MAX_ROWS:]:
                 add_excluded(rendered_question.question_id, "QUESTION_OUTPUT_CAP_REACHED")
             questions = questions[:_MAX_ROWS]
-        add_warning("QUESTION_STATE_HISTORY_UNAVAILABLE")
-        return questions, "PARTIAL"
+        if questions:
+            changes, complete = DecisionReplayService._question_changes(
+                uow, subject_id,
+                {question.question_id: question.asked_at for question in questions},
+                cutoff, warn,
+            )
+            later = DecisionReplayService._later_question_versions(uow, subject_id, cutoff, now)
+            for index, rendered_question in enumerate(questions):
+                question_id = rendered_question.question_id
+                history = changes.get(question_id, ())
+                update: dict[str, object] = {"confirmed_changes": history}
+                state = DecisionReplayService._question_state(
+                    history, later.get(question_id, ()), versions[question_id],
+                ) if complete and later is not None else None
+                if state is None:
+                    partial = True
+                    add_warning("QUESTION_STATE_HISTORY_UNAVAILABLE")
+                else:
+                    update.update(
+                        history_availability="COMPLETE", version_at_cutoff=state[0],
+                        status_at_cutoff=state[1], details_at_cutoff=state[2],
+                    )
+                questions[index] = rendered_question.model_copy(update=update)
+        return questions, "PARTIAL" if partial else "COMPLETE"
+
+    @staticmethod
+    def _later_question_versions(
+        uow: ResearchUnitOfWork, subject_id: str, cutoff: datetime, now: datetime,
+    ) -> dict[str, tuple[int, ...]] | None:
+        try:
+            rows = uow.candidates.confirmed_question_changes(
+                subject_id, through=now, after=cutoff, limit=_MAX_ROWS + 1,
+            )
+        except Exception:  # noqa: BLE001 - incomplete later history cannot certify state
+            return None
+        if len(rows) > _MAX_ROWS:
+            return None
+        versions: dict[str, list[int]] = {}
+        for row in rows:
+            if (row.subject_id != subject_id or row.kind != CandidateKind.OPEN_QUESTION
+                or row.status != CandidateStatus.CONFIRMED or row.reviewed_at is None
+                or not cutoff < row.reviewed_at <= now):
+                continue
+            try:
+                payload = parse_candidate_payload(row.payload_json)
+            except (ValueError, TypeError):
+                continue
+            if (isinstance(payload, OpenQuestionCandidatePayload)
+                and payload.action != "create" and payload.question_id is not None
+                and payload.expected_version is not None):
+                versions.setdefault(payload.question_id, []).append(payload.expected_version)
+        return {key: tuple(sorted(values)) for key, values in versions.items()}
+
+    @staticmethod
+    def _question_state(
+        history: tuple[DecisionReplayQuestionChangeDTO, ...], later: tuple[int, ...], current: int,
+    ) -> tuple[int, str, DecisionReplayQuestionDetailsDTO] | None:
+        if not history or history[0].action != "create":
+            return None
+        changes = sorted(history[1:], key=lambda row: row.expected_version or 0)
+        if any(a.reviewed_at > b.reviewed_at for a, b in pairwise(changes)):
+            return None
+        versions = [row.expected_version for row in changes] + list(later)
+        if len(versions) != current - 1 or any(v != i for i, v in enumerate(versions, 1)):
+            return None
+        state = "open"
+        plan = history[0]
+        answer = closure = None
+        for row in changes:
+            if row.action == "link_decision" and state == "answered":
+                continue
+            if state != "open" or row.action == "create":
+                return None
+            state = {
+                "update_research": "open", "answer": "answered", "mark_stale": "stale",
+                "close": "closed_without_answer",
+            }.get(row.action, "")
+            if not state:
+                return None
+            if row.action == "update_research":
+                plan = row
+            elif row.action == "answer":
+                answer = row
+            elif row.action == "close":
+                closure = row
+        return len(history), state, DecisionReplayQuestionDetailsDTO(
+            evidence_requirements=plan.evidence_requirements,
+            due_at=plan.due_at,
+            progress_note=plan.progress_note,
+            answered_at=answer.reviewed_at if answer else None,
+            answer_summary=answer.answer_summary if answer else None,
+            closed_reason=closure.closed_reason if closure else None,
+        )
+
+    @staticmethod
+    def _question_changes(
+        uow: ResearchUnitOfWork, subject_id: str, asked_at: dict[str, datetime],
+        cutoff: datetime, warn: Callable[[ReplayWarningCode], None],
+        *, question_id: str | None = None, before_version: int | None = None,
+    ) -> tuple[dict[str, tuple[DecisionReplayQuestionChangeDTO, ...]], bool]:
+        try:
+            history = uow.candidates.confirmed_question_changes(
+                subject_id, through=cutoff, limit=_MAX_ROWS + 1,
+                question_id=question_id,
+                before_version=before_version if question_id is not None else None,
+            )
+        except Exception:  # noqa: BLE001 - preserve independently verified question text
+            warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+            return {}, False
+        complete = len(history) <= _MAX_ROWS
+        if not complete:
+            warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+        try:
+            creations = uow.candidates.confirmed_question_creations(
+                subject_id, tuple(asked_at), through=cutoff,
+            )
+        except Exception:  # noqa: BLE001 - later changes can still be verified independently
+            warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+            creations = {}
+        changes: dict[str, list[DecisionReplayQuestionChangeDTO]] = {}
+        decisions: dict[str, DecisionRecord | None] = {}
+        for creation_id, candidate in (
+            *creations.items(), *((None, row) for row in history[:_MAX_ROWS]),
+        ):
+            if (candidate.subject_id != subject_id or candidate.status != CandidateStatus.CONFIRMED
+                or candidate.kind != CandidateKind.OPEN_QUESTION or candidate.reviewed_at is None):
+                warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+                continue
+            if candidate.reviewed_at > cutoff:
+                continue
+            try:
+                payload = parse_candidate_payload(candidate.payload_json)
+            except (ValueError, TypeError):
+                warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+                continue
+            if not isinstance(payload, OpenQuestionCandidatePayload):
+                warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+                continue
+            if creation_id is not None:
+                if payload.action != "create" or candidate.reviewed_at != asked_at.get(creation_id):
+                    warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+                    continue
+                question_id = creation_id
+            else:
+                if payload.action == "create" or payload.question_id not in asked_at:
+                    continue
+                question_id = payload.question_id
+            if candidate.reviewed_at < asked_at[question_id]:
+                warn("QUESTION_CHANGE_HISTORY_PARTIAL")
+                continue
+            linked, unavailable = [], []
+            for identity in payload.decision_ids:
+                if identity not in decisions:
+                    try:
+                        decisions[identity] = uow.decisions.get(identity)
+                    except Exception:  # noqa: BLE001 - retain the confirmed reference
+                        decisions[identity] = None
+                decision = decisions[identity]
+                if (decision is not None and decision.decision_id == identity
+                    and decision.subject_id == subject_id
+                    and decision.decided_at <= decision.recorded_at <= candidate.reviewed_at):
+                    linked.append(identity)
+                else:
+                    unavailable.append(identity)
+            changes.setdefault(question_id, []).append(DecisionReplayQuestionChangeDTO(
+                candidate_id=candidate.candidate_id,
+                reviewed_at=candidate.reviewed_at,
+                action=payload.action,
+                expected_version=payload.expected_version,
+                evidence_requirements=payload.evidence_requirements,
+                due_at=payload.due_at,
+                progress_note=payload.progress_note,
+                answer_summary=payload.answer_summary if payload.action == "answer" else None,
+                closed_reason=payload.closed_reason if payload.action == "close" else None,
+                **({"source_refs": payload.source_refs} if payload.action != "answer"
+                   or "source_refs" in payload.model_fields_set else {}),
+                decision_ids=tuple(linked),
+                unavailable_decision_ids=tuple(unavailable),
+            ))
+        return {
+            question_id: tuple(sorted(
+                rows, key=lambda row: (row.reviewed_at, row.action != "create", row.candidate_id),
+            ))
+            for question_id, rows in changes.items()
+        }, complete
+
+    @staticmethod
+    def _impact_source_at_review(
+        uow: ResearchUnitOfWork, impact: EvidenceImpact,
+    ) -> ResearchSourceSnapshot | None:
+        cutoff = impact.source_reviewed_as_of or impact.confirmed_at
+        if cutoff > impact.confirmed_at:
+            return None
+        try:
+            source = uow.research_sources.get(impact.subject_id, impact.source, as_of=cutoff)
+        except Exception:  # noqa: BLE001 - retain the reviewed link independently
+            return None
+        if (
+            source is None or source.source != impact.source
+            or not _snapshot_visible(source, cutoff)
+        ):
+            return None
+        return source
 
     @staticmethod
     def _impact_dto(
@@ -614,6 +1030,12 @@ class DecisionReplayService:
             candidate_id=impact.candidate_id,
             source_available=source is not None,
             source_snapshot=source,
+            source_locator=(
+                ResearchSourceLocatorPayload.model_validate(impact.source_locator)
+                if impact.source_locator is not None
+                else None
+            ),
+            source_reviewed_as_of=impact.source_reviewed_as_of,
         )
 
 

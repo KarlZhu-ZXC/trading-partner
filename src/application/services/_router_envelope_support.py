@@ -17,9 +17,10 @@ from application.dto.tool_envelope import SourceReference, ToolEnvelope, Warning
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from domain.common.enums import Freshness, Market, SourceRole
+from domain.common.enums import Freshness, Market, SourceRole, VendorId
 from domain.common.errors import DataContractError, TradingPartnerError
 from domain.common.ids import EntityIdPrefix
+from domain.portfolio.models import AccountSnapshot
 
 FRESHNESS_ORDER = {
     Freshness.FRESH: 0,
@@ -27,6 +28,31 @@ FRESHNESS_ORDER = {
     Freshness.STALE: 2,
     Freshness.UNKNOWN: 3,
 }
+
+
+def provider_sources(*metas: ProviderResultMeta | None) -> tuple[SourceReference, ...]:
+    return tuple(
+        SourceReference(
+            name=meta.vendor.value,
+            role=meta.role,
+            retrieved_at=meta.fetched_at,
+            data_delay_seconds=meta.data_delay_seconds,
+        )
+        for meta in metas if meta is not None
+    )
+
+
+def account_snapshot_sources(snapshots: tuple[AccountSnapshot, ...]) -> tuple[SourceReference, ...]:
+    """Describe each saved account provider in encounter order at its latest receipt."""
+    primary = {VendorId.SCHWAB, VendorId.MOOMOO}
+    return tuple(
+        SourceReference(
+            name=vendor.value,
+            role=SourceRole.PRIMARY if vendor in primary else SourceRole.SUPPLEMENTAL,
+            retrieved_at=max(item.fetched_at for item in snapshots if item.provider is vendor),
+        )
+        for vendor in dict.fromkeys(item.provider for item in snapshots)
+    )
 
 
 def begin_request(
@@ -77,23 +103,13 @@ def success_envelope[T](
         key=lambda value: FRESHNESS_ORDER[value],
         default=Freshness.UNKNOWN,
     )
-    sources = tuple(
-        SourceReference(
-            name=meta.vendor.value,
-            role=meta.role,
-            url=None,
-            retrieved_at=meta.fetched_at,
-            data_delay_seconds=meta.data_delay_seconds,
-        )
-        for meta in dict.fromkeys(metas)
-    )
     return ToolEnvelope.success(
         request_id=request_id,
         market=market,
         as_of=as_of,
         fetched_at=fetched_at,
         freshness=freshness,
-        sources=sources,
+        sources=provider_sources(*dict.fromkeys(metas)),
         data=data,
         degraded=bool(warnings),
         warnings=warnings,

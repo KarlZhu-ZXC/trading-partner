@@ -30,6 +30,7 @@ from domain.common.errors import (
 from domain.instruments.models import Instrument
 from domain.us_research.enums import USFilingForm, USInsiderAcquiredDisposed
 from infrastructure.providers.us.sec_edgar import SECEdgarAdapter, _parse_form4_transactions
+from infrastructure.providers.us.sec_identity import SECIdentityResolver
 
 UTC = ZoneInfo("UTC")
 AS_OF = datetime(2026, 7, 17, 20, 0, tzinfo=UTC)
@@ -251,6 +252,23 @@ def _adapter(transport: FixtureTransport) -> SECEdgarAdapter:
         enabled=True,
         sec_user_agent=UA,
     )
+
+
+@pytest.mark.asyncio
+async def test_reviewed_avb_identity_is_limited_to_the_historical_annual_cutoff() -> None:
+    resolver = SECIdentityResolver(FixtureTransport(), user_agent=UA)
+    assert await resolver.resolve_cik("AVB", statement_cutoff=AS_OF) == "0000915912"
+    with pytest.raises(NoMarketData):
+        await resolver.resolve_cik("AVB")
+    with pytest.raises(NoMarketData):
+        await resolver.resolve_cik("AVB", statement_cutoff=AS_OF + timedelta(days=60))
+
+    directory = json.dumps({"0": {"ticker": "AVB", "cik_str": 1234}}).encode()
+    conflict = SECIdentityResolver(FixtureTransport(tickers=directory), user_agent=UA)
+    assert await conflict.resolve_cik("AVB") == "0000001234"
+    with pytest.raises(NoMarketData) as error:
+        await conflict.resolve_cik("AVB", statement_cutoff=AS_OF)
+    assert error.value.details["rule"] == "historical_identity_conflict"
 
 
 @pytest.mark.asyncio
@@ -547,3 +565,31 @@ async def test_empty_form4_vs_provider_failure_guards_and_tx_date_filter() -> No
             limit=5,
             as_of=AS_OF,
         )
+
+
+@pytest.mark.asyncio
+async def test_preferred_absence_requires_the_reviewed_filing_exhibit_and_matching_facts():
+    filename = "cb-12312025xex411.htm"
+    transport = FixtureTransport(documents={
+        filename: (
+            200, {"content-type": "text/html"},
+            b"<p>Chubb does not have any shares carrying preferential rights.</p>",
+        )
+    })
+    adapter = _adapter(transport)
+    scope = ("equity:US:CB", "0000896159-26-000005", date(2025, 12, 31))
+    equity, shares = Decimal(73_757_000_000), Decimal(391_101_227)
+    assert await adapter.read_preferred_absence(*scope, equity + 1, shares) is None
+    assert await adapter.read_preferred_absence(
+        "equity:US:SYNTH", *scope[1:], equity, shares,
+    ) is None
+    assert not transport.requests
+
+    url = await adapter.read_preferred_absence(*scope, equity, shares)
+    assert url == "https://www.sec.gov/Archives/edgar/data/896159/000089615926000005/" + filename
+    assert transport.requests[-1].url == url
+
+    transport.documents[filename] = (
+        200, {"content-type": "text/html"}, b"<p>Common shares are fully paid.</p>",
+    )
+    assert await adapter.read_preferred_absence(*scope, equity, shares) is None

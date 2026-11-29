@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ErrorNote, ActionButton, Badge, FieldLabel, RequiredMark, displayJson,
+import { FormActions, ErrorNote, ActionButton, Badge, FieldLabel, RequiredMark, displayJson,
   Button,
   Input,
   Select,
@@ -387,7 +387,7 @@ export function MonitorEditor({
       <datalist id="technical-metric-presets">{TECHNICAL_METRICS.map((metric) => <option value={metric} key={metric} />)}</datalist>
       <ErrorNote>{error}</ErrorNote>
       {receipt !== null && <div className="save-success"><Badge value="SUCCEEDED" /> Monitor saved.</div>}
-      <footer><span>Saving creates an immutable version and never changes a Thesis, position, or order.</span><div><Button className="close-button" type="button" onClick={onClose}>Cancel</Button><ActionButton onClick={submit} busy={saving}>{editing ? "Save New Version" : "Create Monitor"}</ActionButton></div></footer>
+      <FormActions><small>Saving creates an immutable version and never changes a Thesis, position, or order.</small><Button className="close-button" type="button" onClick={onClose}>Cancel</Button><ActionButton primary onClick={submit} busy={saving}>{editing ? "Save New Version" : "Create Monitor"}</ActionButton></FormActions>
     </section>
   );
 }

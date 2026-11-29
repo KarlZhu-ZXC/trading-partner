@@ -34,7 +34,6 @@ from application.services.catalyst_agenda_sync_service import CatalystAgendaSync
 from application.services.commodity_spot_service import CommoditySpotService
 from application.services.criticality_policy import CriticalityPolicy
 from application.services.data_quality_service import DataQualityService
-from application.services.decision_replay_service import DecisionReplayService
 from application.services.futures_contract_service import FuturesContractService
 from application.services.futures_curve_service import FuturesCurveService
 from application.services.futures_instrument_directory import FuturesInstrumentDirectory
@@ -52,7 +51,6 @@ from application.services.peer_comparison_service import PeerComparisonService
 from application.services.performance_reconciliation_service import (
     PerformanceReconciliationService,
 )
-from application.services.plan_workflow_query_service import PlanWorkflowQueryService
 from application.services.portfolio_enrichment_calculator import PortfolioEnrichmentCalculator
 from application.services.portfolio_review_fact_service import PortfolioReviewFactService
 from application.services.portfolio_risk_calculator import PortfolioRiskCalculator
@@ -61,8 +59,6 @@ from application.services.portfolio_tool_coordinator import PortfolioToolCoordin
 from application.services.position_sizing_service import PositionSizingService
 from application.services.post_market_sync_service import PostMarketSyncService
 from application.services.provider_router import ProviderRouter
-from application.services.question_research_service import QuestionResearchService
-from application.services.research_links_query_service import ResearchLinksQueryService
 from application.services.research_workflow_orchestrator import ResearchWorkflowOrchestrator
 from application.services.review_item_refresh_service import ReviewItemRefreshService
 from application.services.review_item_service import ReviewItemService
@@ -95,7 +91,6 @@ from infrastructure.composition import (
     build_trade_retro_narrative_provider,
     enabled_account_provider_order,
 )
-from infrastructure.config.account_basis_checkpoints import load_account_basis_checkpoints
 from infrastructure.config.settings import AppSettings
 from infrastructure.observability.capability_usage import SqliteCapabilityUsageStore
 from infrastructure.observability.tracing import configure_tracing
@@ -329,11 +324,7 @@ def build_application(
         id_generator=id_generator,
         secret_redactor=secret_redactor,
         review_items=review_item_service,
-        basis_checkpoints=(
-            load_account_basis_checkpoints(settings.account_basis_checkpoints_path)
-            if settings.account_basis_checkpoints_path is not None
-            else ()
-        ),
+        basis_checkpoints_path=settings.account_basis_checkpoints_path,
     )
 
     def instrument_unit_of_work_factory() -> InstrumentUnitOfWork:
@@ -435,7 +426,7 @@ def build_application(
         commodity_spot_service=commodity_spot_service,
         futures_curve_service=futures_curve_service,
         industry_metric_repository=industry_metric_repository,
-        a_share_calendar=a_share_calendar,
+        provider_infrastructure=provider_infrastructure,
     )
     account_service = AccountService(
         provider_infrastructure.account_providers,
@@ -512,6 +503,7 @@ def build_application(
         clock=clock,
         id_generator=id_generator,
         resilience=provider_infrastructure.llm_resilience,
+        instruments=instrument_unit_of_work_factory,
     )
     trade_retro_narrative_provider = build_trade_retro_narrative_provider(settings)
     agent_model_providers = build_agent_model_providers(
@@ -529,6 +521,24 @@ def build_application(
         agent_model_providers,
         clock,
     )
+    challenge_review_repository: ChallengeReviewRepository = SqlAlchemyChallengeReviewRepository(
+        engine
+    )
+    research_services = build_research_services(
+        external_notes=persistence.external_notes,
+        uow_factory=research_unit_of_work_factory,
+        account_snapshot_repository=account_snapshot_repository,
+        challenge_review_repository=challenge_review_repository,
+        clock=clock,
+        id_generator=id_generator,
+        secret_redactor=secret_redactor,
+    )
+    research_subject_service = research_services.research_subjects
+    research_archive_service = research_services.research_archive
+    journal_service = research_services.journal
+    decision_record_service = research_services.decisions
+    research_context_builder = research_services.research_context
+    challenge_review_service = research_services.challenge
     trade_retro_service = TradeRetroService(
         persistence.trade_retro,
         account_transaction_repository,
@@ -539,6 +549,7 @@ def build_application(
         secret_redactor,
         trade_retro_narrative_provider,
         annotations=persistence.activity_annotations,
+        journal=journal_service,
     )
     judgment_scorecard_service = JudgmentScorecardService(
         persistence.scorecards,
@@ -565,6 +576,7 @@ def build_application(
         scope_reader=persistence.catalyst_agenda_scope,
         instrument_uow_factory=instrument_unit_of_work_factory,
         calendar_codec=catalyst_calendar_codec(),
+        cninfo_current_window_seconds=settings.a_share_current_window_seconds,
         clock=clock,
         id_generator=id_generator,
     )
@@ -621,6 +633,7 @@ def build_application(
         clock=clock,
         id_generator=id_generator,
         delay_minutes=settings.post_market_sync_delay_minutes,
+        holdings_watchlist_group=settings.holdings_watchlist_group,
         schwab_oauth_health=SchwabOAuthTokenInspector(
             token_path=settings.schwab_token_path,
             enabled="SCHWAB" in settings.holdings_sources,
@@ -645,35 +658,8 @@ def build_application(
     )
     schwab_oauth_flow_manager = None
     if settings.schwab_client_id and settings.schwab_client_secret:
-        schwab_oauth_flow_manager = SchwabOAuthFlowManager(
-            client_id=settings.schwab_client_id,
-            client_secret=settings.schwab_client_secret,
-            redirect_uri=settings.schwab_redirect_uri,
-            token_path=settings.schwab_token_path,
-        )
+        schwab_oauth_flow_manager = build_schwab_oauth_flow_manager(settings)
     post_market_sync_lock = ProcessFileLock(settings.post_market_sync_lock_path)
-    challenge_review_repository: ChallengeReviewRepository = SqlAlchemyChallengeReviewRepository(
-        engine
-    )
-    research_services = build_research_services(
-        external_notes=persistence.external_notes,
-        uow_factory=research_unit_of_work_factory,
-        account_snapshot_repository=account_snapshot_repository,
-        challenge_review_repository=challenge_review_repository,
-        clock=clock,
-        id_generator=id_generator,
-        secret_redactor=secret_redactor,
-    )
-    research_subject_service = research_services.research_subjects
-    thesis_revision_service = research_services.thesis_revisions
-    research_state_query_service = research_services.research_state
-    research_archive_service = research_services.research_archive
-    research_search_service = research_services.research_search
-    research_timeline_service = research_services.research_timeline
-    journal_service = research_services.journal
-    decision_record_service = research_services.decisions
-    research_context_builder = research_services.research_context
-    challenge_review_service = research_services.challenge
     reconciliation_root = settings.paths.reconciliation
     performance_reconciliation_service = PerformanceReconciliationService(
         SchwabRealizedGainLossCsvParser(reconciliation_root),
@@ -737,21 +723,30 @@ def build_application(
         refresh=review_item_refresh,
         review_items=review_item_service,
         receipt_store=review_scan_receipt_store,
+        refresh_lock=ProcessFileLock(
+            settings.post_market_sync_lock_path.parent / "review_queue.lock",
+        ),
     )
     review_workspace = build_review_workspace(
+        reference_providers=provider_infrastructure,
+        broker_orders=persistence.broker_orders,
+        account_transactions=phase4.account_transactions,
         notes=persistence.external_notes,
         note_reviews=persistence.external_note_reviews,
         review_items=persistence.review_items,
         snapshots=account_snapshot_repository,
+        risk_policies=risk_policy_service,
         transactions=account_transaction_repository,
+        annotations=persistence.activity_annotations,
         instrument_uow=instrument_unit_of_work_factory,
         monitors=monitor_repository,
         agenda=persistence.catalyst_agenda,
         scorecards=persistence.scorecards,
         retro=persistence.trade_retro,
         uow=research_unit_of_work_factory,
-        statements=market_facts.us_research,
+        market_facts=market_facts,
         journal=journal_service,
+        session_calendars=monitor_schedule_service.session_calendars,
         decisions=decision_record_service,
         clock=clock,
         redactor=secret_redactor,
@@ -798,11 +793,11 @@ def build_application(
             health=health_service,
             data_quality=data_quality_service,
             research_subjects=research_subject_service,
-            thesis_revisions=thesis_revision_service,
-            research_state=research_state_query_service,
+            thesis_revisions=research_services.thesis_revisions,
+            research_state=research_services.research_state,
             research_archive=research_archive_service,
-            research_search=research_search_service,
-            research_timeline=research_timeline_service,
+            research_search=research_services.research_search,
+            research_timeline=research_services.research_timeline,
             journal=journal_service,
             decisions=decision_record_service,
             instruments=instrument_resolve_service,
@@ -838,15 +833,26 @@ def build_application(
             external_note_review_drafts=external_notes.review_drafts,
             view_reviews=external_notes.view_reviews,
             note_desk=review_workspace.note_desk,
+            note_position_preview=review_workspace.note_position_preview,
+            note_relative_strength=review_workspace.note_relative_strength,
+            reference_returns=review_workspace.reference_returns,
+            portfolio_budget=review_workspace.portfolio_budget,
+            held_position_risk=review_workspace.held_position_risk,
+            theme_memberships=review_workspace.theme_memberships,
+            portfolio_opportunities=review_workspace.portfolio_opportunities,
+            position_sleeves=review_workspace.position_sleeves,
+            catalyst_impact_reviews=review_workspace.catalyst_impact_reviews,
             judgment_calibration=review_workspace.calibration,
             valuation=review_workspace.valuation,
+            chart_drawings=review_workspace.chart_drawings,
             research_changes=review_workspace.changes,
-            research_links=ResearchLinksQueryService(research_unit_of_work_factory, clock),
-            question_research=QuestionResearchService(research_unit_of_work_factory, clock),
-            plan_workflow=PlanWorkflowQueryService(
-                research_unit_of_work_factory, monitor_repository, clock
-            ),
-            decision_replay=DecisionReplayService(research_unit_of_work_factory, clock),
+            research_links=review_workspace.research_links,
+            question_research=review_workspace.question_research,
+            association_suggestions=review_workspace.association_suggestions,
+            plan_workflow=review_workspace.plan_workflow,
+            decision_replay=review_workspace.decision_replay,
+            investment_process=review_workspace.investment_process,
+            cycle_excursions=review_workspace.cycle_excursions,
             quick_review=review_workspace.quick_review,
             today_review=review_workspace.today_review,
             weekly_review=review_workspace.weekly_review,
@@ -881,8 +887,9 @@ def build_default_application() -> ApplicationContainer:
     return build_application(load_settings())
 
 
-def build_schwab_oauth_flow_manager() -> SchwabOAuthFlowManager:
-    settings = load_settings()
+def build_schwab_oauth_flow_manager(settings: AppSettings | None = None) -> SchwabOAuthFlowManager:
+    if settings is None:
+        settings = load_settings()
     if not settings.schwab_client_id or not settings.schwab_client_secret:
         raise ValueError("Schwab client credentials are not configured")
     return SchwabOAuthFlowManager(

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
+from itertools import groupby, islice
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy.orm import Session, aliased
 
+from application.dto.investment_process import ProcessPlanVersionDTO
 from domain.common.errors import (
     IdempotencyConflict,
     PersistenceError,
@@ -21,11 +24,12 @@ from domain.trade_plan.enums import (
 )
 from domain.trade_plan.models import TradePlan, TradePlanCondition
 from infrastructure.persistence.orm import (
+    CandidateThesisRevisionRow,
     TradePlanConditionRow,
     TradePlanIdentityRow,
     TradePlanVersionRow,
 )
-from infrastructure.persistence.repositories._mapping import dt_from_db, dt_to_db
+from infrastructure.persistence.repositories._mapping import dt_from_db, dt_opt_from_db, dt_to_db
 
 
 def _dec(value: str | None) -> Decimal | None:
@@ -117,30 +121,115 @@ class SqlAlchemyTradePlanRepository:
         return self._hydrate(row) if row is not None else None
 
     def get_current_by_subject(self, subject_id: str) -> TradePlan | None:
-        identity = self._session.scalar(
-            select(TradePlanIdentityRow).where(TradePlanIdentityRow.subject_id == subject_id)
+        return self.get_current_by_subjects((subject_id,)).get(subject_id)
+
+    def get_current_by_subjects(self, subject_ids: tuple[str, ...]) -> dict[str, TradePlan]:
+        identity = TradePlanIdentityRow
+        history = aliased(TradePlanVersionRow)
+        current = (
+            select(func.max(history.version)).where(history.plan_id == identity.plan_id)
+            .correlate(identity).scalar_subquery()
         )
-        return self.get_current(identity.plan_id) if identity is not None else None
+        plans = self._load_versions(
+            identity.subject_id.in_(subject_ids), TradePlanVersionRow.version == current,
+        )
+        return {plan.subject_id: plan for plan in plans}
+
+    def _load_versions(self, *filters: ColumnElement[bool]) -> tuple[TradePlan, ...]:
+        version, identity, condition = (
+            TradePlanVersionRow, TradePlanIdentityRow, TradePlanConditionRow,
+        )
+        rows = self._session.execute(
+            select(version, identity, condition)
+            .outerjoin(identity, identity.plan_id == version.plan_id)
+            .outerjoin(condition, and_(
+                condition.plan_id == version.plan_id, condition.version == version.version,
+            ))
+            .where(*filters)
+            .order_by(identity.subject_id, version.plan_id, version.version, condition.position)
+        )
+        result = []
+        for _, group in groupby(rows, key=lambda item: (item[0].plan_id, item[0].version)):
+            items = tuple(group)
+            plan, owner, _ = items[0]
+            if owner is None:
+                raise PersistenceError("Trade Plan identity is missing", retryable=False)
+            conditions = tuple(item[2] for item in items if item[2] is not None)
+            result.append(_plan_from_row(plan, owner, conditions))
+        return tuple(result)
 
     def get_version(self, plan_id: str, version: int) -> TradePlan | None:
         row = self._session.get(TradePlanVersionRow, (plan_id, version))
         return self._hydrate(row) if row is not None else None
 
     def list_versions(self, plan_id: str) -> tuple[TradePlan, ...]:
-        rows = tuple(
-            self._session.scalars(
-                select(TradePlanVersionRow)
-                .where(TradePlanVersionRow.plan_id == plan_id)
-                .order_by(TradePlanVersionRow.version)
-            )
-        )
-        return tuple(self._hydrate(row) for row in rows)
+        return self._load_versions(TradePlanVersionRow.plan_id == plan_id)
 
     def get_by_idempotency_key(self, key: str) -> TradePlan | None:
         row = self._session.scalar(
             select(TradePlanVersionRow).where(TradePlanVersionRow.idempotency_key == key)
         )
         return self._hydrate(row) if row is not None else None
+
+    def version_notes(
+        self, subject_id: str, plan_id: str, *, after_version: int, limit: int,
+        as_of: datetime | None = None,
+    ) -> tuple[ProcessPlanVersionDTO, ...]:
+        history = TradePlanVersionRow
+        candidate = CandidateThesisRevisionRow
+        statement = (
+            select(
+                history.plan_id,
+                TradePlanIdentityRow.subject_id,
+                history.version,
+                history.status,
+                history.instrument_id,
+                history.confirmed_by,
+                history.created_at,
+                history.notes,
+                candidate.proposed_by,
+                candidate.proposed_by_rationale.label("proposal_reason"),
+                candidate.reviewed_at.label("candidate_reviewed_at"),
+            )
+            .join(TradePlanIdentityRow, TradePlanIdentityRow.plan_id == history.plan_id)
+            .outerjoin(
+                candidate,
+                and_(
+                    candidate.idempotency_key == history.idempotency_key,
+                    candidate.subject_id == TradePlanIdentityRow.subject_id,
+                    candidate.kind == "trade_plan",
+                    candidate.status == "confirmed",
+                    candidate.reviewed_by == history.confirmed_by,
+                ),
+            )
+            .where(
+                TradePlanIdentityRow.subject_id == subject_id,
+                history.plan_id == plan_id,
+                history.version > after_version,
+            )
+            .order_by(history.version)
+        )
+        if as_of is None:
+            statement = statement.limit(limit)
+        else:
+            statement = statement.where(
+                func.julianday(history.created_at) <= func.julianday(dt_to_db(as_of))
+            )
+        rows = self._session.execute(statement).mappings()
+        visible = (
+            row for row in rows
+            if as_of is None or dt_from_db(row.created_at, field_name="created_at") <= as_of
+        )
+        versions = []
+        for row in islice(visible, limit):
+            values = dict(row)
+            reviewed_at = dt_opt_from_db(
+                values.pop("candidate_reviewed_at"), field_name="candidate_reviewed_at",
+            )
+            if reviewed_at != dt_from_db(row.created_at, field_name="created_at"):
+                values.update(proposed_by=None, proposal_reason=None)
+            versions.append(ProcessPlanVersionDTO.model_validate(values))
+        return tuple(versions)
 
     def append(self, plan: TradePlan) -> TradePlan:
         duplicate = self.get_by_idempotency_key(plan.idempotency_key)

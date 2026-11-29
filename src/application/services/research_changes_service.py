@@ -17,8 +17,10 @@ from application.dto.research_changes import (
 from application.ports.catalyst_agenda_repository import CatalystAgendaRepository
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.monitor_repository import MonitorRepository
 from application.ports.research_unit_of_work import ResearchUnitOfWork
+from application.services.note_instrument_scope import revision_matches_instrument
 from domain.catalyst_agenda.models import CatalystAgendaVersion
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
@@ -44,12 +46,14 @@ class ResearchChangesService:
         monitors: MonitorRepository,
         agenda: CatalystAgendaRepository,
         clock: Clock,
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ) -> None:
         self._notes = notes
         self._uow = research_uow_factory
         self._monitors = monitors
         self._agenda = agenda
         self._clock = clock
+        self._instruments = instruments
 
     def get(
         self,
@@ -263,12 +267,17 @@ class ResearchChangesService:
         if instrument_id is None:
             return []
         result = []
+        get_identity = cache(self._notes.get)
         for revision in self._notes.list_revisions_for_instrument(
             instrument_id, observed_after=after, observed_through=now
         ):
-            identity = self._notes.get(revision.note_id)
-            if identity is None or identity.primary_instrument_id != instrument_id:
+            identity = get_identity(revision.note_id)
+            if identity is None:
                 raise DataContractError("Invalid Observation identity scope")
+            if not revision_matches_instrument(
+                identity, revision, instrument_id, self._instruments,
+            ):
+                continue
             previous = self._notes.previous_revision(revision.note_id, revision.version)
             if previous is not None and (
                 previous.note_id != revision.note_id
@@ -276,6 +285,10 @@ class ResearchChangesService:
                 or previous.observed_at > revision.observed_at
             ):
                 raise DataContractError("Invalid Observation predecessor")
+            if previous is not None and not revision_matches_instrument(
+                identity, previous, instrument_id, self._instruments,
+            ):
+                previous = None
             result.append(
                 ResearchChangeDTO(
                     change_id=f"observation:{revision.note_revision_id}",

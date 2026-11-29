@@ -26,6 +26,7 @@ import {
 } from "./components/ui";
 import { envelopeData, listOf, postApi, useApi } from "./lib/api";
 import { buildConsoleNotices } from "./lib/attention";
+import { confirmNoteDraftDiscard } from "./lib/note-draft-guard";
 
 type Dict = Record<string, unknown>;
 
@@ -156,7 +157,11 @@ export default function OverviewPage() {
 
   return (
     <ConsoleShell active="overview">
-      <HorizontalTabs items={[{id:"notes",label:"Your Notes"},{id:"today",label:"Changes and Risks"},{id:"week",label:"Weekly Review"}]} value={reviewMode} onChange={value => { setDetailsOpen(false); setReviewMode(value); }} ariaLabel="Review Window" idPrefix="review-window" panelIdPrefix="review-window-panel" />
+      <HorizontalTabs items={[{id:"notes",label:"Your Notes"},{id:"today",label:"Changes and Risks"},{id:"week",label:"Weekly Review"}]} value={reviewMode} onChange={value => {
+        if (value !== reviewMode && reviewMode === "notes" && !confirmNoteDraftDiscard()) return;
+        setDetailsOpen(false);
+        setReviewMode(value);
+      }} ariaLabel="Review Window" idPrefix="review-window" panelIdPrefix="review-window-panel" />
       <section id={`review-window-panel-${reviewMode}`} role="tabpanel" aria-labelledby={`review-window-${reviewMode}`}>{reviewMode === "notes" ? <NoteDesk /> : reviewMode === "today" ? <TodayReview /> : <WeeklyReview />}</section>
       {result.error && <div role="status">
         <ErrorNote>{result.error}</ErrorNote>

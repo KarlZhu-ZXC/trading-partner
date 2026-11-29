@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
-from decimal import Decimal
 from time import monotonic
 from typing import cast
 
 from application.dto.daily_equity import DailyEquitySnapshotDTO
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
+from application.ports.account_transaction_repository import AccountTransactionRepository
 from application.ports.clock import Clock
 from application.ports.daily_equity_repository import (
     DailyEquityRepository,
     JournalActivationRepository,
 )
+from application.services.daily_equity_cash_flow import reconcile_daily_flows
+from domain.common.enums import VendorId
 from domain.common.time import require_aware_datetime
 from domain.performance.daily_equity import (
+    DAILY_EQUITY_NAV_VERSION,
     DailyEquityMaterializationReceipt,
     DailyEquitySnapshot,
     JournalActivation,
@@ -25,7 +28,7 @@ from domain.performance.enums import (
     DailyEquityCoverageStatus,
     DailyEquityMaterializationMode,
 )
-from domain.portfolio.enums import AccountTransactionKind
+from domain.portfolio.enums import AccountEnvironment
 from domain.portfolio.models import AccountSnapshot, AccountTransaction
 
 
@@ -68,16 +71,20 @@ def _receipt_id(
 class DailyEquityMaterializationService:
     """Materialize exact ``AccountSnapshot.net_assets`` without NAV inference."""
 
-    algorithm_version = "daily_equity_v1"
+    algorithm_version = DAILY_EQUITY_NAV_VERSION
 
     def __init__(
         self,
         repository: DailyEquityRepository,
         *,
         activation_repository: JournalActivationRepository | None = None,
+        activity_repository: AccountTransactionRepository | None = None,
+        snapshot_repository: AccountSnapshotRepository | None = None,
         clock: Clock | None = None,
     ) -> None:
         self._repository = repository
+        self._activities = activity_repository
+        self._snapshots = snapshot_repository
         self._activation = cast(
             JournalActivationRepository,
             activation_repository or repository,
@@ -95,12 +102,43 @@ class DailyEquityMaterializationService:
         end: datetime | None = None,
         limit: int = 500,
     ) -> tuple[DailyEquitySnapshotDTO, ...]:
-        return tuple(
-            DailyEquitySnapshotDTO.from_domain(item)
-            for item in self._repository.list(
-                account_refs=account_refs, start=start, end=end, limit=limit
-            )
+        selected = self._repository.list(
+            account_refs=account_refs, start=start, end=end, limit=limit
         )
+        if not selected or self._activities is None:
+            return tuple(DailyEquitySnapshotDTO.from_domain(row) for row in selected)
+        try:
+            history = selected
+            if start is not None or len(selected) == limit:
+                # A filtered first row can still have a predecessor outside the requested
+                # page. Read its same-account history through the returned end instant.
+                history = self._repository.list(
+                    account_refs=tuple(sorted({r.account_ref for r in selected})),
+                    currencies=tuple(sorted({r.currency for r in selected})),
+                    end=max(r.valuation_at for r in selected),
+                    limit=None,
+                )
+            return reconcile_daily_flows(
+                selected,
+                history=history,
+                repository=self._repository,
+                ledger=self._activities,
+                now=self._clock.now(),
+            )
+        except Exception:  # noqa: BLE001 - optional ledger evidence can fail independently of NAV
+            return tuple(
+                DailyEquitySnapshotDTO.from_domain(row).model_copy(
+                    update={
+                        "cash_flow_basis": "RECONCILIATION_UNAVAILABLE",
+                        "warning_codes": tuple(
+                            sorted(
+                                set(row.warning_codes) | {"DAILY_EQUITY_CASH_FLOW_READ_UNAVAILABLE"}
+                            )
+                        ),
+                    }
+                )
+                for row in selected
+            )
 
     def activate(
         self,
@@ -147,7 +185,9 @@ class DailyEquityMaterializationService:
         activation_at = (
             require_aware_datetime(journal_activation_at, field_name="journal_activation_at")
             if journal_activation_at is not None
-            else activation.journal_activation_at if activation is not None else None
+            else activation.journal_activation_at
+            if activation is not None
+            else None
         )
         warnings: set[str] = set()
         if activation_at is None:
@@ -170,19 +210,11 @@ class DailyEquityMaterializationService:
                 ),
             )
         )
-        activity_map = self._flows_by_group(
-            transactions=transactions,
-            snapshots=selected,
-            warnings=warnings,
-        )
+        # The old transactions argument remains accepted for existing callers.
+        # A supplied list alone never proves interval coverage. Store observed NAV
+        # facts once and reconcile transfers on read from their independent receipts.
         values = tuple(
-            self._project_one(
-                snapshot=item,
-                previous=self._previous_snapshot(item, selected),
-                flows=activity_map.get((item.account_ref, item.base_currency)),
-                activation_at=activation_at,
-                warnings=warnings,
-            )
+            self._project_one(snapshot=item, activation_at=activation_at, warnings=warnings)
             for item in selected
         )
         source_ids = tuple(item.snapshot_id for item in selected)
@@ -242,6 +274,42 @@ class DailyEquityMaterializationService:
     historical_shadow = materialize
     dry_run = materialize
 
+    def backfill_missing(
+        self, *, provider: VendorId, start: datetime, end: datetime, apply: bool = False,
+    ) -> DailyEquityMaterializationReceipt:
+        """Project saved real-account NAVs that have no existing Daily Equity row."""
+        repository = self._snapshots
+        if repository is None:
+            raise RuntimeError("Account snapshot history is unavailable")
+        require_aware_datetime(start, field_name="start")
+        require_aware_datetime(end, field_name="end")
+        if start > end:
+            raise ValueError("start must be <= end")
+        now = self._clock.now()
+        accounts = {
+            row.account_ref for row in repository.latest_accounts(visible_through=now)
+            if row.provider is provider and row.environment is AccountEnvironment.REAL
+        }
+        existing = {
+            row.source_snapshot_id for row in self._repository.list(
+                account_refs=tuple(sorted(accounts)), start=start, end=end,
+            )
+        } if accounts else set()
+        missing = tuple(
+            row for account_ref in sorted(accounts)
+            for row in repository.list_account_history(
+                account_ref=account_ref, provider=provider, start=start, end=end,
+            )
+            if row.environment is AccountEnvironment.REAL and row.net_assets is not None
+            and row.fetched_at <= now and row.account_as_of <= now
+            and row.snapshot_id not in existing
+        )
+        mode = (
+            DailyEquityMaterializationMode.PERSIST
+            if apply else DailyEquityMaterializationMode.DRY_RUN
+        )
+        return self.materialize(snapshots=missing, mode=mode)
+
     def materialize_history(
         self,
         *,
@@ -274,76 +342,10 @@ class DailyEquityMaterializationService:
 
     materialize_account_history = materialize_history
 
-    @staticmethod
-    def _previous_snapshot(
-        snapshot: AccountSnapshot,
-        snapshots: tuple[AccountSnapshot, ...],
-    ) -> AccountSnapshot | None:
-        group = tuple(
-            item
-            for item in snapshots
-            if item.account_ref == snapshot.account_ref
-            and item.base_currency == snapshot.base_currency
-        )
-        previous: AccountSnapshot | None = None
-        for item in group:
-            if item.snapshot_id == snapshot.snapshot_id:
-                return previous
-            previous = item
-        return None
-
-    @staticmethod
-    def _flows_by_group(
-        *,
-        transactions: tuple[AccountTransaction, ...] | None,
-        snapshots: tuple[AccountSnapshot, ...],
-        warnings: set[str],
-    ) -> dict[tuple[str, str], tuple[AccountTransaction, ...] | None]:
-        groups = {(item.account_ref, item.base_currency) for item in snapshots}
-        if transactions is None:
-            for _group in groups:
-                warnings.add("EXTERNAL_CASH_FLOW_COVERAGE_UNAVAILABLE")
-                # None means the field remains explicitly unavailable; an
-                # empty tuple would incorrectly claim that no transfer occurred.
-                # The group key is still materialized for valuation coverage.
-            return {group: None for group in groups}
-        by_group: dict[tuple[str, str], list[AccountTransaction]] = {
-            group: [] for group in groups
-        }
-        for item in transactions:
-            key = (item.account_ref, item.currency)
-            if key in by_group and item.kind is AccountTransactionKind.TRANSFER:
-                by_group[key].append(item)
-        output: dict[
-            tuple[str, str], tuple[AccountTransaction, ...] | None
-        ] = {}
-        for key, values in by_group.items():
-            ordered = tuple(
-                sorted(
-                    values,
-                    key=lambda item: (item.occurred_at, item.provider_transaction_id),
-                )
-            )
-            group_snapshots = tuple(
-                item
-                for item in snapshots
-                if (item.account_ref, item.base_currency) == key
-            )
-            if group_snapshots and any(
-                item.occurred_at <= group_snapshots[0].account_as_of
-                or item.occurred_at > group_snapshots[-1].account_as_of
-                for item in ordered
-            ):
-                warnings.add("EXTERNAL_CASH_FLOW_BOUNDARY_UNAVAILABLE")
-            output[key] = ordered
-        return output
-
     def _project_one(
         self,
         *,
         snapshot: AccountSnapshot,
-        previous: AccountSnapshot | None,
-        flows: tuple[AccountTransaction, ...] | None,
         activation_at: datetime | None,
         warnings: set[str],
     ) -> DailyEquitySnapshot:
@@ -354,23 +356,8 @@ class DailyEquityMaterializationService:
             point_warnings.add("EQUITY_VALUE_UNAVAILABLE")
         if activation_at is None or snapshot.account_as_of < activation_at:
             point_warnings.add("RETROSPECTIVE_ENTRY")
-        flow_value: Decimal | None
-        if flows is None:
-            flow_value = None
-        else:
-            lower = previous.account_as_of if previous is not None else snapshot.account_as_of
-            flow_value = sum(
-                (
-                    item.cash_amount or Decimal(0)
-                    for item in flows
-                    if lower < item.occurred_at <= snapshot.account_as_of
-                ),
-                Decimal(0),
-            )
-        if flow_value is None:
-            point_warnings.add("EXTERNAL_CASH_FLOW_COVERAGE_UNAVAILABLE")
         warnings.update(point_warnings)
-        coverage = self._point_coverage(snapshot, point_warnings, flow_value)
+        coverage = self._point_coverage(snapshot, point_warnings)
         return DailyEquitySnapshot(
             daily_equity_snapshot_id=_stable_id(snapshot.snapshot_id, self.algorithm_version),
             account_ref=snapshot.account_ref,
@@ -392,7 +379,7 @@ class DailyEquityMaterializationService:
             # Cash is a source fact, but it never participates in equity_value.
             cash_value=snapshot.cash,
             gross_position_value=None,
-            net_external_cash_flow_since_previous=flow_value,
+            net_external_cash_flow_since_previous=None,
             warning_codes=tuple(sorted(point_warnings)),
             algorithm_version=self.algorithm_version,
         )
@@ -401,11 +388,10 @@ class DailyEquityMaterializationService:
     def _point_coverage(
         snapshot: AccountSnapshot,
         warnings: set[str],
-        flow_value: object,
     ) -> DailyEquityCoverageStatus:
         if snapshot.net_assets is None:
             return DailyEquityCoverageStatus.UNAVAILABLE
-        if snapshot.degraded or snapshot.warning_codes or flow_value is None:
+        if snapshot.degraded or snapshot.warning_codes:
             return DailyEquityCoverageStatus.PARTIAL
         if warnings:
             return DailyEquityCoverageStatus.PARTIAL

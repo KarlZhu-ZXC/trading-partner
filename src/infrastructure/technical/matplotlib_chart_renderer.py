@@ -123,12 +123,19 @@ class MatplotlibChartRenderer:
                 )[-3:]
                 + tuple(
                     zone
+                    for zone in (getattr(smart_money, "breaker_blocks", ()) or ())
+                    if zone.status == "active"
+                )[-3:]
+                + tuple(
+                    zone
                     for zone in smart_money.fair_value_gaps
                     if zone.status == "active"
                 )[-3:]
             )
             for zone in visible_zones:
-                start = zone_start(zone.created_at)
+                start = zone_start(
+                    zone.confirmed_at if zone.kind == "breaker_block" else zone.created_at
+                )
                 if start is None:
                     continue
                 start = max(start, len(visible) - 80)
@@ -146,7 +153,9 @@ class MatplotlibChartRenderer:
                     )
                 )
                 price_ax.annotate(
-                    "OB" if zone.kind == "order_block" else "FVG",
+                    {
+                        "order_block": "OB", "breaker_block": "BB", "fair_value_gap": "FVG",
+                    }[zone.kind],
                     (start, float((zone.low + zone.high) / 2)),
                     color=color,
                     fontsize=6,
@@ -154,8 +163,10 @@ class MatplotlibChartRenderer:
                     va="center",
                 )
             for liquidity in smart_money.liquidity_levels:
+                events = getattr(liquidity, "events", ()) or ()
+                observed = events[-1] if events and events[-1].bar_at in index_by_time else None
                 start = zone_start(liquidity.first_swing_at)
-                end = zone_start(liquidity.second_swing_at)
+                end = zone_start(observed.bar_at if observed else liquidity.second_swing_at)
                 if start is None or end is None:
                     continue
                 price_ax.hlines(
@@ -168,8 +179,10 @@ class MatplotlibChartRenderer:
                     alpha=0.8,
                 )
                 price_ax.annotate(
-                    "EQH" if liquidity.kind == "equal_high" else "EQL",
-                    ((start + end) / 2, float(liquidity.price)),
+                    ("EQH" if liquidity.kind == "equal_high" else "EQL") + (
+                        " · " + observed.kind.replace("_", " ") if observed else ""
+                    ),
+                    (end if observed else (start + end) / 2, float(liquidity.price)),
                     color="#facc15",
                     fontsize=6,
                     ha="center",

@@ -23,6 +23,7 @@ async def _run(args: argparse.Namespace) -> int:
                 limit=args.analysis_limit,
                 retry_failed=args.retry_failed or args.reanalyze_all,
                 reanalyze_succeeded=args.reanalyze_all,
+                include_excerpts=args.include_excerpts,
             )
             if should_analyze
             else ()
@@ -68,6 +69,10 @@ def _parser(*, moomoo_only: bool = False) -> argparse.ArgumentParser:
     else:
         parser.add_argument("--source", default=None)
     parser.add_argument("--analyze", action="store_true")
+    parser.add_argument(
+        "--include-excerpts", action="store_true",
+        help="Explicitly analyze cached excerpts with incomplete-source disclosure.",
+    )
     parser.add_argument("--analysis-limit", type=int, default=3)
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument(

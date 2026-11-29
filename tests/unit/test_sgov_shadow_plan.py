@@ -222,7 +222,7 @@ async def test_account_refresh_failure_reports_exact_blocked_stage_and_safe_diag
             "status_class": "5xx",
         },
     )
-    service, _, preview, notifications = _service(
+    service, portfolio, preview, notifications = _service(
         now=datetime(2026, 8, 13, 19, 55, 15, tzinfo=UTC),
         session=session,
         portfolio_response=SimpleNamespace(
@@ -237,11 +237,15 @@ async def test_account_refresh_failure_reports_exact_blocked_stage_and_safe_diag
 
     assert result.blocked_stage is SgovBlockedStage.ACCOUNT_REFRESH
     assert result.provider_diagnostics[0].status_code == 503
+    assert portfolio.calls == 3
     assert preview.calls == 0
     body = notifications.enqueued[0]["body"]
     assert "阶段：Schwab 账户刷新" in body
-    assert "诊断：PROVIDER_UNAVAILABLE_ERROR/schwab" in body
-    assert "操作：account_snapshot" not in body
+    assert "Provider：schwab" in body
+    assert "尝试：3 次" in body
+    assert "操作：account_snapshot" in body
+    assert "类型：http_failure" in body
+    assert "HTTP：503" in body
     assert "自动买入：未提交任何订单" not in body
 
 

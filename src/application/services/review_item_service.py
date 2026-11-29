@@ -12,10 +12,16 @@ from application.dto.review_item import (
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.review_item_repository import ReviewItemRepository
+from application.services.review_item_projection import saved_review_href
 from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
+from domain.common.time import require_aware_datetime
 from domain.review_item.enums import ReviewItemSourceType, ReviewItemStatus
-from domain.review_item.models import ReviewItemProjection
+from domain.review_item.models import ReviewItem, ReviewItemProjection
+
+
+def _dto(item: ReviewItem) -> ReviewItemDTO:
+    return ReviewItemDTO.from_domain(item).model_copy(update={"href": saved_review_href(item)})
 
 
 class ReviewItemService:
@@ -37,6 +43,7 @@ class ReviewItemService:
         authoritative_source_refs: frozenset[tuple[ReviewItemSourceType, str]] = frozenset(),
         fully_observed_source_types: frozenset[ReviewItemSourceType] = frozenset(),
         subject_scope: str | None = None,
+        observed_at: datetime | None = None,
     ) -> tuple[ReviewItemDTO, ...]:
         keys = tuple(item.source_key for item in projections)
         if len(keys) != len(set(keys)):
@@ -54,19 +61,22 @@ class ReviewItemService:
             item.subject_id != subject_scope for item in projections
         ):
             raise DataContractError("scoped ReviewItem projections must match subject_scope")
+        now = self._clock.now()
+        if observed_at is not None and require_aware_datetime(observed_at) > now:
+            raise DataContractError("ReviewItem observation is later than reconciliation")
         values = self._repository.reconcile(
             projections=projections,
             observed_source_types=observed_source_types,
             authoritative_source_refs=authoritative_source_refs,
             fully_observed_source_types=fully_observed_source_types,
-            observed_at=self._clock.now(),
+            observed_at=observed_at if observed_at is not None else now,
             new_ids={
                 item.source_key: self._id_generator.new(EntityIdPrefix.REVIEW_ITEM)
                 for item in projections
             },
             subject_scope=subject_scope,
         )
-        return tuple(ReviewItemDTO.from_domain(item) for item in values)
+        return tuple(_dto(item) for item in values)
 
     def known_active_source_keys(self, keys: tuple[str, ...]) -> frozenset[str]:
         return self._repository.known_active_source_keys(keys)
@@ -94,7 +104,7 @@ class ReviewItemService:
                 item.first_seen_at,
             ),
         )[:limit]
-        return tuple(ReviewItemDTO.from_domain(item) for item in ordered)
+        return tuple(_dto(item) for item in ordered)
 
     def list_recent(
         self,
@@ -108,7 +118,7 @@ class ReviewItemService:
             subject_id=subject_id,
             limit=limit,
         )
-        return tuple(ReviewItemDTO.from_domain(item) for item in values)
+        return tuple(_dto(item) for item in values)
 
     def metrics(self, *, subject_id: str | None = None) -> ReviewItemMetricsDTO:
         return ReviewItemMetricsDTO.from_domain(
@@ -139,4 +149,4 @@ class ReviewItemService:
             idempotency_key=request.idempotency_key,
             now=self._clock.now(),
         )
-        return ReviewItemDTO.from_domain(value)
+        return _dto(value)

@@ -37,6 +37,7 @@ from application.services.a_share_tool_policies import OPTIONS_POLICY
 from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import AShareComponentType, OptionType
 from domain.a_share.models import EtfOptionQuote, EtfOptionSnapshot, OptionGreeks
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import AssetType, DataCategory, Market, VendorId
 from domain.common.errors import DataContractError, TradingPartnerError
 from domain.common.time import require_aware_datetime
@@ -184,11 +185,7 @@ class AShareEtfOptionService:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
         self._require_underlying(underlying)
         if expiry is not None and type(expiry) is not date:
             raise DataContractError(

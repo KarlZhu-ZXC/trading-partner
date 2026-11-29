@@ -3,12 +3,15 @@
 import base64
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any
 
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import UowFactory
+from application.services.note_instrument_scope import note_instrument_id
 from domain.common.errors import DataContractError
 from domain.external_note.enums import NoteCoverage
 
@@ -29,26 +32,38 @@ class NoteHistoryService:
     JOURNAL_LIMIT = 1000
 
     def __init__(
-        self, notes: ExternalNoteRepository, uow: UowFactory, clock: Clock, redactor: SecretRedactor
+        self, notes: ExternalNoteRepository, uow: UowFactory, clock: Clock,
+        redactor: SecretRedactor,
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ):
         self._notes, self._uow, self._clock, self._redactor = notes, uow, clock, redactor
+        self._instruments = instruments
 
     def get(self, revision_id: str, *, cursor: str | None = None) -> dict[str, Any]:
         now = self._clock.now()
-        anchor = self._notes.revision_by_id(revision_id)
+        anchor = self._notes.revision_metadata(revision_id)
         if anchor is None or anchor.observed_at > now:
             raise DataContractError("Note revision is unavailable")
-        identity = self._notes.get(anchor.note_id)
-        if identity is None or identity.source != "MOOMOO_NOTE":
-            raise DataContractError("Moomoo note identity is unavailable")
+        instrument_id = note_instrument_id(
+            anchor.current_instrument_id, anchor.related_provider_codes, self._instruments,
+        )
         rows, has_older = self._notes.history_metadata(
             note_id=anchor.note_id,
-            instrument_id=identity.primary_instrument_id,
+            instrument_id=instrument_id,
             observed_through=now,
             limit=self.REVISION_LIMIT,
         )
-        items = [
-            {
+        items = []
+        full_revision_ids: list[str] = []
+        for row in rows:
+            row_instrument = note_instrument_id(
+                row.current_instrument_id, row.related_provider_codes, self._instruments,
+            )
+            if row.note_id != anchor.note_id and row_instrument != instrument_id:
+                continue
+            if row.coverage is NoteCoverage.FULL:
+                full_revision_ids.append(row.note_revision_id)
+            items.append({
                 "kind": "NOTE_REVISION",
                 "event_id": row.note_revision_id,
                 "at": row.observed_at,
@@ -58,18 +73,14 @@ class NoteHistoryService:
                 "title": self._display(row.title),
                 "coverage": row.coverage.value,
                 "source_timestamp": row.source_timestamp,
-                "instrument_id": identity.primary_instrument_id,
-            }
-            for row in rows
-        ]
+                "instrument_id": row_instrument,
+            })
         journals_status = "AVAILABLE"
         try:
             with self._uow() as uow:
                 journals = uow.journal.list_related(
                     "external_note_revision",
-                    tuple(
-                        row.note_revision_id for row in rows if row.coverage is NoteCoverage.FULL
-                    ),
+                    tuple(full_revision_ids),
                     limit=self.JOURNAL_LIMIT + 1,
                 )
             journals_status = "PARTIAL" if len(journals) > self.JOURNAL_LIMIT else "AVAILABLE"
@@ -93,7 +104,7 @@ class NoteHistoryService:
         items.sort(key=lambda row: (row["at"], row["event_id"]), reverse=True)
         fingerprint = hashlib.sha256(
             json.dumps(
-                [revision_id, identity.primary_instrument_id, has_older, journals_status, items],
+                [revision_id, instrument_id, has_older, journals_status, items],
                 default=str,
                 sort_keys=True,
             ).encode()
@@ -127,9 +138,9 @@ class NoteHistoryService:
         )
         return {
             "note_revision_id": revision_id,
-            "instrument_id": identity.primary_instrument_id,
-            "scope": "INSTRUMENT" if identity.primary_instrument_id else "NOTE",
-            "scope_basis": "CURRENT_EXACT_INSTRUMENT_MAPPING",
+            "instrument_id": instrument_id,
+            "scope": "INSTRUMENT" if instrument_id else "NOTE",
+            "scope_basis": "REVISION_PROVIDER_CODE_AND_LOCAL_MAPPING",
             "items": page,
             "cursor": cursor,
             "next_cursor": next_cursor,

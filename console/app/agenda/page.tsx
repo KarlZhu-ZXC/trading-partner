@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { CalendarPlus, Eye, RefreshCw, Send } from "lucide-react";
-import {
+import { FormActions, ActionGroup,
   ErrorNote,
   Button,
   Paginator,
@@ -12,6 +12,7 @@ import {
   Card,
   DataBoundary,
   Disclosure,
+  DescriptionList,
   Empty,
   FieldLabel,
   PageActionMenu,
@@ -25,8 +26,13 @@ import {
 import { ConsoleShell } from "../components/console-shell";
 import { authenticatedFetch, envelopeData, listOf, postApi, useApi } from "../lib/api";
 import { unwrapAgendaSync } from "../lib/agenda-receipt.mjs";
+import { agendaLimitationLabel, agendaWindowLabel } from "../lib/agenda-provider-presentation.mjs";
 import { agendaSummaryFromPayload } from "../lib/agenda-presentation";
 import { asObject as asDict, textDash as text } from "../lib/coerce";
+
+import { CatalystImpactReview } from "./catalyst-impact-review";
+import { MeetingNoticeReview } from "./meeting-notice-review";
+import { impactBinding, type ImpactBinding } from "../lib/catalyst-impact-review";
 
 type Dict = Record<string, unknown>;
 type AgendaAction = "CREATE" | "REVISE" | "CANCEL" | "LINK_OUTCOME";
@@ -82,6 +88,8 @@ type AgendaItemForm = {
   window_end: string;
   expected_question: string;
   source_reference: string;
+  separate_meeting?: boolean;
+  upstream_event_key?: string;
   revision_note: string;
   cancellation_reason: string;
 };
@@ -170,18 +178,19 @@ function toDate(value: unknown): number {
   return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
 }
 
-function toInputDate(value: unknown): string {
+function toInputDate(value: unknown, timezone?: string): string {
   const raw = text(value, "");
   if (!raw || raw === "—") return "";
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) return "";
-  return new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const offset = timezone === "Asia/Shanghai" ? 8 * 60 : -parsed.getTimezoneOffset();
+  return new Date(parsed.getTime() + offset * 60000).toISOString().slice(0, 16);
 }
 
-function fromInputDate(value: string): string {
+function fromInputDate(value: string, timezone?: string): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
-  const parsed = new Date(trimmed);
+  const parsed = new Date(timezone === "Asia/Shanghai" ? `${trimmed}+08:00` : trimmed);
   return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
 }
 
@@ -319,6 +328,15 @@ function groupByAgendaId(payload: Dict, nowMs: number): AgendaGroup[] {
   });
 }
 
+function meetingNoticeKey(
+  form: Pick<AgendaItemForm, "kind" | "instrument_id" | "source_reference">,
+): string | undefined {
+  const instrument = form.instrument_id.trim();
+  if (form.kind !== "INVESTOR_EVENT" || !/^equity:A_SHARE:[0-9]{6}\.(?:SH|SZ)$/u.test(instrument)) return;
+  const source = /^https:\/\/static\.cninfo\.com\.cn\/finalpage\/[0-9]{4}-[0-9]{2}-[0-9]{2}\/([0-9]+)\.[Pp][Dd][Ff]$/u.exec(form.source_reference.trim());
+  if (source) return `cninfo-meeting:${instrument}:${source[1]}`;
+}
+
 function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
   const request: Dict = {
     operation: "agenda_item",
@@ -337,6 +355,7 @@ function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
   if (action === "CANCEL") {
     request.payload = {
       cancellation_reason: form.cancellation_reason.trim(),
+      ...(form.source_reference.trim() && { source_reference: form.source_reference.trim() }),
     };
     return request;
   }
@@ -369,6 +388,12 @@ function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
   if (form.instrument_id.trim()) {
     payload.instrument_id = form.instrument_id.trim();
   }
+  const noticeKey = action === "CREATE" && form.separate_meeting
+    ? meetingNoticeKey(form) : form.upstream_event_key;
+  if (action === "CREATE" && form.separate_meeting && !noticeKey) {
+    throw new Error("Use the official CNINFO PDF for the new meeting.");
+  }
+  if (noticeKey) payload.upstream_event_key = noticeKey;
   if (form.source_reference.trim()) {
     payload.source_reference = form.source_reference.trim();
   }
@@ -379,8 +404,8 @@ function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
     payload.revision_note = form.revision_note.trim();
   }
   if (form.date_certainty !== "UNKNOWN") {
-    payload.window_start = fromInputDate(form.window_start);
-    payload.window_end = fromInputDate(form.window_end);
+    payload.window_start = fromInputDate(form.window_start, form.timezone);
+    payload.window_end = fromInputDate(form.window_end, form.timezone);
   }
 
   request.payload = payload;
@@ -389,6 +414,18 @@ function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
 
 export default function CatalystAgendaPage() {
   const [agendaOffset, setAgendaOffset] = useState(0);
+  const [impactSelection, setImpactSelection] = useState<ImpactBinding | null>(null);
+  const [impactDirty, setImpactDirty] = useState(false);
+  function openImpact(item: Dict) {
+    const next = impactBinding(item);
+    if (!next || (impactSelection?.agendaItemId === next.agendaItemId && impactSelection.version === next.version)) return;
+    if (impactDirty && !window.confirm("Leave this impact review? Unsaved text will be lost; a save already sent may still complete.")) return;
+    setImpactDirty(false); setImpactSelection(next);
+  }
+  function closeImpact() {
+    if (impactDirty && !window.confirm("Leave this impact review? Unsaved text will be lost; a save already sent may still complete.")) return;
+    setImpactDirty(false); setImpactSelection(null);
+  }
   const [linkedAgendaScope, setLinkedAgendaScope] = useState("");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -522,10 +559,11 @@ export default function CatalystAgendaPage() {
       fiscal_period: text(item.fiscal_period, ""),
       timezone: text(item.timezone, "UTC"),
       date_certainty: text(item.date_certainty, "UNKNOWN"),
-      window_start: toInputDate(item.window_start),
-      window_end: toInputDate(item.window_end),
+      window_start: toInputDate(item.window_start, text(item.timezone, "")),
+      window_end: toInputDate(item.window_end, text(item.timezone, "")),
       expected_question: text(item.expected_question, ""),
       source_reference: text(item.source_reference, ""),
+      upstream_event_key: text(item.upstream_event_key, ""),
       revision_note: text(item.revision_note, ""),
       cancellation_reason: "",
     });
@@ -555,7 +593,7 @@ export default function CatalystAgendaPage() {
       window_start: "",
       window_end: "",
       expected_question: text(item.expected_question, ""),
-      source_reference: text(item.source_reference, ""),
+      source_reference: "",
       revision_note: text(item.revision_note, ""),
       cancellation_reason: "",
     });
@@ -664,7 +702,7 @@ export default function CatalystAgendaPage() {
           setError("window_start and window_end are required unless date certainty is UNKNOWN.");
           return;
         }
-        if (fromInputDate(form.window_end) < fromInputDate(form.window_start)) {
+        if (fromInputDate(form.window_end, form.timezone) < fromInputDate(form.window_start, form.timezone)) {
           setError("window_end must be >= window_start.");
           return;
         }
@@ -822,7 +860,7 @@ export default function CatalystAgendaPage() {
 
   return (
     <ConsoleShell active="agenda" pageActions={<PageActionMenu ariaLabel="Catalyst Agenda Page Actions" items={[
-      { id: "create", label: "Create Agenda Item", description: "Open a new append-only Catalyst item", icon: <CalendarPlus aria-hidden="true" />, onSelect: () => { void beginCreate(); } },
+      { id: "create", primary: true, label: "Create Agenda Item", description: "Open a new append-only Catalyst item", icon: <CalendarPlus aria-hidden="true" />, onSelect: () => { void beginCreate(); } },
       { id: "preview", label: summaryBusy === "preview" ? "Preparing Preview…" : "Preview Daily Summary", description: "Render the read-only mobile summary", icon: <Eye aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void previewSummary(); } },
       { id: "send", label: summaryBusy === "send" ? "Queueing Summary…" : "Queue Daily Summary", description: "Create the durable notification request", icon: <Send aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void sendSummary(); } },
       { id: "refresh", label: agendaApi.loading ? "Refreshing…" : "Refresh", description: "Reload durable Catalyst Agenda data", icon: <RefreshCw aria-hidden="true" className={agendaApi.loading ? "spin" : undefined} />, disabled: agendaApi.loading, onSelect: agendaApi.refresh },
@@ -833,6 +871,7 @@ export default function CatalystAgendaPage() {
         url.searchParams.delete("subject_id"); url.searchParams.delete("agenda_item_id");
         window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
       }}>Show All Agenda Items</Button></div> : null}
+          {impactSelection && <CatalystImpactReview key={`${impactSelection.agendaItemId}:${impactSelection.version}`} binding={impactSelection} onClose={closeImpact} onDirty={setImpactDirty} />}
       <DataBoundary loading={agendaApi.loading} error={agendaApi.error}>
         {message && <p className="card-note">{message}</p>}
         {syncMessage && <p className="card-note">{syncMessage}</p>}
@@ -854,10 +893,19 @@ export default function CatalystAgendaPage() {
           </Card>
         )}
 
-        <Card className="span-12" kicker="PROVIDER REFRESH" title="Calendar Sync" subtitle="Manually refresh external catalyst dates">
+        <Card className="span-12" kicker="PROVIDER REFRESH" title="Calendar Sync">
+          <p className="agenda-note">
+            Viewing or refreshing Agenda reads saved items only. Explicit calendar sync retrieves Yahoo US stock/ETF calendars,
+            CNINFO report appointments for Shanghai/Shenzhen A-share stocks, and selected FRED releases.
+          </p>
           <Disclosure className="agenda-sync-disclosure" title="Configure Provider Calendar Sync" variant="panel">
           <p className="agenda-note">
-            Explicitly sync provider calendars (manual only). This does not refresh accounts or watchlists.
+            Sync uses the saved Agenda scope plus any Instrument IDs below. Added IDs must already exist in the instrument inventory.
+            It does not refresh accounts or watchlists. FRED release IDs select the macro calendars to check.
+          </p>
+          <p className="agenda-note">
+            CNINFO covers the current appointment page for up to four recent report periods. Dates are estimated, date-only in Asia/Shanghai;
+            publication times and complete revision history are unavailable. Empty or failed results do not mean no event exists and do not remove saved items.
           </p>
           <div className="agenda-sync-grid">
             <label>
@@ -894,11 +942,11 @@ export default function CatalystAgendaPage() {
               />
             </label>
           </div>
-          <div className="agenda-editor-actions">
-            <ActionButton busy={syncBusy} onClick={() => { void runAgendaProviderSync(); }}>
+          <FormActions className="agenda-editor-actions">
+            <ActionButton busy={syncBusy} onClick={() => { void runAgendaProviderSync(); }} primary>
               Sync Provider Calendars
             </ActionButton>
-          </div>
+          </FormActions>
           <ErrorNote>{syncError}</ErrorNote>
           </Disclosure>
           {lastSync ? (
@@ -914,6 +962,7 @@ export default function CatalystAgendaPage() {
                 <div><span>Date Drift</span><strong>{String(lastSync.date_drift_count)}</strong></div>
                 <div><span>Failures</span><strong>{String(lastSync.failed_scope_count)}</strong></div>
               </div>
+              <p><strong>Checked Sources and Scope</strong>{" "}{lastSync.provider_results.map((result) => `${result.vendor} / ${result.scope_ref}: ${result.status} (${result.candidate_count} dates returned)`).join(" ; ") || "No eligible scope returned."}</p>
               {syncProviderFailures(lastSync).length > 0 && (
                 <p>
                   <strong>Provider Failures</strong>
@@ -925,7 +974,7 @@ export default function CatalystAgendaPage() {
                 <p>
                   <strong>Warnings</strong>
                   {" "}
-                  <span>{syncWarnings(lastSync).join(" ; ") || "—"}</span>
+                  <span>{syncWarnings(lastSync).map(agendaLimitationLabel).join(" ") || "—"}</span>
                 </p>
               )}
             </div>
@@ -1064,6 +1113,12 @@ export default function CatalystAgendaPage() {
                         onChange={(event) => setForm((value) => ({ ...value, source_reference: event.target.value }))}
                       />
                     </label>
+                    {action === "CREATE" && (form.separate_meeting || meetingNoticeKey(form)) && (
+                      <label>
+                        <span><Input type="checkbox" checked={form.separate_meeting ?? false}
+                          onChange={event => setForm(value => ({ ...value, separate_meeting: event.target.checked }))} /> Track as a Separate Meeting</span>
+                      </label>
+                    )}
                     <label className="agenda-textarea-field">
                       <span>Expected Question</span>
                       <Textarea rows={2} value={form.expected_question} onChange={(event) => setForm((value) => ({ ...value, expected_question: event.target.value }))} />
@@ -1168,6 +1223,9 @@ export default function CatalystAgendaPage() {
                       <span>Expected Version</span>
                       <Input value={form.expected_version} disabled />
                     </label>
+                    <label><span>Cancellation Notice Reference</span>
+                      <Input value={form.source_reference} maxLength={1000} onChange={event => setForm(value => ({ ...value, source_reference: event.target.value }))} />
+                    </label>
                     <label className="agenda-textarea-field">
                       <FieldLabel required>Cancellation Reason</FieldLabel>
                       <Textarea
@@ -1180,12 +1238,13 @@ export default function CatalystAgendaPage() {
                   </>
                 )}
               </div>
-              <div className="agenda-editor-actions">
-                <ActionButton busy={busy === action} onClick={() => { void executeAgendaAction(); }}>
+              <FormActions className="agenda-editor-actions">
+                <Button onClick={() => setFormVisible(false)}>Dismiss</Button>
+<ActionButton busy={busy === action} onClick={() => { void executeAgendaAction(); }} primary>
                   {action === "CREATE" ? "Create" : action === "REVISE" ? "Revise" : action === "LINK_OUTCOME" ? (form.outcome_occurred_at ? "Revise Outcome" : "Link Outcome") : "Cancel"}
                 </ActionButton>
-                <ActionButton tone="warning" onClick={() => setFormVisible(false)}>Dismiss</ActionButton>
-              </div>
+
+              </FormActions>
             </section>
           ) : null}
 
@@ -1198,7 +1257,7 @@ export default function CatalystAgendaPage() {
           </datalist>
 
           {filtered.length === 0 ? (
-            <Empty>No agenda items match current filters.</Empty>
+            <Empty>No agenda items match current filters. Missing items do not establish that no event is scheduled.</Empty>
           ) : (
             <div className="agenda-list">
               {filtered.map((group) => {
@@ -1208,6 +1267,7 @@ export default function CatalystAgendaPage() {
                 const sourceVendor = text(latest.source_vendor, text(latest.source_type, "USER_CONFIRMED"));
                 const sourceType = text(latest.source_type, "");
                 const sourceText = sourceType ? `${sourceType}/${sourceVendor}` : sourceVendor;
+                const isCninfo = sourceVendor.toLowerCase() === "cninfo";
                 const badge = classify(latest, nowMs);
                 const scope = group.scope;
                 const status = text(latest.status, "UPCOMING");
@@ -1217,13 +1277,15 @@ export default function CatalystAgendaPage() {
                 const linkedReportIds = [...asSingleStringList(latest.linked_report_id), ...asStringList(latest.linked_report_ids)];
                 const linkedEvidenceIds = [...asSingleStringList(latest.linked_evidence_id), ...asStringList(latest.linked_evidence_ids)];
                 const resolvedEvidenceIds = [...asSingleStringList(latest.resolved_evidence_id), ...asStringList(latest.resolved_evidence_ids)];
-                const windowText = (() => {
-                  const start = text(latest.window_start, "—");
-                  const end = text(latest.window_end, "—");
-                  if (start === "—" && end === "—") return "None";
-                  return `${start} → ${end}`;
-                })();
+                const windowText = agendaWindowLabel(latest);
                 const versions = historyById[group.agenda_item_id] ?? group.versions;
+                const instrumentId = text(latest.instrument_id, "");
+                const savedVersion = toNumber(latest.version);
+                const canReviewMeeting = latest.kind === "INVESTOR_EVENT" && savedVersion > 0 && (
+                  text(latest.upstream_event_key, "").startsWith(`cninfo-meeting:${instrumentId}:`) ||
+                  meetingNoticeKey({ kind: latest.kind, instrument_id: instrumentId,
+                    source_reference: text(latest.source_reference, "") })
+                );
 
                 return (
                   <article id={`agenda-${group.agenda_item_id}`} className="agenda-item" key={group.agenda_item_id}>
@@ -1243,21 +1305,31 @@ export default function CatalystAgendaPage() {
 
                     <div className="agenda-item-grid">
                       <div><span>Subject / Instrument</span><strong>{shortId(latest.subject_id)} / {shortId(latest.instrument_id)}</strong></div>
-                      <div><span>Window / Certainty</span><strong>{windowText}</strong><small>{text(latest.date_certainty, "UNKNOWN")}</small></div>
+                      <div><span>{isCninfo ? "Appointment Date / Certainty" : "Window / Certainty"}</span><strong>{windowText}</strong><small>{text(latest.date_certainty, "UNKNOWN")}</small></div>
                       <div><span>Scope</span><strong>{scope}</strong></div>
                       <div><span>Expected Question</span><strong>{text(latest.expected_question, "—")}</strong></div>
                       <div><span>Warnings</span><strong>{warnings.length > 0 ? warnings.join(", ") : "None"}</strong></div>
-                      <div><span>Limitations</span><strong>{limitations.length > 0 ? limitations.join(", ") : "None"}</strong></div>
+                      <div><span>Limitations</span><strong>{limitations.length > 0 ? limitations.map(agendaLimitationLabel).join(" ") : isCninfo ? "Current appointment page; see source coverage below." : "None"}</strong></div>
                       <div><span>Fiscal / Timezone</span><strong>{text(latest.fiscal_period, "—")} / {text(latest.timezone, "UTC")}</strong></div>
                       <div><span>Recorded</span><strong>{formatDate(latest.recorded_at)}</strong></div>
                     </div>
 
-                    <div className="agenda-item-grid">
-                      <div><span>Source</span><strong>{sourceText}</strong></div>
-                      <div><span>Status</span><strong>{status}</strong></div>
-                      <div><span>Revision Note</span><strong>{text(latest.revision_note, "—")}</strong></div>
-                      <div><span>Source Reference</span><strong>{text(latest.source_reference, "—")}</strong></div>
-                    </div>
+                    <DescriptionList columns={4} items={[
+                      { label: "Source", value: sourceText },
+                      { label: "Status", value: status },
+                      { label: "Revision Note", value: text(latest.revision_note, "—") },
+                      { label: "Source Reference", value: text(latest.source_reference, "—") },
+                      ...(isCninfo ? [
+                        { label: "First Locally Observed", value: text(latest.source_visible_at, "—"), detail: "This saved version; not the source publication time." },
+                        { label: "Last Verified", value: text(latest.last_verified_at, "—") },
+                        { label: "Source Coverage", value: "Current page · Up to four recent report periods", detail: "No historical vintage or complete appointment revision history. Local versions preserve only observed changes." },
+                      ] : []),
+                    ]} />
+                    {canReviewMeeting && <MeetingNoticeReview
+                      key={`${group.agenda_item_id}:${savedVersion}`}
+                      itemId={group.agenda_item_id}
+                      version={savedVersion}
+                    />}
                     {statusIsOccurred ? (
                       <div className="agenda-item-grid">
                         <div><span>Outcome Occurred</span><strong>{formatDate(latest.outcome_occurred_at)}</strong></div>
@@ -1269,7 +1341,7 @@ export default function CatalystAgendaPage() {
                       </div>
                     ) : null}
 
-                    <div className="agenda-item-actions">
+                    <ActionGroup className="agenda-item-actions" align="end">
                       {statusIsUpcoming ? (
                         <>
                           <ActionButton onClick={() => { beginRevise(group); }}>Revise</ActionButton>
@@ -1278,7 +1350,10 @@ export default function CatalystAgendaPage() {
                         </>
                       ) : null}
                       {statusIsOccurred ? (
-                        <ActionButton onClick={() => { beginLinkOutcome(group); }}>Revise Outcome</ActionButton>
+                        <>
+                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>Revise Outcome</ActionButton>
+                          <ActionButton onClick={() => { openImpact(latest); }}>Review Outcome Impact</ActionButton>
+                        </>
                       ) : null}
                       <ActionButton
                         busy={historyLoading === group.agenda_item_id}
@@ -1286,7 +1361,7 @@ export default function CatalystAgendaPage() {
                       >
                         Load Version History
                       </ActionButton>
-                    </div>
+                    </ActionGroup>
 
                     <Disclosure className="agenda-versions" title={`Version History (${Math.max(versions.length - 1, 0)})`} variant="compact">
                       {versions.length <= 1 ? (
@@ -1295,7 +1370,8 @@ export default function CatalystAgendaPage() {
                         <ul>
                           {versions.slice(1).map((versionItem) => (
                             <li key={`${text(versionItem.agenda_item_id)}-${text(versionItem.version, "0")}-${text(versionItem.recorded_at)}`}>
-                              v{text(versionItem.version)} · {text(versionItem.status, "UPCOMING")} · {formatDate(versionItem.recorded_at)} · window {text(versionItem.window_start, "—")} → {text(versionItem.window_end, "—")}
+                              {impactBinding(versionItem) && <Button onClick={() => openImpact(versionItem)}>Review v{text(versionItem.version)} Impact</Button>}
+                              v{text(versionItem.version)} · {text(versionItem.status, "UPCOMING")} · {formatDate(versionItem.recorded_at)} · {agendaWindowLabel(versionItem)}
                             </li>
                           ))}
                         </ul>

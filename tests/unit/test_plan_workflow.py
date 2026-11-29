@@ -222,3 +222,83 @@ def test_dependency_read_keeps_old_binding_and_reports_changed_thesis_and_condit
     degraded = service.get(plan.subject_id, plan.plan_id, 2)
     assert degraded["coverage"]["unavailable"] and not degraded["monitors_available"]
     assert "do not disclose" not in str(degraded)
+
+
+def test_monitor_review_reads_exact_old_plan_and_keeps_reference_instrument_distinct():
+    current = plan_fixture()
+    old = replace(current, version=1, notes="Exact historical intent", stop_price=None)
+    monitor = replace(
+        monitor_fixture(old), primary_instrument_id="equity:US:REFERENCE"
+    )
+    uow = MagicMock()
+    uow.__enter__.return_value = uow
+    uow.trade_plans.get_version.return_value = old
+    uow.trade_plans.get_current_by_subject.return_value = current
+    monitors = repository(monitor)
+    service = PlanWorkflowQueryService(lambda: uow, monitors, FixedClock(NOW))
+    result = service.review(old.subject_id, old.plan_id, 1, monitor.monitor_id, 1)
+    assert result["plan"]["notes"] == "Exact historical intent"
+    assert result["plan"]["stop_price"] is None
+    assert result["plan"]["instrument_id"] == old.instrument_id
+    assert result["monitor"]["primary_instrument_id"] == "equity:US:REFERENCE"
+    assert result["current_plan"]["version"] == 2
+    assert result["is_current"] is False and result["execution_effect"] is False
+    assert "idempotency_key" not in result["plan"]
+    uow.trade_plans.get_version.assert_called_once_with(old.plan_id, 1)
+    uow.commit.assert_not_called()
+    monitors.append_version.assert_not_called()
+
+    uow.trade_plans.get_current_by_subject.return_value = old
+    assert service.review(old.subject_id, old.plan_id, 1, monitor.monitor_id, 1)["is_current"]
+    uow.trade_plans.get_current_by_subject.return_value = None
+    missing_current = service.review(old.subject_id, old.plan_id, 1, monitor.monitor_id, 1)
+    assert missing_current["current_plan"] is None
+
+
+@pytest.mark.parametrize("source, failure", [
+    (source, failure)
+    for source in ("plan", "monitor", "current")
+    for failure in ("missing", "wrong_scope", "future", "wrong_identity", "wrong_version")
+    if source != "current" or failure in {"wrong_scope", "future"}
+])
+def test_monitor_plan_review_fails_closed_on_missing_or_mismatched_source(source, failure):
+    plan = plan_fixture()
+    monitor = monitor_fixture(plan)
+    original = monitor if source == "monitor" else plan
+    changes = {
+        "wrong_scope": {"subject_id": "case_00000000-0000-7000-8000-000000000099"},
+        "future": {"created_at": NOW + timedelta(seconds=1)},
+        "wrong_identity": {
+            "monitor_id" if source == "monitor" else "plan_id":
+                f"{'monitor' if source == 'monitor' else 'trade_plan'}"
+                "_00000000-0000-7000-8000-000000000099"
+        },
+        "wrong_version": {"version": 99},
+    }
+    invalid = None if failure == "missing" else replace(original, **changes[failure])
+    uow = MagicMock()
+    uow.__enter__.return_value = uow
+    uow.trade_plans.get_version.return_value = invalid if source == "plan" else plan
+    uow.trade_plans.get_current_by_subject.return_value = invalid if source == "current" else plan
+    monitors = repository(monitor)
+    monitors.get_version.return_value = invalid if source == "monitor" else monitor
+    service = PlanWorkflowQueryService(lambda: uow, monitors, FixedClock(NOW))
+    with pytest.raises(DataContractError):
+        service.review(
+            plan.subject_id, plan.plan_id, plan.version, monitor.monitor_id, monitor.version
+        )
+    uow.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("change", [
+    {"trade_plan_id": "trade_plan_00000000-0000-7000-8000-000000000099"},
+    {"trade_plan_version": 99},
+])
+def test_monitor_plan_review_refuses_other_bound_plan(change):
+    plan = plan_fixture()
+    monitor = replace(monitor_fixture(plan), **change)
+    uow_factory = MagicMock()
+    service = PlanWorkflowQueryService(uow_factory, repository(monitor), FixedClock(NOW))
+    with pytest.raises(DataContractError):
+        service.review(plan.subject_id, plan.plan_id, plan.version, monitor.monitor_id, 1)
+    uow_factory.assert_not_called()

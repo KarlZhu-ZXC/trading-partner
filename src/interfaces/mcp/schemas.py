@@ -671,7 +671,9 @@ class DecisionRecordAppendInput(BaseModel):
         "strategy_version",
     )
     @classmethod
-    def _nonblank_stripped(cls, value: str) -> str:
+    def _nonblank_stripped(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         stripped = value.strip()
         if not stripped:
             raise ValueError("field must be non-blank")

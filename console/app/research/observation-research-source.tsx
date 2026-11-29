@@ -1,16 +1,17 @@
 "use client";
 
 import { textTrimmed as text } from "../lib/coerce";
-
 import type { ObservationResearchSeed } from "../lib/observation-research-draft";
-import { Badge, Card, Disclosure, ErrorNote, formatDate, shortId } from "../components/ui";
+import { ActionGroup, Badge, Card, Disclosure, ErrorNote, formatDate, shortId } from "../components/ui";
 import { Button } from "../components/ui/controls";
+import { OriginalNoteDisclosure } from "../components/original-note-reader";
 
 type ObservationResearchSourceProps = {
   seed: ObservationResearchSeed | null;
   subjectInstrumentId: string;
   thesisEditorOpen: boolean;
   planEditorOpen: boolean;
+  noteInEditor?: boolean;
   actionsDisabled?: boolean;
   onUseThesis: () => void;
   onUsePlan: () => void;
@@ -21,6 +22,7 @@ export function ObservationResearchSource({
   subjectInstrumentId,
   thesisEditorOpen,
   planEditorOpen,
+  noteInEditor = false,
   actionsDisabled = false,
   onUseThesis,
   onUsePlan,
@@ -29,16 +31,21 @@ export function ObservationResearchSource({
   const sourceInstrumentId = text(seed.source.instrument_id, "");
   const instrumentMatches = Boolean(sourceInstrumentId && subjectInstrumentId && sourceInstrumentId === subjectInstrumentId);
   const canImport = Boolean(seed.ready && instrumentMatches && !actionsDisabled);
+  const full = seed.source.coverage === "FULL";
+  const canDraft = (full || seed.ready) && instrumentMatches && !actionsDisabled;
   const fullReviewText = "fullReviewText" in seed && typeof seed.fullReviewText === "string" ? seed.fullReviewText : "";
   return (
-    <Card className="research-observation-source" kicker="REVIEW SOURCE" title="Observation Review Carryover">
+    <Card className="research-observation-source" kicker="REVIEW SOURCE" title="Create Thesis from Note">
       <div className="research-observation-source-meta">
         <div><span>Source Note</span><strong>{text(seed.source.title, "Untitled Note")}</strong><small>{shortId(seed.source.note_revision_id)} · v{seed.source.note_version} · {formatDate(seed.source.observed_at)}</small></div>
         <div><span>Analysis</span><strong>{text(seed.source.analysis_kind, "Unavailable")}</strong><small>{text(seed.source.model, "Model unavailable")} · {text(seed.source.provider, "Provider unavailable")}</small></div>
         <Badge value={instrumentMatches ? "INSTRUMENT MATCH" : "INSTRUMENT CHECK REQUIRED"} tone={instrumentMatches ? "good" : "warn"} />
       </div>
       {!instrumentMatches ? <ErrorNote>Imported fields are disabled until the Research Subject primary Instrument exactly matches {sourceInstrumentId || "the source Instrument"}.</ErrorNote> : null}
-      {!seed.ready ? <ErrorNote>Parsed review content is unavailable. Only source metadata is shown; write your own Thesis and Plan text.</ErrorNote> : null}
+      {!seed.ready && <p>{full
+        ? "Review the original note and write your judgment in the Thesis editor."
+        : "A complete note is required to start a Thesis from this source."}</p>}
+      {full && !noteInEditor && <OriginalNoteDisclosure key={seed.source.note_revision_id} revision={seed.source.note_revision_id} />}
       {seed.ready ? <>
         <section className="research-observation-source-section">
           <header><strong>USER Thesis Preview</strong><small>Editable seed; no candidate is submitted automatically.</small></header>
@@ -49,10 +56,15 @@ export function ObservationResearchSource({
         {fullReviewText ? <Disclosure className="research-observation-source-details" title="Parsed Review Details" variant="compact"><pre>{fullReviewText}</pre></Disclosure> : null}
       </> : null}
       {seed.warnings.length > 0 ? <div className="research-observation-source-warnings"><strong>Source Warnings</strong>{seed.warnings.map((warning, index) => <p key={`${warning}-${index}`}>{warning}</p>)}</div> : null}
-      <div className="research-observation-source-actions">
-        <Button type="button" disabled={!canImport || thesisEditorOpen} onClick={onUseThesis}>{thesisEditorOpen ? "Thesis Editor Open" : "Use Review in Thesis"}</Button>
-        <Button type="button" disabled={!canImport || planEditorOpen} onClick={onUsePlan}>{planEditorOpen ? "Plan Editor Open" : "Use Review in Plan Draft"}</Button>
-      </div>
+      <ActionGroup className="research-observation-source-actions">
+        <Button type="button" disabled={!canDraft || thesisEditorOpen} onClick={onUseThesis}>
+          {thesisEditorOpen ? "Thesis Editor Open" : seed.ready ? "Use Review in Thesis" : "Draft Thesis from Note"}
+        </Button>
+        <Disclosure title="Optional Trade Plan" variant="compact">
+          <p>Use this when you want to specify position size, budget and execution conditions.</p>
+          <Button type="button" disabled={!canImport || planEditorOpen} onClick={onUsePlan}>{planEditorOpen ? "Plan Editor Open" : "Use Review in Plan Draft"}</Button>
+        </Disclosure>
+      </ActionGroup>
     </Card>
   );
 }

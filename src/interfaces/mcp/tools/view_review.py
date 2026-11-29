@@ -125,7 +125,10 @@ def build_view_review_adapters(container: ApplicationContainer) -> SimpleNamespa
     ) -> dict[str, Any]:
         """Read the latest confirmed view derived from exact Decision provenance."""
         try:
-            return success(container.services.view_reviews.current(subject_id))
+            view = container.services.view_reviews.current(subject_id)
+            if view is None:
+                return success({"subject_id": subject_id.strip(), "status": "NO_CONFIRMED_VIEW"})
+            return success(view)
         except Exception as exc:  # noqa: BLE001 - return typed/redacted Tool Envelope
             return _unexpected_failure(container, exc)
 

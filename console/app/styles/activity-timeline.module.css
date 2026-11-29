@@ -1,0 +1,18 @@
+.root { display:grid; gap:var(--space-6); min-width:0; container:activity-timeline / inline-size; }
+.day { display:grid; grid-template-columns:125px minmax(0,1fr); gap:var(--space-4); }
+.day > h3 { color:var(--muted); font-size:var(--text-label); font-weight:600; padding-top:var(--space-3); margin:0; }
+.events { list-style:none; padding:0; margin:0; display:grid; gap:var(--space-3); }
+.events > li { position:relative; display:grid; grid-template-columns:32px minmax(0,1fr); gap:var(--space-3); }
+.events > li:not(:last-child)::after { content:""; position:absolute; top:36px; bottom:calc(var(--space-3) * -1); left:15px; border-left:1px solid var(--line-strong); }
+.marker { width:32px; height:32px; padding:7px; color:var(--accent); background:var(--active-bg); border-radius:var(--radius-control); margin-top:var(--space-2); }
+.events > li > article { min-width:0; border:1px solid var(--line); border-radius:var(--radius-panel); background:var(--surface-subtle); padding:var(--space-4); }
+.events > li > article > header { display:flex; align-items:start; justify-content:space-between; gap:var(--space-3); }
+.events > li > article > header h4 { margin:6px 0 0; font-size:15px; font-weight:600; line-height:1.5; overflow-wrap:anywhere; }
+.events > li > article > header time { color:var(--muted); font-size:var(--text-label); white-space:nowrap; }
+.content { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-3); margin-top:var(--space-3); color:var(--muted); font-size:var(--text-body); line-height:1.6; overflow-wrap:anywhere; }
+.content > p { margin:0; white-space:pre-wrap; }
+.content > button { justify-self:start; }
+@container activity-timeline (max-width:700px) { .day { grid-template-columns:minmax(0,1fr); gap:var(--space-2); }.events > li > article > header { flex-direction:column; }.events > li > article { padding:var(--space-3); }.events > li { grid-template-columns:24px minmax(0,1fr); gap:var(--space-2); }.marker { width:24px; height:24px; padding:4px; }.events > li:not(:last-child)::after { left:11px; } }
+
+.events > li > article:has(> button[aria-expanded]) { padding:0; }
+.events > li > article:has(> button[aria-expanded]) > .content { margin-top:0; padding:var(--space-4); }

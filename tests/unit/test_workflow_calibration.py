@@ -174,6 +174,7 @@ def test_followup_exact_question_round_trip_conflict_scope_and_idempotency(tmp_p
     uow.subjects.get.return_value.primary_instrument_id = "equity:US:TEST"
     saved = service.review(request)
     assert saved.ok
+    assert saved.data.idempotency_key == request.idempotency_key
     assert service.detail(run.run_id).run_id == run.run_id
     assert service.review_receipt(run.run_id, "missing-key") is None
     assert (
@@ -188,7 +189,7 @@ def test_followup_exact_question_round_trip_conflict_scope_and_idempotency(tmp_p
     assert row.finding_reviews[0].question_version == 1
     question.version = 2
     duplicate = service.review(request)
-    assert duplicate.ok and duplicate.data.review_id == saved.data.review_id
+    assert duplicate.ok and duplicate.data == saved.data
     assert len(repository.list_reviews(run.run_id)) == 1
     different = request.model_copy(
         update={

@@ -32,6 +32,79 @@ class PlanWorkflowQueryService:
         self._monitors = monitors
         self._clock = clock
 
+    def version_reason(self, subject_id: str, plan_id: str, version: int) -> dict[str, Any]:
+        with self._uow() as uow:
+            rows = uow.trade_plans.version_notes(
+                subject_id, plan_id, after_version=version - 1, limit=1, as_of=self._clock.now(),
+            )
+        if not rows or (rows[0].subject_id, rows[0].plan_id, rows[0].version) != (
+            subject_id, plan_id, version,
+        ):
+            raise DataContractError("Exact Trade Plan version is unavailable")
+        return rows[0].model_dump(include={"subject_id", "plan_id", "version", "proposal_reason"})
+
+    def review(
+        self, subject_id: str, plan_id: str, version: int,
+        monitor_id: str, monitor_version: int,
+    ) -> dict[str, Any]:
+        """Read one immutable Plan without replacing it with the current intent."""
+        now = self._clock.now()
+        monitor = self._monitors.get_version(monitor_id, monitor_version)
+        if (
+            monitor is None
+            or monitor.monitor_id != monitor_id
+            or monitor.version != monitor_version
+            or monitor.subject_id != subject_id
+            or monitor.trade_plan_id != plan_id
+            or monitor.trade_plan_version != version
+            or monitor.created_at > now
+        ):
+            raise DataContractError("Exact Monitor binding is unavailable for this scope")
+        with self._uow() as uow:
+            uow.subjects.get(subject_id)
+            plan = uow.trade_plans.get_version(plan_id, version)
+            if (
+                plan is None
+                or plan.plan_id != plan_id
+                or plan.version != version
+                or plan.subject_id != subject_id
+                or plan.created_at > now
+            ):
+                raise DataContractError("Exact Trade Plan version is unavailable for this scope")
+            current = uow.trade_plans.get_current_by_subject(subject_id)
+            if current is not None and (
+                current.subject_id != subject_id or current.created_at > now
+            ):
+                raise DataContractError("Current Trade Plan scope is unavailable")
+        return {
+            "subject_id": subject_id,
+            "plan_id": plan_id,
+            "plan_version": version,
+            "as_of": now,
+            "monitor": {
+                "monitor_id": monitor.monitor_id,
+                "version": monitor.version,
+                "primary_instrument_id": monitor.primary_instrument_id,
+            },
+            "plan": {
+                **{field: getattr(plan, field) for field in _PLAN_FIELDS},
+                "plan_id": plan.plan_id,
+                "version": plan.version,
+                "subject_id": plan.subject_id,
+                "created_at": plan.created_at,
+                "confirmed_by": plan.confirmed_by,
+                "conditions": [asdict(condition) for condition in plan.conditions],
+            },
+            "current_plan": {
+                "plan_id": current.plan_id,
+                "version": current.version,
+                "status": current.status,
+            } if current is not None else None,
+            "is_current": current is not None
+            and (current.plan_id, current.version) == (plan_id, version),
+            "execution_effect": False,
+        }
+
     def get(self, subject_id: str, plan_id: str, version: int) -> dict[str, Any]:
         now = self._clock.now()
         with self._uow() as uow:

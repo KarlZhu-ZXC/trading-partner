@@ -56,9 +56,12 @@ from infrastructure.providers.common.rate_limiter import ProviderRateLimiter
 from infrastructure.providers.cross_asset.cme_public_client import CmePublicAdapter
 from infrastructure.providers.cross_asset.dce_official_client import DceOfficialAdapter
 from infrastructure.providers.cross_asset.dukascopy_client import DukascopySpotAdapter
+from infrastructure.providers.cross_asset.dukascopy_node_bridge import DukascopyNodeTransport
+from infrastructure.providers.cross_asset.ecb_reference_rates import EcbReferenceReader
 from infrastructure.providers.cross_asset.ig_weekend_gold import (
     IGWeekendGoldApifyAdapter,
 )
+from infrastructure.providers.cross_asset.journal_fx import JournalFxReader
 from infrastructure.providers.cross_asset.weekend_reference import (
     BinancePaxgUsdcWeekendAdapter,
     HyperliquidClUsdcWeekendAdapter,
@@ -68,10 +71,12 @@ from infrastructure.providers.llm.routed import LLMResilienceController
 from infrastructure.providers.moomoo_rate_limiter import MoomooOpenDRateLimiter
 from infrastructure.providers.registry import VendorRegistry
 from infrastructure.providers.router_engine import ProviderRouterEngine
+from infrastructure.providers.us.alpaca_execution_quotes import AlpacaExecutionQuotes
 from infrastructure.providers.us.alpha_vantage_research import AlphaVantageResearchAdapter
 from infrastructure.providers.us.eastmoney_futures import EastmoneyMetalFuturesAdapter
 from infrastructure.providers.us.fred import FredMacroAdapter
 from infrastructure.providers.us.moomoo_community import MoomooCommunityHeatAdapter
+from infrastructure.providers.us.moomoo_execution_prices import MoomooExecutionPrices
 from infrastructure.providers.us.moomoo_overnight import (
     MoomooOpenDMarketAdapter,
     MoomooOvernightQuoteAdapter,
@@ -113,6 +118,12 @@ class ProviderInfrastructure:
     owned_cross_asset_transport: HttpTransport | None
     cme_public: CmePublicAdapter
     dce_official: DceOfficialAdapter
+    alpha_vantage: AlphaVantageResearchAdapter
+    alpaca_execution_quotes: AlpacaExecutionQuotes | None
+    moomoo_execution_prices: MoomooExecutionPrices | None
+    sec_research: SECResearchAdapter
+    journal_fx: JournalFxReader
+    ecb_reference: EcbReferenceReader
     dukascopy: DukascopySpotAdapter
     commodity_spot: CommoditySpotProvider
     schwab_account: SchwabAccountAdapter
@@ -333,8 +344,22 @@ def build_provider_infrastructure(
         enabled=True,
         timeout_seconds=market_timeout,
     )
+    dukascopy_transport: HttpTransport = cross_asset_transport
+    if (
+        overrides.a_share_transport is None
+        and (
+            settings.runtime_data_root
+            / "state/dukascopy-node/node_modules/dukascopy-node/package.json"
+        ).is_file()
+    ):
+        dukascopy_transport = DukascopyNodeTransport(
+            cross_asset_transport,
+            runtime_root=settings.runtime_root,
+            proxy_url=settings.provider_proxy_url,
+            max_response_bytes=settings.http_max_response_bytes,
+        )
     dukascopy = DukascopySpotAdapter(
-        cross_asset_transport,
+        dukascopy_transport,
         clock=clock,
         enabled=settings.dukascopy_enabled,
         api_key=settings.dukascopy_api_key,
@@ -378,28 +403,24 @@ def build_provider_infrastructure(
     registry.register(VendorId.IG_WEEKEND_GOLD, ig_weekend_gold)
     registry.register(VendorId.BINANCE, paxg_weekend)
     registry.register(VendorId.HYPERLIQUID, oil_weekend)
-    registry.register(
-        VendorId.ALPHA_VANTAGE,
-        AlphaVantageResearchAdapter(
-            a_share_transport,
-            api_keys=settings.alpha_vantage_api_keys,
-            clock=clock,
-            enabled=settings.alpha_vantage_enabled,
-            timeout_seconds=market_timeout,
-            max_fresh_seconds=settings.us_max_fresh_seconds,
-            max_delayed_seconds=settings.us_max_delayed_seconds,
-        ),
+    alpha_vantage = AlphaVantageResearchAdapter(
+        a_share_transport,
+        api_keys=settings.alpha_vantage_api_keys,
+        clock=clock,
+        enabled=settings.alpha_vantage_enabled,
+        timeout_seconds=market_timeout,
+        max_fresh_seconds=settings.us_max_fresh_seconds,
+        max_delayed_seconds=settings.us_max_delayed_seconds,
     )
-    registry.register(
-        VendorId.SEC_EDGAR,
-        SECResearchAdapter(
-            a_share_transport,
-            clock=clock,
-            enabled=settings.sec_edgar_enabled,
-            sec_user_agent=settings.sec_user_agent,
-            timeout_seconds=settings.provider_timeout_default_seconds,
-        ),
+    registry.register(VendorId.ALPHA_VANTAGE, alpha_vantage)
+    sec_research = SECResearchAdapter(
+        a_share_transport,
+        clock=clock,
+        enabled=settings.sec_edgar_enabled,
+        sec_user_agent=settings.sec_user_agent,
+        timeout_seconds=settings.provider_timeout_default_seconds,
     )
+    registry.register(VendorId.SEC_EDGAR, sec_research)
     registry.register(
         VendorId.FRED,
         FredMacroAdapter(
@@ -591,6 +612,25 @@ def build_provider_infrastructure(
         owned_cross_asset_transport=owned_cross_asset_transport,
         cme_public=cme_public,
         dce_official=dce_official,
+        alpha_vantage=alpha_vantage,
+        alpaca_execution_quotes=(
+            AlpacaExecutionQuotes(
+                cross_asset_transport, settings.alpaca_quote_key_id,
+                settings.alpaca_quote_secret_key, settings.provider_timeout_market_seconds,
+            ) if settings.alpaca_quote_key_id and settings.alpaca_quote_secret_key else None
+        ),
+        moomoo_execution_prices=(
+            MoomooExecutionPrices(settings.moomoo_host, settings.moomoo_port, clock, moomoo_limiter)
+            if settings.moomoo_overnight_quote_enabled or "MOOMOO" in settings.holdings_sources
+            else None
+        ),
+        sec_research=sec_research,
+        journal_fx=JournalFxReader(
+            cross_asset_transport, clock, settings.provider_timeout_market_seconds
+        ),
+        ecb_reference=EcbReferenceReader(
+            cross_asset_transport, clock, settings.provider_timeout_market_seconds,
+        ),
         dukascopy=dukascopy,
         commodity_spot=commodity_spot,
         schwab_account=schwab_account,

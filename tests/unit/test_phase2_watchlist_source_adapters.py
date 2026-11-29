@@ -68,7 +68,7 @@ class _FakeMoomooContext:
                     continue
                 rows.append({"code": code, "name": "Manual", "stock_type": "STOCK"})
             return 0, "success"
-        if op == "DEL":
+        if op == "MOVE_OUT":
             for code in codes:
                 self.memberships[group_name] = [
                     row for row in self.memberships[group_name] if row["code"] != code
@@ -228,7 +228,11 @@ async def test_moomoo_adapter_add_remove_additional_verification() -> None:
     # Post-add verification request (must remain; do not drop to dodge rate limits).
     refreshed = await adapter.list_memberships("Favorites")
     assert any(m.provider_code == "US.MSFT" for m in refreshed)
+    context.memberships["My List"] = [
+        {"code": "US.MSFT", "name": "Microsoft", "stock_type": "STOCK"}
+    ]
     removed = await adapter.remove_membership(group_name="Favorites", provider_code="US.MSFT")
+    assert context.memberships["My List"][0]["code"] == "US.MSFT"
     assert removed.provider_code == "US.MSFT"
     # Post-remove verification request (must remain).
     after = await adapter.list_memberships("Favorites")
@@ -239,7 +243,7 @@ async def test_moomoo_adapter_add_remove_additional_verification() -> None:
     assert context.calls.count("get_user_security_group") == 4
     assert context.calls.count(("get_user_security", "Favorites")) == 6
     assert ("modify_user_security", "Favorites", "ADD", ("US.MSFT",)) in context.calls
-    assert ("modify_user_security", "Favorites", "DEL", ("US.MSFT",)) in context.calls
+    assert ("modify_user_security", "Favorites", "MOVE_OUT", ("US.MSFT",)) in context.calls
 
 
 @pytest.mark.asyncio

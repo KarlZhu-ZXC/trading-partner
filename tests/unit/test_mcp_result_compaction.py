@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
+from pydantic_core import to_json
 
 from application.dto.attention import AttentionQueryInput
-from interfaces.mcp.server import create_capability_registry
+from application.dto.behavior import BehaviorSummaryDTO
+from domain.behavior.calculator import BehaviorSummaryCalculator
+from interfaces.mcp.server import create_capability_registry, create_mcp_server
 from interfaces.mcp.validation import closed_variant_invalid_details, tool_input_invalid_envelope
 from interfaces.shared.result_compaction import (
     CANONICAL_RESULT_MAX_BYTES,
@@ -91,6 +95,143 @@ async def test_fastmcp_call_tool_uses_the_same_compactor() -> None:
     assert payload["_truncated"] is True
     assert payload["ok"] is True
     assert payload["compaction"] == "monitor_read_dashboard_v1"
+
+
+@pytest.mark.asyncio
+async def test_behavior_totals_and_exact_samples_survive_the_mcp_budget() -> None:
+    end = datetime(2026, 8, 17, 12, tzinfo=UTC)
+    dto = BehaviorSummaryDTO.from_domain(BehaviorSummaryCalculator().calculate((), (), end=end))
+    data = dto.model_dump(mode="json")
+    eligible = [f"cycle_{index:06d}" for index in range(140)]
+    excluded = [f"cycle_excluded_{index:03d}" for index in range(32)]
+    data["win_rate"].update(
+        numerator=70, denominator=140, value="0.5", excluded_count=32,
+        cycle_ids=eligible[:70], eligible_cycle_ids=eligible, excluded_cycle_ids=excluded,
+        exclusion_reasons=["CYCLE_COST_BASIS_REBASED"],
+        excluded_cycles_by_reason={"CYCLE_COST_BASIS_REBASED": excluded},
+    )
+    envelope = {**_huge_envelope(), "data": data}
+    container = _container()
+    container.context = SimpleNamespace(
+        id_generator=SimpleNamespace(new=lambda _: "req_test"),
+        clock=SimpleNamespace(now=lambda: end),
+        secret_redactor=SimpleNamespace(
+            redact_text=lambda text: text, redact_mapping=lambda mapping: mapping,
+        ),
+    )
+    coordinator = container.services.account_transactions
+    coordinator.get_behavior_summary.return_value.model_dump.return_value = envelope
+    registry = create_capability_registry(container)
+    request = {"operation": "behavior_summary"}
+    totals = await registry.invoke("portfolio_get", {"request": request})
+    assert totals["data"]["metric_evidence_paged"] is True
+    assert totals["data"]["win_rate"]["denominator"] == 140
+    assert totals["data"]["win_rate"]["exclusion_reasons"] == ["CYCLE_COST_BASIS_REBASED"]
+    assert len(encode_result(totals)) <= CANONICAL_RESULT_MAX_BYTES
+    server = create_mcp_server(container)
+    content = await server.call_tool("capability_read", {
+        "tool": "portfolio_get", "arguments": {"request": request},
+    })
+    assert json.loads(content[0].text)["data"]["win_rate"] == totals["data"]["win_rate"]
+    assert len(content[0].text.encode()) <= MCP_TEXT_CONTENT_MAX_BYTES
+
+    request["metric"] = "win_rate"
+    page = await registry.invoke("portfolio_get", {"request": request})
+    first_cursor = page["data"]["next_cursor"]
+    rows = []
+    while True:
+        assert page["ok"], page.get("errors")
+        facts = page["data"]
+        assert len(to_json(page, indent=2)) <= MCP_TEXT_CONTENT_MAX_BYTES
+        assert facts["offset"] == len(rows)
+        assert facts["metric"]["value"] == "0.5"
+        rows += facts["evidence"]
+        if not facts["next_cursor"]:
+            assert len(rows) == facts["evidence_count"]
+            break
+        page = await registry.invoke(
+            "portfolio_get", {"request": {**request, "cursor": facts["next_cursor"]}},
+        )
+    assert coordinator.get_behavior_summary.call_args.args[0].end == end
+    assert [row["value"] for row in rows if row["field"] == "eligible_cycle_ids"] == eligible
+    assert [row["value"] for row in rows if row["field"] == "excluded_cycles_by_reason"] == excluded
+
+    data["win_rate"]["eligible_cycle_ids"][0] = "cycle_replaced"
+    stale = await registry.invoke(
+        "portfolio_get", {"request": {**request, "cursor": first_cursor}},
+    )
+    assert stale["errors"][0]["details"]["code"] == "BEHAVIOR_EVIDENCE_CURSOR_STALE"
+
+
+@pytest.mark.asyncio
+async def test_behavior_pages_individual_sources_with_a_non_utc_cutoff() -> None:
+    end = datetime(2026, 8, 17, 12, tzinfo=timezone(timedelta(hours=8)))
+    data = BehaviorSummaryDTO.from_domain(
+        BehaviorSummaryCalculator().calculate((), (), end=end),
+    ).model_dump(mode="json")
+    subjects = [f"subject_{i:04d}" for i in range(100)]
+    decisions = [{
+        "decision_id": f"decision_{i:04d}", "subject_id": subjects[i % len(subjects)],
+        "decided_at": "2026-07-01T00:00:00Z", "recorded_at": "2026-07-01T00:00:01Z",
+        "contributes": True,
+    } for i in range(149)]
+    source = {"opening_fill_at": "2026-07-01T00:00:05Z", "decisions": decisions, "review_flags": []}
+    data["pre_fill_decision_coverage"]["pre_fill_evidence"] = {"cycle_1": source}
+    plans = [{"plan_id": "plan_1", "plan_version": i} for i in range(1, 23)]
+    data["plan_coverage"]["plan_coverage_evidence"] = {"cycle_1": plans, "cycle_2": []}
+    container = _container()
+    container.context = SimpleNamespace(
+        id_generator=SimpleNamespace(new=lambda _: "req_test"),
+        clock=SimpleNamespace(now=lambda: end),
+        secret_redactor=SimpleNamespace(
+            redact_text=lambda text: text, redact_mapping=lambda mapping: mapping,
+        ),
+    )
+
+    def summary(request):
+        cohort = {**data["cohort"], "end": request.end.isoformat(),
+                  "subject_ids": list(request.subject_ids)}
+        return SimpleNamespace(model_dump=lambda **_: _huge_envelope() | {
+            "data": {**data, "cohort": cohort},
+        })
+
+    container.services.account_transactions.get_behavior_summary.side_effect = summary
+    registry = create_capability_registry(container)
+    request = {"operation": "behavior_summary", "metric": "pre_fill_decision_coverage",
+               "end": end.isoformat(), "subject_ids": subjects}
+    rows = []
+    while True:
+        page = await registry.invoke("portfolio_get", {"request": request})
+        assert page["ok"], page.get("errors")
+        assert len(to_json(page, indent=2)) <= MCP_TEXT_CONTENT_MAX_BYTES
+        facts = page["data"]
+        assert facts["offset"] == len(rows)
+        assert facts["cohort"]["subject_ids"] == subjects
+        rows += facts["evidence"]
+        if not facts["next_cursor"]:
+            break
+        request.pop("end", None)
+        request["cursor"] = facts["next_cursor"]
+    assert rows[0] == {"field": "pre_fill_evidence", "key": "cycle_1",
+                       "value": {**source, "decisions": []}}
+    expected = [{**item, "case_id": item["subject_id"]} for item in decisions]
+    for item in expected:
+        item.pop("subject_id")
+    assert [row["value"] for row in rows if row["field"] == "pre_fill_decision"] == expected
+
+    request.update(metric="plan_coverage", end=end.isoformat())
+    request.pop("cursor")
+    verified_plans = {"cycle_1": [], "cycle_2": []}
+    while True:
+        result = await registry.invoke("portfolio_get", {"request": request})
+        assert result["ok"]
+        page = result["data"]
+        for row in page["evidence"]:
+            verified_plans[row["key"]].extend(row["value"])
+        if not page["next_cursor"]:
+            break
+        request["cursor"] = page["next_cursor"]
+    assert verified_plans == {"cycle_1": plans, "cycle_2": []}
 
 
 def test_compact_mcp_result_leaves_image_blocks_untouched() -> None:

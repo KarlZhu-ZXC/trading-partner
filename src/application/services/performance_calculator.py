@@ -9,11 +9,19 @@ facts prove the required boundaries.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, localcontext
 
+from application.services.account_cash_flow_coverage import (
+    UNCLASSIFIED_CASH_WARNING,
+    has_unverified_external_flow,
+    is_cash_transfer,
+    transfer_subtotal,
+)
+from domain.common.enums import VendorId
 from domain.performance.enums import PerformanceComputationStatus, PerformanceStatus
 from domain.performance.models import CyclePerformance, DailyEquityPoint, PerformanceSeries
 from domain.portfolio.enums import (
@@ -29,26 +37,35 @@ from domain.portfolio.models import (
 )
 
 _SECONDS_PER_YEAR = 365.0 * 24.0 * 60.0 * 60.0
-_XIRR_ALGORITHM_VERSION = "performance_returns_v1"
 
 
 @dataclass(frozen=True, slots=True)
-class _Flow:
-    transaction: AccountTransaction
+class ReturnValuation:
+    """A calculation input, including valuations expressed in a reference currency."""
+    valuation_at: datetime
+    currency: str
+    equity_value: Decimal | None
+    net_external_cash_flow_since_previous: Decimal | None
+    warning_codes: tuple[str, ...]
 
-    @property
-    def at(self) -> datetime:
-        return self.transaction.occurred_at
 
-    @property
-    def amount(self) -> Decimal:
-        # AccountTransaction cash_amount follows the account's perspective:
-        # positive means cash entering the account, negative means leaving it.
-        return self.transaction.cash_amount or Decimal(0)
+@dataclass(frozen=True, slots=True)
+class DatedReturnFlow:
+    occurred_at: datetime
+    currency: str
+    cash_amount: Decimal | None
 
-    @property
-    def id(self) -> str:
-        return self.transaction.provider_transaction_id
+
+@dataclass(frozen=True, slots=True)
+class ReturnMeasures:
+    twr: Decimal | None
+    twr_index: tuple[Decimal, ...]
+    twr_status: PerformanceComputationStatus
+    xirr: Decimal | None
+    xirr_status: PerformanceComputationStatus
+    maximum_drawdown: Decimal | None
+    drawdown_status: PerformanceComputationStatus
+    warning_codes: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +107,7 @@ class PerformanceCalculator:
     portfolio use case.  ``calculate_series`` always requires one group.
     """
 
-    algorithm_version = _XIRR_ALGORITHM_VERSION
+    algorithm_version = "performance_returns_v3"
 
     def calculate(
         self,
@@ -145,6 +162,7 @@ class PerformanceCalculator:
         start: datetime | None = None,
         end: datetime | None = None,
         coverage_status: PerformanceStatus | str = PerformanceStatus.COMPLETE,
+        income_coverage_complete: bool | None = None,
     ) -> PerformanceSeries:
         """Calculate exactly one account/native-currency series."""
 
@@ -160,6 +178,7 @@ class PerformanceCalculator:
             start=start,
             end=end,
             coverage_status=coverage_status,
+            income_coverage_complete=income_coverage_complete,
         )
         if len(values) != 1:
             raise ValueError("calculate_series requires one account/native-currency group")
@@ -184,6 +203,7 @@ class PerformanceCalculator:
         start: datetime | None = None,
         end: datetime | None = None,
         coverage_status: PerformanceStatus | str = PerformanceStatus.COMPLETE,
+        income_coverage_complete: bool | None = None,
     ) -> tuple[PerformanceSeries, ...]:
         """Calculate deterministic series sorted by ``(account_ref, currency)``."""
 
@@ -192,16 +212,16 @@ class PerformanceCalculator:
         )
         cycle_values, cycle_input_warnings = _cycles_argument(cycles)
 
-        groups: set[tuple[str, str]] = {
-            (item.account_ref, item.base_currency) for item in snapshots
+        groups: set[tuple[str, str, VendorId | None]] = {
+            (item.account_ref, item.base_currency, item.provider) for item in snapshots
         }
         groups.update(
-            (item.account_ref, item.currency)
+            (item.account_ref, item.currency, item.provider)
             for item in transactions
-            if item.kind is AccountTransactionKind.TRANSFER
+            if is_cash_transfer(item)
         )
         groups.update(
-            (item.account_ref, item.currency)
+            (item.account_ref, item.currency, item.provider)
             for item in cycle_values
             if item.currency is not None
         )
@@ -214,7 +234,7 @@ class PerformanceCalculator:
             # source rows; callers get a visible incomplete series rather than
             # an implicit "no account" success.
             if account_ref is not None and currency is not None:
-                groups = {(account_ref, currency)}
+                groups = {(account_ref, currency, None)}
             else:
                 return ()
         try:
@@ -229,6 +249,7 @@ class PerformanceCalculator:
             self._calculate_group(
                 account_ref=group_account,
                 currency=group_currency,
+                provider=provider,
                 snapshots=snapshots,
                 transactions=transactions,
                 cycles=cycle_values,
@@ -236,8 +257,11 @@ class PerformanceCalculator:
                 start=start,
                 end=end,
                 coverage_status=normalized_coverage,
+                income_coverage_complete=income_coverage_complete,
             )
-            for group_account, group_currency in sorted(groups)
+            for group_account, group_currency, provider in sorted(
+                groups, key=lambda group: (group[0], group[1], group[2] or "")
+            )
         )
 
     def _calculate_group(
@@ -245,6 +269,7 @@ class PerformanceCalculator:
         *,
         account_ref: str,
         currency: str,
+        provider: VendorId | None,
         snapshots: tuple[AccountSnapshot, ...],
         transactions: tuple[AccountTransaction, ...],
         cycles: tuple[TradeCycle, ...],
@@ -252,13 +277,14 @@ class PerformanceCalculator:
         start: datetime | None,
         end: datetime | None,
         coverage_status: PerformanceStatus,
+        income_coverage_complete: bool | None,
     ) -> PerformanceSeries:
         warnings: set[str] = set()
         warnings.update(cycle_input_warnings)
         relevant_snapshots = [
             item
             for item in snapshots
-            if item.account_ref == account_ref
+            if item.provider is provider and item.account_ref == account_ref
             and item.base_currency == currency
             and (start is None or item.account_as_of >= start)
             and (end is None or item.account_as_of <= end)
@@ -267,8 +293,12 @@ class PerformanceCalculator:
         relevant_activities = [
             item
             for item in transactions
-            if item.account_ref == account_ref
-            and item.currency == currency
+            if item.provider is provider and item.account_ref == account_ref
+            and (
+                item.currency == currency
+                or is_cash_transfer(item)
+                or has_unverified_external_flow(item)
+            )
             and (start is None or item.occurred_at >= start)
             and (end is None or item.occurred_at <= end)
         ]
@@ -277,7 +307,7 @@ class PerformanceCalculator:
             (
                 item
                 for item in cycles
-                if item.account_ref == account_ref
+                if item.provider is provider and item.account_ref == account_ref
                 and item.currency == currency
             ),
             key=lambda item: (
@@ -301,11 +331,7 @@ class PerformanceCalculator:
         if not relevant_snapshots:
             warnings.add("VALUATION_SNAPSHOTS_UNAVAILABLE")
 
-        flows = tuple(
-            _Flow(item)
-            for item in relevant_activities
-            if item.kind is AccountTransactionKind.TRANSFER
-        )
+        flows = tuple(item for item in relevant_activities if is_cash_transfer(item))
         # Dividend, interest, fees, trades, and corporate actions are investment
         # results or separate activity facts, not external cash flows.
 
@@ -314,29 +340,26 @@ class PerformanceCalculator:
             currency=currency,
             snapshots=tuple(relevant_snapshots),
             flows=flows,
+            uncertain_times=[
+                item.occurred_at for item in relevant_activities
+                if has_unverified_external_flow(item)
+            ],
             warnings=warnings,
         )
-        if flows and points:
-            first_at = points[0].valuation_at
-            last_at = points[-1].valuation_at
-            if any(flow.at <= first_at or flow.at > last_at for flow in flows):
-                warnings.add("TWR_CASH_FLOW_BOUNDARY_MISSING")
-
-        twr, twr_index, twr_status, twr_warnings = self._twr(points, flows)
-        warnings.update(twr_warnings)
-        xirr_outcome = self._xirr(points, flows)
-        warnings.update(xirr_outcome.warnings)
-        if coverage_status is not PerformanceStatus.COMPLETE:
-            twr = None
-            twr_index = ()
-            twr_status = PerformanceComputationStatus.UNAVAILABLE
-            warnings.add("TWR_INPUT_COVERAGE_INCOMPLETE")
-            xirr_outcome = _XirrOutcome(
-                None,
-                PerformanceComputationStatus.NOT_COMPUTABLE,
-                tuple(sorted(set(xirr_outcome.warnings) | {"XIRR_INPUT_COVERAGE_INCOMPLETE"})),
-            )
-            warnings.update(xirr_outcome.warnings)
+        missing_boundary = bool(
+            warnings & {"PERIOD_START_VALUATION_UNAVAILABLE", "PERIOD_END_VALUATION_UNAVAILABLE"}
+        )
+        measures = self.measure_return_path(
+            points,
+            flows,
+            unclassified_cash=UNCLASSIFIED_CASH_WARNING in warnings,
+            inputs_complete=(
+                coverage_status is PerformanceStatus.COMPLETE
+                and not missing_boundary
+                and "DUPLICATE_VALUATION_TIMESTAMP" not in warnings
+            ),
+        )
+        warnings.update(measures.warning_codes)
         (
             dividends,
             interest,
@@ -350,20 +373,13 @@ class PerformanceCalculator:
         ) = self._income_and_fees(
             activities=tuple(relevant_activities),
             points=points,
-            coverage_status=coverage_status,
+            coverage_status=PerformanceStatus.INCOMPLETE
+            if income_coverage_complete is False or missing_boundary
+            else coverage_status,
         )
         warnings.update(income_fee_warnings)
-        cycle_performance = self._cycle_performance(relevant_cycles)
-        warnings.update(
-            code for item in cycle_performance for code in item.warning_codes
-        )
-        maximum_drawdown, drawdown_status, drawdown_warnings = self._drawdown(
-            twr_index=twr_index,
-            points=points,
-            twr_status=twr_status,
-        )
-        warnings.update(drawdown_warnings)
-
+        cycle_performance = self.cycle_performance(relevant_cycles)
+        warnings.update(code for item in cycle_performance for code in item.warning_codes)
         if coverage_status is PerformanceStatus.INCOMPLETE:
             warnings.add("INPUT_COVERAGE_INCOMPLETE")
         status = (
@@ -378,23 +394,24 @@ class PerformanceCalculator:
             end=end,
         )
         return PerformanceSeries(
+            provider=provider,
             account_ref=account_ref,
             currency=currency,
             period_start=period_start,
             period_end=period_end,
             points=points,
-            twr=twr,
-            xirr=xirr_outcome.value,
-            maximum_drawdown=maximum_drawdown,
-            twr_index=twr_index,
+            twr=measures.twr,
+            xirr=measures.xirr,
+            maximum_drawdown=measures.maximum_drawdown,
+            twr_index=measures.twr_index,
             status=status,
             input_snapshot_ids=input_snapshot_ids,
             input_snapshot_times=input_snapshot_times,
             input_activity_ids=input_activity_ids,
             warning_codes=tuple(sorted(warnings)),
-            twr_status=twr_status,
-            xirr_status=xirr_outcome.status,
-            drawdown_status=drawdown_status,
+            twr_status=measures.twr_status,
+            xirr_status=measures.xirr_status,
+            drawdown_status=measures.drawdown_status,
             algorithm_version=self.algorithm_version,
             dividends=dividends,
             interest=interest,
@@ -472,7 +489,11 @@ class PerformanceCalculator:
 
         capital_base = points[0].equity_value if points else None
         source_coverage_complete = all(
-            item.coverage_status is PerformanceStatus.COMPLETE for item in points
+            item.coverage_status is PerformanceStatus.COMPLETE
+            or {"EXTERNAL_FLOW_VALUE_UNAVAILABLE", UNCLASSIFIED_CASH_WARNING}.issuperset(
+                item.warning_codes
+            )
+            for item in points
         )
         if coverage_status is not PerformanceStatus.COMPLETE or not source_coverage_complete:
             warnings.add("INCOME_ACTIVITY_COVERAGE_INCOMPLETE")
@@ -513,7 +534,7 @@ class PerformanceCalculator:
         )
 
     @staticmethod
-    def _cycle_performance(
+    def cycle_performance(
         cycles: list[TradeCycle],
     ) -> tuple[CyclePerformance, ...]:
         result: list[CyclePerformance] = []
@@ -570,13 +591,16 @@ class PerformanceCalculator:
         account_ref: str,
         currency: str,
         snapshots: tuple[AccountSnapshot, ...],
-        flows: tuple[_Flow, ...],
+        flows: tuple[AccountTransaction, ...],
+        uncertain_times: list[datetime],
         warnings: set[str],
     ) -> tuple[DailyEquityPoint, ...]:
         result: list[DailyEquityPoint] = []
         previous_at: datetime | None = None
         for index, snapshot in enumerate(snapshots):
             point_warnings = set(snapshot.warning_codes)
+            if snapshot.valuation_uses_fetch_time:
+                point_warnings.add("ACCOUNT_AS_OF_FETCH_TIME")
             if snapshot.degraded:
                 point_warnings.add("SNAPSHOT_DEGRADED")
             if snapshot.net_assets is None:
@@ -587,16 +611,24 @@ class PerformanceCalculator:
             if previous_at is not None and snapshot.account_as_of == previous_at:
                 point_warnings.add("DUPLICATE_VALUATION_TIMESTAMP")
                 warnings.add("DUPLICATE_VALUATION_TIMESTAMP")
-            previous_at = snapshot.account_as_of
+            at = snapshot.account_as_of
+            first_uncertain = bisect_left(uncertain_times, previous_at or at)
+            ambiguous = (
+                first_uncertain < len(uncertain_times) and uncertain_times[first_uncertain] <= at
+            )
             point_flows = tuple(
                 flow
                 for flow in flows
                 if index > 0
-                and snapshots[index - 1].account_as_of < flow.at <= snapshot.account_as_of
+                and snapshots[index - 1].account_as_of < flow.occurred_at <= snapshot.account_as_of
             )
-            # Multiple transfers at one exact timestamp are a single known
-            # boundary; transfers at different timestamps in one valuation
-            # interval are flagged by _twr as not exactly boundary-covered.
+            flow_total = None if ambiguous else transfer_subtotal(point_flows, currency)
+            if ambiguous:
+                point_warnings.add(UNCLASSIFIED_CASH_WARNING)
+                warnings.add(UNCLASSIFIED_CASH_WARNING)
+            elif flow_total is None:
+                point_warnings.add("EXTERNAL_FLOW_VALUE_UNAVAILABLE")
+                warnings.add("EXTERNAL_FLOW_VALUE_UNAVAILABLE")
             result.append(
                 DailyEquityPoint(
                     account_ref=account_ref,
@@ -612,20 +644,61 @@ class PerformanceCalculator:
                         if point_warnings
                         else PerformanceStatus.COMPLETE
                     ),
-                    net_external_cash_flow_since_previous=sum(
-                        (flow.amount for flow in point_flows), Decimal(0)
-                    ),
-                    external_flow_ids=tuple(flow.id for flow in point_flows),
+                    net_external_cash_flow_since_previous=flow_total,
+                    external_flow_ids=tuple(flow.provider_transaction_id for flow in point_flows),
                     warning_codes=tuple(sorted(point_warnings)),
                 )
             )
+            previous_at = at
         if any(item.equity_value is None for item in result):
             warnings.add("TWR_EQUITY_VALUE_UNAVAILABLE")
         return tuple(result)
 
+    @classmethod
+    def measure_return_path(
+        cls,
+        points: tuple[DailyEquityPoint | ReturnValuation, ...],
+        flows: tuple[AccountTransaction | DatedReturnFlow, ...],
+        *,
+        inputs_complete: bool,
+        unclassified_cash: bool = False,
+    ) -> ReturnMeasures:
+        """Use a single return engine for native and explicitly converted value paths."""
+        twr, index, twr_status, twr_notes = cls._twr(points, flows)
+        xirr = cls._xirr(points, flows)
+        notes = set(twr_notes) | set(xirr.warnings)
+        if unclassified_cash:
+            notes.add(UNCLASSIFIED_CASH_WARNING)
+        if not inputs_complete:
+            notes.update(("TWR_INPUT_COVERAGE_INCOMPLETE", "XIRR_INPUT_COVERAGE_INCOMPLETE"))
+        if unclassified_cash or not inputs_complete:
+            twr, index, twr_status = None, (), PerformanceComputationStatus.UNAVAILABLE
+            xirr = _XirrOutcome(None, PerformanceComputationStatus.NOT_COMPUTABLE, ())
+        drawdown, drawdown_status, drawdown_notes = cls._drawdown(
+            twr_index=index, points=points, twr_status=twr_status
+        )
+        return ReturnMeasures(
+            twr,
+            index,
+            twr_status,
+            xirr.value,
+            xirr.status,
+            drawdown,
+            drawdown_status,
+            tuple(sorted(notes.union(drawdown_notes))),
+        )
+
+    @classmethod
+    def measure_transfer_free_twr(
+        cls, points: tuple[DailyEquityPoint | ReturnValuation, ...],
+    ) -> Decimal | None:
+        """Measure TWR for a return path already verified to have no transfers."""
+        return cls._twr(points, ())[0]
+
     @staticmethod
     def _twr(
-        points: tuple[DailyEquityPoint, ...], flows: tuple[_Flow, ...]
+        points: tuple[DailyEquityPoint | ReturnValuation, ...],
+        flows: tuple[AccountTransaction | DatedReturnFlow, ...],
     ) -> tuple[
         Decimal | None,
         tuple[Decimal, ...],
@@ -646,14 +719,21 @@ class PerformanceCalculator:
             warnings.add("TWR_CASH_FLOW_BOUNDARY_MISSING")
             return None, (), PerformanceComputationStatus.NOT_COMPUTABLE, tuple(sorted(warnings))
 
-        # A transfer outside the observed valuation range has no before/after
-        # valuation boundary.  Do not silently switch to Modified Dietz.
-        if any(
-            flow.at <= points[0].valuation_at or flow.at > points[-1].valuation_at
-            for flow in flows
-        ):
+        # Closing net assets include transfers booked at that valuation instant.
+        boundaries = {point.valuation_at for point in points[1:]}
+        if any(flow.occurred_at not in boundaries for flow in flows):
             warnings.add("TWR_CASH_FLOW_BOUNDARY_MISSING")
             return None, (), PerformanceComputationStatus.NOT_COMPUTABLE, tuple(sorted(warnings))
+        observed_times = {
+            p.valuation_at for p in points if "ACCOUNT_AS_OF_FETCH_TIME" in p.warning_codes
+        }
+        if any(flow.occurred_at in observed_times for flow in flows):
+            return (
+                None,
+                (),
+                PerformanceComputationStatus.NOT_COMPUTABLE,
+                ("TWR_TRANSFER_ORDER_UNVERIFIED",),
+            )
 
         index_values: list[Decimal] = [Decimal(1)]
         for point_index in range(1, len(points)):
@@ -668,25 +748,10 @@ class PerformanceCalculator:
                     PerformanceComputationStatus.NOT_COMPUTABLE,
                     tuple(sorted(warnings)),
                 )
-            interval_flows = tuple(
-                flow
-                for flow in flows
-                if (
-                    points[point_index - 1].valuation_at
-                    < flow.at
-                    <= points[point_index].valuation_at
-                )
-            )
-            distinct_times = {flow.at for flow in interval_flows}
-            if len(distinct_times) > 1:
-                warnings.add("TWR_CASH_FLOW_BOUNDARY_MISSING")
-                return (
-                    None,
-                    (),
-                    PerformanceComputationStatus.NOT_COMPUTABLE,
-                    tuple(sorted(warnings)),
-                )
-            flow_total = sum((flow.amount for flow in interval_flows), Decimal(0))
+            flow_total = points[point_index].net_external_cash_flow_since_previous
+            if flow_total is None:
+                warnings.add("EXTERNAL_FLOW_VALUE_UNAVAILABLE")
+                return None, (), PerformanceComputationStatus.UNAVAILABLE, tuple(sorted(warnings))
             with localcontext() as context:
                 context.prec = 40
                 factor = (current - flow_total) / previous
@@ -699,7 +764,11 @@ class PerformanceCalculator:
         )
 
     @classmethod
-    def _xirr(cls, points: tuple[DailyEquityPoint, ...], flows: tuple[_Flow, ...]) -> _XirrOutcome:
+    def _xirr(
+        cls,
+        points: tuple[DailyEquityPoint | ReturnValuation, ...],
+        flows: tuple[AccountTransaction | DatedReturnFlow, ...],
+    ) -> _XirrOutcome:
         warnings: set[str] = set()
         if len(points) < 2:
             warnings.add("XIRR_VALUATION_POINTS_UNAVAILABLE")
@@ -732,7 +801,7 @@ class PerformanceCalculator:
                 tuple(sorted(warnings)),
             )
         if any(
-            flow.at <= points[0].valuation_at or flow.at > points[-1].valuation_at
+            flow.occurred_at <= points[0].valuation_at or flow.occurred_at > points[-1].valuation_at
             for flow in flows
         ):
             warnings.add("XIRR_CASH_FLOW_BOUNDARY_MISSING")
@@ -741,21 +810,27 @@ class PerformanceCalculator:
                 PerformanceComputationStatus.NOT_COMPUTABLE,
                 tuple(sorted(warnings)),
             )
-        cashflows: list[tuple[float, Decimal]] = [
-            (0.0, -first),
-            *(
-                (
-                    (flow.at - points[0].valuation_at).total_seconds() / _SECONDS_PER_YEAR,
-                    -flow.amount,
+        cashflows = [(0.0, -first)]
+        for flow in flows:
+            if (
+                flow.occurred_at == points[-1].valuation_at
+                and "ACCOUNT_AS_OF_FETCH_TIME" in points[-1].warning_codes
+            ):
+                return _XirrOutcome(
+                    None,
+                    PerformanceComputationStatus.NOT_COMPUTABLE,
+                    ("XIRR_TRANSFER_ORDER_UNVERIFIED",),
                 )
-                for flow in flows
-            ),
-            (
-                (points[-1].valuation_at - points[0].valuation_at).total_seconds()
-                / _SECONDS_PER_YEAR,
-                last,
-            ),
-        ]
+            if flow.currency != points[0].currency or flow.cash_amount is None:
+                return _XirrOutcome(
+                    None,
+                    PerformanceComputationStatus.UNAVAILABLE,
+                    ("EXTERNAL_FLOW_VALUE_UNAVAILABLE",),
+                )
+            years = (flow.occurred_at - points[0].valuation_at).total_seconds() / _SECONDS_PER_YEAR
+            cashflows.append((years, -flow.cash_amount))
+        duration = (points[-1].valuation_at - points[0].valuation_at).total_seconds()
+        cashflows.append((duration / _SECONDS_PER_YEAR, last))
         # Aggregate same-time values. This is exact for a broker ledger and
         # makes root detection independent of input row order.
         by_year: dict[float, Decimal] = defaultdict(Decimal)
@@ -912,7 +987,7 @@ class PerformanceCalculator:
     def _drawdown(
         *,
         twr_index: tuple[Decimal, ...],
-        points: tuple[DailyEquityPoint, ...],
+        points: tuple[DailyEquityPoint | ReturnValuation, ...],
         twr_status: PerformanceComputationStatus,
     ) -> tuple[Decimal | None, PerformanceComputationStatus, tuple[str, ...]]:
         warnings: set[str] = set()
@@ -942,12 +1017,12 @@ class PerformanceCalculator:
     def _period(
         *,
         points: tuple[DailyEquityPoint, ...],
-        flows: tuple[_Flow, ...],
+        flows: tuple[AccountTransaction, ...],
         start: datetime | None,
         end: datetime | None,
     ) -> tuple[datetime, datetime]:
         values: list[datetime] = [item.valuation_at for item in points]
-        values.extend(item.at for item in flows)
+        values.extend(item.occurred_at for item in flows)
         if start is not None:
             values.append(start)
         if end is not None:

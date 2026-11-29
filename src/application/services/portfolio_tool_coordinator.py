@@ -18,14 +18,17 @@ from application.dto.portfolio import (
     PortfolioSimulationDTO,
     PortfolioSnapshotDTO,
 )
-from application.dto.tool_envelope import SourceReference, ToolEnvelope, WarningInfo
+from application.dto.tool_envelope import ToolEnvelope, WarningInfo
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import exception_envelope
+from application.services._router_envelope_support import (
+    account_snapshot_sources,
+    exception_envelope,
+)
 from application.services.account_service import AccountService
 from application.services.portfolio_service import PortfolioService
-from domain.common.enums import Freshness, SourceRole, VendorId
+from domain.common.enums import Freshness
 from domain.common.ids import EntityIdPrefix
 from domain.portfolio.models import AccountSnapshot
 
@@ -109,11 +112,10 @@ class PortfolioToolCoordinator:
         request_id = self._ids.new(EntityIdPrefix.REQ)
         as_of = self._clock.now()
         try:
-            value = self._portfolio.analyze(
+            value, snapshots = self._portfolio.analyze(
                 account_snapshot_ids=request.account_snapshot_ids,
                 base_currency=request.base_currency,
             )
-            snapshots = self._accounts.get_snapshots(value.account_snapshot_ids)
             return self._success(
                 request_id,
                 value.as_of,
@@ -130,7 +132,7 @@ class PortfolioToolCoordinator:
         request_id = self._ids.new(EntityIdPrefix.REQ)
         as_of = self._clock.now()
         try:
-            value = self._portfolio.simulate_addition(
+            value, snapshots = self._portfolio.simulate_addition(
                 account_snapshot_ids=request.account_snapshot_ids,
                 instrument_id=request.instrument_id,
                 quantity=request.quantity,
@@ -138,7 +140,6 @@ class PortfolioToolCoordinator:
                 currency=request.currency,
                 base_currency=request.base_currency,
             )
-            snapshots = self._accounts.get_snapshots(value.before.account_snapshot_ids)
             codes = value.before.warning_codes + value.after.warning_codes
             return self._success(
                 request_id,
@@ -163,28 +164,13 @@ class PortfolioToolCoordinator:
             WarningInfo(code=code, message="Account or portfolio data warning.", details={})
             for code in dict.fromkeys(codes)
         )
-        roles = {
-            VendorId.SCHWAB: SourceRole.PRIMARY,
-            VendorId.MOOMOO: SourceRole.PRIMARY,
-            VendorId.MANUAL_CSV: SourceRole.SUPPLEMENTAL,
-        }
-        sources = tuple(
-            SourceReference(
-                name=vendor.value,
-                role=roles.get(vendor, SourceRole.SUPPLEMENTAL),
-                retrieved_at=max(
-                    item.fetched_at for item in snapshots if item.provider is vendor
-                ),
-            )
-            for vendor in dict.fromkeys(item.provider for item in snapshots)
-        )
         return ToolEnvelope.success(
             request_id=request_id,
             market=None,
             as_of=as_of,
             fetched_at=fetched_at,
             freshness=Freshness.UNKNOWN,
-            sources=sources,
+            sources=account_snapshot_sources(snapshots),
             data=data,
             degraded=bool(warnings),
             warnings=warnings,

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from application.ports.clock import Clock
 from application.services.us_market_data_service import USMarketDataService
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import AdjustmentMethod, AssetType, Market
 from domain.common.errors import (
     DataContractError,
@@ -284,11 +285,7 @@ class USTechnicalService:
         require_aware_datetime(as_of, field_name="as_of")
         now = self._clock.now()
         require_aware_datetime(now, field_name="clock.now")
-        if as_of > now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, now)
 
     def _require_lookback(self, lookback_sessions: object) -> int:
         n = _require_strict_int(lookback_sessions, field="lookback_sessions")

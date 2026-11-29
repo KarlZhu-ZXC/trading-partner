@@ -12,7 +12,6 @@ from dataclasses import dataclass
 
 from sqlalchemy import Engine
 
-from application.ports.a_share_trading_calendar import AShareTradingCalendar
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.industry_metric_repository import IndustryMetricRepository
@@ -53,6 +52,8 @@ from application.services.us_market_data_service import USMarketDataService
 from application.services.us_research_tool_coordinator import USResearchToolCoordinator
 from application.services.us_technical_service import USTechnicalService
 from application.services.us_tool_coordinator import USToolCoordinator
+from application.services.wti_daily_bars import WtiDailyBars
+from infrastructure.composition.providers import ProviderInfrastructure
 from infrastructure.config.settings import AppSettings
 from infrastructure.providers.a_share.codecs import (
     announcements_codec,
@@ -117,6 +118,8 @@ class MarketFactsBundle:
     us: USToolCoordinator
     us_research: USResearchToolCoordinator
     us_context: USContextToolCoordinator
+    us_data: USMarketDataService
+    a_share_data: AShareMarketStructureService
 
 
 def build_market_facts_services(
@@ -132,8 +135,9 @@ def build_market_facts_services(
     commodity_spot_service: CommoditySpotService,
     futures_curve_service: FuturesCurveService,
     industry_metric_repository: IndustryMetricRepository,
-    a_share_calendar: AShareTradingCalendar,
+    provider_infrastructure: ProviderInfrastructure,
 ) -> MarketFactsBundle:
+    a_share_calendar = provider_infrastructure.a_share_calendar
     quote_cache_codec = quote_codec()
     bars_cache_codec = bars_codec()
     order_book_cache_codec = order_book_codec()
@@ -286,6 +290,7 @@ def build_market_facts_services(
         context_service=us_market_context_service,
         technical_service=us_technical_service,
     )
+    moomoo_prices = provider_infrastructure.moomoo_execution_prices
     market_tool_coordinator = MarketToolCoordinator(
         instrument_access=access_service,
         clock=clock,
@@ -295,6 +300,10 @@ def build_market_facts_services(
         data_service=us_market_data_service,
         commodity_spot_service=commodity_spot_service,
         futures_curve_service=futures_curve_service,
+        wti_daily_bars=WtiDailyBars(
+            us_market_data_service, clock,
+            moomoo_prices.wti_main_daily if moomoo_prices is not None else None,
+        ),
     )
     technical_tool_coordinator = TechnicalToolCoordinator(
         instrument_access=access_service,
@@ -357,4 +366,6 @@ def build_market_facts_services(
         us=us_tool_coordinator,
         us_research=us_research_tool_coordinator,
         us_context=us_context_tool_coordinator,
+        us_data=us_market_data_service,
+        a_share_data=a_share_market_structure_service,
     )

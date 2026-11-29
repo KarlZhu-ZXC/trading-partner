@@ -142,7 +142,12 @@ class _Reviews:
 
 
 class _Uow:
-    def __init__(self, decisions=()) -> None:
+    def __init__(self, decisions=(), instrument="equity:US:AMD") -> None:
+        self.subjects = SimpleNamespace(
+            get=lambda _: SimpleNamespace(
+                title="AMD research", status="ACTIVE", primary_instrument_id=instrument,
+            ),
+        )
         self.decisions = SimpleNamespace(
             list_by_subject=lambda _subject_id: decisions,
             get=lambda decision_id: next(
@@ -265,6 +270,37 @@ def test_mapped_review_composes_confirmed_baseline_and_durable_context(
     )
 
 
+def test_rebound_note_with_wrong_subject_keeps_original_review_scope(monkeypatch) -> None:
+    from contextlib import nullcontext
+
+    from test_note_relative_strength import SUBJECT
+
+    notes = _Notes(_payload())
+    notes.revision = replace(notes.revision, related_provider_codes=(f"US.{SUBJECT.symbol}",))
+    master = SimpleNamespace(find_by_symbol=lambda *_: (SUBJECT,))
+    accounts = SimpleNamespace(latest_accounts=lambda: (SimpleNamespace(
+        account_ref="acct", provider=SimpleNamespace(value="MOOMOO"), account_as_of=NOW,
+        positions=(SimpleNamespace(
+            instrument_id=SUBJECT.instrument_id, quantity=Decimal("2"), currency="USD",
+        ),),
+    ),))
+    def wrong_scope(*_args, **_kwargs):
+        pytest.fail("An unrelated Subject baseline must not be read")
+
+    monkeypatch.setattr(view_review_module, "build_research_state", wrong_scope)
+    service = ViewReviewService(
+        notes, _Reviews(subject_id=SUBJECT_ID), lambda: _Uow(), accounts,
+        SimpleNamespace(list_current=lambda: ()),
+        lambda: nullcontext(SimpleNamespace(instruments=master)),
+    )
+    result = service.get(REVISION_ID)
+    assert result.instrument_id == SUBJECT.instrument_id
+    assert [position.instrument_id for position in result.positions] == [SUBJECT.instrument_id]
+    assert service.inbox().items[0].instrument_id == SUBJECT.instrument_id
+    assert result.allowed_actions == ("DEFER",)
+    assert "RESEARCH_INSTRUMENT_SCOPE_UNVERIFIED" in result.deterministic_flags
+
+
 def test_review_package_rejects_incomplete_scenario_contract() -> None:
     payload = _payload()
     payload["user_scenarios"] = list(payload["user_scenarios"])[:3]  # type: ignore[arg-type]
@@ -335,12 +371,22 @@ def test_current_view_is_derived_from_exact_confirmed_review_and_decision(
         authorization_note="Confirmed no action.",
         idempotency_key="view-review-no-action",
     )
+    from contextlib import nullcontext
+
+    notes = _Notes(_payload())
+    notes.identity = replace(
+        notes.identity, title="New title", primary_instrument_id="equity:US:NVDA",
+    )
+    instruments = SimpleNamespace(
+        find_by_symbol=lambda *_: (SimpleNamespace(instrument_id="equity:US:AMD"),),
+    )
     service = ViewReviewService(
-        _Notes(_payload()),  # type: ignore[arg-type]
+        notes,  # type: ignore[arg-type]
         reviews,  # type: ignore[arg-type]
         lambda: _Uow((decision,)),  # type: ignore[arg-type]
         SimpleNamespace(latest_accounts=lambda: ()),  # type: ignore[arg-type]
         SimpleNamespace(list_current=lambda: ()),  # type: ignore[arg-type]
+        lambda: nullcontext(SimpleNamespace(instruments=instruments)),  # type: ignore[arg-type]
     )
 
     result = service.current(SUBJECT_ID)
@@ -349,5 +395,7 @@ def test_current_view_is_derived_from_exact_confirmed_review_and_decision(
     assert result.source_note_revision_id == REVISION_ID
     assert result.source_title == "AMD"
     assert result.source_note_version == 2
+    assert result.instrument_id == "equity:US:AMD"
+    assert result.coverage["research"] == "COMPLETE"
     assert result.decision.decision_id == "decision_current"
     assert result.review.status == "NO_ACTION"

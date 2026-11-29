@@ -5,6 +5,7 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 
 from application.dto.schwab_oauth import SchwabOAuthHealthState
@@ -94,6 +95,31 @@ def _manager(
     )
 
 
+def test_default_macos_flow_uses_isolated_proxy_worker(tmp_path: Path, monkeypatch) -> None:
+    from infrastructure.providers.account import schwab_oauth_worker
+
+    calls = []
+
+    def login_flow(*args, **kwargs):
+        calls.append(kwargs)
+        _token(Path(args[3]), datetime.now(tz=UTC))
+
+    monkeypatch.setattr(schwab_oauth.sys, "platform", "darwin")
+    monkeypatch.setattr(schwab_oauth.webbrowser, "register", lambda *args: None)
+    monkeypatch.setattr(schwab_oauth_worker, "run_login_flow", login_flow)
+
+    result = _manager(tmp_path, login_flow=None).renew()
+
+    assert result.state is SchwabOAuthFlowState.SUCCEEDED
+    assert calls == [
+        {
+            "callback_timeout": 300,
+            "interactive": False,
+            "requested_browser": "trading-partner-schwab-foreground",
+        }
+    ]
+
+
 def test_token_age_warns_at_day_five_and_requires_reauth_at_day_seven(
     tmp_path: Path,
 ) -> None:
@@ -126,9 +152,7 @@ def test_concurrent_renew_reports_existing_flow_without_opening_another_tab(
         return object()
 
     manager = _manager(tmp_path, login_flow=login_flow)
-    outer_lock = ProcessFileLock(
-        tmp_path / "data/locks/schwab_oauth.lock"
-    )
+    outer_lock = ProcessFileLock(tmp_path / "data/locks/schwab_oauth.lock")
     assert outer_lock.acquire() is True
     try:
         result = manager.renew()
@@ -183,9 +207,7 @@ def test_confirmed_retry_runs_one_replacement_flow(tmp_path: Path) -> None:
 
     assert result.state is SchwabOAuthFlowState.SUCCEEDED
     assert calls == 2
-    assert (
-        tmp_path / "data/secrets/schwab_tokens.json"
-    ).stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "data/secrets/schwab_tokens.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_login_flow_raw_oauth_output_is_not_forwarded(
@@ -209,10 +231,100 @@ def test_login_flow_raw_oauth_output_is_not_forwarded(
     assert "must-not-leak" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("error_type", "expected_code"),
+    [
+        (httpx.ReadTimeout, "SCHWAB_OAUTH_NETWORK_TIMEOUT"),
+        (httpx.ProxyError, "SCHWAB_OAUTH_PROXY_FAILED"),
+        (httpx.ConnectError, "SCHWAB_OAUTH_NETWORK_FAILED"),
+        (PermissionError, "SCHWAB_OAUTH_LOCAL_PERMISSION_DENIED"),
+        (OSError, "SCHWAB_OAUTH_LOCAL_IO_FAILED"),
+        (ImportError, "SCHWAB_OAUTH_DEPENDENCY_UNAVAILABLE"),
+        (KeyboardInterrupt, "SCHWAB_OAUTH_FLOW_CANCELLED"),
+        (RuntimeError, "SCHWAB_OAUTH_BROWSER_FLOW_FAILED"),
+    ],
+)
+def test_failure_diagnostic_preserves_old_token_and_retry_gate_without_credentials(
+    tmp_path: Path,
+    capsys,
+    error_type,
+    expected_code: str,
+) -> None:
+    secret = "private-code-state-or-provider-payload"
+
+    def failing_login(*_args: object, **_kwargs: object) -> object:
+        print(secret)
+        raise error_type(secret)
+
+    manager = _manager(tmp_path, login_flow=failing_login)
+    token_path = tmp_path / "data/secrets/schwab_tokens.json"
+    _token(token_path, datetime.now(tz=UTC) - timedelta(days=6))
+    before = token_path.read_bytes()
+
+    result = manager.renew()
+
+    assert result.state is SchwabOAuthFlowState.FAILED
+    assert result.message_code == expected_code
+    assert result.retry_requires_confirmation is True
+    assert manager.status() == result
+    assert token_path.read_bytes() == before
+    assert secret not in (tmp_path / "data/locks/schwab_oauth_status.json").read_text()
+    assert secret not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("provider_code", "expected_code"),
+    [
+        ("mismatching_state", "SCHWAB_OAUTH_STATE_MISMATCH"),
+        ("invalid_grant", "SCHWAB_OAUTH_CODE_REJECTED"),
+        ("invalid_client", "SCHWAB_OAUTH_CLIENT_REJECTED"),
+        ("unauthorized_client", "SCHWAB_OAUTH_CLIENT_REJECTED"),
+        ("access_denied", "SCHWAB_OAUTH_ACCESS_DENIED"),
+        ("missing_code", "SCHWAB_OAUTH_CODE_MISSING"),
+        ("private-provider-payload", "SCHWAB_OAUTH_PROVIDER_REJECTED"),
+        ({"private-provider-payload": True}, "SCHWAB_OAUTH_PROVIDER_REJECTED"),
+    ],
+)
+def test_oauth_errors_persist_only_closed_failure_codes(
+    tmp_path: Path,
+    provider_code: object,
+    expected_code: str,
+) -> None:
+    errors = pytest.importorskip("authlib.common.errors")
+    pytest.importorskip("schwab.auth")
+
+    def failing_login(*_args: object, **_kwargs: object) -> object:
+        raise errors.AuthlibBaseError(provider_code, "private-description")
+
+    manager = _manager(tmp_path, login_flow=failing_login)
+    assert manager.renew().message_code == expected_code
+    stored = (tmp_path / "data/locks/schwab_oauth_status.json").read_text()
+    assert "private-" not in stored
+
+
+@pytest.mark.parametrize(
+    ("error_name", "expected_code"),
+    [
+        ("RedirectTimeoutError", "SCHWAB_OAUTH_CALLBACK_TIMEOUT"),
+        ("RedirectServerExitedError", "SCHWAB_OAUTH_CALLBACK_SERVER_EXITED"),
+    ],
+)
+def test_sdk_callback_errors_remain_distinct(
+    tmp_path: Path,
+    error_name: str,
+    expected_code: str,
+) -> None:
+    auth = pytest.importorskip("schwab.auth")
+
+    def failing_login(*_args: object, **_kwargs: object) -> object:
+        raise getattr(auth, error_name)("private-callback-url")
+
+    assert _manager(tmp_path, login_flow=failing_login).renew().message_code == expected_code
+
+
 def test_next_action_uses_current_health_for_status_and_command_for_renew() -> None:
     assert (
-        _next_action("status", "SUCCEEDED", SchwabOAuthHealthState.VALID)
-        == "NO_ACTION_TOKEN_VALID"
+        _next_action("status", "SUCCEEDED", SchwabOAuthHealthState.VALID) == "NO_ACTION_TOKEN_VALID"
     )
     assert (
         _next_action("status", "SUCCEEDED", SchwabOAuthHealthState.EXPIRING)

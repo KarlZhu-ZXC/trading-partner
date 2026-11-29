@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
 from typing import cast
 
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, tuple_, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -16,6 +17,7 @@ from domain.common.errors import (
     BrokerOrderNotFound,
     BrokerOrderPreviewExpired,
     BrokerOrderStateConflict,
+    DataContractError,
     IdempotencyConflict,
     PersistenceError,
 )
@@ -26,9 +28,10 @@ from domain.execution.models import (
     BrokerOrderIntentStatus,
     BrokerOrderSession,
     BrokerOrderType,
+    BrokerPreviewQuoteAudit,
     BrokerTrailType,
 )
-from infrastructure.persistence.orm import BrokerOrderIntentRow
+from infrastructure.persistence.orm import BrokerOrderIntentRow, SystemAuditLogRow
 
 
 def _decimal(value: str | None) -> Decimal | None:
@@ -83,6 +86,32 @@ def _intent(row: BrokerOrderIntentRow) -> BrokerOrderIntent:
         rejection_code=row.rejection_code,
         updated_at=datetime.fromisoformat(row.updated_at),
     )
+
+
+def _quote_audit(
+    order: BrokerOrderIntentRow,
+    candidates: list[tuple[SystemAuditLogRow, dict[str, object]]],
+) -> BrokerPreviewQuoteAudit | None:
+    if len(candidates) != 1:
+        return None
+    entry, payload = candidates[0]
+    if (
+        payload.get("quote_evidence_intent_id") != order.order_intent_id
+        or payload.get("account_ref") != order.account_ref
+        or payload.get("instrument_id") != order.instrument_id
+        or payload.get("instruction") != order.instruction
+        or payload.get("payload_sha256") != order.payload_sha256
+    ):
+        return None
+    price_basis, time_basis = payload.get("quote_price_basis"), payload.get("quote_time_basis")
+    if not isinstance(price_basis, str) or not isinstance(time_basis, str):
+        return None
+    try:
+        return BrokerPreviewQuoteAudit(
+            entry.audit_id, datetime.fromisoformat(entry.recorded_at), price_basis, time_basis,
+        )
+    except (TypeError, ValueError, DataContractError):
+        return None
 
 
 class SqlAlchemyBrokerOrderRepository:
@@ -157,6 +186,46 @@ class SqlAlchemyBrokerOrderRepository:
         with Session(self._engine) as session:
             row = session.get(BrokerOrderIntentRow, order_intent_id)
             return _intent(row) if row is not None else None
+
+    def read_preview_quotes(
+        self, keys: tuple[tuple[str, str], ...],
+    ) -> tuple[tuple[BrokerOrderIntent, BrokerPreviewQuoteAudit | None], ...]:
+        if not keys:
+            return ()
+        row = BrokerOrderIntentRow
+        audit = SystemAuditLogRow
+        with Session(self._engine) as session:
+            by_identity: dict[tuple[str, str], list[BrokerOrderIntentRow]] = defaultdict(list)
+            for order in session.scalars(select(row).where(
+                tuple_(row.account_ref, row.broker_order_id).in_(keys),
+            )):
+                if order.broker_order_id is not None:
+                    by_identity[order.account_ref, order.broker_order_id].append(order)
+            orders = [matches[0] for matches in by_identity.values() if len(matches) == 1]
+            if not orders:
+                return ()
+            audits: dict[str, list[tuple[SystemAuditLogRow, dict[str, object]]]] = defaultdict(list)
+            audit_payload = case(
+                (func.json_valid(audit.payload_json) == 1, audit.payload_json), else_="{}",
+            )
+            for entry in session.scalars(select(audit).where(
+                audit.event_type == "BROKER_ORDER_PREVIEWED",
+                func.json_extract(audit_payload, "$.order_intent_id").in_(
+                    order.order_intent_id for order in orders
+                ),
+            )):
+                payload = json.loads(entry.payload_json)
+                audits[payload["order_intent_id"]].append((entry, payload))
+            evidence = []
+            for order in orders:
+                try:
+                    intent = _intent(order)
+                except (
+                    ValueError, TypeError, ArithmeticError, PersistenceError, DataContractError,
+                ):
+                    continue
+                evidence.append((intent, _quote_audit(order, audits[order.order_intent_id])))
+            return tuple(evidence)
 
     def get_by_preview_idempotency_key(self, key: str) -> BrokerOrderIntent | None:
         with Session(self._engine) as session:

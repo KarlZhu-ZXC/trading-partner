@@ -25,6 +25,7 @@ from application.services.review_item_projection import (
     decision_review_attention_items,
     observe_workflow_reviews,
     operational_attention_items,
+    question_review_href,
     review_item_projection,
 )
 from application.services.review_item_service import ReviewItemService
@@ -42,6 +43,7 @@ class ReviewItemRefreshBatch:
     fully_observed_source_types: frozenset[ReviewItemSourceType]
     subject_scope: str | None = None
     partial_failures: tuple[str, ...] = ()
+    observed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -546,6 +548,7 @@ class ReviewItemRefreshService:
             fully_observed_source_types=frozenset(fully_observed),
             subject_scope=subject_id,
             partial_failures=tuple(dict.fromkeys(partial_failures)),
+            observed_at=scan_cutoff,
         )
         return ReviewItemRefreshScan(batch=batch, receipts=receipts)
 
@@ -560,10 +563,7 @@ class ReviewItemRefreshService:
             detail=question.text,
             severity=ReviewItemSeverity.ATTENTION,
             recommended_action="REVIEW_QUESTION",
-            href=(
-                f"/research?subject_id={question.subject_id}"
-                "&section=thesis#research-section-questions"
-            ),
+            href=question_review_href(question.subject_id, question.question_id),
             due_at=question.due_at,
         )
 
@@ -627,6 +627,7 @@ class ReviewItemRefreshService:
         its existing ``partial_failures`` entry.
         """
 
+        scan_cutoff = self._clock.now()
         workflow = observe_workflow_reviews(
             agenda=agenda,
             retro=retro,
@@ -640,7 +641,7 @@ class ReviewItemRefreshService:
 
         try:
             decision_kwargs: dict[str, Any] = {
-                "now": self._clock.now(),
+                "now": scan_cutoff,
                 "limit": self._SOURCE_LIMIT,
             }
             if subject_id is not None:
@@ -687,27 +688,13 @@ class ReviewItemRefreshService:
             try:
                 with self._research_uow() as uow:
                     due_questions = uow.questions.list_due(
-                        now=self._clock.now(),
+                        now=scan_cutoff,
                         subject_id=subject_id,
                         limit=self._SOURCE_LIMIT,
                     )
-                question_projections = []
-                for question in due_questions:
-                    question_projections.append(
-                        ReviewItemProjection(
-                            source_key=f"open-question-due-{question.question_id}",
-                            source_type=ReviewItemSourceType.OPEN_QUESTION_DUE,
-                            source_ref=question.question_id,
-                            subject_id=question.subject_id,
-                            title="Research question is due",
-                            detail=question.text,
-                            severity=ReviewItemSeverity.ATTENTION,
-                            recommended_action="REVIEW_QUESTION",
-                            href=f"/research?subject_id={question.subject_id}&section=thesis#research-section-questions",
-                            due_at=question.due_at,
-                        )
-                    )
-                projections.extend(question_projections)
+                projections.extend(
+                    self._question_projection(question) for question in due_questions
+                )
                 observed.add(ReviewItemSourceType.OPEN_QUESTION_DUE)
                 if len(due_questions) < self._SOURCE_LIMIT:
                     fully_observed.add(ReviewItemSourceType.OPEN_QUESTION_DUE)
@@ -721,6 +708,7 @@ class ReviewItemRefreshService:
             fully_observed_source_types=frozenset(fully_observed),
             subject_scope=subject_id,
             partial_failures=tuple(partial_failures),
+            observed_at=scan_cutoff,
         )
 
     def apply(self, batch: ReviewItemRefreshBatch) -> tuple[Any, ...]:
@@ -732,4 +720,5 @@ class ReviewItemRefreshService:
             authoritative_source_refs=batch.authoritative_source_refs,
             fully_observed_source_types=batch.fully_observed_source_types,
             subject_scope=batch.subject_scope,
+            observed_at=batch.observed_at,
         )

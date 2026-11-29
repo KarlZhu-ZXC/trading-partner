@@ -7,8 +7,10 @@ import json
 from dataclasses import asdict
 from typing import Any
 
+from application.dto.association_runtime import AssociationResultReceipt
 from application.dto.research_presentation import ResearchAnswerPresentation
 from application.ports.agent_model_provider import ModelResponse, ModelUsage
+from domain.common.errors import DataContractError
 
 
 def bounded_tool_text(value: object, *, maximum_bytes: int) -> str:
@@ -94,6 +96,7 @@ def model_receipt_json(
     additional_web_source_urls: tuple[str, ...] = (),
     research: dict[str, object] | None = None,
     research_presentation: ResearchAnswerPresentation | None = None,
+    association: AssociationResultReceipt | None = None,
 ) -> str:
     usage = aggregate_usage(responses)
     latency_ms = aggregate_latency(responses)
@@ -145,6 +148,16 @@ def model_receipt_json(
         "trace_id": trace_id,
         "research": research,
     }
+    if association is not None:
+        value["association"] = association.model_dump(mode="json")
+        # The typed result is the sole durable suggestion payload; avoid duplication.
+        value["answer_envelope"] = None
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 16_384:
+            raise DataContractError(
+                "Association receipt exceeds its bound", code="ASSOCIATION_RESULT_INVALID"
+            )
+        return encoded
     if research_presentation is not None:
         value["research_presentation"] = research_presentation.model_dump(mode="json")
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

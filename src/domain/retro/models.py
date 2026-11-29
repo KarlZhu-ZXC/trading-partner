@@ -17,10 +17,13 @@ from domain.retro.enums import (
 )
 
 TRADE_RETRO_SCHEMA_VERSION = 1
-TRADE_RETRO_ALGORITHM_VERSION = "trade-retro-v1"
+TRADE_RETRO_ALGORITHM_VERSION = "trade-retro-v2"
+TRADE_RETRO_DETERMINISTIC_VERSIONS = frozenset({
+    "trade-retro-v1", TRADE_RETRO_ALGORITHM_VERSION,
+})
 TRADE_RETRO_LEGACY_MARKDOWN_IMPORT_VERSION = "trade-retro-legacy-markdown-import-v1"
 _TRADE_RETRO_ALGORITHM_VERSIONS = {
-    TRADE_RETRO_ALGORITHM_VERSION,
+    *TRADE_RETRO_DETERMINISTIC_VERSIONS,
     TRADE_RETRO_LEGACY_MARKDOWN_IMPORT_VERSION,
 }
 
@@ -148,13 +151,29 @@ def trade_retro_finding_key(value: TradeRetroFinding) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class TradeRetroRun:
+class TradeRetroRunHeader:
+    """Persisted period and relationship fields used by the process reader."""
+
     run_id: str
     period_start: datetime
     period_end: datetime
     generated_at: datetime
     status: TradeRetroStatus
     plan_snapshot_id: str | None
+
+    def __post_init__(self) -> None:
+        _id(self.run_id, "run_id", "retro")
+        for field in ("period_start", "period_end", "generated_at"):
+            require_aware_datetime(getattr(self, field), field_name=field)
+        if self.period_start >= self.period_end:
+            raise DataContractError("Trade Retro period must be non-empty")
+        if not isinstance(self.status, TradeRetroStatus):
+            raise DataContractError("Trade Retro status is invalid")
+        if self.plan_snapshot_id is not None:
+            _id(self.plan_snapshot_id, "plan_snapshot_id", "retro_plan")
+
+@dataclass(frozen=True, slots=True)
+class TradeRetroRun(TradeRetroRunHeader):
     transaction_ids: tuple[str, ...]
     findings: tuple[TradeRetroFinding, ...]
     warning_codes: tuple[str, ...]
@@ -167,15 +186,7 @@ class TradeRetroRun:
     execution_effect: bool = False
 
     def __post_init__(self) -> None:
-        _id(self.run_id, "run_id", "retro")
-        for field in ("period_start", "period_end", "generated_at"):
-            require_aware_datetime(getattr(self, field), field_name=field)
-        if self.period_start >= self.period_end:
-            raise DataContractError("Trade Retro period must be non-empty")
-        if not isinstance(self.status, TradeRetroStatus):
-            raise DataContractError("Trade Retro status is invalid")
-        if self.plan_snapshot_id is not None:
-            _id(self.plan_snapshot_id, "plan_snapshot_id", "retro_plan")
+        TradeRetroRunHeader.__post_init__(self)
         _text(self.summary_markdown, "summary_markdown", maximum=50_000)
         _text(self.idempotency_key, "idempotency_key", maximum=200)
         if self.algorithm_version not in _TRADE_RETRO_ALGORITHM_VERSIONS:

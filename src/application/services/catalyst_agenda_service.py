@@ -98,9 +98,14 @@ class CatalystAgendaService:
                 actor_context=actor_context,
             )
             key = normalize_idempotency_key(request.idempotency_key)
-            fingerprint = agenda_request_fingerprint(
-                request.model_dump(mode="json", exclude={"idempotency_key"})
-            )
+            fingerprint_fields = request.model_dump(mode="json", exclude={"idempotency_key"})
+            if (
+                isinstance(request.payload, AgendaCancelPayload)
+                and request.payload.source_reference is None
+            ):
+                # Old cancellation receipts predate the optional replacement notice.
+                fingerprint_fields["payload"].pop("source_reference", None)
+            fingerprint = agenda_request_fingerprint(fingerprint_fields)
             existing = self._repository.get_by_idempotency_key(key)
             if existing is not None:
                 if existing.request_fingerprint != fingerprint:
@@ -182,6 +187,8 @@ class CatalystAgendaService:
                         version=current.version + 1,
                         supersedes_version=current.version,
                         status=AgendaItemStatus.CANCELLED,
+                        source_reference=request.payload.source_reference
+                        or current.source_reference,
                         source_visible_at=visible_at,
                         last_verified_at=verified_at,
                         revision_note=request.payload.cancellation_reason,
@@ -248,9 +255,7 @@ class CatalystAgendaService:
                 exc=exc,
             )
 
-    def query(
-        self, request: AgendaQueryInput, *, offset: int = 0
-    ) -> ToolEnvelope[AgendaQueryDTO]:
+    def query(self, request: AgendaQueryInput, *, offset: int = 0) -> ToolEnvelope[AgendaQueryDTO]:
         request_id = self._ids.new(EntityIdPrefix.REQ)
         try:
             if type(offset) is not int or offset < 0:
@@ -274,29 +279,23 @@ class CatalystAgendaService:
             scope_entries = self._scope_entries(request)
             projected: list[AgendaItemDTO] = []
             overdue_found = False
-            candidates = (
-                grouped.get(request.agenda_item_id, [])
-                if request.agenda_item_id is not None
-                else [versions[-1] for versions in grouped.values()]
-            )
-            if request.agenda_item_id is not None and not candidates:
-                raise CatalystAgendaNotFound(
-                    "Catalyst Agenda item was not visible at as_of",
-                    details={"agenda_item_id": request.agenda_item_id},
-                )
-            if request.include_history:
-                candidates = (
-                    grouped[request.agenda_item_id]
-                    if request.agenda_item_id is not None
-                    else [item for versions in grouped.values() for item in versions]
-                )
+            if request.agenda_item_id is not None:
+                matched = grouped.get(request.agenda_item_id)
+                if not matched:
+                    raise CatalystAgendaNotFound(
+                        "Catalyst Agenda item was not visible at as_of",
+                        details={"agenda_item_id": request.agenda_item_id},
+                    )
+                candidates = matched if request.include_history else matched[-1:]
+            elif request.include_history:
+                candidates = [item for versions in grouped.values() for item in versions]
+            else:
+                candidates = [versions[-1] for versions in grouped.values()]
 
             for value in candidates:
                 latest_version = grouped[value.agenda_item_id][-1].version
                 projected_status = (
-                    AgendaItemStatus.SUPERSEDED
-                    if value.version < latest_version
-                    else value.status
+                    AgendaItemStatus.SUPERSEDED if value.version < latest_version else value.status
                 )
                 reasons = self._matching_reasons(value, scope_entries)
                 if request.agenda_item_id is None and not reasons:
@@ -358,9 +357,7 @@ class CatalystAgendaService:
             limitations: list[str] = []
             if overdue_found:
                 limitations.append(_OUTCOME_UNVERIFIED)
-            if any(
-                _DATE_REVERIFY_REQUIRED in item.limitation_codes for item in projected
-            ):
+            if any(_DATE_REVERIFY_REQUIRED in item.limitation_codes for item in projected):
                 limitations.append(_DATE_REVERIFY_REQUIRED)
             if any(item.status is AgendaCoverageStatus.UNAVAILABLE for item in coverage):
                 limitations.append(_COVERAGE_UNAVAILABLE)
@@ -394,8 +391,7 @@ class CatalystAgendaService:
                 ),
             )
             warnings = tuple(
-                WarningInfo(code=code, message=self._warning_message(code))
-                for code in limitations
+                WarningInfo(code=code, message=self._warning_message(code)) for code in limitations
             )
             return envelope_success(
                 request_id=request_id,
@@ -552,9 +548,7 @@ class CatalystAgendaService:
             occurred_at = outcome.event_occurred_at
         else:
             if payload.outcome_occurred_at is None:
-                raise InputValidationError(
-                    "outcome_occurred_at is required without a linked Event"
-                )
+                raise InputValidationError("outcome_occurred_at is required without a linked Event")
             occurred_at = payload.outcome_occurred_at
         require_aware_datetime(occurred_at, field_name="outcome_occurred_at")
         if occurred_at > recorded_at:
@@ -573,9 +567,7 @@ class CatalystAgendaService:
     ) -> AgendaItemDTO:
         snapshot = outcome_snapshot
         if snapshot is None and (
-            value.linked_event_id
-            or value.linked_report_id
-            or value.linked_evidence_id
+            value.linked_event_id or value.linked_report_id or value.linked_evidence_id
         ):
             snapshot = self._outcome_reader.resolve(
                 event_id=value.linked_event_id,
@@ -589,9 +581,7 @@ class CatalystAgendaService:
             projected_status=projected_status,
             scope_reasons=scope_reasons,
             limitation_codes=limitation_codes,
-            resolved_evidence_ids=(
-                snapshot.resolved_evidence_ids if snapshot is not None else ()
-            ),
+            resolved_evidence_ids=(snapshot.resolved_evidence_ids if snapshot is not None else ()),
         )
 
     @staticmethod
@@ -614,13 +604,10 @@ class CatalystAgendaService:
     def _logical_key(value: CatalystAgendaVersion) -> str:
         if value.upstream_event_key:
             vendor = (
-                f":{value.source_vendor}"
-                if value.source_type is AgendaSourceType.PROVIDER
-                else ""
+                f":{value.source_vendor}" if value.source_type is AgendaSourceType.PROVIDER else ""
             )
             return (
-                f"{value.source_type.value}{vendor}:{value.kind.value}:"
-                f"{value.upstream_event_key}"
+                f"{value.source_type.value}{vendor}:{value.kind.value}:{value.upstream_event_key}"
             )
         return ":".join(
             (
@@ -735,9 +722,7 @@ class CatalystAgendaService:
         )
 
     @staticmethod
-    def _requires_date_reverification(
-        value: CatalystAgendaVersion, as_of: datetime
-    ) -> bool:
+    def _requires_date_reverification(value: CatalystAgendaVersion, as_of: datetime) -> bool:
         return bool(
             value.status is AgendaItemStatus.UPCOMING
             and as_of - value.last_verified_at > _DATE_REVERIFY_AFTER
@@ -760,15 +745,11 @@ class CatalystAgendaService:
                         and item.instrument_id is None
                         and item.subject_id is None
                     )
-                    or
-                    (
+                    or (
                         entry.instrument_id is not None
                         and item.instrument_id == entry.instrument_id
                     )
-                    or (
-                        entry.subject_id is not None
-                        and item.subject_id == entry.subject_id
-                    )
+                    or (entry.subject_id is not None and item.subject_id == entry.subject_id)
                 )
             }
             count = len(matched_ids)

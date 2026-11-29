@@ -49,6 +49,7 @@ from application.services.a_share_tool_policies import (
     STRUCTURE_INSTRUMENT_BOOK_TICKS_POLICY,
     STRUCTURE_MARKET_INDUSTRY_POLICY,
 )
+from application.services.provider_cache_support import build_market_request_fingerprint
 from application.services.provider_router import ProviderRouter
 from domain.a_share.current_clist_policy import (
     require_current_clist_trade_date,
@@ -64,6 +65,7 @@ from domain.a_share.models import (
     TradeTick,
     validate_order_book_levels,
 )
+from domain.common.as_of import reject_future_as_of
 from domain.common.enums import AdjustmentMethod, AssetType, DataCategory, Market
 from domain.common.errors import (
     DataContractError,
@@ -71,7 +73,7 @@ from domain.common.errors import (
     StaleMarketData,
     TradingPartnerError,
 )
-from domain.common.time import ensure_utc, require_aware_datetime
+from domain.common.time import require_aware_datetime, require_exact_date
 from domain.instruments.models import Instrument
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -121,42 +123,13 @@ class AShareMarketStructureResult:
             raise DataContractError("ok=False requires typed error and no data")
 
 
-def _as_of_utc_z(as_of: datetime) -> str:
-    """Canonical UTC Z form for fingerprints (no secrets)."""
-    utc = ensure_utc(as_of)
-    text = utc.isoformat()
-    if text.endswith("+00:00"):
-        return text[:-6] + "Z"
-    return text
-
-
-def _sorted_params(params: dict[str, str]) -> str:
-    return ",".join(f"{k}={params[k]}" for k in sorted(params))
-
-
 def build_a_share_fingerprint(
     operation: str,
     instrument_or_market: str,
     params: dict[str, str],
     as_of: datetime,
 ) -> str:
-    """Canonical secret-free fingerprint body (§18.4).
-
-    Template: ``v1|{operation}|{instrument_id-or-market}|{sorted params}|{as_of_utc_z}``
-    """
-    return (
-        f"v1|{operation}|{instrument_or_market}|"
-        f"{_sorted_params(params)}|{_as_of_utc_z(as_of)}"
-    )
-
-
-def _require_exact_date(value: object, *, field: str) -> date:
-    if type(value) is not date:
-        raise DataContractError(
-            f"{field} must be a date (not datetime)",
-            details={"field": field, "rule": "exact_date_type"},
-        )
-    return value
+    return build_market_request_fingerprint(operation, instrument_or_market, params, as_of)
 
 
 class AShareMarketStructureService:
@@ -635,7 +608,7 @@ class AShareMarketStructureService:
                     previous_trading_day=self._calendar.previous_trading_day,
                 )
             else:
-                effective_trade_date = _require_exact_date(
+                effective_trade_date = require_exact_date(
                     effective_trade_date, field="trade_date"
                 )
 
@@ -840,14 +813,10 @@ class AShareMarketStructureService:
     ) -> RouterExecutionResult[tuple[AShareBar, ...]]:
         require_aware_datetime(as_of, field_name="as_of")
         self._require_a_share(instrument)
-        start = _require_exact_date(start, field="start")
-        end = _require_exact_date(end, field="end")
+        start = require_exact_date(start, field="start")
+        end = require_exact_date(end, field="end")
         require_aware_datetime(sampled_now, field_name="clock.now")
-        if as_of > sampled_now:
-            raise DataContractError(
-                "as_of must not be in the future relative to clock",
-                details={"field": "as_of", "rule": "not_future"},
-            )
+        reject_future_as_of(as_of, sampled_now)
         if end < start:
             raise DataContractError(
                 "end must be >= start",
@@ -1043,7 +1012,7 @@ class AShareMarketStructureService:
         sampled_now: datetime,
     ) -> RouterExecutionResult[tuple[IndustryPerformanceRow, ...]]:
         require_aware_datetime(as_of, field_name="as_of")
-        trade_date = _require_exact_date(trade_date, field="trade_date")
+        trade_date = require_exact_date(trade_date, field="trade_date")
         # Live freshness before trade-date resolution / Router (same as quote/book/ticks).
         self._reject_stale_as_of(as_of, operation=OP_INDUSTRY, now=sampled_now)
         self._require_trade_date_not_after_as_of_local(
@@ -1110,7 +1079,7 @@ class AShareMarketStructureService:
         sampled_now: datetime,
     ) -> RouterExecutionResult[MarketBoardSnapshot]:
         require_aware_datetime(as_of, field_name="as_of")
-        trade_date = _require_exact_date(trade_date, field="trade_date")
+        trade_date = require_exact_date(trade_date, field="trade_date")
         # Live freshness before trade-date resolution / Router (same as quote/book/ticks).
         self._reject_stale_as_of(
             as_of, operation=OP_MARKET_BOARD, now=sampled_now

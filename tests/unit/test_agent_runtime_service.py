@@ -2194,3 +2194,418 @@ async def test_research_normalizes_bounded_notes_in_primary_and_critique():
     assert len(receipt["answer_envelope"]["blocks"]) == 2
     assert receipt["research"]["challenge_performed"] is True
     assert receipt["research"]["verified_claims"] == 0
+
+
+def _association_context(owner="user:1"):
+    from application.dto.association_suggestions import AssociationContext
+
+    return AssociationContext.model_validate(
+        {
+            "subject_id": "case_scoped",
+            "owner_principal": owner,
+            "source": {
+                "kind": "EVIDENCE",
+                "source_id": "evidence_01900000-0000-7000-8000-000000000001",
+            },
+            "source_locator": {"kind": "EVIDENCE_TEXT", "fingerprint": "a" * 64},
+            "source_reviewed_as_of": "2026-01-01T00:00:00Z",
+            "targets": [
+                {
+                    "target_index": 1,
+                    "thesis_id": "thesis_scoped",
+                    "thesis_revision_id": "revision_scoped",
+                    "revision_no": 1,
+                    "assumption_id": "assumption_scoped",
+                    "fingerprint": "b" * 64,
+                }
+            ],
+            "material_fingerprint": "c" * 64,
+        }
+    )
+
+
+class _AssociationService:
+    def __init__(self, fail_at=None):
+        self.calls = []
+        self.fail_at = fail_at
+
+    def resolve(self, token, prompt, owner):
+        self.calls.append((token, prompt, owner))
+        if len(self.calls) == self.fail_at:
+            raise DataContractError("Changed selected source")
+        assert token == "prepared-token"
+        return _association_context(owner)
+
+
+def _association_request(conversation_id, **updates):
+    values = dict(
+        conversation_id=conversation_id,
+        owner_principal="user:1",
+        channel=AgentChannel.CONSOLE,
+        content="Synthetic explicitly selected private field",
+        model_id="default",
+        model="selected/model",
+        association_context_token="prepared-token",
+        private_content_authorized=True,
+        research_mode="research",
+    )
+    return AgentTurnRequest(**(values | updates))
+
+
+def _association_answer(**updates):
+    value = {
+        "schema_version": 1,
+        "suggestions": [
+            {
+                "target_index": 1,
+                "stance": "supports",
+                "rationale": "Synthetic inference",
+                "limitations": "Limited selected source",
+            }
+        ],
+        "explanation": "Human review remains necessary",
+    }
+    return json.dumps(value | updates)
+
+
+@pytest.mark.asyncio
+async def test_association_turn_is_scoped_tool_free_and_durable():
+    service = _AssociationService()
+    repository = MemoryConversationRepository()
+    model = CatalogQueueModelProvider(
+        [ModelResponse(text=_association_answer(), model="selected/model", finish_reason="stop")]
+    )
+    runtime, conversation = _runtime(repository, model, association_suggestions=service)
+    repository.append_message(
+        AgentMessage(
+            message_id="prior",
+            conversation_id=conversation.conversation_id,
+            role=AgentMessageRole.USER,
+            content="Never send previous private material",
+            channel=AgentChannel.CONSOLE,
+            created_at=datetime.now(UTC),
+        )
+    )
+    events = []
+    result = await runtime.run_turn(
+        _association_request(conversation.conversation_id), event_sink=events.append
+    )
+    assert len(service.calls) == 2
+    assert len(model.requests) == 1
+    request = model.requests[0]
+    assert request.model == "selected/model" and not request.tools and not request.native_web_search
+    assert len(request.messages) == 2
+    assert "Never send previous" not in str(request.messages)
+    user, assistant = repository.messages[conversation.conversation_id][-2:]
+    saved = json.loads(assistant.model_receipt_json)
+    assert saved["association"]["kind"] == "result"
+    assert saved["association"]["user_message_id"] == user.message_id
+    assert saved["association"]["turn_id"] == result.turn_id
+    assert saved["answer_envelope"] is None
+    assert len(assistant.model_receipt_json.encode()) <= 16384
+    assert "## 推断" in assistant.content and "## 缺口" in assistant.content
+    assert all(
+        "suggestions" not in str(event.data) for event in events if event.type == "text_delta"
+    )
+    assert repository.turns[result.turn_id].status is AgentTurnStatus.COMPLETED
+    later = runtime._context.model_messages(
+        conversation=repository.get_conversation(conversation.conversation_id),
+        system_prompt="ordinary",
+    )
+    assert "Synthetic explicitly" not in str(later) and "Synthetic inference" not in str(later)
+    assert "Never send previous" in str(later)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_at", [1, 2])
+async def test_association_revalidates_before_catalog_and_user_append(fail_at):
+    repository = MemoryConversationRepository()
+    model = CatalogQueueModelProvider([])
+    service = _AssociationService(fail_at=fail_at)
+    runtime, conversation = _runtime(repository, model, association_suggestions=service)
+    with pytest.raises(DataContractError):
+        await runtime.run_turn(_association_request(conversation.conversation_id))
+    assert not model.requests and not repository.messages[conversation.conversation_id]
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"model_id": "auto"},
+        {"model": None},
+        {"private_content_authorized": False},
+        {"private_content_authorized": 1},
+        {"contributor_training_opt_in": "true"},
+        {"model": "x-contributor", "contributor_training_opt_in": False},
+        {"question_context_token": "question"},
+        {"research_mode": "standard"},
+        {"ephemeral_context": EphemeralContext(selection="extra private material")},
+    ],
+)
+def test_association_send_rejects_unscoped_or_missing_consent(updates):
+    with pytest.raises(ValueError):
+        _association_request("conversation_scoped", **updates)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        ModelResponse(text=_association_answer(), finish_reason="length"),
+        ModelResponse(text=_association_answer(), finish_reason=None),
+        ModelResponse(text="{}", finish_reason="stop"),
+        ModelResponse(
+            text=_association_answer(
+                suggestions=[
+                    {
+                        "target_index": 2,
+                        "stance": "supports",
+                        "rationale": "wrong",
+                        "limitations": "wrong",
+                    }
+                ]
+            ),
+            finish_reason="stop",
+        ),
+        ModelResponse(
+            text=_association_answer(),
+            finish_reason="stop",
+            tool_calls=(ModelToolCall(id="call", name="tp_read", arguments="{}"),),
+        ),
+        ModelResponse(text=_association_answer(), finish_reason="stop", web_search_used=True),
+        ModelResponse(
+            text='{"schema_version":1,"suggestions":[],"suggestions":[],"explanation":"duplicate"}',
+            finish_reason="stop",
+        ),
+    ],
+)
+async def test_association_invalid_result_fails_without_empty_success_or_tool_dispatch(response):
+    repository = MemoryConversationRepository()
+    gateway = FakeGateway()
+    model = CatalogQueueModelProvider([response])
+    runtime, conversation = _runtime(
+        repository, model, association_suggestions=_AssociationService(), tool_gateway=gateway
+    )
+    with pytest.raises(DataContractError):
+        await runtime.run_turn(_association_request(conversation.conversation_id))
+    assert len(repository.messages[conversation.conversation_id]) == 1
+    assert not gateway.reads and not gateway.proposals
+    assert repository.latest_turn(conversation.conversation_id).status is AgentTurnStatus.FAILED
+    assert len(model.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_association_empty_result_is_valid_and_budget_failure_is_not(monkeypatch):
+    from application.services.copilot_research_budget import ResearchBudget, ResearchBudgetExhausted
+
+    repository = MemoryConversationRepository()
+    model = CatalogQueueModelProvider(
+        [ModelResponse(text=_association_answer(suggestions=[]), finish_reason="stop")]
+    )
+    runtime, conversation = _runtime(
+        repository, model, association_suggestions=_AssociationService()
+    )
+    result = await runtime.run_turn(_association_request(conversation.conversation_id))
+    assert (
+        json.loads(repository.messages[conversation.conversation_id][-1].model_receipt_json)[
+            "association"
+        ]["result"]["suggestions"]
+        == []
+    )
+    assert result.tool_rounds == 0
+
+    def exhausted(self):
+        raise ResearchBudgetExhausted("MODEL_BUDGET")
+
+    monkeypatch.setattr(ResearchBudget, "model", exhausted)
+    with pytest.raises(DataContractError):
+        await runtime.run_turn(_association_request(conversation.conversation_id))
+    assert len(model.requests) == 1
+    assert len(repository.messages[conversation.conversation_id]) == 3
+
+
+def test_association_private_history_and_summary_exclude_even_malformed_markers():
+    repository = MemoryConversationRepository()
+    context = AgentContextService(
+        repository=repository,
+        clock=SystemClock(),
+        id_generator=Uuid7IdGenerator(),
+        recent_message_limit=1,
+        summary_threshold=1,
+    )
+    conversation = context.create_conversation(owner_principal="user:1", title="Scoped history")
+    for index, receipt in enumerate(['{"association":null}', "{broken"]):
+        repository.append_message(
+            AgentMessage(
+                message_id=f"private_{index}",
+                conversation_id=conversation.conversation_id,
+                role=AgentMessageRole.USER,
+                content="Private marker text",
+                channel=AgentChannel.CONSOLE,
+                model_receipt_json=receipt,
+                created_at=datetime.now(UTC),
+            )
+        )
+    assert "Private marker" not in str(
+        context.model_messages(conversation=conversation, system_prompt="system")
+    )
+    assert context.summary_request(conversation) is None
+
+
+@pytest.mark.asyncio
+async def test_association_cancellation_keeps_only_scoped_user_message():
+    class Blocking(CatalogQueueModelProvider):
+        def __init__(self):
+            super().__init__([])
+            self.started = asyncio.Event()
+
+        async def complete(self, request):
+            self.requests.append(request)
+            self.started.set()
+            await asyncio.Event().wait()
+
+    repository = MemoryConversationRepository()
+    model = Blocking()
+    runtime, conversation = _runtime(
+        repository, model, association_suggestions=_AssociationService()
+    )
+    task = asyncio.create_task(runtime.run_turn(_association_request(conversation.conversation_id)))
+    await model.started.wait()
+    turn = repository.latest_turn(conversation.conversation_id)
+    await runtime.cancel_turn(
+        conversation_id=conversation.conversation_id, turn_id=turn.turn_id, owner_principal="user:1"
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert repository.get_turn(turn.turn_id).status is AgentTurnStatus.CANCELLED
+    assert len(repository.messages[conversation.conversation_id]) == 1
+    user = repository.messages[conversation.conversation_id][0]
+    assert user.external_message_ref == f"association:{user.message_id}"
+    # Receipt loss must not disclose the remaining private prompt to later chat.
+    repository.messages[conversation.conversation_id][0] = replace(user, model_receipt_json=None)
+    assert "Synthetic explicitly" not in str(
+        runtime._context.model_messages(conversation=conversation, system_prompt="ordinary")
+    )
+
+
+@pytest.mark.asyncio
+async def test_association_provider_failure_never_falls_back():
+    class Failing(CatalogQueueModelProvider):
+        async def complete(self, request):
+            self.requests.append(request)
+            raise ProviderTimeoutError("Synthetic timeout")
+
+    repository = MemoryConversationRepository()
+    model = Failing([])
+    alternative = CatalogQueueModelProvider([])
+    runtime, conversation = _runtime(
+        repository,
+        model,
+        association_suggestions=_AssociationService(),
+        model_providers={"other": alternative},
+    )
+    with pytest.raises(ProviderTimeoutError):
+        await runtime.run_turn(_association_request(conversation.conversation_id))
+    assert len(model.requests) == 1 and not alternative.requests
+    assert len(repository.messages[conversation.conversation_id]) == 1
+
+
+def test_association_reserved_message_reference_cannot_be_client_supplied():
+    with pytest.raises(ValueError):
+        _association_request("conversation", external_message_ref="client-key")
+    with pytest.raises(ValueError):
+        AgentTurnRequest(
+            conversation_id="conversation",
+            owner_principal="user:1",
+            channel=AgentChannel.CONSOLE,
+            content="ordinary",
+            external_message_ref="association:forged",
+        )
+
+
+def test_association_summary_skips_private_prefix_but_retains_later_ordinary_messages():
+    repository = MemoryConversationRepository()
+    context = AgentContextService(
+        repository=repository,
+        clock=SystemClock(),
+        id_generator=Uuid7IdGenerator(),
+        recent_message_limit=1,
+        summary_threshold=1,
+    )
+    conversation = context.create_conversation(owner_principal="user:1", title="Scoped summary")
+    for index in range(4):
+        repository.append_message(
+            AgentMessage(
+                message_id=f"private_{index}",
+                conversation_id=conversation.conversation_id,
+                role=AgentMessageRole.USER if index % 2 == 0 else AgentMessageRole.ASSISTANT,
+                content="Private scoped secret",
+                channel=AgentChannel.CONSOLE,
+                external_message_ref=f"association:private_{index}",
+                model_receipt_json=None if index % 2 else '{"association":null}',
+                created_at=datetime.now(UTC),
+            )
+        )
+    for index in range(2):
+        repository.append_message(
+            AgentMessage(
+                message_id=f"ordinary_{index}",
+                conversation_id=conversation.conversation_id,
+                role=AgentMessageRole.USER,
+                content=f"Ordinary continuity {index}",
+                channel=AgentChannel.CONSOLE,
+                created_at=datetime.now(UTC),
+            )
+        )
+    request, through = context.summary_request(conversation)
+    assert through == 6
+    assert "Private scoped secret" not in str(request.messages)
+    assert "Ordinary continuity 0" in str(request.messages) and "Ordinary continuity 1" in str(
+        request.messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_association_contributor_opt_in_is_durable_and_not_a_fallback():
+    repository = MemoryConversationRepository()
+    model = QueueModelProvider(
+        [
+            ModelResponse(
+                text=_association_answer(), model="fixture-contributor", finish_reason="stop"
+            )
+        ]
+    )
+    model.model = "fixture-contributor"
+    runtime, conversation = _runtime(
+        repository, model, association_suggestions=_AssociationService()
+    )
+    await runtime.run_turn(
+        _association_request(
+            conversation.conversation_id,
+            model="fixture-contributor",
+            contributor_training_opt_in=True,
+        )
+    )
+    receipt = json.loads(repository.messages[conversation.conversation_id][0].model_receipt_json)[
+        "association"
+    ]
+    assert (
+        receipt["private_content_authorized"] is True
+        and receipt["contributor_training_opt_in"] is True
+    )
+    assert len(model.requests) == 1 and model.requests[0].model == "fixture-contributor"
+
+
+@pytest.mark.asyncio
+async def test_association_oversized_receipt_cannot_become_completed_importable_result():
+    repository = MemoryConversationRepository()
+    model = CatalogQueueModelProvider(
+        [ModelResponse(text=_association_answer(), finish_reason="stop", request_id="x" * 20_000)]
+    )
+    runtime, conversation = _runtime(
+        repository, model, association_suggestions=_AssociationService()
+    )
+    with pytest.raises(DataContractError):
+        await runtime.run_turn(_association_request(conversation.conversation_id))
+    assert len(repository.messages[conversation.conversation_id]) == 1
+    assert repository.latest_turn(conversation.conversation_id).status is AgentTurnStatus.FAILED

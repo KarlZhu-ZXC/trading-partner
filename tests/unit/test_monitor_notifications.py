@@ -23,6 +23,7 @@ from application.services.monitor_event_analysis_service import MonitorEventAnal
 from application.services.monitor_judgment_service import MonitorJudgmentService
 from application.services.monitor_notification_rendering import (
     _append_judgment_notification,
+    _data_recovery_detail,
     _data_recovery_message,
     _notification_event_label,
     _notification_event_symbol,
@@ -35,7 +36,7 @@ from application.services.monitor_notification_rendering import (
     _rule_condition,
     _rule_meaning,
 )
-from application.services.monitor_notification_service import MonitorNotificationService
+from application.services.notification_service import NotificationService
 from domain.common.diagnostics import ProviderFailureDiagnostic
 from domain.common.enums import Freshness, Market, SourceRole, TradingSession
 from domain.common.errors import ProviderTimeoutError
@@ -530,12 +531,15 @@ def test_data_interruption_is_one_compact_operational_card() -> None:
     assert "上一有效价格" not in partial.body
 
     recovered = replace(stale, state=MonitorRuleStateValue.QUIET, observed_value=Decimal("45"))
-    recovery = _data_recovery_message(
-        run_id="recovery",
+    detail = _data_recovery_detail(
         monitor=composite,
         observations=(healthy, recovered),
         recovered=(recovered,),
         data_sources=(),
+    )
+    recovery = _data_recovery_message(
+        run_id="recovery",
+        details=(detail,),
         id_generator=MagicMock(new=lambda _: "notice_recovery"),
         created_at=NOW,
     )
@@ -558,12 +562,15 @@ def test_data_recovery_is_blue_and_not_described_as_market_recovery() -> None:
         state=MonitorRuleStateValue.QUIET,
     )
 
-    message = _data_recovery_message(
-        run_id="monitor_run_recovery",
+    detail = _data_recovery_detail(
         monitor=monitor,
         observations=(observation,),
         recovered=(observation,),
         data_sources=("dukascopy",),
+    )
+    message = _data_recovery_message(
+        run_id="monitor_run_recovery",
+        details=(detail,),
         id_generator=MagicMock(new=MagicMock(return_value="monitor_notification_recovery")),
         created_at=NOW,
     )
@@ -751,7 +758,7 @@ async def test_evaluator_model_timeout_enqueues_one_same_run_operational_card(
         MonitorEvaluateInput(monitor_ids=(monitor.monitor_id,), as_of=NOW)
     )
 
-    pending = repository.list_due_notifications(
+    pending = repository.list_due(
         MonitorNotificationChannel.TELEGRAM,
         NOW,
         20,
@@ -853,7 +860,7 @@ async def test_evaluator_appends_short_model_analysis_to_event_without_judgment_
         MonitorEvaluateInput(monitor_ids=(monitor.monitor_id,), as_of=NOW)
     )
 
-    pending = repository.list_due_notifications(
+    pending = repository.list_due(
         MonitorNotificationChannel.TELEGRAM,
         NOW,
         20,
@@ -1352,7 +1359,7 @@ async def test_monitor_transition_and_post_market_digest_are_durable(
             provider_message_id="88",
         )
     )
-    service = MonitorNotificationService(
+    service = NotificationService(
         repository,
         sender,
         fixed_clock,
@@ -1362,8 +1369,8 @@ async def test_monitor_transition_and_post_market_digest_are_durable(
 
     request = MonitorEvaluateInput(cadence=MonitorCadence.US_POST_MARKET, as_of=NOW)
     first_run = await evaluator.evaluate(request)
-    counts_before = repository.notification_counts(MonitorNotificationChannel.TELEGRAM)
-    pending = repository.list_due_notifications(MonitorNotificationChannel.TELEGRAM, NOW, 20)
+    counts_before = repository.counts(MonitorNotificationChannel.TELEGRAM)
+    pending = repository.list_due(MonitorNotificationChannel.TELEGRAM, NOW, 20)
     assert len(pending) == 1
     digest = pending[0]
     assert digest.source_event_id is None
@@ -1379,7 +1386,7 @@ async def test_monitor_transition_and_post_market_digest_are_durable(
     delivery = await service.flush_pending()
     second_run = await evaluator.evaluate(request)
     second_delivery = await service.flush_pending()
-    counts_after = repository.notification_counts(MonitorNotificationChannel.TELEGRAM)
+    counts_after = repository.counts(MonitorNotificationChannel.TELEGRAM)
 
     assert first_run.events_created == 2
     assert counts_before == {MonitorNotificationStatus.PENDING: 1}
@@ -1483,7 +1490,7 @@ async def test_interval_transition_still_enqueues_event_notification(
     )
 
     run = await evaluator.evaluate(MonitorEvaluateInput(cadence=MonitorCadence.INTERVAL, as_of=NOW))
-    pending = repository.list_due_notifications(MonitorNotificationChannel.TELEGRAM, NOW, 20)
+    pending = repository.list_due(MonitorNotificationChannel.TELEGRAM, NOW, 20)
 
     assert run.events_created == 2
     assert len(pending) == 1
@@ -1497,38 +1504,50 @@ async def test_interval_transition_still_enqueues_event_notification(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("two_monitors", [False, True])
 async def test_interval_data_recovery_enqueues_blue_run_notification(
-    tmp_path, fixed_clock, id_generator
+    tmp_path, fixed_clock, id_generator, two_monitors
 ) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'interval-data-recovery.db'}")
     Base.metadata.create_all(engine)
     repository = SqlAlchemyMonitorRepository(engine)
-    repository.create(
-        MonitorDefinition(
-            monitor_id="monitor_00000000-0000-7000-8000-000000000020",
-            version=1,
-            name="XAUUSD data recovery",
-            subject_id=None,
-            primary_instrument_id="commodity_spot:OTC:XAUUSD",
-            cadence=MonitorCadence.INTERVAL,
-            interval_minutes=60,
-            status=MonitorStatus.ACTIVE,
-            rules=(
-                MonitorRuleInput(
-                    rule_code="XAU_ABOVE_2500",
-                    description="黄金高于 2500 时提醒。",
-                    rule_type=MonitorRuleType.PRICE_ABOVE,
-                    severity=MonitorSeverity.HIGH,
-                    instrument_id="commodity_spot:OTC:XAUUSD",
-                    price_threshold=Decimal("2500"),
-                    max_fact_age_seconds=3600,
-                ).to_domain(),
-            ),
-            confirmed_by="user",
-            idempotency_key="interval-data-recovery-monitor",
-            created_at=NOW,
-        )
+    gold = MonitorDefinition(
+        monitor_id="monitor_00000000-0000-7000-8000-000000000020",
+        version=1,
+        name="XAUUSD data recovery",
+        subject_id=None,
+        primary_instrument_id="commodity_spot:OTC:XAUUSD",
+        cadence=MonitorCadence.INTERVAL,
+        interval_minutes=60,
+        status=MonitorStatus.ACTIVE,
+        rules=(
+            MonitorRuleInput(
+                rule_code="XAU_ABOVE_2500",
+                description="黄金高于 2500 时提醒。",
+                rule_type=MonitorRuleType.PRICE_ABOVE,
+                severity=MonitorSeverity.HIGH,
+                instrument_id="commodity_spot:OTC:XAUUSD",
+                price_threshold=Decimal("2500"),
+                max_fact_age_seconds=3600,
+            ).to_domain(),
+        ),
+        confirmed_by="user",
+        idempotency_key="interval-data-recovery-monitor",
+        created_at=NOW,
     )
+    repository.create(gold)
+    oil_id = "cfd:OTC:LIGHT_CMD_USD"
+    if two_monitors:
+        repository.create(
+            replace(
+                gold,
+                monitor_id="monitor_00000000-0000-7000-8000-000000000021",
+                name="Oil data recovery",
+                primary_instrument_id=oil_id,
+                rules=(replace(gold.rules[0], instrument_id=oil_id),),
+                idempotency_key="interval-oil-recovery-monitor",
+            )
+        )
     failure = ToolEnvelope.failure(
         request_id="req_failed_quote",
         market=None,
@@ -1582,7 +1601,14 @@ async def test_interval_data_recovery_enqueues_blue_run_notification(
         ),
     )
     market = MagicMock()
-    market.get_market_snapshot = AsyncMock(side_effect=(failure, success))
+
+    async def snapshot(request):
+        if request.as_of < recovered_at:
+            return failure
+        data = success.data.model_copy(update={"instrument_id": request.instrument_id})
+        return success.model_copy(update={"data": data})
+
+    market.get_market_snapshot = AsyncMock(side_effect=snapshot)
     evaluator = MonitorEvaluationService(
         repository,
         MagicMock(),
@@ -1600,17 +1626,22 @@ async def test_interval_data_recovery_enqueues_blue_run_notification(
     second = await evaluator.evaluate(
         MonitorEvaluateInput(cadence=MonitorCadence.INTERVAL, as_of=recovered_at)
     )
-    pending = repository.list_due_notifications(
+    pending = repository.list_due(
         MonitorNotificationChannel.TELEGRAM, recovered_at, 20
     )
 
-    assert first.events_created == 1
+    count = 2 if two_monitors else 1
+    assert first.events_created == count
     assert second.events_created == 0
-    assert {item.title for item in pending} == {
-        "⛔ XAUUSD · 数据源中断",
-        "🔵 XAUUSD · 数据恢复",
-    }
-    recovered_notice = next(item for item in pending if "数据恢复" in item.title)
-    assert recovered_notice.source_run_id == second.run_id
+    assert second.monitors_evaluated == count
+    assert second.status is MonitorRunStatus.SUCCEEDED
+    assert len(pending) == count + 1
+    (recovered_notice,) = (item for item in pending if item.source_run_id == second.run_id)
+    assert "XAUUSD" in recovered_notice.body
     assert "不代表价格上涨或行情转好" in recovered_notice.body
+    if two_monitors:
+        assert "LIGHT_CMD_USD" in recovered_notice.body
+        assert recovered_notice.title == "🔵 数据恢复 · 2 个 Monitor"
+    else:
+        assert recovered_notice.title == "🔵 XAUUSD · 数据恢复"
     engine.dispose()

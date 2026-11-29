@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from bootstrap import ApplicationContainer
+from domain.common.errors import TradingPartnerError
 from interfaces.console._shared import (
     ConsoleRequestModel,
     canonical_subject_transport,
     failure_payload,
+    run_backup_inventory_read,
 )
 from interfaces.mcp.tool_inventory import MCP_VNEXT_TOOL_NAMES, PUBLIC_TOOL_NAMES
 
@@ -58,7 +60,6 @@ async def overview(
     readers = {
         "post_market_sync": container.operations.post_market_sync.status,
         "notifications": container.operations.notifications.status,
-        "maintenance": container.operations.maintenance.status,
     }
     if scope == "notes":
         readers = {"notifications": container.operations.notifications.status}
@@ -68,6 +69,16 @@ async def overview(
             result[name] = status.model_dump(mode="json")
         except Exception:  # noqa: BLE001 - preserve independent operational failures
             result[name] = failure_payload("CONSOLE_STATUS_UNAVAILABLE", "Status unavailable")
+    if scope == "full":
+        try:
+            status = await run_backup_inventory_read(
+                request, container.operations.maintenance.status,
+            )
+            result["maintenance"] = status.model_dump(mode="json")
+        except Exception:  # noqa: BLE001 - preserve independent operational failures
+            result["maintenance"] = failure_payload(
+                "CONSOLE_STATUS_UNAVAILABLE", "Status unavailable",
+            )
     return cast(dict[str, Any], canonical_subject_transport(result))
 
 
@@ -78,4 +89,9 @@ async def refresh_review_items(
 ) -> dict[str, Any]:
     """Explicit local projection update; no provider refresh or judgment confirmation."""
     container = cast(ApplicationContainer, request.app.state.container)
-    return await asyncio.to_thread(container.services.review_workspace_query.refresh)
+    try:
+        return await asyncio.to_thread(container.services.review_workspace_query.refresh)
+    except TradingPartnerError as error:
+        if error.code != "REVIEW_QUEUE_REFRESH_BUSY":
+            raise
+        raise HTTPException(status_code=409, detail=error.message) from None

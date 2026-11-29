@@ -453,13 +453,13 @@ async def test_slow_send_rechecks_expiry_and_starts_backoff_at_response(fixed_cl
     assert sender.send.await_count == 1
     assert receipt.expired == 1
     assert receipt.retry_scheduled == 1
-    due = repository.list_due_notifications(
+    due = repository.list_due(
         NotificationChannel.TELEGRAM,
         start + timedelta(seconds=129),
         20,
     )
     assert not due
-    due = repository.list_due_notifications(
+    due = repository.list_due(
         NotificationChannel.TELEGRAM,
         start + timedelta(seconds=130),
         20,

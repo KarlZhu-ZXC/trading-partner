@@ -44,6 +44,8 @@ from domain.portfolio.enums import (
 )
 from domain.portfolio.models import (
     AccountActivityBatch,
+    AccountFundsDetails,
+    AccountNativeCash,
     AccountOpenOrder,
     AccountPosition,
     AccountSnapshot,
@@ -74,7 +76,13 @@ class _ReadContext(Protocol):
 ContextFactory = Callable[[str, int], _ReadContext]
 
 _FEE_ORDER_CHUNK_SIZE = 20
+_US_TRADE_ZONE = ZoneInfo("America/New_York")
+_A_SHARE_TRADE_ZONE = ZoneInfo("Asia/Shanghai")
 _US_OPTION_SYMBOL = re.compile(r"^[A-Z0-9.]{1,8}\d{6}[CP]\d+$")
+_NATIVE_CASH_PREFIXES = {
+    "USD": "us", "HKD": "hk", "CNH": "cn", "JPY": "jp",
+    "SGD": "sg", "AUD": "au", "CAD": "ca", "MYR": "my",
+}
 
 
 def _default_factory(host: str, port: int) -> _ReadContext:
@@ -251,8 +259,22 @@ class MoomooAccountAdapter:
     def _read_transactions(
         self, start: datetime | None, end: datetime | None, limit: int
     ) -> ProviderSuccess[AccountActivityBatch]:
-        requested_end = end or self._clock.now()
+        observed_at = self._clock.now()
+        requested_end = end or observed_at
         requested_start = start or requested_end - timedelta(days=60)
+        effective_end = min(requested_end, observed_at)
+        if requested_start > effective_end:
+            raise DataContractError("Moomoo historical deal window starts in the future")
+        # An unfiltered history response can contain fills from both exchanges.
+        # OpenD accepts local wall times to second precision. Request both local
+        # ranges in one call, rounding the upper bound outward, then filter by instant.
+        wire_end = effective_end.astimezone(_A_SHARE_TRADE_ZONE)
+        if wire_end.microsecond:
+            wire_end += timedelta(seconds=1)
+        history_window = {
+            "start": requested_start.astimezone(_US_TRADE_ZONE).strftime("%Y-%m-%d %H:%M:%S"),
+            "end": wire_end.strftime("%Y-%m-%d %H:%M:%S"),
+        }
         try:
             context = self._factory(self._host, self._port)
         except ProviderNotConfigured:
@@ -273,26 +295,38 @@ class MoomooAccountAdapter:
                 ):
                     continue
                 account_refs.append(_account_ref(raw_id))
-                kwargs: dict[str, object] = {"trd_env": "REAL", "acc_id": raw_id}
-                kwargs["start"] = requested_start.date().isoformat()
-                kwargs["end"] = requested_end.date().isoformat()
                 self._wait_for_quota(MoomooOpenDOperation.ACCOUNT_HISTORY_DEALS, raw_id)
-                rows = self._query(context.history_deal_list_query(**kwargs))
+                rows = self._query(
+                    context.history_deal_list_query(trd_env="REAL", acc_id=raw_id, **history_window)
+                )
                 account_items = [self._transaction(raw_id, row) for row in rows]
-                enriched_items, fees_complete = self._enrich_transaction_fees(
+                if any(
+                    item.currency == "CNY" and row.get("status") != "OK"
+                    and requested_start <= item.occurred_at <= effective_end
+                    for row, item in zip(rows, account_items, strict=True)
+                ):
+                    raise DataContractError("A-share deal status needs broker statement review")
+                enriched_items = self._enrich_transaction_fees(
                     context, raw_id, rows, account_items
                 )
-                items.extend(enriched_items)
-                account_fee_complete[_account_ref(raw_id)] = fees_complete
+                scoped = [
+                    item for item in enriched_items
+                    if requested_start <= item.occurred_at <= effective_end
+                ]
+                items.extend(scoped)
+                account_fee_complete[_account_ref(raw_id)] = all(
+                    item.fees is not None for item in scoped
+                )
         finally:
             context.close()
         items.sort(key=lambda item: (item.occurred_at, item.provider_transaction_id), reverse=True)
         fetched_at = self._clock.now()
         truncated = len(items) > limit
-        fees_complete = bool(items) and all(item.fees is not None for item in items)
         gap_codes = ["MOOMOO_ACTIVITY_TYPES_UNAVAILABLE"]
-        if not fees_complete:
+        if not all(account_fee_complete.values()):
             gap_codes.insert(0, "TRANSACTION_FEES_UNAVAILABLE")
+        if effective_end < requested_end:
+            gap_codes.append("COVERAGE_WINDOW_CLAMPED")
         if truncated:
             gap_codes.append("PROVIDER_RESULT_TRUNCATED")
         warnings = list(gap_codes)
@@ -307,7 +341,7 @@ class MoomooAccountAdapter:
                 requested_start=requested_start,
                 requested_end=requested_end,
                 effective_start=requested_start,
-                effective_end=requested_end,
+                effective_end=effective_end,
                 mapping_version="moomoo_deals_v2",
                 supported_kinds=(AccountTransactionKind.TRADE,),
                 unavailable_kinds=unavailable_kinds,
@@ -356,27 +390,16 @@ class MoomooAccountAdapter:
             context.close()
         fetched_at = self._clock.now()
         normalized = tuple(
-            AccountSnapshot(
-                item.snapshot_id,
-                item.account_ref,
-                item.provider,
-                item.environment,
-                item.base_currency,
-                fetched_at,
-                fetched_at,
-                item.cash,
-                item.buying_power,
-                item.net_assets,
-                item.margin_used,
-                tuple(
+            replace(
+                item,
+                account_as_of=fetched_at,
+                fetched_at=fetched_at,
+                positions=tuple(
                     replace(position, market_price_at=fetched_at)
                     if position.market_price is not None
                     else position
                     for position in item.positions
                 ),
-                item.open_orders,
-                item.degraded,
-                item.warning_codes,
             )
             for item in snapshots
         )
@@ -409,7 +432,7 @@ class MoomooAccountAdapter:
         raw_account_id: object,
         rows: Sequence[Mapping[str, object]],
         transactions: Sequence[AccountTransaction],
-    ) -> tuple[tuple[AccountTransaction, ...], bool]:
+    ) -> tuple[AccountTransaction, ...]:
         """Best-effort fee enrichment for one account's history response.
 
         OpenD reports one fee total per order while history deals can contain
@@ -421,6 +444,9 @@ class MoomooAccountAdapter:
         order_deals: dict[str, list[int]] = {}
         order_ids: list[str] = []
         for index, row in enumerate(rows):
+            if transactions[index].currency == "CNY":
+                # Stock Connect order fees carry no currency in this endpoint.
+                continue
             order_id = _optional_identifier(row.get("order_id"))
             if order_id is None:
                 continue
@@ -430,7 +456,7 @@ class MoomooAccountAdapter:
             order_deals[order_id].append(index)
 
         if not order_ids:
-            return tuple(transactions), False
+            return tuple(transactions)
 
         fee_by_order: dict[str, Decimal] = {}
         for offset in range(0, len(order_ids), _FEE_ORDER_CHUNK_SIZE):
@@ -460,7 +486,7 @@ class MoomooAccountAdapter:
             )
             for index, allocation in zip(indices, allocations, strict=True):
                 enriched[index] = replace(enriched[index], fees=allocation)
-        return tuple(enriched), bool(enriched) and all(item.fees is not None for item in enriched)
+        return tuple(enriched)
 
     @staticmethod
     def _parse_fee_rows(
@@ -588,19 +614,48 @@ class MoomooAccountAdapter:
         # suitable for account-level financing usage. ``initial_margin`` is a
         # collateral requirement (and documented as futures-only), not borrowed
         # cash, so it must never populate the canonical ``margin_used`` field.
-        margin_used = _nonnegative_decimal(info.get("interest_charged_amount"))
+        reported_currency = str(info.get("currency") or "").strip().upper()
+        currency_known = reported_currency in _NATIVE_CASH_PREFIXES or reported_currency == "NZD"
+        currency = reported_currency if currency_known else self._base_currency
+        native_rows = []
+        for code, prefix in sorted(_NATIVE_CASH_PREFIXES.items()):
+            amounts = (
+                _decimal(info.get(f"{prefix}_cash")),
+                _decimal(info.get(f"{prefix}_avl_withdrawal_cash")),
+                _decimal(info.get(f"{code.lower()}_net_cash_power")),
+            )
+            if any(amount is not None for amount in amounts):
+                native_rows.append(AccountNativeCash(code, *amounts))
+        native_cash = next((row.cash for row in native_rows if row.currency == currency), None)
+        cash_on_hold = _nonnegative_decimal(info.get("frozen_cash")) if currency_known else None
+        book_cash = _decimal(info.get("cash")) if currency_known else None
+        if not currency_known:
+            supplemental_warnings.add("MOOMOO_FUNDS_REPORT_CURRENCY_UNVERIFIED")
+        if native_cash is not None:
+            if book_cash is None or book_cash == native_cash:
+                book_cash = native_cash
+                supplemental_warnings.add("MOOMOO_CASH_MATCHES_NATIVE_FIELD")
+            else:
+                supplemental_warnings.add("MOOMOO_DISPLAY_CASH_DIFFERS_FROM_NATIVE")
+        # Single-market accounts can ignore the requested display currency. A
+        # named native field still has its own currency when the aggregate lacks one.
+        margin_used = (
+            _nonnegative_decimal(info.get("interest_charged_amount")) if currency_known else None
+        )
         return AccountSnapshot(
             snapshot_id=self._ids.new(EntityIdPrefix.SNAPSHOT),
             account_ref=_account_ref(raw_id),
             provider=self.vendor_id,
             environment=AccountEnvironment.REAL,
-            base_currency=str(info.get("currency") or self._base_currency).upper(),
+            base_currency=currency,
             account_as_of=fetched_at,
             fetched_at=fetched_at,
-            cash=_decimal(info.get("cash")),
-            buying_power=_decimal(info.get("power")),
-            net_assets=_decimal(info.get("total_assets")),
+            cash=book_cash,
+            buying_power=_decimal(info.get("power")) if currency_known else None,
+            net_assets=_decimal(info.get("total_assets")) if currency_known else None,
             margin_used=margin_used,
+            funds_details=AccountFundsDetails(cash_on_hold, tuple(native_rows))
+            if cash_on_hold is not None or native_rows else None,
             positions=positions,
             open_orders=open_orders,
             degraded=True,
@@ -671,7 +726,18 @@ class MoomooAccountAdapter:
             else AccountOpenOrderStatus.UNKNOWN
         )
         quantity = _decimal(row.get("qty")) or Decimal(0)
-        filled = _decimal(row.get("dealt_qty")) or Decimal(0)
+        reported_filled = _decimal(row.get("dealt_qty"))
+        price = _decimal(row.get("price"))
+        order_id = row.get("order_id")
+        code = row.get("code")
+        instrument_id = _instrument_id(code, self._security_corrections)
+        correction = self._security_corrections.for_code(str(code).upper())
+        # The SDK flattens an absent optional fillQty to zero in the order table.
+        # A positive fill on a partially filled order proves the reported quantity.
+        verified_fill = (
+            status is AccountOpenOrderStatus.PARTIAL
+            and reported_filled is not None and 0 < reported_filled < quantity
+        )
         submitted_at: datetime | None = None
         raw_time = row.get("create_time")
         if isinstance(raw_time, str) and raw_time.strip():
@@ -682,14 +748,23 @@ class MoomooAccountAdapter:
             except ValueError:
                 pass
         return AccountOpenOrder(
-            provider_order_id=_provider_order_ref(row.get("order_id")),
-            instrument_id=_instrument_id(row.get("code"), self._security_corrections),
+            provider_order_id=_provider_order_ref(order_id),
+            instrument_id=instrument_id,
             side=side,
             status=status,
             quantity=quantity,
-            filled_quantity=filled,
-            limit_price=_decimal(row.get("price")),
+            filled_quantity=reported_filled if reported_filled is not None else Decimal(0),
+            limit_price=price,
             submitted_at=submitted_at,
+            filled_quantity_reported=reported_filled is not None,
+            single_limit_verified=(
+                raw_side == "BUY" and row.get("order_type") == "NORMAL" and verified_fill
+                and isinstance(order_id, str) and order_id.strip() not in {"", "0", "N/A"}
+                and row.get("combo_legs") == [] and row.get("amount") == "N/A"
+                and row.get("currency") == "USD"
+                and instrument_id.startswith(("equity:US:", "etf:US:"))
+                and correction is not None and price is not None and price > 0
+            ),
         )
 
     def _transaction(self, raw_account_id: object, row: Mapping[str, object]) -> AccountTransaction:
@@ -702,7 +777,7 @@ class MoomooAccountAdapter:
             raise DataContractError("Moomoo transaction side is unsupported")
         instrument_id = _instrument_id(row.get("code"), self._security_corrections)
         market = instrument_id.split(":", 2)[1]
-        timezone = ZoneInfo("America/New_York" if market == Market.US.value else "Asia/Shanghai")
+        timezone = _US_TRADE_ZONE if market == Market.US.value else _A_SHARE_TRADE_ZONE
         raw_time = row.get("create_time")
         if not isinstance(raw_time, str) or not raw_time.strip():
             raise DataContractError("Moomoo transaction time is missing")
@@ -719,6 +794,8 @@ class MoomooAccountAdapter:
         transaction_id = row.get("deal_id")
         if transaction_id in {None, ""}:
             raise DataContractError("Moomoo transaction id is missing")
+        raw_order = row.get("order_id")
+        order_id = str(raw_order).strip() if type(raw_order) in (int, str) else ""
         return AccountTransaction(
             provider_transaction_id=_provider_transaction_ref(transaction_id),
             account_ref=_account_ref(raw_account_id),
@@ -734,4 +811,7 @@ class MoomooAccountAdapter:
             cash_amount=None,
             source_type="HISTORY_DEAL",
             mapping_version="moomoo_deals_v2",
+            provider_order_id=_provider_order_ref(order_id) if (
+                0 < len(order_id) <= 256 and order_id not in {"0", "N/A", "--"}
+            ) else None,
         )

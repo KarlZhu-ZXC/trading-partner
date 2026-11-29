@@ -35,7 +35,6 @@
 .root :global(.monitor-judgment-note) { margin:9px 0 0; padding:9px 11px; border-left:2px solid var(--line-strong); color:var(--muted); font-size:var(--text-label); line-height:1.5; }
 .root :global(.event-copy small) { display:block; color:var(--muted); font-size:var(--text-label); line-height:1.45; margin-top:5px; }
 .root :global(.event-resolution) { color:var(--green) !important; }
-.root :global(.event-actions) { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .root :global(.event-resolution-editor) { margin-top:9px; padding:10px; border:1px solid var(--line); background:var(--surface-subtle); }
 .root :global(.event-resolution-editor label > span) { display:block; color:var(--muted); font-size:var(--text-label); margin-bottom:6px; }
 .root :global(.event-resolution-editor > div) { display:flex; gap:7px; align-items:center; margin-top:8px; }
@@ -45,9 +44,7 @@
 
 @media (max-width: 700px) {.root :global(.rule-grid) { grid-template-columns:1fr; }
 }
-.root :global(.run-receipt) { margin:0 0 16px; background:var(--panel); }.root :global(.run-receipt pre) { margin:0; color:var(--ink); font-size:var(--text-label); line-height:1.55; overflow:auto; max-height:360px; }
-
-.root :global(.monitor-title-actions) { display:flex; align-items:center; gap:10px; }.root :global(.monitor-title-actions > button:disabled) { opacity:.45; }
+.root :global(.run-receipt) { margin:0 0 16px; background:var(--panel); }.root :global(.run-receipt pre) { margin:0; color:var(--ink); font-size:var(--text-label); line-height:1.55; overflow:auto; max-height:360px; }.root :global(.monitor-title-actions > button:disabled) { opacity:.45; }
 .root :global(.monitor-editor) { border:1px solid var(--line); background:var(--surface-subtle); padding:22px; margin-bottom:16px; box-shadow:var(--shadow-panel); }.root :global(.monitor-editor.monitor-editor-embedded) { border:0; background:transparent; padding:0; margin:0; box-shadow:none; }.root :global(.monitor-editor > header) { display:flex; align-items:center; justify-content:space-between; gap:14px; }.root :global(.monitor-editor > footer) { display:flex; align-items:center; justify-content:space-between; gap:14px; }.root :global(.monitor-editor h2) { font:400 25px var(--font-ui); margin:5px 0 0; }.root :global(.monitor-form-grid) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; border-top:1px solid var(--line); margin-top:18px; padding-top:18px; }.root :global(.monitor-form-grid label) { display:block; min-width:0; }.root :global(.rule-editor-grid label) { display:block; min-width:0; }.root :global(.monitor-form-grid label > span) { display:block; color:var(--muted); font-size:var(--text-label); margin-bottom:6px; }.root :global(.rule-editor-grid label > span) { display:block; color:var(--muted); font-size:var(--text-label); margin-bottom:6px; }.root :global(.monitor-form-grid small) { display:block; color:var(--dim); font-size:var(--text-label); line-height:1.45; margin-top:5px; }.root :global(.rule-editor-grid small) { display:block; color:var(--dim); font-size:var(--text-label); line-height:1.45; margin-top:5px; }.root :global(.rule-description-input) { grid-column:span 3; }.root :global(.rule-editor-list) { display:grid; gap:9px; }.root :global(.rule-editor) { border:1px solid var(--line); background:var(--surface-subtle); padding:13px; }.root :global(.rule-editor > header) { display:flex; justify-content:space-between; align-items:center; padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--line); }.root :global(.rule-editor > header strong) { font-size:var(--text-label); }.root :global(.rule-editor-grid) { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }.root :global(.monitor-editor > footer) { border-top:1px solid var(--line); margin-top:18px; padding-top:15px; }.root :global(.monitor-editor > footer > span) { color:var(--muted); font-size:var(--text-label); }.root :global(.monitor-editor > footer > div) { display:flex; gap:12px; align-items:center; }
 @media (max-width:1400px) {
   .root :global(.rule-grid) { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -96,7 +93,7 @@
   .root :global(.monitor-title-row) { display:grid; grid-template-columns:50px minmax(0,1fr); align-items:start; }
 }
 @media (max-width: 700px) {
-  .root :global(.monitor-title-actions) { grid-column:2; justify-content:flex-start; }
+  .root :global(.monitor-title-actions) { grid-column:2; }
 }
 @media (max-width: 700px) {
   .root :global(.monitor-runtime-strip) { display:block; }

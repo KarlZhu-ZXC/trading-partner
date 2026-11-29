@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from sqlalchemy import create_engine
 
@@ -81,7 +84,6 @@ def _dividend(transaction_id: str, amount: str, occurred_at: datetime) -> Accoun
 
 def test_durable_performance_summary_keeps_fifo_provenance_explicit(
     id_generator: object,
-    fixed_clock: object,
     secret_redactor: object,
 ) -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
@@ -105,22 +107,27 @@ def test_durable_performance_summary_keeps_fifo_provenance_explicit(
                 START + timedelta(days=10),
             ),
             _dividend("dividend_1", "12.50", START + timedelta(days=15)),
+            replace(
+                _dividend("deposit", "100", START + timedelta(days=16)),
+                instrument_id=None, kind=AccountTransactionKind.TRANSFER,
+            ),
         )
     )
+    midpoint = START + timedelta(days=15)
     activities.append_coverage(
-        (
+        tuple(
             AccountActivityCoverageReceipt(
-                receipt_id="activity_coverage_1",
+                receipt_id=f"activity_coverage_{index}",
                 provider=VendorId.SCHWAB,
                 account_ref="account_1",
-                requested_start=START,
-                requested_end=NOW,
-                effective_start=START,
-                effective_end=NOW,
-                earliest_event_at=START + timedelta(days=10),
-                latest_event_at=START + timedelta(days=10),
-                event_count=2,
-                inserted_count=2,
+                requested_start=lower,
+                requested_end=upper,
+                effective_start=lower,
+                effective_end=upper,
+                earliest_event_at=midpoint,
+                latest_event_at=midpoint,
+                event_count=1,
+                inserted_count=1,
                 duplicate_count=0,
                 snapshot_count=1,
                 earliest_snapshot_at=NOW,
@@ -131,7 +138,8 @@ def test_durable_performance_summary_keeps_fifo_provenance_explicit(
                 status=AccountActivityCoverageStatus.COMPLETE,
                 gap_codes=(),
                 fetched_at=NOW,
-            ),
+            )
+            for index, (lower, upper) in enumerate(((START, midpoint), (midpoint, NOW)))
         )
     )
     snapshots.append_account(
@@ -172,7 +180,7 @@ def test_durable_performance_summary_keeps_fifo_provenance_explicit(
         {},
         activities,
         snapshots,
-        fixed_clock,  # type: ignore[arg-type]
+        SimpleNamespace(now=lambda: NOW),
         id_generator,  # type: ignore[arg-type]
         secret_redactor,  # type: ignore[arg-type]
     )
@@ -190,12 +198,35 @@ def test_durable_performance_summary_keeps_fifo_provenance_explicit(
     account = envelope.data.accounts[0]
     assert account.realized_pnl_before_fees == Decimal("80")
     assert account.unrealized_pnl_before_fees == Decimal("180")
+    assert account.net_external_cash_flow == Decimal("100")
     instrument = account.instruments[0]
     assert instrument.activity_ids == ("sell_1", "dividend_1")
     assert instrument.dividend_income == Decimal("12.50")
     assert instrument.net_trading_pnl == Decimal("258.60")
     assert instrument.total_pnl == Decimal("271.10")
     assert "FIFO_OPENING_HISTORY_UNVERIFIED" in account.warning_codes
+    activities.append_many((
+        replace(
+            _dividend("security-transfer", "0", START + timedelta(days=20)),
+            kind=AccountTransactionKind.TRANSFER, quantity=Decimal(2), currency="HKD",
+        ),
+    ))
+    request = PerformanceAttributionInput(start=START, end=NOW)
+    result = coordinator.get_performance_attribution(request).data
+    assert result is not None
+    native = next(row for row in result.accounts if row.currency == "USD")
+    assert native.net_external_cash_flow is None
+    assert native.realized_pnl_before_fees == account.realized_pnl_before_fees
+    assert "EXTERNAL_FLOW_CLASSIFICATION_UNVERIFIED" in native.warning_codes
+    for method in CostBasisMethod:
+        gap = coordinator.get_performance_attribution(
+            request.model_copy(update={
+                "start": START - timedelta(days=1), "end": START, "cost_basis_method": method,
+            })
+        ).data
+        assert gap is not None
+        assert all(row.net_external_cash_flow is None for row in gap.accounts)
+        assert "EXTERNAL_FLOW_COVERAGE_INCOMPLETE" in gap.warning_codes
     engine.dispose()
 
 
@@ -269,11 +300,59 @@ def test_durable_trade_cycle_projection_reuses_transactions_and_coverage(
     engine.dispose()
 
 
+def test_cycle_coverage_requires_each_provider_for_the_same_account_reference(
+    id_generator: object,
+    fixed_clock: object,
+    secret_redactor: object,
+) -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    activities = SqlAlchemyAccountTransactionRepository(engine)
+    trades = (
+        _trade("buy", AccountTransactionSide.BUY, "2", "100", START),
+        _trade("sell", AccountTransactionSide.SELL, "2", "110", NOW),
+    )
+    activities.append_many((*trades, *(
+        replace(item, provider=VendorId.MOOMOO) for item in trades
+    )))
+    receipt = AccountActivityCoverageReceipt(
+        receipt_id="synthetic_schwab_coverage", provider=VendorId.SCHWAB,
+        account_ref="account_1", requested_start=START, requested_end=NOW,
+        effective_start=START, effective_end=NOW,
+        earliest_event_at=START, latest_event_at=NOW,
+        event_count=2, inserted_count=2, duplicate_count=0, snapshot_count=0,
+        earliest_snapshot_at=None, latest_snapshot_at=None, mapping_version="test_v1",
+        supported_kinds=tuple(AccountTransactionKind), unavailable_kinds=(),
+        status=AccountActivityCoverageStatus.COMPLETE, gap_codes=(), fetched_at=NOW,
+    )
+    activities.append_coverage((receipt,))
+    coordinator = AccountTransactionCoordinator(
+        {}, activities, SqlAlchemyAccountSnapshotRepository(engine),
+        fixed_clock, id_generator, secret_redactor,  # type: ignore[arg-type]
+    )
+    request = TradeCycleQueryInput(account_refs=("account_1",), start=START, end=NOW)
+    partial = coordinator.get_trade_cycles(request)
+    assert partial.ok and partial.data is not None
+    assert len(partial.data.cycles) == 2
+    assert partial.data.coverage_status is AccountActivityCoverageStatus.INCOMPLETE
+    assert "TRADE_CYCLE_COVERAGE_INCOMPLETE" in partial.data.warning_codes
+
+    activities.append_coverage((replace(
+        receipt, receipt_id="synthetic_moomoo_coverage", provider=VendorId.MOOMOO,
+    ),))
+    complete = coordinator.get_trade_cycles(request)
+    assert complete.ok and complete.data is not None
+    assert complete.data.coverage_status is AccountActivityCoverageStatus.COMPLETE
+    assert {row.provider for row in complete.data.cycles} == {VendorId.SCHWAB, VendorId.MOOMOO}
+    engine.dispose()
+
+
 def test_durable_performance_series_uses_net_assets_and_external_flows(
     id_generator: object,
     fixed_clock: object,
     secret_redactor: object,
 ) -> None:
+    fixed_clock.set(NOW + timedelta(days=3))  # type: ignore[attr-defined]
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     activities = SqlAlchemyAccountTransactionRepository(engine)
@@ -317,6 +396,15 @@ def test_durable_performance_series_uses_net_assets_and_external_flows(
                 occurred_at=START + timedelta(days=15),
                 cash_amount=Decimal("100"),
             ),
+            _trade("before_period_buy", AccountTransactionSide.BUY, "2", "10",
+                   START - timedelta(days=1)),
+            _trade("in_period_sell", AccountTransactionSide.SELL, "2", "20",
+                   START + timedelta(days=1)),
+            replace(
+                _trade("other_buy", AccountTransactionSide.BUY, "1", "10",
+                       START + timedelta(days=1)),
+                account_ref="unselected_account",
+            ),
         )
     )
     activities.append_coverage(
@@ -346,6 +434,32 @@ def test_durable_performance_series_uses_net_assets_and_external_flows(
             ),
         )
     )
+    # Recent, unrelated receipts must not hide coverage of an older selection.
+    (historical_receipt,) = activities.list_coverage(
+        providers=(), account_refs=("account_1",), limit=1
+    )
+    after = NOW + timedelta(days=1)
+    activities.append_coverage(
+        tuple(
+            replace(
+                historical_receipt,
+                receipt_id=f"later_{i}",
+                requested_start=after,
+                effective_start=after,
+                requested_end=after + timedelta(days=1),
+                effective_end=after + timedelta(days=1),
+                earliest_event_at=None,
+                latest_event_at=None,
+                earliest_snapshot_at=None,
+                latest_snapshot_at=None,
+                event_count=0,
+                inserted_count=0,
+                snapshot_count=0,
+                fetched_at=after + timedelta(days=1),
+            )
+            for i in range(501)
+        )
+    )
     coordinator = AccountTransactionCoordinator(
         {},
         activities,
@@ -355,18 +469,25 @@ def test_durable_performance_series_uses_net_assets_and_external_flows(
         secret_redactor,  # type: ignore[arg-type]
     )
 
-    envelope = coordinator.get_performance_series(
-        PerformanceSeriesQueryInput(
-            start=START,
-            end=NOW,
-            account_refs=("account_1",),
+    with patch.object(activities, "list", wraps=activities.list) as ledger_read:
+        envelope = coordinator.get_performance_series(
+            PerformanceSeriesQueryInput(
+                start=START,
+                end=NOW,
+                account_refs=("account_1",),
+            )
         )
+    ledger_read.assert_called_once_with(
+        providers=(), account_refs=("account_1",), start=None, end=NOW, limit=None,
     )
 
     assert envelope.ok and envelope.data is not None
     assert len(envelope.data.series) == 1
     series = envelope.data.series[0]
-    assert series.twr == Decimal("0.2")
+    assert series.twr is None and series.xirr is not None
+    assert "TWR_CASH_FLOW_BOUNDARY_MISSING" in series.warning_codes
     assert series.input_snapshot_ids == ("series_start", "series_end")
-    assert series.input_activity_ids == ("deposit_1",)
+    assert series.input_activity_ids == ("in_period_sell", "deposit_1")
+    (cycle,) = series.cycle_performance
+    assert cycle.activity_ids == ("before_period_buy", "in_period_sell")
     engine.dispose()

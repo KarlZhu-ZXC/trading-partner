@@ -591,6 +591,12 @@ def candidate_payload_to_json(
     ),
 ) -> str:
     """Canonical JSON serialization for payload storage and idempotency compare."""
+    if (
+        isinstance(payload, OpenQuestionCandidatePayload)
+        and payload.action == "answer"
+        and "source_refs" not in payload.model_fields_set
+    ):
+        return payload.model_dump_json(exclude={"source_refs"})
     return payload.model_dump_json()
 
 
@@ -716,10 +722,6 @@ class ThesisDTO(_BaseResearchDTO):
     @classmethod
     def from_domain_list(cls, items: tuple[Thesis, ...]) -> tuple[ThesisDTO, ...]:
         return tuple(cls.from_domain(i) for i in items)
-
-
-class ThesisListDTO(_BaseResearchDTO):
-    items: tuple[ThesisDTO, ...]
 
 
 class ThesisRevisionDTO(_BaseResearchDTO):
@@ -1059,10 +1061,6 @@ class CandidateRevisionDTO(_BaseResearchDTO):
         return tuple(cls.from_domain(i) for i in items)
 
 
-class CandidateRevisionListDTO(_BaseResearchDTO):
-    items: tuple[CandidateRevisionDTO, ...]
-
-
 class ThesisHistoryDTO(_BaseResearchDTO):
     thesis: ThesisDTO
     revisions: tuple[ThesisRevisionDTO, ...]
@@ -1082,14 +1080,6 @@ class ResearchStateDTO(_BaseResearchDTO):
     trade_plan_versions: tuple[TradePlanDTO, ...] = ()
     evidence_impacts: tuple[EvidenceImpactDTO, ...] = ()
     evidence_impacts_has_more: bool = False
-
-
-class ConfirmedRevisionDTO(_BaseResearchDTO):
-    thesis: ThesisDTO
-    revision: ThesisRevisionDTO
-    assumptions: tuple[AssumptionDTO, ...]
-    invalidations: tuple[InvalidationConditionDTO, ...]
-    subject: ResearchSubjectDTO
 
 
 class ConfirmedStateUpdateDTO(_BaseResearchDTO):

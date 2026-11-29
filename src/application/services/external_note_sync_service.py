@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -29,13 +29,19 @@ from application.ports.external_observation_capture_store import (
     ExternalObservationCaptureStore,
 )
 from application.ports.id_generator import IdGenerator
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.process_lock import ProcessLock
 from application.services.external_note_interpretation_service import (
     ExternalNoteInterpretationService,
 )
+from application.services.note_instrument_scope import revision_note_identity
 from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
-from domain.external_note.attribution import attributed_blocks, prefer_proven_complete_text
+from domain.external_note.attribution import (
+    attributed_blocks,
+    prefer_proven_complete_text,
+    summary_matches_body,
+)
 from domain.external_note.enums import NoteCoverage, NoteSpeakerKind, NoteSyncStatus
 from domain.external_note.models import (
     ExternalNoteIdentity,
@@ -90,12 +96,14 @@ class ExternalNoteSyncService:
         credential_stores: tuple[ExternalNoteCredentialStore, ...] = (),
         review_materializer: ExternalNoteReviewMaterializer | None = None,
         deep_reviewer: ExternalNoteDeepReviewer | None = None,
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ) -> None:
         providers = provider if isinstance(provider, tuple) else (provider,)
         self._providers = {item.capability.source_code: item for item in providers}
         if not self._providers or len(self._providers) != len(providers):
             raise DataContractError("observation source codes must be unique")
         self._repository = repository
+        self._instruments = instruments
         self._clock = clock
         self._ids = id_generator
         self._interpretation = interpretation
@@ -284,6 +292,15 @@ class ExternalNoteSyncService:
             latest = self._repository.latest_revision(identity.note_id)
             content_hash = _content_hash(snapshot)
             source_revision_key = _source_revision_key(snapshot, content_hash)
+            replay = self._repository.revision_by_source_key(identity.note_id, source_revision_key)
+            if latest is not None and (
+                (replay is not None and replay.version < latest.version)
+                or _snapshot_time(snapshot) < _revision_time(latest)
+            ):
+                unchanged_count += 1
+                if replay is None:
+                    warning_codes.append("OBSERVATION_OUT_OF_ORDER_IGNORED")
+                continue
             updated_identity = replace(
                 identity,
                 title=snapshot.title,
@@ -292,11 +309,9 @@ class ExternalNoteSyncService:
                 ),
                 last_seen_at=max(identity.last_seen_at, snapshot.observed_at),
             )
-            self._repository.update_identity(updated_identity)
-            if (
-                self._repository.revision_by_source_key(identity.note_id, source_revision_key)
-                is not None
-            ):
+            if updated_identity != identity:
+                self._repository.update_identity(updated_identity)
+            if replay is not None:
                 unchanged_count += 1
                 continue
             if latest is not None and _same_visible_content(latest, snapshot, content_hash):
@@ -315,10 +330,6 @@ class ExternalNoteSyncService:
                     )
                 ):
                     pending.append((effective_latest, None))
-                continue
-            if latest is not None and _snapshot_time(snapshot) < _revision_time(latest):
-                unchanged_count += 1
-                warning_codes.append("OBSERVATION_OUT_OF_ORDER_IGNORED")
                 continue
             revision = ExternalNoteRevision(
                 note_revision_id=self._ids.new(EntityIdPrefix.EXTERNAL_NOTE_REVISION),
@@ -421,21 +432,22 @@ class ExternalNoteSyncService:
         return (provider,)
 
     def inbox(self, limit: int = 100) -> tuple[ExternalNoteInboxItem, ...]:
-        result: list[ExternalNoteInboxItem] = []
-        for identity, revision in self._repository.list_latest(limit):
-            effective = self._effective_revision(revision)
-            result.append(
-                ExternalNoteInboxItem(
-                    identity=identity,
-                    revision=effective,
-                    interpretation=(
-                        self._repository.interpretation_for_revision(effective.note_revision_id)
-                        if effective.coverage is NoteCoverage.FULL
-                        else None
-                    ),
-                )
+        items = tuple(
+            (identity, self._effective_revision(revision))
+            for identity, revision in self._repository.list_latest(limit)
+        )
+        interpretations = self._repository.interpretations_for_revisions(
+            tuple(revision.note_revision_id for _, revision in items)
+        )
+        return tuple(
+            ExternalNoteInboxItem(
+                revision_note_identity(identity, revision, self._instruments), revision,
+                self._visible_interpretation(
+                    revision, interpretations.get(revision.note_revision_id)
+                ),
             )
-        return tuple(result)
+            for identity, revision in items
+        )
 
     def read_revision(self, note_revision_id: str) -> ExternalNoteInboxItem | None:
         """Read one exact durable revision and its successful first-pass draft.
@@ -454,16 +466,24 @@ class ExternalNoteSyncService:
         effective = self._effective_revision(revision)
         if effective.note_revision_id != revision.note_revision_id:
             effective = revision
-        interpretation = (
-            self._repository.interpretation_for_revision(effective.note_revision_id)
-            if effective.coverage is NoteCoverage.FULL
-            else None
+        interpretation = self._visible_interpretation(
+            effective, self._repository.interpretation_for_revision(effective.note_revision_id),
         )
         return ExternalNoteInboxItem(
-            identity=identity,
+            identity=revision_note_identity(identity, effective, self._instruments),
             revision=effective,
             interpretation=interpretation,
         )
+
+    @staticmethod
+    def _visible_interpretation(
+        revision: ExternalNoteRevision, value: ExternalNoteInterpretation | None,
+    ) -> ExternalNoteInterpretation | None:
+        if revision.coverage is NoteCoverage.FULL or (
+            value and value.schema_version == "note_excerpt_v1"
+        ):
+            return value
+        return None
 
     def _effective_revision(self, revision: ExternalNoteRevision) -> ExternalNoteRevision:
         if revision.coverage is NoteCoverage.FULL:
@@ -484,7 +504,8 @@ class ExternalNoteSyncService:
                     coverage=NoteCoverage.FULL,
                     blocks=attributed_blocks(complete),
                 )
-            return previous
+            if summary_matches_body(previous_body, revision.summary):
+                return previous
         return revision
 
     async def analyze_pending(
@@ -493,10 +514,12 @@ class ExternalNoteSyncService:
         limit: int = 20,
         retry_failed: bool = False,
         reanalyze_succeeded: bool = False,
+        include_excerpts: bool = False,
     ) -> tuple[ExternalNoteInterpretation, ...]:
         async with self.exclusive_session():
             return await self._analyze_pending_locked(
-                limit=limit, retry_failed=retry_failed, reanalyze_succeeded=reanalyze_succeeded
+                limit=limit, retry_failed=retry_failed, reanalyze_succeeded=reanalyze_succeeded,
+                include_excerpts=include_excerpts
             )
 
     async def _analyze_pending_locked(
@@ -505,6 +528,7 @@ class ExternalNoteSyncService:
         limit: int = 20,
         retry_failed: bool = False,
         reanalyze_succeeded: bool = False,
+        include_excerpts: bool = False,
     ) -> tuple[ExternalNoteInterpretation, ...]:
         if self._interpretation is None:
             return ()
@@ -513,7 +537,7 @@ class ExternalNoteSyncService:
         preserve_success_for: set[str] = set()
         for _identity, latest_revision in self._repository.list_latest(500):
             revision = self._effective_revision(latest_revision)
-            if revision.coverage is not NoteCoverage.FULL:
+            if revision.coverage is not NoteCoverage.FULL and not include_excerpts:
                 continue
             existing = self._repository.interpretation_for_revision(revision.note_revision_id)
             if (
@@ -548,7 +572,24 @@ class ExternalNoteSyncService:
                         and previous_interpretation.status == "SUCCEEDED"
                         else None
                     ),
+                    **({"interpretation_context": {
+                        "source_scope": "CURRENT_LIST_EXCERPT",
+                        "limitation": (
+                            "仅分析当前列表原文片段，可能截断。旧解释只作历史背景。"
+                            "明确保留全文缺口，不推断未提供的历史或作者。"
+                        ),
+                    }} if revision.coverage is not NoteCoverage.FULL else {}),
                 )
+                if revision.coverage is not NoteCoverage.FULL and result.status == "SUCCEEDED":
+                    payload = json.loads(result.payload_json)
+                    payload["missing_evidence"] = [
+                        "当前分析仅覆盖最新列表可见原文，完整笔记尚未核验。",
+                        *payload.get("missing_evidence", []),
+                    ][:30]
+                    result = replace(
+                        result, schema_version="note_excerpt_v1",
+                        payload_json=json.dumps(payload, ensure_ascii=False),
+                    )
 
                 if not (
                     result.status == "FAILED" and revision.note_revision_id in preserve_success_for
@@ -643,7 +684,10 @@ class ExternalNoteSyncService:
         revision: ExternalNoteRevision,
         interpretation: ExternalNoteInterpretation,
     ) -> bool:
-        if self._review_materializer is None or interpretation.status != "SUCCEEDED":
+        if (
+            self._review_materializer is None or interpretation.status != "SUCCEEDED"
+            or revision.coverage is not NoteCoverage.FULL
+        ):
             return False
         previous = self._repository.previous_revision(revision.note_id, revision.version)
         previous_effective = self._effective_revision(previous) if previous is not None else None
@@ -678,10 +722,9 @@ class ExternalNoteSyncService:
             result.append(
                 ExternalNoteHistoryItem(
                     revision=effective,
-                    interpretation=(
-                        self._repository.interpretation_for_revision(effective.note_revision_id)
-                        if effective.coverage is NoteCoverage.FULL
-                        else None
+                    interpretation=self._visible_interpretation(
+                        effective,
+                        self._repository.interpretation_for_revision(effective.note_revision_id),
                     ),
                 )
             )
@@ -742,6 +785,7 @@ def _same_visible_content(
         and latest.coverage is NoteCoverage.FULL
         and latest.title == snapshot.title
         and latest.summary == snapshot.summary
+        and summary_matches_body(latest.full_body or "", snapshot.summary)
         and latest.related_provider_stock_ids == snapshot.related_provider_stock_ids
         and latest.related_provider_codes == snapshot.related_provider_codes
     )

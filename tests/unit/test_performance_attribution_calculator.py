@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+
+import pytest
 
 from application.services.performance_attribution_calculator import (
     PerformanceAttributionCalculator,
@@ -218,7 +221,10 @@ def test_fifo_uses_timestamped_snapshot_market_value_when_unit_price_is_absent()
     assert "TIMESTAMPED_VALUATION_UNAVAILABLE" not in instrument.warning_codes
 
 
-def test_fifo_checkpoint_replaces_import_activity_and_covers_older_corporate_action() -> None:
+@pytest.mark.parametrize("replacement_id", ["import_1", "sell_1"])
+def test_fifo_checkpoint_preserves_later_sales_and_covers_older_corporate_action(
+    replacement_id: str,
+) -> None:
     checkpoint_at = START - timedelta(days=1)
     corporate_action = AccountTransaction(
         provider_transaction_id="transfer_1",
@@ -255,7 +261,7 @@ def test_fifo_checkpoint_replaces_import_activity_and_covers_older_corporate_act
         total_cost_basis=Decimal("900"),
         source_type="BROKER_POSITION_IMPORT",
         source_ref="test_import",
-        replaces_activity_id="import_1",
+        replaces_activity_id=replacement_id,
     )
 
     result = PerformanceAttributionCalculator((checkpoint,)).calculate_account(
@@ -264,7 +270,8 @@ def test_fifo_checkpoint_replaces_import_activity_and_covers_older_corporate_act
         currency="USD",
         transactions=(
             corporate_action,
-            imported_position,
+            replace(imported_position, occurred_at=checkpoint_at - timedelta(seconds=1))
+            if replacement_id == "sell_1" else imported_position,
             _trade(
                 "sell_1",
                 side=AccountTransactionSide.SELL,

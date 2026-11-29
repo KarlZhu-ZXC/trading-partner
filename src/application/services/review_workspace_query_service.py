@@ -15,6 +15,7 @@ from application.dto.catalyst_agenda import AgendaQueryInput
 from application.dto.judgment_scorecard import JudgmentScorecardHistoryInput
 from application.dto.trade_retro import TradeRetroHistoryInput
 from application.ports.clock import Clock
+from application.ports.process_lock import ProcessLock
 from application.ports.research_attention_reader import ResearchAttentionReader
 from application.ports.review_scan_receipt_store import ReviewScanReceiptStore
 from application.services.catalyst_agenda_service import CatalystAgendaService
@@ -28,6 +29,7 @@ from application.services.review_item_refresh_service import (
 )
 from application.services.review_item_service import ReviewItemService
 from application.services.trade_retro_service import TradeRetroService
+from domain.common.errors import TradingPartnerError
 from domain.review_item.enums import ReviewItemSourceType
 
 
@@ -73,6 +75,7 @@ class ReviewWorkspaceQueryService:
         refresh: ReviewItemRefreshService,
         review_items: ReviewItemService,
         receipt_store: ReviewScanReceiptStore | None = None,
+        refresh_lock: ProcessLock | None = None,
     ) -> None:
         self._clock = clock
         self._research = research
@@ -82,6 +85,7 @@ class ReviewWorkspaceQueryService:
         self._refresh = refresh
         self._items = review_items
         self._receipt_store = receipt_store
+        self._refresh_lock = refresh_lock
 
     @staticmethod
     def _workflow_envelope(
@@ -276,6 +280,21 @@ class ReviewWorkspaceQueryService:
     def refresh(self) -> dict[str, Any]:
         """Scan once, apply once, then persist the bounded scan receipt."""
 
+        lock = self._refresh_lock
+        if lock is None:
+            return self._refresh_once()
+        if not lock.acquire():
+            raise TradingPartnerError(
+                "The Review Queue is already refreshing.",
+                code="REVIEW_QUEUE_REFRESH_BUSY",
+                retryable=True,
+            )
+        try:
+            return self._refresh_once()
+        finally:
+            lock.release()
+
+    def _refresh_once(self) -> dict[str, Any]:
         sources = self.collect_for_refresh()
         items = self._refresh.apply(sources.batch)
         receipt = dict(sources.scan_receipt or {})
@@ -403,11 +422,9 @@ class ReviewWorkspaceQueryService:
         observed_at = None
         metrics = None
         items: list[dict[str, Any]] = []
-        history: list[dict[str, Any]] = []
         workflow = projected
         try:
             items = [row.model_dump(mode="json") for row in self._items.list_open(limit=100)]
-            history = [row.model_dump(mode="json") for row in self._items.list_recent(limit=50)]
             metrics = self._items.metrics().model_dump(mode="json")
             observed_at = self._items.latest_observed_at()
             known = self._items.known_active_source_keys(
@@ -443,7 +460,6 @@ class ReviewWorkspaceQueryService:
             "workflow_attention_projection": projected,
             "review_items": items,
             "review_item_metrics": metrics,
-            "review_item_history": history,
             "review_items_error": error,
             "recent_refresh_receipt": recent_receipt,
             "recent_refresh_receipt_status": recent_receipt_status,

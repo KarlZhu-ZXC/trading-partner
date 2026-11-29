@@ -69,7 +69,6 @@ from domain.a_share.models import FundFlowPoint as FundFlowPoint
 from domain.a_share.models import IndustryPerformanceRow as IndustryPerformanceRow
 from domain.a_share.models import LimitPoolEntry as LimitPoolEntry
 from domain.a_share.models import LimitUpContext as LimitUpContext
-from domain.a_share.models import LimitUpLadderRung as LimitUpLadderRung
 from domain.a_share.models import MarginRecord as MarginRecord
 from domain.a_share.models import MarketBoardSnapshot as MarketBoardSnapshot
 from domain.a_share.models import NewsItem as NewsItem

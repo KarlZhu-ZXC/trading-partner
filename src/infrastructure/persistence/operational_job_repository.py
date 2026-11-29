@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import select, update
-from sqlalchemy.engine import Engine
+from sqlalchemy import select, tuple_, update
+from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -79,36 +80,50 @@ class SqlAlchemyOperationalJobRepository(OperationalJobRepository):
                         OperationalJobStatus.SKIPPED,
                     }:
                         return OperationalJobClaim(run=existing, claimed=False)
-                    if existing.status is OperationalJobStatus.RUNNING:
+                    expiring = existing.status is OperationalJobStatus.RUNNING
+                    changed_at = timestamp.isoformat()
+                    changes: dict[str, str | int | None]
+                    if expiring:
                         if existing.lease_expires_at > timestamp:
                             return OperationalJobClaim(run=existing, claimed=False)
                         # Surface an expired lease as a durable terminal state for
                         # at least one dispatcher cycle.  In particular, a crashed
                         # order-adjacent job must never be taken over in the same
                         # call that first discovers its unknown outcome.
-                        row.status = OperationalJobStatus.INTERRUPTED.value
-                        row.completed_at = timestamp.isoformat()
-                        row.updated_at = timestamp.isoformat()
-                        row.heartbeat_at = timestamp.isoformat()
-                        row.lease_expires_at = timestamp.isoformat()
-                        row.result_code = None
-                        row.error_code = "OPERATIONAL_JOB_LEASE_EXPIRED"
-                        row.version = existing.version + 1
-                        session.flush()
-                        return OperationalJobClaim(run=_domain(row), claimed=False)
-                    row.status = OperationalJobStatus.RUNNING.value
-                    row.attempt = existing.attempt + 1
-                    row.lease_owner_hash = candidate.lease_owner_hash
-                    row.lease_expires_at = candidate.lease_expires_at.isoformat()
-                    row.heartbeat_at = timestamp.isoformat()
-                    row.started_at = timestamp.isoformat()
-                    row.updated_at = timestamp.isoformat()
-                    row.completed_at = None
-                    row.result_code = None
-                    row.error_code = None
-                    row.version = existing.version + 1
-                    session.flush()
-                    return OperationalJobClaim(run=_domain(row), claimed=True)
+                        changes = dict(
+                            status=OperationalJobStatus.INTERRUPTED.value,
+                            lease_expires_at=changed_at,
+                            completed_at=changed_at,
+                            error_code="OPERATIONAL_JOB_LEASE_EXPIRED",
+                        )
+                    else:
+                        changes = dict(
+                            status=OperationalJobStatus.RUNNING.value,
+                            attempt=existing.attempt + 1,
+                            lease_owner_hash=candidate.lease_owner_hash,
+                            lease_expires_at=candidate.lease_expires_at.isoformat(),
+                            started_at=changed_at,
+                            completed_at=None,
+                            error_code=None,
+                        )
+                    updated = session.execute(
+                        update(OperationalJobRunRow)
+                        .where(
+                            OperationalJobRunRow.job_run_id == existing.job_run_id,
+                            OperationalJobRunRow.version == existing.version,
+                        )
+                        .values(
+                            **changes,
+                            heartbeat_at=changed_at,
+                            updated_at=changed_at,
+                            result_code=None,
+                            version=existing.version + 1,
+                        )
+                        .returning(OperationalJobRunRow)
+                        .execution_options(synchronize_session=False, populate_existing=True)
+                    ).scalar_one_or_none()
+                    if updated is not None:
+                        return OperationalJobClaim(run=_domain(updated), claimed=not expiring)
             except IntegrityError:
                 session.rollback()
         raced = self.get_by_key(candidate.job_name, candidate.idempotency_key)
@@ -217,8 +232,7 @@ class SqlAlchemyOperationalJobRepository(OperationalJobRepository):
         with Session(self._engine) as session, session.begin():
             active_rows = tuple(
                 session.scalars(
-                    select(OperationalJobRunRow)
-                    .where(
+                    select(OperationalJobRunRow).where(
                         OperationalJobRunRow.status == OperationalJobStatus.RUNNING.value,
                     )
                 )
@@ -233,15 +247,30 @@ class SqlAlchemyOperationalJobRepository(OperationalJobRepository):
                     key=lambda row: datetime.fromisoformat(row.lease_expires_at),
                 )[:bounded]
             )
-            for row in rows:
-                row.status = OperationalJobStatus.INTERRUPTED.value
-                row.completed_at = timestamp.isoformat()
-                row.updated_at = timestamp.isoformat()
-                row.heartbeat_at = timestamp.isoformat()
-                row.lease_expires_at = timestamp.isoformat()
-                row.error_code = "OPERATIONAL_JOB_LEASE_EXPIRED"
-                row.version += 1
-            return len(rows)
+            if not rows:
+                return 0
+            recovered_at = timestamp.isoformat()
+            # A heartbeat or completion may have committed since the scan.
+            result = session.execute(
+                update(OperationalJobRunRow)
+                .where(
+                    OperationalJobRunRow.status == OperationalJobStatus.RUNNING.value,
+                    tuple_(OperationalJobRunRow.job_run_id, OperationalJobRunRow.version).in_(
+                        [(row.job_run_id, row.version) for row in rows]
+                    ),
+                )
+                .values(
+                    status=OperationalJobStatus.INTERRUPTED.value,
+                    completed_at=recovered_at,
+                    updated_at=recovered_at,
+                    heartbeat_at=recovered_at,
+                    lease_expires_at=recovered_at,
+                    error_code="OPERATIONAL_JOB_LEASE_EXPIRED",
+                    version=OperationalJobRunRow.version + 1,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            return cast(CursorResult[Any], result).rowcount
 
 
 __all__ = ["SqlAlchemyOperationalJobRepository"]

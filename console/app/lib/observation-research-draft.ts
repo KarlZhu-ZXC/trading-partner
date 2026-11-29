@@ -2,6 +2,7 @@ export type ObservationResearchSource = {
   note_revision_id: string;
   note_id: string;
   note_version: number;
+  coverage?: "FULL" | "SUMMARY_ONLY";
   title: string;
   instrument_id: string | null;
   observed_at: string;

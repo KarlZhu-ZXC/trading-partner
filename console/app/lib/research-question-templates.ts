@@ -56,3 +56,47 @@ export function applyResearchQuestionTemplate(template: ResearchQuestionTemplate
     evidenceRequirements: template.evidence_requirements.join("\n"),
   };
 }
+
+function utcDayEnd(date: string): number {
+  const start = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(start) && new Date(start).toISOString().slice(0, 10) === date
+    ? start + 86_400_000 : NaN;
+}
+
+export function forecastReminder(text: string): { date: string; cutoff: string } | null {
+  const date = text.match(/\nPrior probability: \d{1,3}(?:\.\d{1,2})?%\nObservation deadline \(UTC\): (\d{4}-\d{2}-\d{2}) end of day\nResolution rule: /)?.[1];
+  if (!date || !hasProbabilityTerms(text)) return null;
+  const cutoff = utcDayEnd(date);
+  return Number.isFinite(cutoff) ? { date, cutoff: new Date(cutoff).toISOString() } : null;
+}
+
+/** Pin the original deadline and resolution rule in the immutable question text. */
+export function prospectiveQuestion(event: string, percent: string, deadline: string, rule: string, now: number) {
+  if (!event.trim() || !rule.trim()) return null;
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(percent) || Number(percent) > 100) return null;
+  const cutoff = utcDayEnd(deadline);
+  if (!Number.isFinite(cutoff) || cutoff <= now) return null;
+  const text = `Event: ${event.trim()}\nPrior probability: ${percent}%\nObservation deadline (UTC): ${deadline} end of day\nResolution rule: ${rule.trim()}`;
+  if (text.length > 2000) return null;
+  return { text, dueAt: deadline, evidenceRequirements: "Link dated evidence for the stated event and observation window.\nRecord occurred, did not occur, or insufficient evidence against the original rule." };
+}
+
+export function hasProbabilityTerms(text: string): boolean {
+  return text.startsWith("Event: ") && text.includes("\nPrior probability: ")
+    && text.includes("\nObservation deadline (UTC): ") && text.includes("\nResolution rule: ");
+}
+
+export function probabilityAnswer(summary: string, outcome: string, observedAt: string): string | null {
+  if (!outcome) return summary.trim();
+  if (outcome === "INSUFFICIENT_EVIDENCE") {
+    const answer = `Forecast outcome v1: INSUFFICIENT_EVIDENCE\n\n${summary.trim()}`;
+    return summary.trim() && answer.length <= 4000 ? answer : null;
+  }
+  if (!["OCCURRED", "DID_NOT_OCCUR"].includes(outcome) || !summary.trim()) return null;
+  const time = Date.parse(`${observedAt}Z`);
+  if (!Number.isFinite(time)) return null;
+  const iso = new Date(time).toISOString();
+  if (!iso.startsWith(observedAt)) return null;
+  const answer = `Forecast outcome v1: ${outcome}\nObserved at (UTC): ${iso}\n\n${summary.trim()}`;
+  return answer.length <= 4000 ? answer : null;
+}

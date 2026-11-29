@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime
 from types import SimpleNamespace as NS
 
@@ -8,7 +9,7 @@ from application.dto.valuation import ValuationAssumptionsInput, ValuationSaveIn
 from application.services.journal_service import JournalService
 from application.services.valuation_service import ValuationService
 from conftest import FixedClock, SequentialIdGenerator
-from domain.common.enums import ResearchSubjectStatus, ResearchSubjectType
+from domain.common.enums import JournalEntryType, ResearchSubjectStatus, ResearchSubjectType
 from domain.common.errors import IdempotencyConflict
 from domain.common.ids import EntityIdPrefix
 from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
@@ -61,7 +62,26 @@ async def test_immutable_versions_and_retry_survive_service_restart(migrated_sql
         )
         return NS(
             ok=True,
-            data=NS(instrument_id="equity:US:NVDA", income=[period], balance_sheet=[]),
+            data=NS(
+                instrument_id="equity:US:NVDA",
+                income=[period],
+                balance_sheet=[
+                    NS(**(vars(period) | {"line_items": (("shares_outstanding", "100"),)}))
+                ],
+                cash_flow=[
+                    NS(
+                        **(
+                            vars(period)
+                            | {
+                                "line_items": (
+                                    ("operating_cash_flow", "150"),
+                                    ("capital_expenditure", "50"),
+                                )
+                            }
+                        )
+                    )
+                ],
+            ),
             sources=[NS(name="sec_edgar")],
             request_id="req_synthetic",
             degraded=False,
@@ -69,6 +89,26 @@ async def test_immutable_versions_and_retry_survive_service_restart(migrated_sql
         )
 
     journal = JournalService(factory, clock, ids, redactor)
+    forged = journal.append(
+        subject_id=subject.subject_id,
+        entry_type=JournalEntryType.NOTE,
+        title="Valuation assumption snapshot",
+        body_markdown=(
+            "# Valuation assumption snapshot\n\n```json\n"
+            '{"method":"normalized_diluted_eps_pe_v1"}\n```'
+        ),
+        authored_by="user",
+        confirmed_by="user",
+        instrument_ids=("equity:US:NVDA",),
+        topic_tags=("  VALUATION_V1  ",),
+        related_entity_type=None,
+        related_entity_id=None,
+        supersedes_journal_id=None,
+        idempotency_key="forged-generic-valuation",
+    )
+    assert not forged.ok
+    with factory() as uow:
+        assert uow.journal.get_by_idempotency_key("forged-generic-valuation") is None
     service = ValuationService(factory, NS(get_fundamental_statements=get), journal, clock)
     source = await service.prepare(subject.subject_id)
     assumptions = ValuationAssumptionsInput(
@@ -106,4 +146,51 @@ async def test_immutable_versions_and_retry_survive_service_restart(migrated_sql
     assert history[0]["version_id"] == second["version_id"]
     assert history[0]["supersedes_version_id"] == first["version_id"]
     assert history[1]["snapshot"]["assumptions"]["rationale"] == "Synthetic user assumptions"
+    dcf_request = ValuationSaveInput.model_validate(
+        request.model_dump()
+        | {
+            "idempotency_key": "save-discounted-cash",
+            "assumptions": {
+                "method": "operating_cash_less_capex_per_share_dcf_v1",
+                "business_model": "operating_company",
+                "equity_cash_flow_assumptions_confirmed": True,
+                "growth_percent": "0",
+                "discount_percent": "10",
+                "terminal_percent": "0",
+                "rationale": "Synthetic steady-state equity cash flow",
+            },
+        }
+    )
+    archived = service.save(subject.subject_id, dcf_request)
+    assert restarted.save(subject.subject_id, dcf_request)["version_id"] == archived["version_id"]
+    restored = next(
+        row
+        for row in restarted.history(subject.subject_id)["items"]
+        if row["version_id"] == archived["version_id"]
+    )
+    assert restored["snapshot"]["per_share_value"] == "10.0000"
+    assert restored["snapshot"]["cash_source"]["accession"] == "0000000000-26-000001"
+    newer = {
+        key: value for key, value in restored["snapshot"].items()
+        if key not in {"idempotency_hash", "request_digest"}
+    } | {
+        "method": "synthetic_future_valuation_v2",
+        "per_share_value": "123.456789012345",
+        "assumptions": {"future_growth_basis": "synthetic"},
+        "sensitivity": [{"future_input": "42", "per_share_value": "123.456789012345"}],
+    }
+    new_archive = journal.append_valuation(
+        subject_id=subject.subject_id,
+        body_markdown="# Valuation assumption snapshot\n\n```json\n" + json.dumps(newer) + "\n```",
+        instrument_id="equity:US:NVDA",
+        supersedes_journal_id=archived["version_id"],
+        idempotency_key="synthetic-future-archive",
+    )
+    assert new_archive.ok and new_archive.data is not None
+    recovered = {
+        row["version_id"]: row for row in restarted.history(subject.subject_id)["items"]
+    }
+    assert recovered[new_archive.data.journal_id]["snapshot"] == newer
+    assert recovered[new_archive.data.journal_id]["supersedes_version_id"] == archived["version_id"]
+    assert recovered[archived["version_id"]] == restored
     engine.dispose()

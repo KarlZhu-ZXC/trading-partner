@@ -22,6 +22,7 @@ from application.ports.monitor_judgment_provider import (
 )
 from application.ports.monitor_repository import MonitorRepository
 from application.services.market_tool_coordinator import MarketToolCoordinator
+from domain.common.enums import AdjustmentMethod
 from domain.common.errors import (
     DataContractError,
     ProviderRateLimitError,
@@ -51,6 +52,7 @@ from domain.us_market.enums import USBarInterval
 # same timestamp.  Daily bars get a wider window because exchange closes are
 # represented in local time and can differ by almost one calendar day.
 _QUOTE_ALIGNMENT_MAX_AGE = timedelta(hours=2)
+_HOURLY_BAR_STEP = timedelta(hours=1)
 _HOURLY_RETURN_ALIGNMENT_MAX_AGE = timedelta(hours=2)
 # Closed-market tolerance rather than an intraday freshness guarantee.  This
 # spans a normal weekend and a short exchange holiday while the normalized
@@ -59,6 +61,10 @@ _DAILY_RETURN_ALIGNMENT_MAX_AGE = timedelta(hours=96)
 _ALIGNMENT_MAX_SKEW = timedelta(hours=2)
 _US_EASTERN = ZoneInfo("America/New_York")
 _KOREA = ZoneInfo("Asia/Seoul")
+
+
+class _InvalidMonitorJudgment(TradingPartnerError):
+    default_code = "MONITOR_JUDGMENT_INVALID"
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +125,9 @@ class MonitorJudgmentService:
         if (
             not hard_transition
             and previous is not None
-            and previous.status == "SUCCEEDED"
+            and latest_stateful is previous
+            and previous.monitor_version == monitor.version
+            and previous.prompt_version == policy.prompt_version
             and previous.feature_signature == signature
         ):
             return MonitorJudgmentResult(
@@ -165,7 +173,9 @@ class MonitorJudgmentService:
             )
             try:
                 raw = await self._provider.judge(judgment_request)
+                normalized = self._validate(raw, policy.confirmed_state_json, features, allowed_ids)
             except (
+                _InvalidMonitorJudgment,
                 DataContractError,
                 ProviderTimeoutError,
                 ProviderRateLimitError,
@@ -178,17 +188,8 @@ class MonitorJudgmentService:
                     "MONITOR_JUDGMENT_FALLBACK_USED",
                     f"PRIMARY_{primary_error.code}",
                 )
-                try:
-                    raw = await selected_provider.judge(judgment_request)
-                except DataContractError:
-                    # A malformed model payload has no execution effect and is
-                    # safe to retry once. Keep the retry bounded; a second
-                    # invalid payload remains an explicit failed judgment.
-                    fallback_warning_codes += (
-                        "MONITOR_JUDGMENT_FALLBACK_CONTRACT_RETRIED",
-                    )
-                    raw = await selected_provider.judge(judgment_request)
-            normalized = self._validate(raw, policy.confirmed_state_json, features, allowed_ids)
+                raw = await selected_provider.judge(judgment_request)
+                normalized = self._validate(raw, policy.confirmed_state_json, features, allowed_ids)
             fingerprint = _hash(
                 {
                     "urgency": normalized.urgency,
@@ -332,6 +333,8 @@ class MonitorJudgmentService:
                         start=(now - timedelta(days=10)).date(),
                         end=now.date(),
                         interval=USBarInterval.SIXTY_MINUTES,
+                        # Intraday feeds do not necessarily publish adjusted closes.
+                        adjustment=AdjustmentMethod.NONE,
                         as_of=now,
                     )
                 ),
@@ -382,10 +385,11 @@ class MonitorJudgmentService:
                 "latest_price_age_seconds": max(0, int((now - price_time).total_seconds()))
                 if price_time is not None
                 else None,
-                "return_1h_pct": _return(hbars, 1),
-                "return_4h_pct": _return(hbars, 4),
+                "return_1h_pct": _return(hbars, 1, step=_HOURLY_BAR_STEP),
+                "return_4h_pct": _return(hbars, 4, step=_HOURLY_BAR_STEP),
                 "return_1d_pct": _return(dbars, 1),
                 "return_3d_pct": _return(dbars, 3),
+                "hourly_bar_adjustment": AdjustmentMethod.NONE.value if hbars else None,
                 "hourly_return_as_of": hbars[-1].timestamp.isoformat() if hbars else None,
                 "daily_return_as_of": dbars[-1].timestamp.isoformat() if dbars else None,
                 "source_names": tuple(
@@ -541,18 +545,15 @@ class MonitorJudgmentService:
         allowed_ids: tuple[str, ...],
     ) -> MonitorJudgmentResponse:
         if raw.urgency not in {"WATCH", "ACTION", "URGENT"}:
-            raise TradingPartnerError(
-                "LLM judgment urgency is invalid", code="MONITOR_JUDGMENT_INVALID"
-            )
+            raise _InvalidMonitorJudgment("LLM judgment urgency is invalid")
         if raw.divergence not in {"BULLISH", "BEARISH", "NONE"}:
-            raise TradingPartnerError(
-                "LLM judgment divergence is invalid", code="MONITOR_JUDGMENT_INVALID"
-            )
-        conclusion = MonitorJudgmentConclusion(raw.conclusion)
+            raise _InvalidMonitorJudgment("LLM judgment divergence is invalid")
+        try:
+            conclusion = MonitorJudgmentConclusion(raw.conclusion)
+        except ValueError:
+            raise _InvalidMonitorJudgment("LLM judgment conclusion is invalid") from None
         if not set(raw.evidence_feature_ids).issubset(allowed_ids):
-            raise TradingPartnerError(
-                "LLM cited an unknown Monitor feature", code="MONITOR_JUDGMENT_INVALID"
-            )
+            raise _InvalidMonitorJudgment("LLM cited an unknown Monitor feature")
         if any(
             _uses_ambiguous_previous_close_language(value)
             for value in (
@@ -563,10 +564,7 @@ class MonitorJudgmentService:
                 raw.invalidation,
             )
         ):
-            raise TradingPartnerError(
-                "LLM used ambiguous previous-close language",
-                code="MONITOR_JUDGMENT_INVALID",
-            )
+            raise _InvalidMonitorJudgment("LLM used ambiguous previous-close language")
         divergence = raw.divergence
         quantity_min = raw.quantity_min
         quantity_max = raw.quantity_max
@@ -737,8 +735,6 @@ class MonitorJudgmentService:
                 "UNKNOWN",
             )
             lines.append(f"调用路径：主模型失败（{primary_error}），已尝试 fallback")
-        if "MONITOR_JUDGMENT_FALLBACK_CONTRACT_RETRIED" in warning_codes:
-            lines.append("fallback：首次输出未通过结构校验，已进行一次有界重试")
         if "DATA_CONTRACT_ERROR" in error_codes:
             lines.append("失败阶段：模型输出结构校验；未采用不合规结果")
         lines.extend(
@@ -759,8 +755,15 @@ class MonitorJudgmentService:
         )
 
 
-def _return(bars: tuple[Any, ...], periods: int) -> str | None:
+def _return(
+    bars: tuple[Any, ...], periods: int, *, step: timedelta | None = None
+) -> str | None:
     if len(bars) <= periods:
+        return None
+    if step is not None and any(
+        end.timestamp.astimezone(UTC) - start.timestamp.astimezone(UTC) != step
+        for start, end in zip(bars[-1 - periods : -1], bars[-periods:], strict=True)
+    ):
         return None
     current = bars[-1].close
     prior = bars[-1 - periods].close

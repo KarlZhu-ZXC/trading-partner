@@ -7,7 +7,7 @@ const NOTE = "Synthetic interpretation: investigate the structure alongside busi
 
 function scene() {
   const result = syntheticTechnicalChartScene();
-  return { ...result, as_of: result.bars.at(-1)!.timestamp, algorithm_version: "tp_technical_v3", timeframes: result.timeframes.map((frame) => ({ ...frame, smart_money: { ...frame.smart_money, algorithm_version: "tp_smc_v1", liquidity_levels: [{ kind: "equal_high", scope: "swing", price: "130", first_swing_at: result.bars[195].timestamp, second_swing_at: result.bars[205].timestamp, confirmed_at: result.bars[230].timestamp, status: "swept" }] } })) };
+  return { ...result, as_of: result.bars.at(-1)!.timestamp, algorithm_version: "tp_technical_v3", timeframes: result.timeframes.map((frame) => ({ ...frame, smart_money: { ...frame.smart_money, algorithm_version: "tp_smc_v1", liquidity_levels: [{ kind: "equal_high", scope: "swing", price: "130", tolerance: "0.2", first_swing_at: result.bars[195].timestamp, second_swing_at: result.bars[205].timestamp, confirmed_at: result.bars[230].timestamp, status: "swept" }] } })) };
 }
 
 async function mock(page: Page, delayed = false, override?: { data: unknown; warnings: Array<{ code: string; message: string }>; instrument?: string }) {
@@ -19,14 +19,12 @@ async function mock(page: Page, delayed = false, override?: { data: unknown; war
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/api/console", "");
     if (path === "/api/session") return route.fulfill({ json: { token: "synthetic-chart-review-token-00000000000000000" } });
-    if (path === "/api/tools/invoke" && request.method() === "POST") {
+    if (path === "/api/chart-drawings/prepare" && request.method() === "POST") {
       const payload = request.postDataJSON();
-      if (payload.tool_name !== "technical_get_snapshot") { writes.push(payload.tool_name); return route.fulfill({ status: 403, json: { detail: "Unexpected synthetic write" } }); }
       chartReads.push(payload);
-      expect(payload.preserve_full_result).toBe(true);
-      expect(payload.arguments.include_bars).toBe(true);
+      expect(payload.instrument_id).toBe(override?.instrument ?? INSTRUMENT);
       if (held) await held;
-      await route.fulfill({ json: { result: { ok: true, data: override?.data ?? scene(), warnings: override?.warnings ?? [], errors: [] } } }).catch(() => {});
+      await route.fulfill({ json: { data: { preparation_id: "synthetic-chart-preparation", expires_at: "2026-10-24T00:00:00Z", snapshot: { ...(override?.data as object ?? scene()), warnings: override?.warnings ?? [] } } } }).catch(() => {});
       return;
     }
     if (request.method() !== "GET") { writes.push(path); return route.fulfill({ status: 403, json: { detail: "Unexpected synthetic write" } }); }
@@ -62,7 +60,7 @@ test("chart confirmation cutoff and explicit handoff preserve source metadata wi
   await inspector.selectOption("event-0");
   await expect(page.getByText(`Occurred ${scene().bars[210].timestamp} · Confirmed ${scene().bars[210].timestamp}`)).toBeVisible();
   await expect(page.getByText(/Algorithm tp_technical_v3 · SMC tp_smc_v1/)).toBeVisible();
-  await expect(page.getByText(/historical invalidation, mitigation and sweep status cannot be reconstructed/)).toBeVisible();
+  await expect(page.getByText(/Zone and liquidity statuses describe the captured snapshot/)).toBeVisible();
   await page.getByRole("button", { name: "Use as Research Context" }).click();
   await page.getByLabel("Your Interpretation").fill(NOTE);
   await page.getByRole("button", { name: "Continue in Research" }).click();
@@ -80,6 +78,73 @@ test("chart confirmation cutoff and explicit handoff preserve source metadata wi
   for (const value of [INSTRUMENT, SUBJECT, "tp_technical_v3", "tp_smc_v1", scene().price_basis, "Source interval: 1d", cutoff, "Status at snapshot: confirmed"]) expect(rationale).toContain(value);
   expect(new URL(page.url()).searchParams.has("chart_context")).toBe(false);
   expect(api.chartReads).toHaveLength(1);
+  expect(api.writes).toEqual([]);
+});
+
+test("reads separate OpenD sessions for the selected visible daily event", async ({ page }) => {
+  const snapshot = scene();
+  snapshot.price_basis = "opend_forward_adjusted_daily_close";
+  const at = snapshot.bars[235].timestamp;
+  const level = snapshot.timeframes[0].smart_money.liquidity_levels[0];
+  const liquidity = { ...level, events: [
+    { kind: "close_break", bar_at: at, open_price: "130", extreme_price: "135", close_price: "132" },
+  ] };
+  snapshot.timeframes[0].smart_money.liquidity_levels = [liquidity];
+  const api = await mock(page, false, { data: snapshot, warnings: [] });
+  const reads: unknown[] = [];
+  await page.route("**/api/chart-drawings/liquidity-session/read", async (route) => {
+    reads.push(route.request().postDataJSON());
+    await route.fulfill({ json: { data: {
+      side: "high", price: "136", currency: "USD", minute_count: 210,
+      minute_start_at: "2026-11-27T09:41:00-05:00", minute_end_at: "2026-11-27T09:42:00-05:00",
+      session_close_at: "2026-11-27T13:00:00-05:00",
+      source_reports: ["RequestHistoryKL", "RequestRehab"], fetched_at: "2026-11-27T19:00:00Z",
+      adjusted_trigger: {
+        status: "verified", price: "133", boundary_price: "130.2", comparison: "gt", minute_count: 210,
+        minute_start_at: "2026-11-27T09:31:00-05:00", minute_end_at: "2026-11-27T09:32:00-05:00",
+        fetched_at: "2026-11-27T19:00:00Z",
+      },
+      extended_hours: {
+        overnight: {
+          status: "verified", price: "135", minute_count: 480, traded_minute_count: 370,
+          session_open_at: "2026-11-26T20:00:00-05:00", session_close_at: "2026-11-27T04:00:00-05:00",
+          minute_start_at: "2026-11-26T23:59:00-05:00", minute_end_at: "2026-11-27T00:00:00-05:00",
+        },
+        premarket: {
+          status: "verified", price: "134", minute_count: 330, traded_minute_count: 329,
+          session_open_at: "2026-11-27T04:00:00-05:00", session_close_at: "2026-11-27T09:30:00-05:00",
+          minute_start_at: "2026-11-27T05:10:00-05:00", minute_end_at: "2026-11-27T05:11:00-05:00",
+        },
+        after_hours: { status: "after_cutoff", session_close_at: "2026-11-27T17:00:00-05:00" },
+      },
+    } } });
+  });
+  await open(page);
+  await page.getByLabel("Chart Period").selectOption("opend_forward_adjusted");
+  await page.getByRole("button", { name: "Open Chart", exact: true }).click();
+  const inspector = page.getByLabel("Inspect Structure");
+  const check = page.getByRole("button", { name: "Check Trading Sessions" });
+  await inspector.selectOption("liquidity-event-0-0");
+  expect(api.chartReads).toEqual([{
+    instrument_id: INSTRUMENT, subject_id: SUBJECT, interval: "1d",
+    daily_source: "opend_forward_adjusted",
+  }]);
+  await expect(check).toBeVisible();
+  expect(reads).toEqual([]);
+  await check.click();
+  await expect(page.getByText(/OpenD as-traded session high 136 USD.*09:41–09:42 ET/)).toBeVisible();
+  await expect(page.getByText(/closed at 13:00 ET.*210 minutes.*adjusted chart event/)).toBeVisible();
+  await expect(page.getByText(/first minute meeting high > 130.2 USD was 09:31–09:32 ET at 133/)).toBeVisible();
+  await expect(page.getByText(/Premarket.*high 134 USD.*329 of 330 minutes/)).toBeVisible();
+  await expect(page.getByText(/Overnight before the event day.*135 USD.*2026-11-26 23:59–2026-11-27 00:00 ET/)).toBeVisible();
+  await expect(page.getByText(/After hours.*17:00 ET, after the cutoff/)).toBeVisible();
+  expect(reads).toEqual([{
+    instrument_id: INSTRUMENT, subject_id: SUBJECT, preparation_id: "synthetic-chart-preparation",
+    level_index: 0, event_index: 0, cutoff: null,
+  }]);
+  await page.getByLabel("Historical Cutoff (UTC)").fill(snapshot.bars[234].timestamp.slice(0, 16));
+  await expect(page.getByText(/OpenD as-traded session high/)).toHaveCount(0);
+  await expect(check).toHaveCount(0);
   expect(api.writes).toEqual([]);
 });
 
@@ -126,7 +191,7 @@ test("long weekly chart exposes SMC Limitations and source warnings with ATR200 
   await expect(notes.getByText(/outside exchange sessions/)).toBeVisible();
   await expect(notes.getByText("Only part of the requested history is available.")).toBeVisible();
   await expect(page.getByText("split and dividend adjusted daily close", { exact: true })).toBeVisible();
-  expect(api.chartReads[0]).toMatchObject({ arguments: { intervals: ["1w"], lookback_sessions: 1000 } });
+  expect(api.chartReads[0]).toMatchObject({ interval: "1w" });
   expect(api.writes).toEqual([]);
   await page.getByRole("textbox", { name: /Instrument ID/ }).fill("equity:US:OTHER");
   await expect(smc).toHaveCount(0);
@@ -145,7 +210,7 @@ test("daily chart keeps envelope source warnings without adding weekly limitatio
   await expect(notes.getByText(/Check the source timestamp/)).toBeVisible();
   await expect(page.getByRole("note", { name: "SMC Limitations" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "SMC", exact: true })).toHaveAttribute("aria-pressed", "true");
-  expect(api.chartReads[0]).toMatchObject({ arguments: { intervals: ["1d"], lookback_sessions: 500 } });
+  expect(api.chartReads[0]).toMatchObject({ interval: "1d" });
   expect(api.writes).toEqual([]);
 });
 

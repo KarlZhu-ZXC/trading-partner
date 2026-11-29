@@ -10,10 +10,9 @@ from pydantic import Field, field_validator, model_validator
 
 from application.dto.a_share_common import (
     _FrozenForbid,
-    _require_exact_date_wire,
     _validate_a_share_instrument_id,
 )
-from application.dto.market import DecimalWire
+from application.dto.market import DecimalWire, require_exact_date_wire
 from domain.a_share.enums import (
     AShareMarketScope,
     AShareSnapshotDetail,
@@ -235,7 +234,7 @@ class AShareGetMarketStructureInput(_FrozenForbid):
     @field_validator("trade_date", "start", "end", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @model_validator(mode="after")
     def _scope_matrix(self) -> Self:
@@ -341,7 +340,7 @@ class AShareGetCapitalSnapshotInput(_FrozenForbid):
     @field_validator("start", "end", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("metrics")
     @classmethod
@@ -378,7 +377,7 @@ class AShareGetLimitUpContextInput(_FrozenForbid):
     @field_validator("trade_date", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("pools")
     @classmethod
@@ -411,7 +410,7 @@ class AShareGetSentimentSnapshotInput(_FrozenForbid):
     @field_validator("trade_date", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("sources")
     @classmethod
@@ -449,7 +448,7 @@ class AShareGetEtfOptionSnapshotInput(_FrozenForbid):
     @field_validator("expiry", mode="before")
     @classmethod
     def _exact_expiry(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("strike_center")
     @classmethod
@@ -487,7 +486,7 @@ class ResearchSearchReportsInput(_FrozenForbid):
     @field_validator("published_from", "published_to", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("text", "industry_code", mode="before")
     @classmethod

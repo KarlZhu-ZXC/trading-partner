@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -240,7 +241,7 @@ class _USAdapter:
 
     @property
     def vendor_id(self) -> VendorId:
-        return VendorId.YFINANCE
+        return self._meta.vendor
 
     @property
     def provider_name(self) -> str:
@@ -448,6 +449,38 @@ async def test_current_us_equity_overnight_uses_moomoo_before_yahoo() -> None:
         VendorId.YFINANCE,
         VendorId.ALPHA_VANTAGE,
     )
+
+
+@pytest.mark.asyncio
+async def test_as_traded_us_bars_exclude_yahoo_and_its_old_cache_key() -> None:
+    instrument = _us_equity()
+    day = date(2026, 7, 17)
+    adjustment = AdjustmentMethod.NONE
+    series = _series(start=day, end=day, adjustment=adjustment)
+    meta = _meta(DataCategory.MARKET_OHLCV, adjustment=adjustment)
+    yahoo = _RecordingRouter(success_value=series, meta=meta)
+    alpha = _RecordingRouter(
+        success_value=series, meta=replace(meta, vendor=VendorId.ALPHA_VANTAGE)
+    )
+    kwargs = {
+        "start": day,
+        "end": day,
+        "interval": USBarInterval.ONE_DAY,
+        "adjustment": adjustment,
+        "as_of": AS_OF,
+    }
+
+    with pytest.raises(NoMarketData, match="verified as-traded"):
+        await _data_service(yahoo).get_bars(instrument, **kwargs)
+    result = await _data_service(alpha).get_bars(instrument, **kwargs)
+    assert result.ok and result.value == series
+    old_fingerprint = build_us_fingerprint(
+        OP_BARS,
+        instrument.instrument_id,
+        {"adjustment": "none", "interval": "1d", "start": str(day), "end": str(day)},
+        AS_OF,
+    )
+    assert alpha.calls[0]["request_fingerprint"] != old_fingerprint
 
 
 @pytest.mark.asyncio

@@ -71,6 +71,7 @@ async function consoleSessionToken(): Promise<string> {
 
 export type ApiResult<T> = {
   data: T | null;
+  dataRoute?: string | null;
   loading: boolean;
   error: string | null;
   refreshedAt: Date | null;
@@ -83,6 +84,7 @@ export function useApi<T>(
 ): ApiResult<T> {
   const enabled = options.enabled ?? true;
   const [data, setData] = useState<T | null>(null);
+  const [dataRoute, setDataRoute] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
@@ -100,6 +102,7 @@ export function useApi<T>(
       .then((value) => {
         if (controller.signal.aborted) return;
         setData(value);
+        setDataRoute(route);
         setRefreshedAt(new Date());
       })
       .catch((cause: unknown) => {
@@ -115,7 +118,7 @@ export function useApi<T>(
     setError(null);
     setNonce((value) => value + 1);
   }, []);
-  return { data, loading, error, refreshedAt, refresh };
+  return { data, dataRoute, loading, error, refreshedAt, refresh };
 }
 
 export function envelopeData<T>(value: unknown): T | null {

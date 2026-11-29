@@ -40,7 +40,7 @@ data/artifacts/
 data/automation/
 data/audits/
 data/agent/
-data/backups/
+/data/backups
 data/observations/
 data/research/hog_cycle/
 data/research/lidaxiao_bilibili/

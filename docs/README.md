@@ -20,17 +20,16 @@ current specification, agent instructions, or an operator guide.
 | [guide/capability-usage-and-audit.md](guide/capability-usage-and-audit.md) | Focused MCP discovery, private aggregate usage evidence and dependency/size audits |
 | [guide/architecture-and-performance.md](guide/architecture-and-performance.md) | Module ownership, review query boundaries and synthetic performance measurement |
 | [operations/local-console-and-maintenance.md](operations/local-console-and-maintenance.md) | Console, backup, maintenance, scheduler, and operational controls |
-| [operations/note-model-evaluation.md](operations/note-model-evaluation.md) | 笔记模型、推理档比较，固定真实回归集与私有评测记录 |
-| [operations/known-issues.md](operations/known-issues.md) | Active defects and accepted operational constraints |
-| [roadmap/global-roadmap-cn-us.md](roadmap/global-roadmap-cn-us.md) | Prioritized evolution proposal, open-source evidence, acceptance gates, and deferred integrations |
-| [roadmap/workflow-evolution.md](roadmap/workflow-evolution.md) | 笔记驱动的后续瘦身、依赖退役条件、人工验收与性能门槛 |
+| [operations/note-model-evaluation.md](operations/note-model-evaluation.md) | 笔记模型、推理档比较，固定回归集、人工验收与私有结果管理 |
+| [roadmap/project-evolution.md](roadmap/project-evolution.md) | 项目进化主路线图：投资全流程、个人复盘方法、统计与 AI、阶段依赖及验收 |
+| [guide/note-decision-workflow.md](guide/note-decision-workflow.md) | 笔记分析、仓位方案与预算、结论到正式决策、成交关联及收益复盘 |
 
 ## User and operator guides
 
 | Document | Scope |
 |---|---|
 | [operations/moomoo-opend-macos.md](operations/moomoo-opend-macos.md) | Command-line OpenD lifecycle on macOS |
-| [operations/phase3a-live-smoke.md](operations/phase3a-live-smoke.md) | Current cross-asset free-provider smoke runbook and typed degradation |
+| [operations/cross-asset-smoke.md](operations/cross-asset-smoke.md) | Current cross-asset free-provider smoke runbook and typed degradation |
 | [contracts/observation-source-v1.schema.json](contracts/observation-source-v1.schema.json) | Closed full-text Local Observation Bridge contract |
 
 ## Release history
@@ -38,6 +37,7 @@ current specification, agent instructions, or an operator guide.
 | Document | Scope |
 |---|---|
 | [releases/unreleased.md](releases/unreleased.md) | Current unreleased changes |
+| [releases/v0.10.0.md](releases/v0.10.0.md) | Note-led decisions, portfolio review, and WTI data |
 | [releases/v0.9.0.md](releases/v0.9.0.md) | Moomoo notes, Codex conversations and background research archives |
 | [releases/v0.8.0.md](releases/v0.8.0.md) | Reviewed evidence, recoverable workflows and market-data correctness |
 | [releases/v0.7.0.md](releases/v0.7.0.md) | v0.7.0 research review workspace, Copilot evidence, charts and Journal |

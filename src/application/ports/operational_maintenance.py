@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from application.dto.maintenance import (
+    BackupInventoryDTO,
     CachePruneReceiptDTO,
     DatabaseBackupReceiptDTO,
     MaintenanceStatusDTO,
@@ -12,7 +13,9 @@ from application.dto.maintenance import (
 
 
 class OperationalMaintenancePort(Protocol):
-    def status(self) -> MaintenanceStatusDTO: ...
+    def status(self, *, include_backups: bool = True) -> MaintenanceStatusDTO: ...
+
+    def backup_inventory(self) -> BackupInventoryDTO: ...
 
     def backup(self) -> DatabaseBackupReceiptDTO: ...
 

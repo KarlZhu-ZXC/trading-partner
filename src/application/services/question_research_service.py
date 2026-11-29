@@ -16,7 +16,17 @@ from application.dto.question_research import QuestionResearchContext
 from application.dto.research_links import ResearchSourcePayload
 from application.ports.clock import Clock
 from application.services._research_support import UowFactory
+from application.services.decision_replay_service import DecisionReplayService
+from application.services.research_question_rules import forecast_answer_evidence
+from domain.common.enums import OpenQuestionStatus
 from domain.common.errors import DataContractError
+from domain.research.probability_calibration import (
+    parse_forecast,
+    probability_bins,
+    reviewed_outcome,
+)
+
+_FORECAST_LIMIT = 500
 
 
 class QuestionResearchService:
@@ -24,6 +34,88 @@ class QuestionResearchService:
         self._uow, self._clock = uow_factory, clock
         self._prepared: dict[str, tuple[QuestionResearchContext, str, datetime]] = {}
         self._lock = RLock()
+
+    def probability_calibration(self, subject_id: str) -> dict[str, Any]:
+        """Read explicit forecast questions and their reviewed, dated outcomes."""
+        now = self._clock.now()
+        rows = []
+        samples = []
+        with self._uow() as uow:
+            if uow.subjects.get(subject_id) is None:
+                raise DataContractError("Research Subject not found")
+            questions = [
+                q for q in uow.questions.list_by_subject(subject_id)
+                if q.subject_id == subject_id and q.asked_at <= now
+            ]
+            forecasts = sorted(
+                ((q, forecast) for q in questions if (forecast := parse_forecast(q.text))),
+                key=lambda pair: (pair[0].asked_at, pair[0].question_id),
+                reverse=True,
+            )
+            for question, forecast in forecasts[:_FORECAST_LIMIT]:
+                outcome, observed, reason, explanation = reviewed_outcome(question, forecast, now)
+                answered_at = question.answered_at
+                answer_ahead = answered_at is not None and answered_at > now
+                if answer_ahead:
+                    answered_at = None
+                refs: list[dict[str, str | bool | None]] = [
+                    {"kind": ref.kind, "source_id": ref.source_id,
+                     "monitor_id": ref.monitor_id, "rule_code": ref.rule_code}
+                    for ref in question.source_refs if not answer_ahead
+                ]
+                if reason is None and answered_at is not None and observed is not None:
+                    negative = outcome == "DID_NOT_OCCUR"
+                    reason, refs = forecast_answer_evidence(
+                        uow, question, question.source_refs, answered_at=answered_at,
+                        required_at=forecast.deadline if negative else observed,
+                    )
+                    if reason == "SOURCE_TIME_TOO_EARLY":
+                        reason = ("WINDOW_END_EVIDENCE_REQUIRED" if negative
+                                  else "EVENT_TIME_EVIDENCE_REQUIRED")
+                if reason is None:
+                    samples.append((forecast.probability_percent, outcome == "OCCURRED"))
+                pending = (
+                    (reason in {"NOT_DUE", "ANSWER_NOT_VISIBLE"}
+                        and question.status is OpenQuestionStatus.ANSWERED)
+                    or (reason in {"NOT_DUE", "UNRESOLVED"}
+                        and question.status is OpenQuestionStatus.OPEN)
+                )
+                version = None if answer_ahead else question.version
+                if answered_at is not None and question.decision_ids:
+                    version = DecisionReplayService.answered_question_version(
+                        uow, subject_id, question.question_id, asked_at=question.asked_at,
+                        answered_at=answered_at, answer_summary=question.answer_summary,
+                        latest_version=question.version,
+                    )
+                rows.append({
+                    "question_id": question.question_id,
+                    "question_version": version,
+                    "event": forecast.event,
+                    "rule": forecast.rule,
+                    "asked_at": question.asked_at.isoformat(),
+                    "deadline_exclusive": forecast.deadline.isoformat(),
+                    "probability_percent": str(forecast.probability_percent),
+                    "outcome": outcome,
+                    "observed_at": observed.isoformat() if observed else None,
+                    "answered_at": answered_at.isoformat() if answered_at else None,
+                    "answer_explanation": explanation,
+                    "source_refs": refs,
+                    "exclusion": reason,
+                    "pending": pending,
+                })
+        return {
+            "subject_id": subject_id,
+            "as_of": now.isoformat(),
+            "coverage": "PARTIAL" if len(forecasts) > _FORECAST_LIMIT else "COMPLETE",
+            "question_count": len(questions),
+            "forecast_count": len(rows),
+            "omitted_forecast_count": len(forecasts) - len(rows),
+            "eligible_count": len(samples),
+            "excluded_count": len(rows) - len(samples),
+            "pending_count": sum(row["pending"] for row in rows),
+            "bins": probability_bins(samples),
+            "forecasts": rows,
+        }
 
     @staticmethod
     def _question(uow: Any, subject_id: str, question_id: str, version: int) -> Any:

@@ -21,6 +21,7 @@ import type {
   SharedEvidenceLinksRead,
 } from "./evidence-impact-panel";
 import styles from "../styles/evidence-comparison.module.css";
+import { EvidenceSourceReader } from "./evidence-source-reader";
 
 type Lane = "supports" | "contradicts" | "uncertain";
 
@@ -115,7 +116,7 @@ function sourceDisplayName(source: EvidenceSource): string {
   return source.title || source.source_name?.trim() || "Untitled source";
 }
 
-function SourceDetails({ subjectId, source, impact }: { subjectId: string; source: EvidenceSource; impact: EvidenceImpact }) {
+function SourceDetails({ subjectId, source, impact, asOf }: { subjectId: string; source: EvidenceSource; impact: EvidenceImpact; asOf: string }) {
   const link = sourceHref(subjectId, source);
   return <Disclosure className={styles.detail} title="Source Details" variant="compact">
     <DescriptionList columns={2} items={[
@@ -133,6 +134,7 @@ function SourceDetails({ subjectId, source, impact }: { subjectId: string; sourc
     <p>Source IDs are shown exactly as stored. No external URL is inferred from source type or origin.</p>
     <p>Warning codes</p>
     {source.warning_codes.length > 0 ? <ul>{source.warning_codes.map((warning) => <li key={warning}>{warning}</li>)}</ul> : <p>None reported.</p>}
+    <EvidenceSourceReader subjectId={subjectId} source={source.source} asOf={asOf} />
   </Disclosure>;
 }
 
@@ -154,7 +156,7 @@ function ImpactCard({ subjectId, snapshot, impact }: { subjectId: string; snapsh
     </div>
     <p className={styles.rationale}>{impact.rationale || "No rationale was recorded."}</p>
     <p className={styles.meta}>Confirmed {formatDate(impact.confirmed_at)} · reviewer {impact.confirmed_by ?? "unknown"}</p>
-    <SourceDetails subjectId={subjectId} source={source} impact={impact} />
+    <SourceDetails subjectId={subjectId} source={source} impact={impact} asOf={snapshot.as_of} />
   </article>;
 }
 

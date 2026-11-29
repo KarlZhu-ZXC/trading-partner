@@ -1,21 +1,28 @@
 """Research Subject reference validators for research-memory writes.
 
 This module owns the application-level membership, related-entity registry, and
-historical-visibility rules for Report, Event, Journal, and Decision writes.
+historical-visibility rules for research-memory writes.
 The validator entry points intentionally remain separate because Event and
 Journal have different wire registries and visibility contracts.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Final
 
+from application.dto.research_links import ResearchSourcePayload
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.research_unit_of_work import ResearchUnitOfWork
-from domain.common.errors import HistoricalVisibilityViolation, InvalidResearchLink
+from domain.common.errors import (
+    DataContractError,
+    HistoricalVisibilityViolation,
+    InvalidResearchLink,
+)
 from domain.common.time import require_aware_datetime
 from domain.external_note.enums import NoteCoverage
+from domain.research.evidence_impact import ResearchSourceRef, ResearchSourceSnapshot
 
 # Frozen Event related-entity wire types (Phase 1C C4a §8.2).
 # The historical case token denotes a Research Subject and remains wire ABI.
@@ -47,6 +54,47 @@ JOURNAL_RELATED_ENTITY_TYPES: Final[frozenset[str]] = frozenset(
         "external_note_revision",
     }
 )
+
+
+def require_repository_value[T](
+    getter: Callable[[], T | None], message: str, **details: object
+) -> T:
+    """Normalize missing values and compatibility repository failures."""
+    try:
+        value = getter()
+    except DataContractError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - repository adapters vary by deployment
+        raise DataContractError(message, details=details) from exc
+    if value is None:
+        raise DataContractError(message, details=details)
+    return value
+
+
+def resolve_candidate_source(
+    uow: ResearchUnitOfWork,
+    subject_id: str,
+    payload: ResearchSourcePayload,
+    as_of: datetime,
+    *,
+    invalid_reference_message: str,
+) -> tuple[ResearchSourceRef, ResearchSourceSnapshot]:
+    """Resolve an exact source within the Subject and at the review cutoff."""
+    try:
+        ref = payload.to_domain()
+    except DataContractError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - DTO adapters may expose ValueError
+        raise DataContractError(
+            invalid_reference_message, details={"subject_id": subject_id},
+        ) from exc
+    snapshot = require_repository_value(
+        lambda: uow.research_sources.get(subject_id, ref, as_of=as_of),
+        "source reference is not visible in the Research Subject scope",
+        subject_id=subject_id,
+        source_id=ref.source_id,
+    )
+    return ref, snapshot
 
 
 def validate_report_references(

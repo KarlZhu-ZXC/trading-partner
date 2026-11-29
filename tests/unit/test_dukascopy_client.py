@@ -289,6 +289,28 @@ class _WafTransport(_FixtureTransport):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["waf_challenge", "waf_token_failed"])
+async def test_sdk_waf_failure_also_cools_down(kind: str) -> None:
+    class BridgeFailure:
+        count = 0
+
+        async def send(self, request: HttpRequest) -> HttpResponse:
+            self.count += 1
+            raise ProviderUnavailableError(
+                "SDK WAF failure", retryable=False, details={"error_type": kind}
+            )
+
+    transport = BridgeFailure()
+    adapter = DukascopySpotAdapter(transport, clock=_FixedClock())
+    with pytest.raises(ProviderUnavailableError):
+        await adapter.get_quote(_XAU, AS_OF)
+    count = transport.count
+    with pytest.raises(ProviderUnavailableError):
+        await adapter.get_quote(_XAG, AS_OF)
+    assert transport.count == count
+
+
+@pytest.mark.asyncio
 async def test_waf_challenge_is_nonretryable_and_cools_down_then_recovers() -> None:
     class Clock:
         current = AS_OF

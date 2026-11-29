@@ -109,7 +109,7 @@ per-user runtime:
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.9.0"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.10.0"
 trading-partner-init
 ```
 
@@ -264,8 +264,8 @@ them are documented in [AGENTS.md](AGENTS.md).
 - [MCP host setup: Claude Desktop, Cursor, and generic stdio](docs/guide/mcp-host-setup.md)
 - [Local Console and maintenance](docs/operations/local-console-and-maintenance.md)
 - [Documentation index](docs/README.md)
-- [Known operational issues](docs/operations/known-issues.md)
-- [Product roadmap](docs/roadmap/global-roadmap-cn-us.md)
+- [Operational limits](docs/product.md#operational-limits)
+- [Product roadmap](docs/roadmap/project-evolution.md)
 - [Contributing guide](.github/CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 

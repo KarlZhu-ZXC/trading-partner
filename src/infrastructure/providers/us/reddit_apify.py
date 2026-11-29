@@ -8,23 +8,25 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Final
+from typing import Final, Literal
 from urllib.parse import urlencode
 
 from application.ports.clock import Clock
-from application.ports.http_transport import HttpRequest, HttpResponse, HttpTransport
+from application.ports.http_transport import HttpResponse, HttpTransport
 from domain.common.errors import (
     DataContractError,
-    ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
 from domain.instruments.models import Instrument
+from infrastructure.providers.common.apify import (
+    TERMINAL_RUN_STATUSES,
+    apify_request,
+    apify_run_data,
+)
 
 _ACTOR_ID: Final = "harshmaur/reddit-scraper"
 _ACTOR_PATH_ID: Final = "harshmaur~reddit-scraper"
-_API_ROOT: Final = "https://api.apify.com/v2"
-_TERMINAL_STATUSES: Final = frozenset({"SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"})
 _AMBIGUOUS_SYMBOLS: Final = frozenset(
     {"A", "AI", "ALL", "ARE", "CAN", "CAR", "FOR", "IT", "ON", "OR", "SO", "T", "U"}
 )
@@ -40,23 +42,6 @@ class ApifyRedditPost:
     url: str | None
     score: int | None
     comments: int | None
-
-
-def _json_object(response: HttpResponse, *, operation: str) -> Mapping[str, object]:
-    try:
-        value = json.loads(response.body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        raise DataContractError(f"Apify {operation} response is not valid JSON") from None
-    if not isinstance(value, Mapping):
-        raise DataContractError(f"Apify {operation} response must be an object")
-    return value
-
-
-def _data_object(response: HttpResponse, *, operation: str) -> Mapping[str, object]:
-    value = _json_object(response, operation=operation).get("data")
-    if not isinstance(value, Mapping):
-        raise DataContractError(f"Apify {operation} response is missing data")
-    return value
 
 
 def _bounded_int(value: object) -> int | None:
@@ -168,64 +153,41 @@ class ApifyRedditClient:
         }
         return json.dumps(body, separators=(",", ":")).encode()
 
-    def _request(
+    async def _request(
         self,
-        method: str,
-        url: str,
+        method: Literal["GET", "POST"],
+        path: str,
         *,
+        operation: str,
         params: Mapping[str, str] | None = None,
         body: bytes | None = None,
-    ) -> HttpRequest:
-        if method not in {"GET", "POST"}:
-            raise AssertionError("unsupported Apify method")
-        return HttpRequest(
-            method=method,  # type: ignore[arg-type]
-            url=url,
-            params=params or {},
-            headers={
-                "Accept": "application/json",
-                "Authorization": f"Bearer {self._api_token}",
-                "Content-Type": "application/json",
-            },
-            body=body,
-            timeout_seconds=min(30.0, self._timeout),
+    ) -> HttpResponse:
+        return await apify_request(
+            self._transport, self._api_token, self._timeout, method, path,
+            operation=operation, params=params, body=body,
         )
-
-    async def _send(self, request: HttpRequest, *, operation: str) -> HttpResponse:
-        response = await self._transport.send(request)
-        if response.status_code == 429:
-            raise ProviderRateLimitError(f"Apify {operation} rate limited")
-        if response.status_code < 200 or response.status_code >= 300:
-            raise ProviderUnavailableError(f"Apify {operation} HTTP failure")
-        return response
 
     async def _run(self, instruments: tuple[Instrument, ...]) -> list[object]:
-        started = await self._send(
-            self._request(
-                "POST",
-                f"{_API_ROOT}/acts/{_ACTOR_PATH_ID}/runs",
-                params={"maxTotalChargeUsd": format(self._max_charge_usd, "f")},
-                body=self._payload(instruments),
-            ),
+        started = await self._request(
+            "POST", f"acts/{_ACTOR_PATH_ID}/runs",
+            params={"maxTotalChargeUsd": format(self._max_charge_usd, "f")},
+            body=self._payload(instruments),
             operation="run start",
         )
-        run = _data_object(started, operation="run start")
+        run = apify_run_data(started, operation="run start")
         run_id = run.get("id")
         if not isinstance(run_id, str) or not run_id:
             raise DataContractError("Apify run start response is missing id")
         deadline = self._clock.now().astimezone(UTC) + timedelta(seconds=self._timeout)
         while True:
             status = run.get("status")
-            if isinstance(status, str) and status in _TERMINAL_STATUSES:
+            if isinstance(status, str) and status in TERMINAL_RUN_STATUSES:
                 break
             if self._clock.now().astimezone(UTC) >= deadline:
                 raise ProviderTimeoutError("Apify Reddit Actor timed out")
             await self._sleep(self._poll_interval)
-            polled = await self._send(
-                self._request("GET", f"{_API_ROOT}/actor-runs/{run_id}"),
-                operation="run poll",
-            )
-            run = _data_object(polled, operation="run poll")
+            polled = await self._request("GET", f"actor-runs/{run_id}", operation="run poll")
+            run = apify_run_data(polled, operation="run poll")
         if run.get("status") == "TIMED-OUT":
             raise ProviderTimeoutError("Apify Reddit Actor timed out")
         if run.get("status") != "SUCCEEDED":
@@ -233,12 +195,9 @@ class ApifyRedditClient:
         dataset_id = run.get("defaultDatasetId")
         if not isinstance(dataset_id, str) or not dataset_id:
             raise DataContractError("Apify successful run is missing dataset id")
-        dataset = await self._send(
-            self._request(
-                "GET",
-                f"{_API_ROOT}/datasets/{dataset_id}/items",
-                params={"clean": "true", "format": "json", "limit": "500"},
-            ),
+        dataset = await self._request(
+            "GET", f"datasets/{dataset_id}/items",
+            params={"clean": "true", "format": "json", "limit": "500"},
             operation="dataset read",
         )
         try:

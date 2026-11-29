@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from domain.retro.models import (
     TradeRetroExportReceipt,
@@ -21,6 +21,63 @@ from domain.retro.models import (
 
 class _DTO(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, from_attributes=True)
+
+RETRO_ACTION_FOLLOW_UP_TAG = "retro_action_follow_up_v1"
+RetroActionOutcome = Literal["APPLIED", "REVISED", "RESOLVED"]
+
+
+class RetroReviewReference(_DTO):
+    run_id: str = Field(pattern=r"^retro_[a-z0-9_-]{1,100}$")
+    review_id: str = Field(pattern=r"^retro_review_[a-z0-9_-]{1,100}$")
+    version: int = Field(ge=1)
+
+
+class RetroActionSummaryRead(RetroReviewReference):
+    through: AwareDatetime | None = None
+
+
+class RetroActionReference(RetroReviewReference):
+    action: int = Field(ge=1, le=20)
+
+
+class RetroActionFollowUpRead(RetroActionReference):
+    request_id: str | None = Field(default=None, pattern=r"^console-retro-action-[0-9a-f-]{36}$")
+    before: str | None = Field(default=None, pattern=r"^journal_[a-z0-9_-]{1,100}$")
+    through: AwareDatetime | None = None
+
+
+class _RetroActionWrite(_DTO):
+    source: RetroActionReference
+    confirmed: Literal[True]
+    idempotency_key: str = Field(pattern=r"^console-retro-action-[0-9a-f-]{36}$")
+
+
+class RetroActionFollowUpInput(_RetroActionWrite):
+    status: RetroActionOutcome
+    note: str = Field(min_length=1, max_length=2_000)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _strip_note(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class RetroActionFollowUp(_DTO):
+    journal_id: str
+    created_at: datetime
+    status: RetroActionOutcome
+    note: str
+
+
+class RetroActionDeadlineInput(_RetroActionWrite):
+    operation: Literal["DEADLINE"]
+    due_on: date | None
+
+
+class RetroActionDeadline(_DTO):
+    journal_id: str
+    created_at: datetime
+    due_on: date | None
 
 
 class TradeRetroFindingReviewInput(_DTO):
@@ -261,6 +318,17 @@ class TradeRetroReviewRevisionDTO(_DTO):
             created_at=value.created_at,
             schema_version=value.schema_version,
             execution_effect=value.execution_effect,
+        )
+
+
+class TradeRetroReviewReceiptDTO(TradeRetroReviewRevisionDTO):
+    idempotency_key: str
+
+    @classmethod
+    def from_domain(cls, value: TradeRetroReviewRevision) -> TradeRetroReviewReceiptDTO:
+        return cls(
+            **TradeRetroReviewRevisionDTO.from_domain(value).model_dump(),
+            idempotency_key=value.idempotency_key,
         )
 
 

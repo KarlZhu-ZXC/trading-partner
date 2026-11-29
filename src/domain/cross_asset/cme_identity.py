@@ -1,7 +1,7 @@
-"""CME metal futures contract and continuous-series identity grammar.
+"""CME outright futures and metal continuous-series identity grammar.
 
-Pure domain helpers. Accepts only roots GC/MGC/SI/HG/PL/PA and validated
-contract-code / continuous-series symbols. Never rewrites legacy ``future:US:*``
+Pure domain helpers for metal and WTI outright contracts and metal continuous
+series. Never rewrites legacy ``future:US:*``
 Yahoo continuous proxies.
 """
 
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
 
 from domain.common.enums import AssetType, Market
 from domain.common.errors import DataContractError, InvalidInstrument
@@ -34,6 +33,8 @@ _MONTH_CODE_TO_NUM: dict[str, int] = {
 _NUM_TO_MONTH_CODE: dict[int, str] = {v: k for k, v in _MONTH_CODE_TO_NUM.items()}
 
 CME_METAL_ROOTS: frozenset[str] = frozenset({"GC", "MGC", "SI", "HG", "PL", "PA"})
+CME_OUTRIGHT_ROOTS = CME_METAL_ROOTS | {"CL"}
+WTI_MAIN_INSTRUMENT_ID = "future:US:CLMAIN"
 
 # Yahoo active-contract exchange suffix. COMEX metals use .CMX; NYMEX use .NYM.
 _YAHOO_EXCHANGE_SUFFIX: dict[str, str] = {
@@ -43,6 +44,7 @@ _YAHOO_EXCHANGE_SUFFIX: dict[str, str] = {
     "HG": "CMX",
     "PL": "NYM",
     "PA": "NYM",
+    "CL": "NYM",
 }
 
 _ROOT_EXCHANGE: dict[str, str] = {
@@ -52,11 +54,12 @@ _ROOT_EXCHANGE: dict[str, str] = {
     "HG": "COMEX",
     "PL": "NYMEX",
     "PA": "NYMEX",
+    "CL": "NYMEX",
 }
 
 # Contract: ROOT + month-code + two-digit year, e.g. GCZ26 / MGCZ26.
 _CONTRACT_CODE_RE = re.compile(
-    r"^(?P<root>GC|MGC|SI|HG|PL|PA)(?P<month>[FGHJKMNQUVXZ])(?P<yy>\d{2})$"
+    r"^(?P<root>GC|MGC|SI|HG|PL|PA|CL)(?P<month>[FGHJKMNQUVXZ])(?P<yy>\d{2})$"
 )
 # Continuous: ROOT.c.0 / ROOT.v.0 / ROOT.oi.0
 _CONTINUOUS_CODE_RE = re.compile(
@@ -76,7 +79,7 @@ _ROLL_RULE_TO_WIRE: dict[RollRule, str] = {
 
 @dataclass(frozen=True, slots=True)
 class CmeContractCode:
-    """Parsed specific CME metal futures contract code."""
+    """Parsed specific CME futures contract code."""
 
     root: str
     month_code: str
@@ -133,7 +136,7 @@ def is_legacy_us_continuous_proxy(instrument_id: str) -> bool:
 
 
 def parse_cme_contract_code(symbol: str) -> CmeContractCode:
-    """Parse a specific CME metal contract code; fail closed on invalid grammar."""
+    """Parse a supported outright CME contract code."""
     if not isinstance(symbol, str) or not symbol.strip():
         raise InvalidInstrument(
             "CME contract code must be a non-blank string",
@@ -143,11 +146,11 @@ def parse_cme_contract_code(symbol: str) -> CmeContractCode:
     match = _CONTRACT_CODE_RE.fullmatch(compact)
     if match is None:
         raise InvalidInstrument(
-            "CME contract code must match ROOT+month+YY for GC/MGC/SI/HG/PL/PA",
+            "CME contract code must match ROOT+month+YY for GC/MGC/SI/HG/PL/PA/CL",
             details={
                 "field": "symbol",
                 "rule": "cme_contract_grammar",
-                "allowed_roots": sorted(CME_METAL_ROOTS),
+                "allowed_roots": sorted(CME_OUTRIGHT_ROOTS),
             },
         )
     root = match.group("root")
@@ -279,24 +282,14 @@ def month_code_from_contract_month(contract_month: str) -> str:
 def contract_code_from_parts(root: str, contract_month: str) -> str:
     """Build e.g. GCZ26 from root GC and contract_month 2026-12."""
     root_text = root.strip().upper()
-    if root_text not in CME_METAL_ROOTS:
+    if root_text not in CME_OUTRIGHT_ROOTS:
         raise InvalidInstrument(
-            "unsupported CME metal root",
+            "unsupported CME outright root",
             details={"root": root_text},
         )
     year = int(contract_month[:4])
     month_code = month_code_from_contract_month(contract_month)
     return f"{root_text}{month_code}{year % 100:02d}"
-
-
-def exchange_for_root(root: str) -> str:
-    root_text = root.strip().upper()
-    if root_text not in _ROOT_EXCHANGE:
-        raise InvalidInstrument(
-            "unsupported CME metal root",
-            details={"root": root_text},
-        )
-    return _ROOT_EXCHANGE[root_text]
 
 
 def require_not_legacy_us_proxy(instrument_id: str, *, field: str = "instrument_id") -> None:
@@ -306,13 +299,3 @@ def require_not_legacy_us_proxy(instrument_id: str, *, field: str = "instrument_
             "legacy future:US:* continuous proxy must not be rewritten",
             details={"field": field, "instrument_id": instrument_id},
         )
-
-
-def as_of_date_ny(as_of_date_value: date) -> date:
-    """Identity helper for tests / call sites that need an explicit date type."""
-    if type(as_of_date_value) is not date:
-        raise DataContractError(
-            "expected date",
-            details={"type": type(as_of_date_value).__name__},
-        )
-    return as_of_date_value

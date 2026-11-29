@@ -17,23 +17,14 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Final
 
-from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
-from application.ports.clock import Clock
-from application.ports.http_transport import HttpRequest, HttpTransport
+from application.dto.provider_routing import ProviderSuccess
 from domain.common.enums import (
-    AssetType,
-    CacheDisposition,
     DataCategory,
-    Freshness,
     Market,
-    SourceRole,
-    TradingSession,
-    VendorId,
 )
-from domain.common.errors import DataContractError, ProviderNotConfigured
+from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.instruments.models import Instrument
-from domain.market.session import infer_session_basic
 from domain.us_research.enums import (
     USFundamentalBasis,
     USStatementFrequency,
@@ -47,18 +38,17 @@ from domain.us_research.models import (
     USFundamentalSnapshot,
     USStatementPeriod,
 )
-from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.response_values import (
+    content_type_matches,
+    loads_json_decimal,
+)
+from infrastructure.providers.us.sec_adapter import SECAdapter
 from infrastructure.providers.us.sec_common import (
     COMPANYFACTS_PREFIX,
     JSON_CONTENT_TYPES,
-    content_type_ok,
     filed_visibility_utc,
-    loads_sec_json_strict,
-    raise_for_sec_http_status,
     sec_contract,
 )
-from infrastructure.providers.us.sec_identity import SECIdentityResolver
-from infrastructure.system.clock import SystemClock
 
 _SUPPORTED: Final[frozenset[DataCategory]] = frozenset(
     {DataCategory.FUNDAMENTALS, DataCategory.FINANCIAL_STATEMENTS}
@@ -141,6 +131,18 @@ _BALANCE_ALIASES: Final[Mapping[str, tuple[tuple[str, str], ...]]] = {
         ("us-gaap", "CommonStockSharesOutstanding"),
         ("us-gaap", "EntityCommonStockSharesOutstanding"),
     ),
+    "parent_stockholders_equity": (("us-gaap", "StockholdersEquity"),),
+    "preferred_stock_carrying_amount": (
+        ("us-gaap", "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount"),
+    ),
+    "preferred_stock_paid_in_capital": (
+        ("us-gaap", "PreferredStockIncludingAdditionalPaidInCapital"),
+    ),
+    "preferred_shares_outstanding": (("us-gaap", "PreferredStockSharesOutstanding"),),
+    "common_shares_outstanding": (("us-gaap", "CommonStockSharesOutstanding"),),
+    "accumulated_other_comprehensive_income": (
+        ("us-gaap", "AccumulatedOtherComprehensiveIncomeLossNetOfTax"),
+    ),
 }
 
 _CASH_FLOW_ALIASES: Final[Mapping[str, tuple[tuple[str, str], ...]]] = {
@@ -158,6 +160,7 @@ _CASH_FLOW_ALIASES: Final[Mapping[str, tuple[tuple[str, str], ...]]] = {
         ("us-gaap", "DepreciationDepletionAndAmortization"),
         ("us-gaap", "DepreciationAndAmortization"),
     ),
+    "productive_asset_purchases": (("us-gaap", "PaymentsToAcquireProductiveAssets"),),
 }
 
 _INCOME_KEYS: Final[tuple[str, ...]] = tuple(_INCOME_ALIASES.keys())
@@ -175,8 +178,10 @@ _KEY_UNIT: Final[Mapping[str, str]] = {
     **{k: _UNIT_USD for k in _INCOME_KEYS if k not in {"eps_basic", "eps_diluted"}},
     "eps_basic": _UNIT_USD_PER_SHARE,
     "eps_diluted": _UNIT_USD_PER_SHARE,
-    **{k: _UNIT_USD for k in _BALANCE_KEYS if k != "shares_outstanding"},
+    **dict.fromkeys(_BALANCE_KEYS, _UNIT_USD),
     "shares_outstanding": _UNIT_SHARES,
+    "common_shares_outstanding": _UNIT_SHARES,
+    "preferred_shares_outstanding": _UNIT_SHARES,
     **{k: _UNIT_USD for k in _CASH_FLOW_KEYS},
 }
 
@@ -254,161 +259,27 @@ class _GroupKey:
     start: date | None
 
 
-class SECCompanyFactsAdapter:
+class SECCompanyFactsAdapter(SECAdapter):
     """CategoryProvider for US fundamentals + statements via SEC Company Facts."""
 
-    def __init__(
-        self,
-        transport: HttpTransport,
-        *,
-        clock: Clock | None = None,
-        enabled: bool = True,
-        sec_user_agent: str | None = None,
-        timeout_seconds: float = 15.0,
-    ) -> None:
-        if transport is None:
-            raise DataContractError(
-                "transport is required",
-                details={"field": "transport", "rule": "required"},
-            )
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
-        self._transport = transport
-        self._clock = clock if clock is not None else SystemClock()
-        self._enabled = bool(enabled)
-        ua = sec_user_agent.strip() if isinstance(sec_user_agent, str) else ""
-        self._sec_user_agent = ua or None
-        self._timeout_seconds = float(timeout_seconds)
-        self._identity: SECIdentityResolver | None = (
-            SECIdentityResolver(
-                transport,
-                user_agent=self._sec_user_agent,
-                timeout_seconds=self._timeout_seconds,
-            )
-            if self._sec_user_agent is not None
-            else None
-        )
-
-    @property
-    def vendor_id(self) -> VendorId:
-        return VendorId.SEC_EDGAR
-
-    @property
-    def provider_name(self) -> str:
-        return VendorId.SEC_EDGAR.value
+    _adapter_name = "SEC Company Facts"
 
     def supports(self, market: Market, category: DataCategory) -> bool:
         return market is Market.US and category in _SUPPORTED
 
-    def is_configured(self) -> bool:
-        return self._enabled and self._sec_user_agent is not None
-
-    def _require_configured(self) -> None:
-        if not self.is_configured():
-            raise ProviderNotConfigured(
-                "SEC Company Facts adapter is not configured",
-                details={"vendor": self.vendor_id.value},
-            )
-
-    def _require_as_of(self, as_of: datetime) -> datetime:
-        return require_as_of(as_of=as_of, clock_now=self._clock.now())
-
-    def _require_us_equity(self, instrument: Instrument) -> str:
-        if not isinstance(instrument, Instrument):
-            raise DataContractError(
-                "instrument must be Instrument",
-                details={"field": "instrument", "rule": "type"},
-            )
-        if instrument.market is not Market.US:
-            raise DataContractError(
-                "instrument market must be US",
-                details={"field": "instrument", "rule": "market"},
-            )
-        if instrument.asset_type is not AssetType.EQUITY:
-            raise DataContractError(
-                "SEC Company Facts supports US equity only",
-                details={
-                    "field": "instrument",
-                    "rule": "asset_type",
-                    "asset_type": instrument.asset_type.value,
-                },
-            )
-        symbol = instrument.symbol.strip().upper()
-        if not symbol:
-            raise DataContractError(
-                "instrument symbol must be non-blank",
-                details={"field": "symbol", "rule": "non_blank"},
-            )
-        return symbol
-
-    def _meta(
-        self,
-        *,
-        category: DataCategory,
-        as_of: datetime,
-        fetched_at: datetime,
-        warnings: tuple[str, ...] = (),
-    ) -> ProviderResultMeta:
-        try:
-            session = infer_session_basic(Market.US, as_of, timezone="America/New_York")
-        except DataContractError:
-            session = TradingSession.UNKNOWN
-        if not isinstance(session, TradingSession):
-            session = TradingSession.UNKNOWN
-        return ProviderResultMeta(
-            vendor=self.vendor_id,
-            category=category,
-            role=SourceRole.PRIMARY,
-            as_of=as_of,
-            fetched_at=fetched_at,
-            freshness=Freshness.FRESH,
-            session=session,
-            latency_ms=None,
-            cache_disposition=CacheDisposition.MISS,
-            adjustment=None,
-            data_delay_seconds=None,
-            warnings=warnings,
-        )
-
-    async def _resolve_cik(self, symbol: str) -> str:
-        if self._identity is None:
-            raise ProviderNotConfigured(
-                "SEC Company Facts adapter is not configured",
-                details={"vendor": self.vendor_id.value},
-            )
-        return await self._identity.resolve_cik(symbol)
-
     async def _fetch_companyfacts(self, cik10: str) -> dict[str, object]:
-        assert self._sec_user_agent is not None
-        url = f"{COMPANYFACTS_PREFIX}CIK{cik10}.json"
-        response = await self._transport.send(
-            HttpRequest(
-                method="GET",
-                url=url,
-                params={},
-                headers={
-                    "Accept": "application/json,text/plain,*/*",
-                    "User-Agent": self._sec_user_agent,
-                },
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
+        response = await self._request(
+            f"{COMPANYFACTS_PREFIX}CIK{cik10}.json",
+            operation="companyfacts",
+            accept="application/json,text/plain,*/*",
         )
-        raise_for_sec_http_status(response.status_code, operation="companyfacts")
-        if not content_type_ok(response.headers, JSON_CONTENT_TYPES):
+        if not content_type_matches(response.headers, JSON_CONTENT_TYPES):
             raise _contract(
                 "SEC Company Facts Content-Type is not acceptable",
                 operation="companyfacts",
                 rule="content_type",
             )
-        payload = loads_sec_json_strict(response.body)
+        payload = loads_json_decimal(response.body)
         if not isinstance(payload, dict):
             raise _contract(
                 "companyfacts payload must be an object",
@@ -763,10 +634,10 @@ class SECCompanyFactsAdapter:
                 rule="range",
             )
         symbol = self._require_us_equity(instrument)
-        cik10 = await self._resolve_cik(symbol)
+        annual_only = frequency is USStatementFrequency.ANNUAL
+        cik10 = await self._resolve_cik(symbol, statement_cutoff=as_of if annual_only else None)
         payload = await self._fetch_companyfacts(cik10)
         facts = self._require_facts_root(payload)
-        annual_only = frequency is USStatementFrequency.ANNUAL
         cap = _ANNUAL_MAX if annual_only else _QUARTERLY_MAX
         effective_limit = min(limit, cap)
         duration = self._extract_points(

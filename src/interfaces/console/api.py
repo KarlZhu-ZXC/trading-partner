@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Annotated, Any, Literal, cast
@@ -22,29 +22,46 @@ from pydantic import Field, ValidationError, model_validator
 from application import __version__
 from application.dto.account_transactions import TradeCycleQueryInput
 from application.dto.activity_annotations import ActivityAnnotationAppendInput
+from application.dto.behavior import BehaviorSummaryQueryInput
 from application.dto.behavior_review import BehaviorReviewRunInput
 from application.dto.catalyst_agenda_sync import (
     CatalystAgendaSyncInput,
 )
-from application.dto.external_note_review import ExternalNoteReviewTransitionInput
+from application.dto.external_note_review import (
+    ExternalNoteReviewDTO,
+    ExternalNoteReviewTransitionInput,
+)
 from application.dto.monitoring import MonitorArchiveInput
 from application.dto.quick_review import QuickReviewInput
 from application.dto.review_item import ReviewItemTransitionInput
 from application.dto.trade_cycle_overrides import TradeCycleOverrideAppendInput
-from application.dto.valuation import ValuationCalculateInput, ValuationSaveInput
+from application.dto.valuation import (
+    ValuationCalculateInput,
+    ValuationFilingComparisonInput,
+    ValuationPriceComparisonInput,
+    ValuationSaveInput,
+    ValuationSourceInput,
+)
 from application.services.external_note_sync_service import (
+    ExternalNoteInboxItem,
     ExternalObservationCaptureRequest,
 )
 from application.services.trade_retro_schedule import trade_retro_weekly_windows
 from bootstrap import ApplicationContainer, build_default_application
+from domain.common.enums import VendorId
 from domain.common.errors import TradingPartnerError
 from domain.external_note.attribution import attributed_blocks
+from domain.portfolio.enums import AccountTransactionKind
 from interfaces.capabilities import (
     CapabilityConfirmationRequiredError,
     CapabilityNotFoundError,
     CompactCapabilityRegistry,
 )
-from interfaces.console._shared import ConsoleRequestModel, failure_payload
+from interfaces.console._shared import (
+    ConsoleRequestModel,
+    failure_payload,
+    run_backup_inventory_read,
+)
 from interfaces.console._shared import canonical_subject_transport as _canonical_subject_transport
 from interfaces.console.account_aliases import read_account_aliases
 from interfaces.console.agent_api import build_agent_runtime_state
@@ -52,20 +69,32 @@ from interfaces.console.agent_api import router as agent_router
 from interfaces.console.capabilities import create_capability_registry
 from interfaces.console.capability_usage_api import router as capability_usage_router
 from interfaces.console.catalog import registry_catalog
+from interfaces.console.catalyst_impact_api import router as catalyst_impact_router
+from interfaces.console.chart_drawing_api import router as chart_drawing_router
+from interfaces.console.investment_process_api import router as investment_process_router
 from interfaces.console.journal_history import journal_history
+from interfaces.console.note_position_api import router as note_position_router
+from interfaces.console.note_relative_strength_api import router as note_relative_strength_router
 from interfaces.console.observation_refresh_api import router as observation_refresh_router
 from interfaces.console.observation_research_draft import (
     project_observation_research_draft,
 )
 from interfaces.console.overview_api import router as overview_router
+from interfaces.console.playbook_api import router as playbook_router
+from interfaces.console.portfolio_budget_api import router as portfolio_budget_router
+from interfaces.console.portfolio_opportunity_api import router as portfolio_opportunity_router
+from interfaces.console.position_sleeve_api import router as position_sleeve_router
+from interfaces.console.process_navigation import router as process_navigation_router
 from interfaces.console.research_links_api import router as research_links_router
-from interfaces.console.runtime_identity import build_runtime_identity
+from interfaces.console.runtime_identity import build_runtime_identity, python_source_fingerprint
+from interfaces.shared.durable_reads import run_sync_read
 from interfaces.shared.result_compaction import compact_mcp_result
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.console_session_token = secrets.token_urlsafe(32)
+    app.state.python_source_at_start = await asyncio.to_thread(python_source_fingerprint)
     container = build_default_application()
     registry = create_capability_registry(container)
     app.state.container = container
@@ -107,7 +136,17 @@ app = FastAPI(
 app.include_router(observation_refresh_router)
 app.include_router(overview_router)
 app.include_router(research_links_router)
+app.include_router(note_position_router)
 app.include_router(capability_usage_router)
+app.include_router(chart_drawing_router)
+app.include_router(portfolio_budget_router)
+app.include_router(portfolio_opportunity_router)
+app.include_router(catalyst_impact_router)
+app.include_router(note_relative_strength_router)
+app.include_router(investment_process_router)
+app.include_router(playbook_router)
+app.include_router(position_sleeve_router)
+app.include_router(process_navigation_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -178,7 +217,18 @@ def _runtime_identity(request: Request) -> dict[str, object]:
         actual_heads = tuple(reader()) if callable(reader) else ()
     except Exception:  # noqa: BLE001 — diagnostics must stay available on schema failure
         actual_heads = ()
-    return build_runtime_identity(schema_actual_heads=actual_heads).as_dict()
+    return build_runtime_identity(
+        schema_actual_heads=actual_heads,
+        python_source_at_start=getattr(request.app.state, "python_source_at_start", None),
+    ).as_dict()
+
+
+@app.get("/api/runtime-identity")
+async def runtime_identity(request: Request) -> JSONResponse:
+    return JSONResponse(
+        {"runtime_identity": await run_sync_read(_runtime_identity, request)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/account-aliases")
@@ -339,6 +389,10 @@ class AgendaSyncRequest(_RequestModel):
     fred_release_ids: tuple[int, ...] = ()
     as_of: datetime | None = None
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class AgendaMeetingNoticeRequest(_RequestModel):
+    version: int = Field(ge=1, strict=True)
 
 
 class AgendaSummaryRequest(_RequestModel):
@@ -620,24 +674,42 @@ async def portfolio(
     request: Request,
     transaction_limit: int = Query(default=500, ge=1, le=1000),
     coverage_limit: int = Query(default=100, ge=1, le=500),
+    scope: Literal["full", "holdings", "activity", "returns", "risk"] = "full",
 ) -> dict[str, Any]:
     """Build the durable Portfolio Hub from complete validated read capabilities."""
 
-    accounts_result = await _durable_console_call(
-        request,
-        "portfolio_get",
-        {"request": {"operation": "positions"}},
-    )
-    transactions_result = await _durable_console_call(
-        request,
-        "portfolio_get",
-        {"request": {"operation": "transactions", "limit": transaction_limit}},
-    )
-    trade_cycles_result = await _durable_console_call(
-        request,
-        "portfolio_get",
-        {"request": {"operation": "trade_cycles", "limit": 200}},
-    )
+    if scope == "returns":
+        return await _portfolio_return_context(request)
+
+    async def read(
+        operation: str, tool: str = "portfolio_get", **filters: int | tuple[str, ...],
+    ) -> dict[str, Any]:
+        return await _durable_console_call(
+            request, tool, {"request": {"operation": operation, **filters}}
+        )
+
+    accounts = await read("positions")
+    account_data = accounts.get("data") or {}
+    snapshot_ids = tuple(row["snapshot_id"] for row in account_data.get("accounts", ()))
+    results = {"accounts": accounts}
+    if scope in {"full", "activity"}:
+        results["transactions"] = await read("transactions", limit=transaction_limit)
+        results["trade_cycles"] = await read("trade_cycles", limit=200)
+    if scope == "full":
+        results.update(await _portfolio_return_context(request))
+    if scope in {"full", "holdings"}:
+        results["exposure"] = await read("exposure", account_snapshot_ids=snapshot_ids)
+    if scope in {"full", "activity"}:
+        results["coverage"] = await read("coverage", limit=coverage_limit)
+    if scope in {"full", "risk"}:
+        results["risk_policy"] = await read("policy", "portfolio_risk_get")
+        results["risk_check"] = await read(
+            "check", "portfolio_risk_get", account_snapshot_ids=snapshot_ids,
+        )
+    return results
+
+
+async def _portfolio_return_context(request: Request) -> dict[str, Any]:
     performance_now = _container(request).context.clock.now()
     performance_series_result = await _durable_console_call(
         request,
@@ -662,44 +734,14 @@ async def portfolio(
         "portfolio_get",
         {"request": {"operation": "daily_equity", "limit": 500}},
     )
-    exposure_result = await _durable_console_call(
-        request,
-        "portfolio_get",
-        {"request": {"operation": "exposure"}},
-    )
-    coverage_result = await _durable_console_call(
-        request,
-        "portfolio_get",
-        {"request": {"operation": "coverage", "limit": coverage_limit}},
-    )
-    risk_policy_result = await _durable_console_call(
-        request,
-        "portfolio_risk_get",
-        {"request": {"operation": "policy"}},
-    )
-    risk_check_result = await _durable_console_call(
-        request,
-        "portfolio_risk_get",
-        {"request": {"operation": "check"}},
-    )
-    return {
-        "accounts": accounts_result,
-        "transactions": transactions_result,
-        "trade_cycles": trade_cycles_result,
-        "performance_series": performance_series_result,
-        "daily_equity": daily_equity_result,
-        "exposure": exposure_result,
-        "coverage": coverage_result,
-        "risk_policy": risk_policy_result,
-        "risk_check": risk_check_result,
-    }
+    return {"performance_series": performance_series_result, "daily_equity": daily_equity_result}
 
 
 @app.get("/api/retro")
-async def trade_retro(request: Request) -> dict[str, Any]:
-    """Return immutable Trade Retro runs and review revisions without Provider I/O."""
+async def trade_retro(request: Request, windows_only: bool = False) -> dict[str, Any]:
+    """Read weekly windows, with optional durable run and review history."""
 
-    result = cast(
+    history = {} if windows_only else cast(
         dict[str, Any],
         await _invoke_capability(
             request,
@@ -712,7 +754,7 @@ async def trade_retro(request: Request) -> dict[str, Any]:
         _container(request).context.clock.now()
     )
     return {
-        **result,
+        **history,
         "console_windows": {
             "previous": {"start": review_start, "end": review_end},
             "next": {"start": prepare_start, "end": prepare_end},
@@ -835,6 +877,34 @@ async def quick_review(request: Request, subject_id: str) -> JSONResponse:
         raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
 
 
+@app.get("/api/research/{subject_id}/thesis-proposal-receipt")
+async def thesis_proposal_receipt(
+    request: Request,
+    subject_id: str,
+    key: Annotated[
+        str, Query(pattern=r"^console-thesis-propose-(?:[0-9a-f]{32}|[0-9]{13}-[a-z0-9]{8})$")
+    ],
+) -> JSONResponse:
+    receipt = await run_sync_read(
+        _container(request).services.research_state.thesis_proposal_receipt, subject_id, key,
+    )
+    return JSONResponse(
+        {"subject_id": subject_id, "key": key, "receipt": receipt},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/research/subject-creation-receipt")
+async def subject_creation_receipt(
+    request: Request,
+    key: Annotated[str, Query(pattern=r"^console-subject-create-[0-9a-f]{32}$")],
+) -> JSONResponse:
+    receipt = await run_sync_read(
+        _container(request).services.research_state.subject_creation_receipt, key,
+    )
+    return JSONResponse({"key": key, "receipt": receipt}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/research/{subject_id}/quick-review/submissions/{idempotency_key}")
 async def quick_review_submission_status(
     request: Request, subject_id: str, idempotency_key: str,
@@ -891,10 +961,34 @@ async def valuation_history(request: Request, subject_id: str) -> JSONResponse:
 
 
 @app.post("/api/research/{subject_id}/valuation/source")
-async def valuation_source(request: Request, subject_id: str) -> JSONResponse:
+async def valuation_source(
+    request: Request, subject_id: str, body: ValuationSourceInput | None = None,
+) -> JSONResponse:
     """Explicit financial read; no page-load Provider work or durable writes."""
     try:
-        result = await _container(request).services.valuation.prepare(subject_id)
+        result = await _container(request).services.valuation.prepare(subject_id, body)
+        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
+    except TradingPartnerError as error:
+        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
+
+
+@app.post("/api/research/{subject_id}/valuation/compare-filings")
+async def valuation_compare_filings(
+    request: Request, subject_id: str, body: ValuationFilingComparisonInput,
+) -> JSONResponse:
+    try:
+        result = await _container(request).services.valuation.compare_filings(subject_id, body)
+        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
+    except TradingPartnerError as error:
+        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
+
+
+@app.post("/api/research/{subject_id}/valuation/compare-prices")
+async def valuation_compare_prices(
+    request: Request, subject_id: str, body: ValuationPriceComparisonInput
+) -> JSONResponse:
+    try:
+        result = await _container(request).services.valuation.compare_prices(subject_id, body)
         return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
     except TradingPartnerError as error:
         raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
@@ -961,16 +1055,36 @@ async def research_changes(
 
 
 @app.get("/api/research")
-async def research(request: Request) -> dict[str, Any]:
-    """Return every durable Research Subject and its current Thesis state.
+async def research(
+    request: Request,
+    scope: Literal["full", "library", "subject"] = "full",
+    subject_id: str | None = Query(default=None, min_length=1, max_length=100),
+) -> dict[str, Any]:
+    """Read a compact library, one full Subject state, or the legacy full workspace.
 
-    This endpoint deliberately routes through the same validated capability
-    registry exposed to MCP. It does not refresh providers, read repositories,
-    or create a second research API. Subject listing remains compact and paged at
-    the public maximum (200). Each actionable state read preserves its full local
-    result so Candidate identities, Conditions, and review details cannot be
-    replaced by transport truncation markers.
+    The library is an application-owned read projection. Actionable state reads
+    retain the validated capability registry and its full local result, including
+    exact Candidate identities, Conditions, and review details. Reads never refresh
+    providers. The default full scope preserves existing Console clients.
     """
+
+    if scope == "library":
+        result = await run_sync_read(_container(request).services.research_state.browse_library)
+        if not result.ok or result.data is None:
+            raise HTTPException(status_code=422, detail="Research library is unavailable")
+        return {"scope": "library", **result.data.model_dump(mode="json")}
+    if scope == "subject":
+        if subject_id is None:
+            raise HTTPException(status_code=422, detail="A Research Subject is required")
+        state = await _durable_console_call(
+            request, "research_get", {"request": {
+                "operation": "state", "case_id": subject_id,
+                "include_archived_theses": True, "include_watchlist": True,
+            }},
+        )
+        return {"scope": "subject", "subjects": [{
+            "subject": {"subject_id": subject_id}, "state": _canonical_subject_transport(state),
+        }]}
 
     page_size = 200
     offset = 0
@@ -1140,6 +1254,43 @@ def _trade_cycle_override_projection(request: Request) -> Any:
     )
 
 
+@app.get("/api/behavior-reviews/observations/{observation_id}/previous")
+async def previous_behavior_observation(request: Request, observation_id: str) -> JSONResponse:
+    value = await run_sync_read(
+        _container(request).services.behavior_reviews.previous_observation, observation_id,
+    )
+    if value is None:
+        raise HTTPException(
+            status_code=404, detail="The saved previous observation is unavailable.",
+        )
+    return JSONResponse(
+        {"data": value.model_dump(mode="json")}, headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/behavior-reviews/observations/{observation_id}/review-item")
+async def behavior_review_item_source(
+    request: Request, observation_id: str, source_index: int = Query(ge=0),
+) -> JSONResponse:
+    value = await run_sync_read(
+        _container(request).services.behavior_reviews.review_item_source,
+        observation_id, source_index,
+    )
+    if value is None:
+        raise HTTPException(status_code=404, detail="The saved Review Item source is unavailable.")
+    observed_at, item, observed_status = value
+    return JSONResponse(
+        {"data": {
+            "observation_id": observation_id,
+            "source_index": source_index,
+            "observed_at": observed_at.isoformat(),
+            "observed_status": observed_status.value if observed_status is not None else None,
+            "item": item.model_dump(mode="json"),
+        }},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.post("/api/behavior-reviews")
 async def run_behavior_review(request: Request, payload: BehaviorReviewRequest) -> dict[str, Any]:
     try:
@@ -1232,7 +1383,9 @@ async def append_activity_annotation(
 @app.get("/api/decision-workbench")
 async def decision_workbench(
     request: Request,
-    scope: Literal["full", "notes"] = "full",
+    scope: Literal[
+        "full", "notes", "execution", "behavior", "reviews", "overview", "timeline", "cycles",
+    ] = "full",
     subject_id: str | None = Query(default=None, min_length=1, max_length=100),
     subject_ids: Annotated[list[str] | None, Query()] = None,
     classification: str | None = Query(default=None, min_length=1, max_length=64),
@@ -1241,16 +1394,19 @@ async def decision_workbench(
     instrument_ids: Annotated[list[str] | None, Query()] = None,
     behavior_start: datetime | None = None,
     behavior_end: datetime | None = None,
+    cycle_view: Literal["full", "effective"] = "full",
 ) -> dict[str, Any]:
     """Aggregate one durable Research Subject decision loop for the Console.
 
     The endpoint deliberately performs no Provider refresh and no user/domain
     write or ReviewItem materialization. The notes scope loads only Subject
-    choices, selected judgment state and saved positions. The full scope
+    choices, selected judgment state and saved positions. Execution reads saved
+    fills, annotations, Decision choices and open review counts. The full scope
     loads state for only the selected Subject, then reads the independent
     Monitor, Agenda, account, transaction, Retro, and Scorecard sections
     concurrently. Each section retains its own envelope so one failed read
-    cannot blank the workflow.
+    cannot blank the workflow. Each tab uses the same durable readers for its
+    own projections.
     """
 
     if behavior_start is not None and behavior_end is not None:
@@ -1320,47 +1476,17 @@ async def decision_workbench(
             ],
         }
 
-    agenda_request: dict[str, Any] = {
-        "operation": "agenda",
-        "window_days": 90,
-        "include_history": False,
-        "limit": 100,
-        "offset": 0,
-    }
-    scorecard_request: dict[str, Any] = {
-        "operation": "scorecard_history",
-        "limit": 20,
-        "offset": 0,
-    }
-    if selected_subject_id is not None:
-        agenda_request["filters"] = {"case_ids": [selected_subject_id]}
-        scorecard_request["case_id"] = selected_subject_id
-    timeline_read = (
-        _durable_console_call(
-            request,
-            "research_get",
-            {
-                "request": {
-                    "operation": "timeline",
-                    "case_id": selected_subject_id,
-                    "entity_types": ["decision", "journal"],
-                    "limit": 20,
-                }
-            },
-        )
-        if selected_subject_id is not None
-        else asyncio.sleep(0, result={"ok": True, "data": {"items": [], "total": 0}})
-    )
     cycle_instrument_ids: list[str] = list(instrument_ids or ())
     if subject_ids and not cycle_instrument_ids:
-        cycle_instrument_ids = sorted({
-            item["subject"]["primary_instrument_id"]
-            for item in subjects
-            if isinstance(item.get("subject"), dict)
-            and item["subject"].get("subject_id") in subject_ids
-            and item["subject"].get("primary_instrument_id")
-        })
-    performance_now = _container(request).context.clock.now()
+        cycle_instrument_ids = sorted(
+            {
+                item["subject"]["primary_instrument_id"]
+                for item in subjects
+                if isinstance(item.get("subject"), dict)
+                and item["subject"].get("subject_id") in subject_ids
+                and item["subject"].get("primary_instrument_id")
+            }
+        )
     if selected is not None:
         state_envelope = selected.get("state")
         state_data = state_envelope.get("data") if isinstance(state_envelope, dict) else None
@@ -1380,135 +1506,201 @@ async def decision_workbench(
         if isinstance(instrument_id, str) and instrument_id and not cycle_instrument_ids:
             cycle_instrument_ids.append(instrument_id)
 
+    include_cycles = scope not in {"execution", "timeline"}
+    include_review_context = scope in {"full", "overview", "reviews"}
+    cycle_end = behavior_end
+    if scope == "behavior":
+        cycle_instrument_ids = list(instrument_ids or ())
+        now = _container(request).context.clock.now()
+        try:
+            cycle_end = min(behavior_end, now) if behavior_end is not None else now
+            if behavior_start is not None and behavior_start > cycle_end:
+                raise HTTPException(status_code=422, detail="Start Date is after the read cutoff")
+        except TypeError:
+            raise HTTPException(status_code=422, detail="Dates must include a timezone") from None
+    behavior_filters: dict[str, Any] = {}
+    behavior_query = None
+    if scope in {"full", "behavior"}:
+        behavior_subjects = list(
+            dict.fromkeys(subject_ids or ([selected_subject_id] if selected_subject_id else []))
+        )
+        behavior_filters = {
+            "case_id": behavior_subjects[0] if len(behavior_subjects) == 1 else None,
+            "account_refs": account_refs or [],
+            "instrument_ids": instrument_ids or [],
+            "strategy_code": None,
+            "classifications": classifications or ([classification] if classification else []),
+            "start": behavior_start,
+            "end": cycle_end,
+            **({"subject_ids": behavior_subjects} if len(behavior_subjects) > 1 else {}),
+        }
+        if scope == "behavior":
+            # Keep the invalid summary isolated from the valid ledger sections.
+            with suppress(ValidationError):
+                behavior_query = BehaviorSummaryQueryInput.model_validate(behavior_filters)
     try:
         history = await journal_history(
             _container(request).services.account_transactions,
             account_refs=list(account_refs or ()),
             instrument_ids=cycle_instrument_ids,
             start=behavior_start,
-            end=behavior_end,
+            end=cycle_end,
+            include_cycles=include_cycles,
+            historical_revisions=scope == "behavior",
+            behavior=behavior_query,
+            include_cycle_diagnostics=cycle_view == "full",
         )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Invalid Journal filters") from exc
 
-    (
-        monitors_result,
-        agenda_result,
-        timeline_result,
-        accounts_result,
-        transactions_result,
-        trade_cycles_result,
-        daily_equity_result,
-        performance_series_result,
-        behavior_result,
-        retro_result,
-        scorecards_result,
-    ) = await asyncio.gather(
-        _durable_console_call(
-            request,
-            "monitor_read",
-            {"request": {"operation": "dashboard", "status": None}},
-        ),
-        _durable_console_call(
-            request,
+    def read(tool: str, operation: str, **filters: Any) -> Awaitable[dict[str, Any]]:
+        return _durable_console_call(
+            request, tool, {"request": {"operation": operation, **filters}}
+        )
+
+    reads = {"accounts": read("portfolio_get", "positions")}
+    if selected_subject_id is not None:
+        reads["timeline"] = read(
             "research_get",
-            {"request": agenda_request},
-        ),
-        timeline_read,
-        _durable_console_call(
-            request,
-            "portfolio_get",
-            {"request": {"operation": "positions"}},
-        ),
-        asyncio.sleep(0, result=history["transactions"]),
-        asyncio.sleep(0, result=history["trade_cycles"]),
-        _durable_console_call(
-            request,
-            "portfolio_get",
-            {"request": {"operation": "daily_equity", "limit": 500}},
-        ),
-        _durable_console_call(
-            request,
-            "portfolio_get",
+            "timeline",
+            case_id=selected_subject_id,
+            entity_types=["decision", "journal"],
+            limit=20,
+        )
+    if include_review_context:
+        agenda_scope = (
+            {"filters": {"case_ids": [selected_subject_id]}} if selected_subject_id else {}
+        )
+        scorecard_scope = {"case_id": selected_subject_id} if selected_subject_id else {}
+        reads.update(
             {
-                "request": {
-                    "operation": "performance_series",
-                    "start": performance_now.replace(
-                        month=1,
-                        day=1,
-                        hour=0,
-                        minute=0,
-                        second=0,
-                        microsecond=0,
-                    ),
-                    "end": performance_now,
-                }
-            },
-        ),
-        _durable_console_call(
-            request,
+                "monitors": read("monitor_read", "dashboard", status=None),
+                "agenda": read(
+                    "research_get",
+                    "agenda",
+                    window_days=90,
+                    include_history=False,
+                    limit=100,
+                    offset=0,
+                    **agenda_scope,
+                ),
+                "scorecards": read(
+                    "research_get", "scorecard_history", limit=20, offset=0, **scorecard_scope
+                ),
+                "retro": read("portfolio_get", "retro_history", limit=50),
+            }
+        )
+    if scope == "full":
+        reads["daily_equity"] = read("portfolio_get", "daily_equity", limit=500)
+    if scope in {"full", "overview"}:
+        performance_now = _container(request).context.clock.now()
+        reads["performance_series"] = read(
             "portfolio_get",
-            {
-                "request": {
-                    "operation": "behavior_summary",
-                    "case_id": selected_subject_id,
-                    "account_refs": account_refs or [],
-                    "instrument_ids": cycle_instrument_ids,
-                    "strategy_code": (
-                        "strategy_v1" if selected_subject_id is not None else None
-                    ),
-                    "classifications": classifications or (
-                        [classification] if classification else []
-                    ),
-                    "start": behavior_start,
-                    "end": behavior_end,
-                }
-            },
-        ),
-        _durable_console_call(
-            request,
-            "portfolio_get",
-            {"request": {"operation": "retro_history", "limit": 50}},
-        ),
-        _durable_console_call(
-            request,
-            "research_get",
-            {"request": scorecard_request},
-        ),
-    )
-    sections = {
-        "monitors": _canonical_subject_transport(monitors_result),
-        "agenda": _canonical_subject_transport(agenda_result),
-        "timeline": _canonical_subject_transport(timeline_result),
-        "accounts": _canonical_subject_transport(accounts_result),
-        "transactions": _canonical_subject_transport(transactions_result),
-        "trade_cycles": _canonical_subject_transport(trade_cycles_result),
-        "history_filter_options": history["filter_options"],
-        "behavior": _canonical_subject_transport(behavior_result),
-        "performance_series": _canonical_subject_transport(performance_series_result),
-        "daily_equity": _canonical_subject_transport(daily_equity_result),
-        "retro": _canonical_subject_transport(retro_result),
-        "scorecards": _canonical_subject_transport(scorecards_result),
-    }
+            "performance_series",
+            start=performance_now.replace(
+                month=1, day=1, hour=0, minute=0, second=0, microsecond=0,
+            ),
+            end=performance_now,
+        )
+    if behavior_filters and behavior_query is None:
+        reads["behavior"] = read("portfolio_get", "behavior_summary", **behavior_filters)
+    results = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
+    if behavior_query is not None:
+        results["behavior"] = history["behavior"]
+    results.setdefault("timeline", {"ok": True, "data": {"items": [], "total": 0}})
+    results["transactions"] = history["transactions"]
+    if include_cycles:
+        results["trade_cycles"] = history["trade_cycles"]
+    sections = {key: _canonical_subject_transport(value) for key, value in results.items()}
+    sections["history_filter_options"] = history["filter_options"]
     if selected is not None and isinstance(selected.get("state"), dict):
         sections["research_state"] = selected["state"]
     partial_failures = [name for name, envelope in sections.items() if envelope.get("ok") is False]
+    scoped_annotations_complete = False
     try:
         annotation_service = _container(request).services.activity_annotations
-        activity_annotations = [
-            item.model_dump(mode="json") for item in annotation_service.list_annotations(limit=500)
-        ]
+        if scope in {"execution", "timeline"}:
+            transactions = history["transactions"]
+            rows = (transactions.get("data") or {}).get("transactions", [])
+            keys = tuple(
+                (VendorId(row["provider"]), row["account_ref"], row["provider_transaction_id"])
+                for row in rows if scope == "timeline"
+                or str(row["kind"]).lower() == AccountTransactionKind.TRADE
+            )
+            annotations = await run_sync_read(annotation_service.annotations_for_activities, keys)
+            scoped_annotations_complete = transactions.get("ok") is True
+        else:
+            annotations = await run_sync_read(annotation_service.list_annotations, limit=500)
+        activity_annotations = [item.model_dump(mode="json") for item in annotations]
     except Exception:  # noqa: BLE001 - retain other durable Journal sections
         activity_annotations = []
+        scoped_annotations_complete = False
         partial_failures.append("activity_annotations")
+    if subject_list["ok"] is False:
+        partial_failures.insert(0, "research_subjects")
+    durable_review_items: tuple[Any, ...] = ()
+    if include_review_context and selected_subject_id is not None:
+        refresh_batch = _container(request).services.review_item_refresh.collect(
+            results["agenda"],
+            results["retro"],
+            results["scorecards"],
+            subject_id=selected_subject_id,
+        )
+        # Collect source coverage without changing materialized or human state.
+        partial_failures.extend(refresh_batch.partial_failures)
     try:
-        order_intents = [
-            item.model_dump(mode="json")
-            for item in _container(request).services.broker_orders.list_recent(limit=200)
+        durable_review_items = _container(request).services.review_items.list_open(
+            subject_id=selected_subject_id, limit=500,
+        )
+    except Exception:  # noqa: BLE001 - retain other durable stages when the queue fails
+        partial_failures.append("review_items")
+    review_metrics = None
+    if "review_items" not in partial_failures:
+        try:
+            review_metrics = (
+                _container(request).services.review_items.metrics(subject_id=selected_subject_id)
+                .model_dump(mode="json")
+            )
+        except Exception:  # noqa: BLE001 - a badge read cannot invalidate saved fills or review rows
+            partial_failures.append("review_item_metrics")
+    response = {
+        "scope": scope,
+        "selected_subject_id": selected_subject_id if selected is not None else None,
+        "subjects": subjects,
+        "subject_list": subject_list,
+        **{name: value for name, value in sections.items() if name != "research_state"},
+        "partial_failures": partial_failures,
+        "review_items": [item.model_dump(mode="json") for item in durable_review_items],
+        "activity_annotations": activity_annotations,
+        "review_item_metrics": review_metrics,
+    }
+    if scope in {"execution", "timeline"}:
+        response["activity_annotations_complete"] = scoped_annotations_complete
+    if scope == "execution":
+        response["unloaded_sections"] = [
+            "trade_cycles",
+            "monitors",
+            "agenda",
+            "scorecards",
+            "retro",
+            "daily_equity",
+            "performance_series",
+            "behavior",
+            "order_intents",
+            "behavior_review_runs",
         ]
-    except Exception:  # noqa: BLE001 - retain source facts when order history fails
-        order_intents = []
-        partial_failures.append("order_intents")
+        return response
+    if scope in {"full", "timeline"}:
+        try:
+            response["order_intents"] = [
+                item.model_dump(mode="json")
+                for item in _container(request).services.broker_orders.list_recent(limit=200)
+            ]
+        except Exception:  # noqa: BLE001 - retain source facts when order history fails
+            response["order_intents"] = []
+            partial_failures.append("order_intents")
+    if scope not in {"full", "reviews"}:
+        return response
     try:
         behavior_review_runs = [
             item.model_dump(mode="json")
@@ -1517,63 +1709,7 @@ async def decision_workbench(
     except Exception:  # noqa: BLE001 - do not hide other review evidence
         behavior_review_runs = []
         partial_failures.append("behavior_reviews")
-    if subject_list["ok"] is False:
-        partial_failures.insert(0, "research_subjects")
-    durable_review_items: tuple[Any, ...] = ()
-    if selected_subject_id is not None:
-        refresh_batch = _container(request).services.review_item_refresh.collect(
-            agenda_result,
-            retro_result,
-            scorecards_result,
-            subject_id=selected_subject_id,
-        )
-        # Collect source coverage without changing materialized or human state.
-        partial_failures.extend(refresh_batch.partial_failures)
-        try:
-            durable_review_items = _container(request).services.review_items.list_open(
-                subject_id=selected_subject_id,
-                limit=500,
-            )
-        except Exception:  # noqa: BLE001 - other durable stages remain readable
-            partial_failures.append("review_items")
-    else:
-        try:
-            durable_review_items = _container(request).services.review_items.list_open(
-                subject_id=None,
-                limit=500,
-            )
-        except Exception:  # noqa: BLE001 - retain other durable stages when the queue fails
-            partial_failures.append("review_items")
-    return {
-        "scope": "full",
-        "selected_subject_id": selected_subject_id if selected is not None else None,
-        "subjects": subjects,
-        "subject_list": subject_list,
-        **{name: value for name, value in sections.items() if name != "research_state"},
-        "partial_failures": partial_failures,
-        "review_items": [item.model_dump(mode="json") for item in durable_review_items],
-        "activity_annotations": activity_annotations,
-        "order_intents": order_intents,
-        "behavior_review_runs": behavior_review_runs,
-        "review_item_metrics": (
-            _container(request)
-            .services.review_items.metrics(subject_id=selected_subject_id)
-            .model_dump(mode="json")
-            if "review_items" not in partial_failures
-            else None
-        ),
-        "review_item_history": [
-            item.model_dump(mode="json")
-            for item in (
-                _container(request).services.review_items.list_recent(
-                    subject_id=selected_subject_id,
-                    limit=20,
-                )
-                if "review_items" not in partial_failures
-                else ()
-            )
-        ],
-    }
+    return {**response, "behavior_review_runs": behavior_review_runs}
 
 
 def _start_observation_analysis(
@@ -1604,51 +1740,74 @@ def _start_observation_analysis(
     return True
 
 
-def _observation_inbox_payload(request: Request, *, limit: int) -> dict[str, Any]:
-    services = _container(request).services
+def _observation_item_payload(
+    item: ExternalNoteInboxItem, review: ExternalNoteReviewDTO | None,
+) -> dict[str, Any]:
+    revision = item.revision
+    blocks = attributed_blocks(revision.full_body) if revision.full_body else revision.blocks
+    return {
+        "identity": asdict(item.identity),
+        "revision": {
+            **{field.name: getattr(revision, field.name) for field in fields(revision)
+               if field.name != "blocks"},
+            "blocks": [asdict(block) for block in blocks],
+        },
+        "interpretation": (
+            {**asdict(item.interpretation), "payload": json.loads(item.interpretation.payload_json)}
+            if item.interpretation is not None
+            else None
+        ),
+        "review": review.model_dump(mode="json") if review is not None else None,
+    }
+
+
+def _observation_summary_payload(item: ExternalNoteInboxItem) -> dict[str, Any]:
+    identity, revision, interpretation = item.identity, item.revision, item.interpretation
+    return {
+        "identity": {
+            "note_id": identity.note_id,
+            "title": identity.title,
+            "primary_instrument_id": identity.primary_instrument_id,
+        },
+        "revision": {
+            "note_revision_id": revision.note_revision_id,
+            "observed_at": revision.observed_at,
+            "summary": revision.summary,
+            "coverage": revision.coverage,
+        },
+        "interpretation": None if interpretation is None else {
+            "status": interpretation.status,
+            "payload": {
+                "material_change_summary": json.loads(interpretation.payload_json).get(
+                    "material_change_summary",
+                ),
+            },
+        },
+    }
+
+
+def _observation_inbox_payload(
+    request: Request, *, limit: int, summary_only: bool = False,
+) -> dict[str, Any]:
+    container = _container(request)
+    services = container.services
     service = services.external_notes
     sources = [asdict(item) for item in service.source_capabilities()]
-    notes = [
-        {
-            "identity": asdict(item.identity),
-            "revision": {
-                **asdict(item.revision),
-                "blocks": [
-                    asdict(block)
-                    for block in (
-                        attributed_blocks(item.revision.full_body)
-                        if item.revision.full_body
-                        else item.revision.blocks
-                    )
-                ],
-            },
-            "interpretation": (
-                {
-                    **asdict(item.interpretation),
-                    "payload": json.loads(item.interpretation.payload_json),
-                }
-                if item.interpretation is not None
-                else None
-            ),
-            "review": (
-                review.model_dump(mode="json")
-                if (
-                    review := services.external_note_reviews.get_for_revision(
-                        item.revision.note_revision_id
-                    )
-                )
-                is not None
-                else None
-            ),
-        }
-        for item in service.inbox(limit=limit)
-    ]
+    items = service.inbox(limit=limit)
+    if summary_only:
+        notes = [_observation_summary_payload(item) for item in items]
+    else:
+        reviews = services.external_note_reviews.get_for_revisions(
+            tuple(item.revision.note_revision_id for item in items)
+        )
+        notes = [
+            _observation_item_payload(item, reviews.get(item.revision.note_revision_id))
+            for item in items
+        ]
     return {
         "external_notes": jsonable_encoder(notes),
         "observation_sources": jsonable_encoder(sources),
-        "review_workflow_enabled": _container(
-            request
-        ).settings.observation_review_workflow_enabled,
+        "review_workflow_enabled": container.settings.observation_review_workflow_enabled,
     }
 
 
@@ -1656,11 +1815,15 @@ def _observation_inbox_payload(request: Request, *, limit: int) -> dict[str, Any
 async def observation_inbox(
     request: Request,
     limit: int = Query(default=100, ge=1, le=200),
-) -> dict[str, Any]:
-    """Load private note bodies only when the Journal Notes tab requests them."""
+    view: Literal["full", "summary"] = "full",
+) -> JSONResponse:
+    """Read the Journal inbox or its summary projection for Overview."""
 
     try:
-        return {"data": _observation_inbox_payload(request, limit=limit)}
+        data = await run_sync_read(
+            _observation_inbox_payload, request, limit=limit, summary_only=view == "summary",
+        )
+        return JSONResponse({"data": data}, headers={"Cache-Control": "no-store"})
     except Exception as error:  # noqa: BLE001 - retain a closed, secret-safe failure
         raise HTTPException(
             status_code=422,
@@ -1825,29 +1988,10 @@ async def observation_exact_revision(
                 status_code=422, detail="Observation does not match this Research Subject"
             )
     review = services.external_note_reviews.get_for_revision(note_revision_id)
-    payload = {
-        "review_workflow_enabled": (
-            _container(request).settings.observation_review_workflow_enabled is not False
-        ),
-        "identity": asdict(item.identity),
-        "revision": {
-            **asdict(item.revision),
-            "blocks": [
-                asdict(block)
-                for block in (
-                    attributed_blocks(item.revision.full_body)
-                    if item.revision.full_body
-                    else item.revision.blocks
-                )
-            ],
-        },
-        "interpretation": (
-            {**asdict(item.interpretation), "payload": json.loads(item.interpretation.payload_json)}
-            if item.interpretation is not None
-            else None
-        ),
-        "review": review.model_dump(mode="json") if review is not None else None,
-    }
+    payload = _observation_item_payload(item, review)
+    payload["review_workflow_enabled"] = (
+        _container(request).settings.observation_review_workflow_enabled is not False
+    )
     return JSONResponse(
         content={"data": jsonable_encoder(payload)}, headers={"Cache-Control": "no-store"}
     )
@@ -2258,6 +2402,23 @@ async def catalyst_agenda_sync(request: Request, payload: AgendaSyncRequest) -> 
     return {"data": jsonable_encoder(sync_result)}
 
 
+@app.post("/api/agenda/{agenda_item_id}/meeting-notices/read")
+async def agenda_meeting_notices(
+    request: Request, agenda_item_id: str, payload: AgendaMeetingNoticeRequest,
+) -> JSONResponse:
+    try:
+        result = await _container(request).operations.catalyst_agenda_sync.review_saved_meeting(
+            agenda_item_id, payload.version,
+        )
+    except TradingPartnerError:
+        raise HTTPException(
+            status_code=409, detail="Unable to verify the original CNINFO meeting notice.",
+        ) from None
+    return JSONResponse(
+        {"data": result.model_dump(mode="json")}, headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/api/agenda/outcome-candidates")
 async def catalyst_agenda_outcome_candidates(
     request: Request,
@@ -2318,8 +2479,8 @@ async def catalyst_agenda_summary_send(
 
 
 @app.get("/api/operations")
-async def operations(request: Request) -> dict[str, Any]:
-    services = _container(request).operations
+async def operations(request: Request, include_backups: bool = True) -> dict[str, Any]:
+    container = _container(request)
     health = await _invoke_capability(
         request,
         "system_health",
@@ -2332,15 +2493,38 @@ async def operations(request: Request) -> dict[str, Any]:
         {"request": {"operation": "dashboard", "status": None}},
         preserve_full_result=True,
     )
+    identity = await run_sync_read(_runtime_identity, request)
+    local = await run_sync_read(_operations_status, container)
+    status = container.operations.maintenance.status
+    maintenance = (
+        await run_backup_inventory_read(request, status)
+        if include_backups else await run_sync_read(status, include_backups=False)
+    )
     return {
-        "runtime_identity": _runtime_identity(request),
-        "post_market_sync": services.post_market_sync.status().model_dump(mode="json"),
-        "notifications": services.notifications.status().model_dump(mode="json"),
-        "maintenance": services.maintenance.status().model_dump(mode="json"),
+        "runtime_identity": identity,
+        "maintenance": maintenance.model_dump(mode="json"),
         "health": health,
         "monitor_dashboard": _canonical_subject_transport(monitor_dashboard),
+        **local,
+    }
+
+
+@app.get("/api/maintenance/backups")
+async def backup_inventory(request: Request) -> JSONResponse:
+    read = _container(request).operations.maintenance.backup_inventory
+    data = await run_backup_inventory_read(request, read)
+    return JSONResponse(
+        {"data": data.model_dump(mode="json")}, headers={"Cache-Control": "no-store"},
+    )
+
+
+def _operations_status(container: ApplicationContainer) -> dict[str, Any]:
+    services = container.operations
+    return {
+        "post_market_sync": services.post_market_sync.status().model_dump(mode="json"),
+        "notifications": services.notifications.status().model_dump(mode="json"),
         "observation_review_metrics": (
-            _container(request).services.external_note_reviews.metrics().model_dump(
+            container.services.external_note_reviews.metrics().model_dump(
                 mode="json"
             )
         ),

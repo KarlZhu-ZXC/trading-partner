@@ -139,6 +139,22 @@ class LimitUpLadderRung:
         object.__setattr__(self, "instrument_ids", tuple(out))
 
 
+def limit_up_ladder(
+    entries: tuple[LimitPoolEntry, ...],
+) -> tuple[tuple[LimitUpLadderRung, ...], int | None]:
+    """Derive sorted rungs from factual LIMIT_UP pool entries."""
+    by_count: dict[int, set[str]] = {}
+    for entry in entries:
+        count = entry.consecutive_limit_count
+        if count is not None:
+            by_count.setdefault(count, set()).add(entry.instrument_id)
+    rungs = tuple(
+        LimitUpLadderRung(count, len(ids), tuple(sorted(ids)))
+        for count, ids in sorted(by_count.items())
+    )
+    return rungs, rungs[-1].consecutive_limit_count if rungs else None
+
+
 @dataclass(frozen=True, slots=True)
 class LimitUpContext:
     trade_date: date

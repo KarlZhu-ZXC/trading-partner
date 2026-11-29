@@ -197,3 +197,133 @@ def test_retract_preserves_target_source_and_records_reason_when_source_is_unava
     assert value.source == source
     assert value.rationale == "The user withdrew this interpretation"
     assert value.thesis_revision_id == REVISION_ID
+
+
+def _located_payload(**updates: object) -> EvidenceImpactCandidatePayload:
+    return _payload(
+        source_locator={"kind": "EVIDENCE_TEXT", "fingerprint": "a" * 64},
+        source_reviewed_as_of=NOW - timedelta(hours=1),
+        **updates,
+    )
+
+
+def _located_uow(payload: EvidenceImpactCandidatePayload) -> SimpleNamespace:
+    from unittest.mock import Mock
+
+    assert payload.source is not None and payload.source_locator is not None
+    uow = _uow(source=SimpleNamespace(source=payload.source.to_domain()))
+    uow.research_sources.read_location = Mock(
+        return_value=SimpleNamespace(locator=payload.source_locator.to_domain())
+    )
+    return uow
+
+
+def test_located_source_freezes_visibility_and_persists_exact_locator() -> None:
+    payload = _located_payload()
+    uow = _located_uow(payload)
+    validate_impact(uow, SUBJECT_ID, payload, NOW)
+    confirmed_at = NOW + timedelta(hours=2)
+    apply_impact(
+        uow,
+        SimpleNamespace(subject_id=SUBJECT_ID, candidate_id=RUN_ID, proposed_at=NOW),
+        payload, "user", confirmed_at, _Ids(),
+    )
+    assert all(call[-1] == payload.source_reviewed_as_of for call in uow.research_sources.calls)
+    assert all(
+        call.kwargs["as_of"] == payload.source_reviewed_as_of
+        for call in uow.research_sources.read_location.call_args_list
+    )
+    impact, _ = uow.evidence_impacts.calls[-1]
+    assert impact.source_locator == payload.source_locator.to_domain()
+    assert impact.source_reviewed_as_of == payload.source_reviewed_as_of
+    assert impact.confirmed_at == confirmed_at
+
+
+@pytest.mark.parametrize("failure", ["absent", "substitute", "wrong_source", "private_error"])
+def test_located_source_rejects_missing_substituted_or_failed_reads_safely(failure: str) -> None:
+    from dataclasses import replace
+
+    payload = _located_payload()
+    uow = _located_uow(payload)
+    if failure == "absent":
+        uow.research_sources.read_location.return_value = None
+    elif failure == "substitute":
+        uow.research_sources.read_location.return_value = SimpleNamespace(
+            locator=replace(payload.source_locator.to_domain(), fingerprint="b" * 64)
+        )
+    elif failure == "wrong_source":
+        uow.research_sources.value = SimpleNamespace(
+            source=_source("evidence_00000000-0000-7000-8000-000000000099").to_domain()
+        )
+    else:
+        uow.research_sources.read_location.side_effect = RuntimeError("private source text")
+    with pytest.raises(DataContractError, match="reviewed source location") as failure_info:
+        apply_impact(
+            uow,
+            SimpleNamespace(subject_id=SUBJECT_ID, candidate_id=RUN_ID, proposed_at=NOW),
+            payload, "user", NOW, _Ids(),
+        )
+    assert "private source text" not in str(failure_info.value)
+    assert uow.evidence_impacts.calls == []
+
+
+def test_located_cutoff_cannot_follow_now_or_candidate_proposal() -> None:
+    payload = _located_payload()
+    uow = _located_uow(payload)
+    for cutoff, proposed_at in (
+        (NOW + timedelta(seconds=1), None),
+        (NOW, NOW - timedelta(seconds=1)),
+    ):
+        with pytest.raises(DataContractError, match="source review cutoff"):
+            validate_impact(
+                uow, SUBJECT_ID, payload.model_copy(update={"source_reviewed_as_of": cutoff}),
+                NOW, proposed_at=proposed_at,
+            )
+    with pytest.raises(DataContractError):
+        validate_impact(
+            uow, SUBJECT_ID,
+            payload.model_copy(update={"source_reviewed_as_of": NOW.replace(tzinfo=None)}), NOW,
+        )
+    assert uow.research_sources.calls == []
+    assert uow.evidence_impacts.calls == []
+
+
+def test_retract_inherits_original_locator_without_resolving_source() -> None:
+    payload = _located_payload()
+    assert payload.source is not None and payload.source_locator is not None
+    prior = SimpleNamespace(
+        impact_id=IMPACT_ID, version=1, subject_id=SUBJECT_ID, thesis_id=THESIS_ID,
+        thesis_revision_id=REVISION_ID, assumption_id=ASSUMPTION_ID,
+        source=payload.source.to_domain(), source_locator=payload.source_locator.to_domain(),
+        source_reviewed_as_of=payload.source_reviewed_as_of, stance="supports", state="ACTIVE",
+    )
+    uow = _uow(impact=prior, source=None)
+    retract = EvidenceImpactCandidatePayload(
+        action="retract", impact_id=IMPACT_ID, expected_version=1,
+        rationale="Retire the interpretation after source retention ended.",
+    )
+    apply_impact(
+        uow, SimpleNamespace(subject_id=SUBJECT_ID, candidate_id=RUN_ID, proposed_at=NOW),
+        retract, "user", NOW, _Ids(),
+    )
+    value, _ = uow.evidence_impacts.calls[-1]
+    assert value.source_locator == prior.source_locator
+    assert value.source_reviewed_as_of == prior.source_reviewed_as_of
+    assert value.state == "RETRACTED"
+    assert uow.research_sources.calls == []
+
+
+def test_candidate_confirmation_rejects_a_review_cutoff_after_its_proposal() -> None:
+    from application.services.thesis_revision_service import ThesisRevisionService
+
+    payload = _located_payload().model_copy(update={"source_reviewed_as_of": NOW})
+    uow = _located_uow(payload)
+    candidate = SimpleNamespace(
+        subject_id=SUBJECT_ID, candidate_id=RUN_ID, thesis_id=THESIS_ID, target_revision_no=1,
+        proposed_at=NOW - timedelta(seconds=1),
+    )
+    with pytest.raises(DataContractError, match="candidate proposal"):
+        ThesisRevisionService._validate_candidate_scope(
+            uow, candidate, payload, confirmation=True, now=NOW + timedelta(hours=1),
+        )
+    assert uow.evidence_impacts.calls == []

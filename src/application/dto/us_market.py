@@ -7,7 +7,6 @@ and JSON-native datetimes. Reuses ``MarketBarDTO`` and ``TechnicalIndicatorsDTO`
 
 from __future__ import annotations
 
-import re
 from datetime import date, datetime
 from typing import Literal, Self
 
@@ -20,10 +19,16 @@ from pydantic import (
     model_validator,
 )
 
-from application.dto.market import DecimalWire, MarketBarDTO, TechnicalIndicatorsDTO
+from application.dto.market import (
+    DecimalWire,
+    MarketBarDTO,
+    TechnicalIndicatorsDTO,
+    require_exact_date_wire,
+)
 from domain.common.enums import AdjustmentMethod, AssetType, Market, TradingSession
 from domain.common.errors import TradingPartnerError
 from domain.common.values import parse_instrument_id
+from domain.cross_asset.cme_identity import WTI_MAIN_INSTRUMENT_ID
 from domain.us_market.enums import USBarInterval
 from domain.us_market.models import (
     USBarSeries,
@@ -35,8 +40,6 @@ from domain.us_market.models import (
     USSectorRotation,
     USTechnicalSnapshot,
 )
-
-_DATE_WIRE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Equity / ETF / index instruments for quote, bars, technical, composite.
 _QUOTE_ASSET_TYPES = frozenset({AssetType.EQUITY, AssetType.ETF, AssetType.INDEX, AssetType.FUTURE})
@@ -65,18 +68,6 @@ _US_ADJUSTMENT = frozenset(
 
 # market_get_context closed operation enum (default preserves US-only callers).
 _CONTEXT_OPERATIONS = frozenset({"us_market", "futures_curve", "spot_future_basis"})
-
-
-def _require_exact_date_wire(value: object) -> object:
-    if value is None:
-        return value
-    if isinstance(value, datetime):
-        raise ValueError("must be an exact date, not datetime")
-    if isinstance(value, str) and not _DATE_WIRE_RE.fullmatch(value):
-        raise ValueError("must use YYYY-MM-DD date format")
-    if not isinstance(value, (date, str)):
-        raise ValueError("must be an exact date")
-    return value
 
 
 class _FrozenForbid(BaseModel):
@@ -198,6 +189,8 @@ class MarketGetBarsInput(_FrozenForbid):
     @field_validator("instrument_id")
     @classmethod
     def _instrument_id(cls, value: str) -> str:
+        if value.strip().upper() in {"CLMAIN", "NYMEX.CLMAIN", "US.CLMAIN", "FUTURE:US:CLMAIN"}:
+            return WTI_MAIN_INSTRUMENT_ID
         return _validate_snapshot_bars_instrument_id(value)
 
     @field_validator("as_of")
@@ -208,7 +201,7 @@ class MarketGetBarsInput(_FrozenForbid):
     @field_validator("start", "end", mode="before")
     @classmethod
     def _exact_dates(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("adjustment")
     @classmethod
@@ -267,7 +260,7 @@ class MarketGetContextInput(_FrozenForbid):
     @field_validator("trade_date", mode="before")
     @classmethod
     def _exact_trade_date(cls, value: object) -> object:
-        return _require_exact_date_wire(value)
+        return require_exact_date_wire(value)
 
     @field_validator("price_basis")
     @classmethod

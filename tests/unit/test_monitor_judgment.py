@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
 from application.ports.monitor_judgment_provider import (
+    MonitorJudgmentProvider,
     MonitorJudgmentRequest,
     MonitorJudgmentResponse,
 )
@@ -17,8 +20,12 @@ from application.services.monitor_judgment_service import (
     MonitorJudgmentService,
     _daily_returns_aligned,
 )
-from domain.common.enums import TradingSession
-from domain.common.errors import DataContractError, ProviderTimeoutError
+from domain.common.enums import AdjustmentMethod, TradingSession
+from domain.common.errors import (
+    DataContractError,
+    ProviderRequestRejectedError,
+    ProviderTimeoutError,
+)
 from domain.monitoring.enums import MonitorJudgmentConclusion
 from domain.monitoring.models import MonitorJudgment
 from domain.us_market.enums import USBarInterval
@@ -27,12 +34,12 @@ from infrastructure.providers.llm import (
     BailianMonitorJudgmentProvider,
     DeepSeekMonitorJudgmentProvider,
 )
-from infrastructure.providers.llm.bailian_monitor_judgment import (
-    _StructuredResponse as _BailianStructuredResponse,
+from infrastructure.providers.llm.monitor_judgment_output import (
+    MONITOR_STRUCTURE_REPAIR_PROMPT,
+    MonitorJudgmentOutput,
+    StrictMonitorJudgmentOutput,
 )
-from infrastructure.providers.llm.deepseek_monitor_judgment import (
-    _StructuredResponse as _DeepSeekStructuredResponse,
-)
+from infrastructure.providers.llm.opencode_go import OpenCodeZenMonitorJudgmentProvider
 
 
 @pytest.mark.asyncio
@@ -123,12 +130,12 @@ async def test_bailian_adapter_requests_qwen_max_reasoning_search_and_chinese_js
 
 @pytest.mark.asyncio
 async def test_bailian_adapter_retries_empty_max_reasoning_once_at_high() -> None:
-    efforts: list[str] = []
+    payloads: list[dict[str, Any]] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
-        efforts.append(payload["reasoning"]["effort"])
-        content = "" if len(efforts) == 1 else json.dumps(
+        payloads.append(payload)
+        content = "" if len(payloads) == 1 else json.dumps(
             {
                 "urgency": "WATCH",
                 "phase": "A",
@@ -184,7 +191,12 @@ async def test_bailian_adapter_retries_empty_max_reasoning_once_at_high() -> Non
         )
     )
 
-    assert efforts == ["max", "high"]
+    first, repair = payloads
+    assert [row["reasoning"]["effort"] for row in payloads] == ["max", "high"]
+    assert repair["input"] == [
+        *first["input"], {"role": "user", "content": MONITOR_STRUCTURE_REPAIR_PROMPT},
+    ]
+    assert "tools" not in repair
     assert result.reasoning_effort_used == "high"
     await client.aclose()
 
@@ -319,7 +331,7 @@ async def test_deepseek_adapter_remains_selectable_with_chinese_json() -> None:
 
 
 @pytest.mark.parametrize(
-    "response_type", (_BailianStructuredResponse, _DeepSeekStructuredResponse)
+    "response_type", (MonitorJudgmentOutput, StrictMonitorJudgmentOutput)
 )
 @pytest.mark.parametrize("ambiguous", ("相对昨收上涨", "相对上一根 K 线收盘上涨"))
 def test_monitor_llm_rejects_ambiguous_previous_close_language(
@@ -480,10 +492,18 @@ async def test_features_use_live_quotes_without_relabeling_old_bars_as_latest() 
         )
 
     async def bars(request):
-        count = 5 if request.interval is USBarInterval.SIXTY_MINUTES else 4
+        if request.interval is USBarInterval.SIXTY_MINUTES:
+            assert request.adjustment is AdjustmentMethod.NONE
+            offsets = (
+                (5, 3, 2, 1, 0) if request.instrument_id.endswith("GDXU") else range(4, -1, -1)
+            )
+            dates = [stale_daily - timedelta(hours=offset) for offset in offsets]
+        else:
+            assert request.adjustment is None
+            dates = [stale_daily - timedelta(days=offset) for offset in range(3, -1, -1)]
         values = tuple(
-            SimpleNamespace(timestamp=stale_daily, close=Decimal(100 + index))
-            for index in range(count)
+            SimpleNamespace(timestamp=timestamp, close=Decimal(100 + index))
+            for index, timestamp in enumerate(dates)
         )
         return SimpleNamespace(
             ok=True,
@@ -515,7 +535,11 @@ async def test_features_use_live_quotes_without_relabeling_old_bars_as_latest() 
     assert gdxu["price_session"] == "pre_market"
     assert gdxu["price_source"] == "quote"
     assert gdxu["price_time"] == quote_times["etf:US:GDXU"].isoformat()
+    assert gdxu["hourly_bar_adjustment"] == AdjustmentMethod.NONE.value
     assert gdxu["hourly_return_as_of"] == stale_daily.isoformat()
+    assert Decimal(gdxu["return_1h_pct"]) == (Decimal(104) / Decimal(103) - 1) * 100
+    assert gdxu["return_4h_pct"] is None
+    assert Decimal(features["instruments"]["commodity_spot:OTC:XAUUSD"]["return_4h_pct"]) == 4
     assert gdxu["previous_regular_session_close"] == "130"
     assert gdxu["return_from_previous_regular_session_close_pct"] is not None
     assert features["quote_sessions_aligned"] is True
@@ -956,6 +980,63 @@ async def test_neutral_hold_watch_wait_oscillation_does_not_notify_every_interva
 
 
 @pytest.mark.asyncio
+async def test_unchanged_features_recheck_after_failure_or_policy_revision() -> None:
+    repository = MagicMock()
+    repository.latest_judgment.return_value = None
+    repository.list_judgments.return_value = ()
+    provider = MagicMock(provider_name="synthetic", model="monitor", reasoning_effort="high")
+    response = MonitorJudgmentResponse(
+        urgency="WATCH", phase="A", market_state="等待确认。", divergence="NONE",
+        conclusion="WAIT", quantity_min=0, quantity_max=0, summary="维持观察。",
+        evidence_feature_ids=(), next_trigger="等待下一轮。", invalidation="行情中断时复核。",
+    )
+    provider.judge = AsyncMock(return_value=response)
+    clock = SimpleNamespace(now=lambda: datetime.now(UTC))
+    ids = MagicMock()
+    ids.new.return_value = "monitor_recheck"
+    service = MonitorJudgmentService(repository, MagicMock(), provider, clock, ids)
+    features = {"warning_codes": (), "quote_sessions_aligned": True}
+    service._features = AsyncMock(  # type: ignore[method-assign]  # noqa: SLF001
+        return_value=(features, (), "initial"),
+    )
+    monitor = SimpleNamespace(
+        monitor_id="monitor_gold", version=1, name="黄金监控", primary_instrument_id=None,
+        judgment_policy=SimpleNamespace(playbook="等待确认。", confirmed_state_json="{}",
+                                        prompt_version="v1"),
+    )
+
+    async def evaluate(run: str):
+        result = await service.evaluate(
+            run_id=run, monitor=monitor, observations=(), hard_transition=False,
+        )
+        assert result is not None
+        history = (result.judgment, *repository.list_judgments.return_value)
+        repository.latest_judgment.return_value = result.judgment
+        repository.list_judgments.return_value = history
+        return result
+
+    assert (await evaluate("initial")).judgment.status == "SUCCEEDED"
+    service._features.return_value = (features, (), "temporary-change")
+    provider.judge.side_effect = ProviderTimeoutError("synthetic outage")
+    assert (await evaluate("outage")).judgment.status == "FAILED"
+
+    service._features.return_value = (features, (), "initial")
+    provider.judge.side_effect = None
+    recovered = await evaluate("recovered")
+    assert recovered.judgment.status == "SUCCEEDED"
+    assert recovered.notification is None
+    assert (await evaluate("unchanged")).judgment.status == "SKIPPED"
+
+    monitor.version = 2
+    monitor.judgment_policy.confirmed_state_json = '{"confirmed_position":0}'
+    revised = await evaluate("revised")
+    assert revised.judgment.status == "SUCCEEDED"
+    assert revised.judgment.monitor_version == 2
+    assert provider.judge.await_args.args[0].confirmed_state_json == '{"confirmed_position":0}'
+    assert provider.judge.await_count == 4
+
+
+@pytest.mark.asyncio
 async def test_consecutive_model_failures_with_different_codes_emit_one_interruption() -> None:
     now = datetime.now(UTC)
     previous = MonitorJudgment(
@@ -1030,16 +1111,16 @@ async def test_consecutive_model_failures_with_different_codes_emit_one_interrup
     (
         (ProviderTimeoutError("primary timed out"), "PROVIDER_TIMEOUT_ERROR"),
         (DataContractError("ambiguous model output"), "DATA_CONTRACT_ERROR"),
+        (None, "MONITOR_JUDGMENT_INVALID"),
     ),
 )
 async def test_bailian_failure_falls_back_to_bailian_deepseek_flash(
-    primary_error: Exception,
+    primary_error: Exception | None,
     primary_code: str,
 ) -> None:
     primary = MagicMock(
         provider_name="bailian", model="qwen3.8-max", reasoning_effort="max"
     )
-    primary.judge = AsyncMock(side_effect=primary_error)
     fallback = MagicMock(
         provider_name="bailian",
         model="deepseek-v4-flash-0731",
@@ -1061,6 +1142,12 @@ async def test_bailian_failure_falls_back_to_bailian_deepseek_flash(
             reasoning_effort_used="max",
         )
     )
+    primary.judge = AsyncMock(
+        side_effect=primary_error,
+        return_value=replace(
+            fallback.judge.return_value, evidence_feature_ids=("invented_feature",),
+        ),
+    )
     repository = MagicMock()
     repository.latest_judgment.return_value = None
     repository.list_judgments.return_value = ()
@@ -1080,6 +1167,7 @@ async def test_bailian_failure_falls_back_to_bailian_deepseek_flash(
     )
     monitor = SimpleNamespace(
         monitor_id="monitor_gold",
+        primary_instrument_id="commodity_spot:OTC:XAUUSD",
         version=1,
         judgment_policy=SimpleNamespace(
             playbook="等待确认。",
@@ -1102,10 +1190,22 @@ async def test_bailian_failure_falls_back_to_bailian_deepseek_flash(
     assert "MONITOR_JUDGMENT_FALLBACK_USED" in result.judgment.warning_codes
     assert f"PRIMARY_{primary_code}" in result.judgment.warning_codes
     fallback.judge.assert_awaited_once()
+    assert fallback.judge.await_args == primary.judge.await_args
+    assert result.judgment.evidence_feature_ids == ("sessions_aligned",)
 
 
 @pytest.mark.asyncio
-async def test_fallback_contract_failure_gets_one_bounded_retry() -> None:
+@pytest.mark.parametrize(
+    ("failure", "error_code"),
+    [
+        ("malformed", "DATA_CONTRACT_ERROR"),
+        ("rejected", "PROVIDER_REQUEST_REJECTED"),
+        ("invented_evidence", "MONITOR_JUDGMENT_INVALID"),
+    ],
+)
+async def test_fallback_adapter_owns_the_only_structure_repair(
+    failure: str, error_code: str,
+) -> None:
     primary = MagicMock(
         provider_name="bailian", model="qwen3.8-max", reasoning_effort="high"
     )
@@ -1124,14 +1224,32 @@ async def test_fallback_contract_failure_gets_one_bounded_retry() -> None:
         invalidation="确定性行情不可用时失效。",
         reasoning_effort_used="high",
     )
-    fallback = MagicMock(
-        provider_name="bailian",
-        model="deepseek-v4-flash-0731",
-        reasoning_effort="high",
-    )
-    fallback.judge = AsyncMock(
-        side_effect=(DataContractError("invalid structured output"), valid)
-    )
+    payloads: list[dict[str, Any]] = []
+
+    async def malformed_response(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "model": "test-zen",
+            "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+        })
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(malformed_response))
+    fallback: MonitorJudgmentProvider
+    if failure == "malformed":
+        fallback = OpenCodeZenMonitorJudgmentProvider(
+            api_key="test-secret", base_url="https://opencode.ai/zen/v1", model="test-zen",
+            reasoning_effort="high", timeout_seconds=5, max_output_tokens=1024, client=client,
+        )
+    else:
+        fallback_mock = MagicMock(
+            provider_name="bailian", model="test-model", reasoning_effort="high"
+        )
+        fallback_mock.judge = AsyncMock(
+            side_effect=ProviderRequestRejectedError("request rejected")
+            if failure == "rejected" else None,
+            return_value=replace(valid, evidence_feature_ids=("invented_feature",)),
+        )
+        fallback = fallback_mock
     repository = MagicMock()
     repository.latest_judgment.return_value = None
     repository.list_judgments.return_value = ()
@@ -1151,6 +1269,7 @@ async def test_fallback_contract_failure_gets_one_bounded_retry() -> None:
     )
     monitor = SimpleNamespace(
         monitor_id="monitor_gold_retry",
+        primary_instrument_id="commodity_spot:OTC:XAUUSD",
         version=1,
         judgment_policy=SimpleNamespace(
             playbook="等待确认。",
@@ -1159,13 +1278,22 @@ async def test_fallback_contract_failure_gets_one_bounded_retry() -> None:
         ),
     )
 
-    result = await service.evaluate(
-        run_id="monitor_run_fallback_retry",
-        monitor=monitor,
-        observations=(),
-        hard_transition=False,
-    )
+    async with client:
+        result = await service.evaluate(
+            run_id="monitor_run_fallback_retry",
+            monitor=monitor,
+            observations=(),
+            hard_transition=False,
+        )
 
-    assert result is not None and result.judgment.status == "SUCCEEDED"
-    assert "MONITOR_JUDGMENT_FALLBACK_CONTRACT_RETRIED" in result.judgment.warning_codes
-    assert fallback.judge.await_count == 2
+    assert result is not None
+    assert result.judgment.status == "FAILED"
+    assert result.judgment.error_codes == (error_code,)
+    if failure == "malformed":
+        assert len(payloads) == 2
+        first, repair = payloads
+        assert repair["messages"] == [
+            *first["messages"], {"role": "user", "content": MONITOR_STRUCTURE_REPAIR_PROMPT},
+        ]
+    else:
+        fallback_mock.judge.assert_awaited_once()

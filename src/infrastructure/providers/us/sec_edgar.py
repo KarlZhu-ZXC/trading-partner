@@ -23,32 +23,28 @@ from xml.etree import ElementTree as ET
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring as safe_xml_fromstring
 
-from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
-from application.ports.clock import Clock
-from application.ports.http_transport import HttpRequest, HttpResponse, HttpTransport
+from application.dto.provider_routing import ProviderSuccess
+from application.ports.http_transport import HttpResponse
 from domain.common.enums import (
-    AssetType,
-    CacheDisposition,
     DataCategory,
-    Freshness,
     Market,
-    SourceRole,
-    TradingSession,
-    VendorId,
 )
 from domain.common.errors import (
     DataContractError,
     NoMarketData,
-    ProviderNotConfigured,
     ProviderRateLimitError,
     ProviderUnavailableError,
 )
 from domain.common.time import require_aware_datetime
 from domain.instruments.models import Instrument
-from domain.market.session import infer_session_basic
 from domain.us_research.enums import USFilingForm, USInsiderAcquiredDisposed
 from domain.us_research.models import USFiling, USFilingSection, USInsiderTransaction
-from infrastructure.providers.common.adapter_guards import require_as_of
+from domain.valuation.filing_basis import FilingShareBasis
+from infrastructure.providers.common.response_values import (
+    content_type_matches,
+    loads_json_decimal,
+)
+from infrastructure.providers.us.sec_adapter import SECAdapter
 from infrastructure.providers.us.sec_common import (
     ARCHIVES_PREFIX as _ARCHIVES_PREFIX,
 )
@@ -59,18 +55,15 @@ from infrastructure.providers.us.sec_common import (
     SUBMISSIONS_PREFIX as _SUBMISSIONS_PREFIX,
 )
 from infrastructure.providers.us.sec_common import (
-    content_type_ok as _content_type_ok,
-)
-from infrastructure.providers.us.sec_common import (
     filed_visibility_utc,
-    raise_for_sec_http_status,
     sec_contract,
 )
-from infrastructure.providers.us.sec_common import (
-    loads_sec_json_strict as _loads_json_strict,
+from infrastructure.providers.us.sec_ffo import (
+    FfoExhibitIssuer,
+    read_annual_diluted_ffo,
+    read_exhibit_diluted_ffo,
 )
-from infrastructure.providers.us.sec_identity import SECIdentityResolver
-from infrastructure.system.clock import SystemClock
+from infrastructure.providers.us.sec_filing_basis import archive_instance, parse_instance
 
 _HTML_CONTENT: Final[tuple[str, ...]] = (
     "text/html",
@@ -78,6 +71,24 @@ _HTML_CONTENT: Final[tuple[str, ...]] = (
     "text/plain",
     "*/*",
 )
+type FfoExhibit = tuple[tuple[str, ...], str, FfoExhibitIssuer, str, str, datetime]
+_FFO_EXHIBITS: Final[dict[str, FfoExhibit]] = {
+    "0001104659-26-019178": (
+        ("887905",), "ltc-20251231x10k.htm", "ltc",
+        "887905/000110465926019132/ltc-20260224xex99d1.htm",
+        "0001104659-26-019132", datetime(2026, 2, 24, 21, 17, 3, tzinfo=UTC),
+    ),
+    "0001193125-26-051668": (
+        ("910606", "1066247"), "reg-20251231.htm", "reg",
+        "910606/000119312526039477/reg-ex99_1.htm",
+        "0001193125-26-039477", datetime(2026, 2, 5, 21, 28, 32, tzinfo=UTC),
+    ),
+    "0001617406-26-000006": (
+        ("1617406",), "pk-20251231.htm", "park",
+        "1617406/000161740626000003/earningsreleaseex991-live.htm",
+        "0001617406-26-000003", datetime(2026, 2, 19, 21, 19, 48, tzinfo=UTC),
+    ),
+}
 _XML_CONTENT: Final[tuple[str, ...]] = (
     "application/xml",
     "text/xml",
@@ -599,99 +610,92 @@ class _ShardDescriptor:
         self.filing_count = filing_count
 
 
-class SECEdgarAdapter:
+# Explicit same-accession disclosures reviewed against fiscal year-end common equity.
+# Chubb's FY2025 equity and share count also tie to its earlier earnings exhibit
+# 0001193125-26-035589, page 26. Other filings require their own evidence.
+_NO_PREFERRED_EXHIBITS = {
+    ("equity:US:CB", "0000896159-26-000005", date(2025, 12, 31)): (
+        "896159/000089615926000005/cb-12312025xex411.htm",
+        "Chubb does not have any shares carrying preferential rights.",
+        Decimal(73_757_000_000),
+        Decimal(391_101_227),
+    ),
+}
+
+
+class SECEdgarAdapter(SECAdapter):
     """CategoryProvider for US filings + insider activity via SEC EDGAR."""
 
-    def __init__(
-        self,
-        transport: HttpTransport,
-        *,
-        clock: Clock | None = None,
-        enabled: bool = True,
-        sec_user_agent: str | None = None,
-        timeout_seconds: float = 15.0,
-    ) -> None:
-        if transport is None:
-            raise DataContractError(
-                "transport is required",
-                details={"field": "transport", "rule": "required"},
-            )
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
-        self._transport = transport
-        self._clock = clock if clock is not None else SystemClock()
-        self._enabled = bool(enabled)
-        ua = sec_user_agent.strip() if isinstance(sec_user_agent, str) else ""
-        self._sec_user_agent = ua or None
-        self._timeout_seconds = float(timeout_seconds)
-        self._identity: SECIdentityResolver | None = (
-            SECIdentityResolver(
-                transport,
-                user_agent=self._sec_user_agent,
-                timeout_seconds=self._timeout_seconds,
-            )
-            if self._sec_user_agent is not None
-            else None
+    _adapter_name = "SEC EDGAR"
+
+    async def read_preferred_absence(
+        self, instrument: str, accession: str, period_end: date, equity: Decimal, shares: Decimal,
+    ) -> str | None:
+        exhibit = _NO_PREFERRED_EXHIBITS.get((instrument, accession, period_end))
+        if exhibit is None or exhibit[2:] != (equity, shares):
+            return None
+        self._require_configured()
+        path, statement, _, _ = exhibit
+        url = _ARCHIVES_PREFIX + path
+        document = await self._get(
+            url, operation="preferred_share_exhibit", accept="text/html,*/*",
+            allowed_content=_HTML_CONTENT,
         )
+        disclosure = " ".join(_html_to_text(document.body).split())
+        return url if statement in disclosure else None
 
-    @property
-    def vendor_id(self) -> VendorId:
-        return VendorId.SEC_EDGAR
+    async def read_filing_ffo(
+        self, url: str, accession: str, period_end: date, as_of: datetime,
+    ) -> dict[str, str] | None:
+        self._require_configured()
+        require_aware_datetime(as_of, field_name="as_of")
+        identity = archive_instance(url, accession)
+        if identity is None:
+            return None
+        document = await self._get(
+            url, operation="filing_ffo", accept="text/html,*/*", allowed_content=_HTML_CONTENT,
+        )
+        values = read_annual_diluted_ffo(document.body, period_end)
+        if values:
+            return values | {"document_url": url}
+        rule = _FFO_EXHIBITS.get(accession)
+        if rule is None or period_end != date(2025, 12, 31):
+            return None
+        ciks, annual_name, issuer, exhibit_path, exhibit_accession, accepted = rule
+        if identity[1] not in ciks or not url.endswith(f"/{annual_name}") or as_of < accepted:
+            return None
+        exhibit_url = _ARCHIVES_PREFIX + exhibit_path
+        exhibit = await self._get(
+            exhibit_url, operation="filing_ffo", accept="text/html,*/*",
+            allowed_content=_HTML_CONTENT,
+        )
+        linked = read_exhibit_diluted_ffo(document.body, exhibit.body, period_end, issuer)
+        return linked | {
+            "document_url": url,
+            "ffo_exhibit_url": exhibit_url,
+            "ffo_exhibit_accession": exhibit_accession,
+            "ffo_exhibit_accepted_at": accepted.isoformat(),
+        } if linked else None
 
-    @property
-    def provider_name(self) -> str:
-        return VendorId.SEC_EDGAR.value
+    async def read_filing_share_basis(
+        self, url: str, accession: str, start: date, end: date, eps: Decimal, shares: Decimal,
+    ) -> FilingShareBasis | None:
+        self._require_configured()
+        instance = archive_instance(url, accession)
+        if instance is None:
+            return None
+        instance_url, cik = instance
+        document = await self._get(
+            instance_url, operation="filing_share_basis", accept="application/xml,text/xml,*/*",
+            allowed_content=_XML_CONTENT,
+        )
+        return parse_instance(
+            document.body, url=instance_url, cik=cik, start=start, end=end, eps=eps, shares=shares,
+            html_to_text=_html_to_text,
+        )
 
     def supports(self, market: Market, category: DataCategory) -> bool:
         return market is Market.US and category in _SUPPORTED_CATEGORIES
-
-    def is_configured(self) -> bool:
-        return self._enabled and self._sec_user_agent is not None
-
-    def _require_configured(self) -> None:
-        if not self.is_configured():
-            raise ProviderNotConfigured(
-                "SEC EDGAR adapter is not configured",
-                details={"vendor": self.vendor_id.value},
-            )
-
-    def _require_as_of(self, as_of: datetime) -> datetime:
-        return require_as_of(as_of=as_of, clock_now=self._clock.now())
-
-    def _require_us_equity(self, instrument: Instrument) -> str:
-        if not isinstance(instrument, Instrument):
-            raise DataContractError(
-                "instrument must be Instrument",
-                details={"field": "instrument", "rule": "type"},
-            )
-        if instrument.market is not Market.US:
-            raise DataContractError(
-                "instrument market must be US",
-                details={"field": "instrument", "rule": "market"},
-            )
-        if instrument.asset_type is not AssetType.EQUITY:
-            raise DataContractError(
-                "SEC EDGAR supports US equity only",
-                details={
-                    "field": "instrument",
-                    "rule": "asset_type",
-                    "asset_type": instrument.asset_type.value,
-                },
-            )
-        symbol = instrument.symbol.strip().upper()
-        if not symbol:
-            raise DataContractError(
-                "instrument symbol must be non-blank",
-                details={"field": "symbol", "rule": "non_blank"},
-            )
-        return symbol
 
     def _require_limit(self, limit: int, *, operation: str) -> None:
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > 100:
@@ -700,47 +704,6 @@ class SECEdgarAdapter:
                 operation=operation,
                 rule="range",
             )
-
-    def _headers(self, *, accept: str) -> dict[str, str]:
-        assert self._sec_user_agent is not None
-        return {
-            "Accept": accept,
-            "User-Agent": self._sec_user_agent,
-        }
-
-    def _raise_for_http_status(self, status_code: int, *, operation: str) -> None:
-        raise_for_sec_http_status(status_code, operation=operation)
-
-    def _meta(
-        self,
-        *,
-        category: DataCategory,
-        as_of: datetime,
-        fetched_at: datetime,
-        warnings: tuple[str, ...] = (),
-    ) -> ProviderResultMeta:
-        try:
-            session = infer_session_basic(
-                Market.US, as_of, timezone="America/New_York"
-            )
-        except DataContractError:
-            session = TradingSession.UNKNOWN
-        if not isinstance(session, TradingSession):
-            session = TradingSession.UNKNOWN
-        return ProviderResultMeta(
-            vendor=self.vendor_id,
-            category=category,
-            role=SourceRole.PRIMARY,
-            as_of=as_of,
-            fetched_at=fetched_at,
-            freshness=Freshness.FRESH,
-            session=session,
-            latency_ms=None,
-            cache_disposition=CacheDisposition.MISS,
-            adjustment=None,
-            data_delay_seconds=None,
-            warnings=warnings,
-        )
 
     async def _get(
         self,
@@ -751,18 +714,8 @@ class SECEdgarAdapter:
         allowed_content: Sequence[str],
         require_content_type: bool = True,
     ) -> HttpResponse:
-        response = await self._transport.send(
-            HttpRequest(
-                method="GET",
-                url=url,
-                params={},
-                headers=self._headers(accept=accept),
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
-        )
-        self._raise_for_http_status(response.status_code, operation=operation)
-        if require_content_type and not _content_type_ok(
+        response = await self._request(url, operation=operation, accept=accept)
+        if require_content_type and not content_type_matches(
             response.headers, allowed_content
         ):
             raise _contract(
@@ -771,14 +724,6 @@ class SECEdgarAdapter:
                 rule="content_type",
             )
         return response
-
-    async def _resolve_cik(self, symbol: str) -> str:
-        if self._identity is None:
-            raise ProviderNotConfigured(
-                "SEC EDGAR adapter is not configured",
-                details={"vendor": self.vendor_id.value},
-            )
-        return await self._identity.resolve_cik(symbol)
 
     async def _fetch_submissions_json(
         self, url: str, *, operation: str
@@ -789,7 +734,7 @@ class SECEdgarAdapter:
             accept="application/json,text/plain,*/*",
             allowed_content=_JSON_CONTENT,
         )
-        payload = _loads_json_strict(resp.body)
+        payload = loads_json_decimal(resp.body)
         if not isinstance(payload, dict):
             raise _contract(
                 "submissions payload must be an object",
@@ -1204,8 +1149,9 @@ class SECEdgarAdapter:
                     index=idx,
                 )
         symbol = self._require_us_equity(instrument)
-        cik10 = await self._resolve_cik(symbol)
         form_filter = frozenset(forms) if forms else None
+        annual_cutoff = as_of if form_filter == frozenset({USFilingForm.FORM_10K}) else None
+        cik10 = await self._resolve_cik(symbol, statement_cutoff=annual_cutoff)
         selected = await self._load_filtered_rows(
             cik10=cik10,
             forms=form_filter,

@@ -23,6 +23,9 @@ from domain.common.errors import PersistenceError
 from infrastructure.persistence.agent_conversation_repository import (
     SqlAlchemyAgentConversationRepository,
 )
+from infrastructure.persistence.agent_pending_action_repository import (
+    SqlAlchemyAgentPendingActionRepository,
+)
 from infrastructure.persistence.database import create_engine_from_url
 
 
@@ -78,7 +81,8 @@ def test_append_sequence_external_dedupe_and_summary_cas(orm_sqlite_url: str) ->
 
 
 def test_binding_and_pending_action_exact_cas(orm_sqlite_url: str) -> None:
-    repo = SqlAlchemyAgentConversationRepository(create_engine_from_url(orm_sqlite_url))
+    engine = create_engine_from_url(orm_sqlite_url)
+    repo = SqlAlchemyAgentConversationRepository(engine)
     conversation, now = _conversation()
     repo.create_conversation(conversation)
     binding = AgentChannelBinding(
@@ -124,8 +128,9 @@ def test_binding_and_pending_action_exact_cas(orm_sqlite_url: str) -> None:
         now,
         now,
     )
-    assert repo.create_pending_action(action).status is AgentPendingActionStatus.PROPOSED
-    presented = repo.transition_exact(
+    pending = SqlAlchemyAgentPendingActionRepository(engine)
+    assert pending.create_pending_action(action).status is AgentPendingActionStatus.PROPOSED
+    presented = pending.transition_exact(
         action.action_id,
         AgentPendingActionStatus.PRESENTED,
         arguments_sha256=action.arguments_sha256,
@@ -136,7 +141,7 @@ def test_binding_and_pending_action_exact_cas(orm_sqlite_url: str) -> None:
     )
     assert presented.version == 2
     with pytest.raises(PersistenceError):
-        repo.transition_exact(
+        pending.transition_exact(
             action.action_id,
             AgentPendingActionStatus.CONFIRMED,
             arguments_sha256=action.arguments_sha256,

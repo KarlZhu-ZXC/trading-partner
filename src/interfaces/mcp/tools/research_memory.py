@@ -102,7 +102,7 @@ def build_research_memory_adapters(container: ApplicationContainer) -> SimpleNam
         """Fetch one immutable ResearchReport by id."""
         try:
             inp = ResearchReportGetInput.model_validate({"report_id": report_id})
-            envelope = container.services.research_archive.get_report(inp.report_id)
+            envelope = container.services.research_search.get_report(inp.report_id)
             return envelope.model_dump(mode="json")
         except ValidationError:
             raise

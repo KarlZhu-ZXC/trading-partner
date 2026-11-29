@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from application.services.operational_job_runtime import (
     DurableOperationalJobRuntime,
@@ -203,6 +205,40 @@ def test_repository_recovers_expired_lease_without_exception_text(tmp_path: Path
     assert recovered.error_code == "OPERATIONAL_JOB_LEASE_EXPIRED"
 
 
+def test_expired_lease_recovery_preserves_a_concurrent_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = _repository(tmp_path)
+    clock, ids = Clock(), IDs()
+    active = repository.claim(_candidate(clock, ids), now=clock.now()).run
+    abandoned = repository.claim(
+        _candidate(clock, ids, key="monitor:abandoned"), now=clock.now()
+    ).run
+    clock.value += timedelta(minutes=1)
+    original_scalars = Session.scalars
+
+    def read_before_heartbeat(session, *args, **kwargs):
+        candidates = original_scalars(session, *args, **kwargs).all()
+        repository.heartbeat(
+            active.job_run_id,
+            lease_owner_hash=active.lease_owner_hash,
+            expected_version=active.version,
+            heartbeat_at=clock.now(),
+            lease_expires_at=clock.now() + timedelta(seconds=30),
+        )
+        return candidates
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Session, "scalars", read_before_heartbeat)
+        assert repository.recover_expired(now=clock.now()) == 1
+
+    renewed = repository.get(active.job_run_id)
+    recovered = repository.get(abandoned.job_run_id)
+    assert renewed is not None and renewed.status is OperationalJobStatus.RUNNING
+    assert renewed.lease_expires_at > clock.now()
+    assert recovered is not None and recovered.status is OperationalJobStatus.INTERRUPTED
+
+
 def test_expired_claim_is_interrupted_before_a_later_retry(tmp_path: Path) -> None:
     repository = _repository(tmp_path)
     clock, ids = Clock(), IDs()
@@ -219,6 +255,46 @@ def test_expired_claim_is_interrupted_before_a_later_retry(tmp_path: Path) -> No
     assert retried.claimed is True
     assert retried.run.status is OperationalJobStatus.RUNNING
     assert retried.run.attempt == 2
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["expired", "retry"])
+def test_claim_preserves_a_concurrent_lease_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retry: bool
+) -> None:
+    repository = _repository(tmp_path)
+    clock, ids = Clock(), IDs()
+    first = repository.claim(_candidate(clock, ids), now=clock.now()).run
+    clock.value += timedelta(minutes=1)
+    if retry:
+        assert repository.recover_expired(now=clock.now()) == 1
+    contender = replace(_candidate(clock, ids), lease_owner_hash="b" * 32)
+    original_scalar = Session.scalar
+
+    with monkeypatch.context() as patch:
+
+        def read_before_lease_update(session, *args, **kwargs):
+            row = original_scalar(session, *args, **kwargs)
+            patch.setattr(Session, "scalar", original_scalar)
+            if retry:
+                assert repository.claim(contender, now=clock.now()).claimed
+            else:
+                repository.heartbeat(
+                    first.job_run_id,
+                    lease_owner_hash=first.lease_owner_hash,
+                    expected_version=first.version,
+                    heartbeat_at=clock.now(),
+                    lease_expires_at=contender.lease_expires_at,
+                )
+            return row
+
+        patch.setattr(Session, "scalar", read_before_lease_update)
+        losing_claim = repository.claim(_candidate(clock, ids), now=clock.now())
+
+    assert not losing_claim.claimed
+    assert losing_claim.run == repository.get(first.job_run_id)
+    assert losing_claim.run.status is OperationalJobStatus.RUNNING
+    assert losing_claim.run.lease_expires_at == contender.lease_expires_at
+    assert losing_claim.run.lease_owner_hash == ("b" * 32 if retry else "a" * 32)
 
 
 @pytest.mark.asyncio

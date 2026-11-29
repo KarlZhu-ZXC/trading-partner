@@ -21,7 +21,7 @@ from typing import Any, Literal, NoReturn, cast
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import AliasChoices, Field, ValidationError, model_validator
+from pydantic import AliasChoices, Field, StrictBool, ValidationError, model_validator
 
 from application.dto.agent import (
     EPHEMERAL_CONTEXT_EXCERPT_MAX_CHARS,
@@ -36,11 +36,18 @@ from application.dto.agent import (
     AgentTurnRequest,
     EphemeralContext,
 )
+from application.dto.association_runtime import (
+    AssociationRequestReceipt,
+    AssociationResultReceipt,
+    association_receipt,
+    has_association_marker,
+)
 from application.dto.copilot_research import CopilotResearchReceipt
 from application.ports.agent_attachment_store import AgentAttachmentStore
 from application.ports.agent_conversation_repository import AgentConversationRepository
 from application.ports.agent_model_provider import AgentModelProvider
 from application.ports.telemetry import NOOP_TELEMETRY
+from application.services.agent_answer_protocol import render_agent_answer
 from application.services.agent_attachment_validation import decode_image_data_url
 from application.services.agent_context_service import AgentContextService
 from application.services.agent_conversation_metrics import AgentConversationMetricsService
@@ -48,6 +55,7 @@ from application.services.agent_failure_notice import agent_failure_notice
 from application.services.agent_pending_action_service import pending_action_wire
 from application.services.agent_preferences_service import AgentPreferencesService
 from application.services.agent_runtime_service import AgentRuntimeService
+from application.services.association_finalization import association_answer
 from bootstrap import ApplicationContainer
 from domain.agent.attachments import (
     AGENT_IMAGE_MAX_COUNT,
@@ -209,6 +217,9 @@ class SendMessageRequest(_RequestModel):
     )
     reasoning_effort: Literal["low", "medium", "high", "max"] | None = None
     question_context_token: str | None = Field(default=None, min_length=1, max_length=128)
+    association_context_token: str | None = Field(default=None, min_length=1, max_length=128)
+    private_content_authorized: StrictBool = False
+    contributor_training_opt_in: StrictBool = False
     research_mode: Literal["standard", "research", "challenge"] = "standard"
     research_max_seconds: int = Field(default=180, ge=30, le=600)
     research_max_model_calls: int = Field(default=8, ge=1, le=16)
@@ -218,6 +229,21 @@ class SendMessageRequest(_RequestModel):
 
     @model_validator(mode="after")
     def validate_content_or_attachments(self) -> SendMessageRequest:
+        if self.external_message_ref and self.external_message_ref.startswith("association:"):
+            raise ValueError("Reserved Agent message reference")
+        if self.association_context_token is not None and (
+            self.research_mode != "research"
+            or self.question_context_token is not None
+            or self.external_message_ref is not None
+            or self.attachments
+            or self.ephemeral_context is not None
+            or not self.model_id
+            or self.model_id == "auto"
+            or not self.model
+            or not self.private_content_authorized
+            or ("-contributor" in self.model.lower() and not self.contributor_training_opt_in)
+        ):
+            raise ValueError("Association suggestions require explicit scoped private consent")
         if self.question_context_token and self.research_mode == "standard":
             raise ValueError("Question Research requires Research or Counter-review mode")
         if len(self.attachments) > AGENT_IMAGE_MAX_COUNT:
@@ -576,6 +602,9 @@ def build_agent_runtime_state(
             question_research=getattr(
                 getattr(container, "services", None), "question_research", None
             ),
+            association_suggestions=getattr(
+                getattr(container, "services", None), "association_suggestions", None
+            ),
             telemetry=getattr(container.context, "telemetry", NOOP_TELEMETRY),
             turn_lock_factory=cast(
                 Any,
@@ -784,7 +813,15 @@ def _safe_model_receipt(value: str | None) -> tuple[dict[str, Any] | None, str |
         if isinstance(urls, list)
         else []
     )
+    safe_association = None
+    if "association" in parsed:
+        try:
+            safe_association = association_receipt(parsed["association"]).model_dump(mode="json")
+        except (TypeError, ValueError):
+            # Keep a closed marker so UI cannot offer ordinary edit/resend.
+            safe_association = {"kind": "unavailable"}
     safe = {
+        **({"association": safe_association} if safe_association is not None else {}),
         "research": _safe_research_receipt(parsed.get("research")),
         "model_calls": parsed.get("model_calls")
         if type(parsed.get("model_calls")) is int and parsed["model_calls"] >= 0
@@ -873,6 +910,10 @@ def _safe_model_receipt(value: str | None) -> tuple[dict[str, Any] | None, str |
 
 def _message_wire(value: AgentMessage) -> dict[str, Any]:
     model_receipt, receipt_warning = _safe_model_receipt(value.model_receipt_json)
+    if has_association_marker(value.model_receipt_json, value.external_message_ref) and (
+        model_receipt is None or not model_receipt.get("association")
+    ):
+        model_receipt = {**(model_receipt or {}), "association": {"kind": "unavailable"}}
     return {
         "message_id": value.message_id,
         "conversation_id": value.conversation_id,
@@ -1555,6 +1596,101 @@ def _find_durable_messages(
     return found
 
 
+@router.get("/conversations/{conversation_id}/messages/{message_id}/association-suggestions")
+async def read_association_suggestions(
+    request: Request,
+    conversation_id: str,
+    message_id: str,
+    subject_id: str,
+    target_index: int | None = Query(default=None, ge=1, le=3),
+) -> JSONResponse:
+    """Read one owned completed result; drafting eligibility is checked afresh."""
+    _owned_conversation(request, conversation_id)
+    repository = _require_repository(_state(request))
+    message = _find_durable_messages(repository, conversation_id, {message_id}).get(message_id)
+    try:
+        if message is None or message.role.value != "ASSISTANT" or not message.model_receipt_json:
+            raise ValueError("Missing result")
+        receipt = AssociationResultReceipt.model_validate(
+            json.loads(message.model_receipt_json)["association"]
+        )
+        if (
+            receipt.context.subject_id != subject_id
+            or receipt.context.owner_principal != AGENT_OWNER_PRINCIPAL
+        ):
+            raise ValueError("Wrong scope")
+        if message.content != render_agent_answer(
+            association_answer(receipt.result, receipt.context)
+        ):
+            raise ValueError("Stored result and displayed answer disagree")
+        getter = getattr(repository, "get_turn", None)
+        turn = getter(receipt.turn_id) if callable(getter) else None
+        if (
+            turn is None
+            or turn.conversation_id != conversation_id
+            or turn.status is not AgentTurnStatus.COMPLETED
+            or turn.assistant_message_id != message_id
+            or turn.user_message_id != receipt.user_message_id
+            or turn.model_id != receipt.provider_id
+            or turn.model != receipt.model
+            or turn.reasoning_effort != receipt.reasoning_effort
+        ):
+            raise ValueError("Incomplete or mismatched turn")
+        user = _find_durable_messages(repository, conversation_id, {receipt.user_message_id}).get(
+            receipt.user_message_id
+        )
+        if user is None or user.role.value != "USER" or not user.model_receipt_json:
+            raise ValueError("Missing scoped request")
+        origin = AssociationRequestReceipt.model_validate(
+            json.loads(user.model_receipt_json)["association"]
+        )
+        if (
+            origin.context != receipt.context
+            or origin.provider_id != receipt.provider_id
+            or origin.model != receipt.model
+            or origin.reasoning_effort != receipt.reasoning_effort
+        ):
+            raise ValueError("Mismatched scoped request")
+        selected = {row.target_index for row in receipt.result.suggestions}
+        if target_index is not None and target_index not in selected:
+            raise ValueError("Target is not suggested")
+    except (KeyError, TypeError, ValueError, TradingPartnerError):
+        raise HTTPException(
+            status_code=409, detail="Saved association suggestions are unavailable for this scope"
+        ) from None
+    container = cast(ApplicationContainer, request.app.state.container)
+    targets = []
+    for index in sorted(selected if target_index is None else {target_index}):
+        try:
+            draft = await asyncio.to_thread(
+                container.services.association_suggestions.draft_for_result,
+                receipt.context,
+                index,
+                AGENT_OWNER_PRINCIPAL,
+            )
+            targets.append(
+                {"target_index": index, "available": True, "draft": draft, "reason": None}
+            )
+        except (TradingPartnerError, TypeError, ValueError):
+            targets.append(
+                {
+                    "target_index": index,
+                    "available": False,
+                    "draft": None,
+                    "reason": "ASSOCIATION_CONTEXT_CHANGED",
+                }
+            )
+    data = {
+        "conversation_id": conversation_id,
+        "message_id": message_id,
+        "turn_id": receipt.turn_id,
+        "context": receipt.context.model_dump(mode="json"),
+        "result": receipt.result.model_dump(mode="json"),
+        "targets": targets,
+    }
+    return JSONResponse({"data": jsonable_encoder(data)}, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/conversations/{conversation_id}/messages/{message_id}/research-sources")
 async def question_research_sources(
     request: Request,
@@ -1816,6 +1952,9 @@ async def stream_agent_message(
         channel=AGENT_CHANNEL,
         content=payload.content,
         question_context_token=payload.question_context_token,
+        association_context_token=payload.association_context_token,
+        private_content_authorized=payload.private_content_authorized,
+        contributor_training_opt_in=payload.contributor_training_opt_in,
         research_mode=payload.research_mode,
         research_max_seconds=payload.research_max_seconds,
         research_max_model_calls=payload.research_max_model_calls,
@@ -1907,9 +2046,26 @@ async def retry_agent_turn(
             },
         )
     research_policy: dict[str, Any] = {}
+    scoped_receipt = None
+    if (
+        has_association_marker(original.model_receipt_json, original.external_message_ref)
+        and not original.model_receipt_json
+    ):
+        raise HTTPException(status_code=409, detail="Scoped retry policy is unavailable")
     if original.model_receipt_json is not None:
         try:
             saved_policy = json.loads(original.model_receipt_json)
+            if has_association_marker(original.model_receipt_json, original.external_message_ref):
+                scoped_receipt = AssociationRequestReceipt.model_validate(
+                    saved_policy["association"]
+                )
+                if (
+                    scoped_receipt.context.owner_principal != AGENT_OWNER_PRINCIPAL
+                    or scoped_receipt.provider_id != turn.model_id
+                    or scoped_receipt.model != turn.model
+                    or scoped_receipt.reasoning_effort != turn.reasoning_effort
+                ):
+                    raise ValueError("Scoped retry selection mismatch")
             if isinstance(saved_policy, dict) and "research" in saved_policy:
                 policy = CopilotResearchReceipt.model_validate(saved_policy["research"])
                 research_policy = {
@@ -1918,10 +2074,29 @@ async def retry_agent_turn(
                     "research_max_model_calls": policy.max_model_calls,
                     "research_max_tool_calls": policy.max_tool_calls,
                 }
-        except (ValidationError, TypeError, ValueError):
+        except (KeyError, ValidationError, TypeError, ValueError):
             raise HTTPException(
                 status_code=409, detail="Copilot research retry policy is unavailable"
             ) from None
+    if scoped_receipt is not None:
+        if not research_policy or policy.mode != "research" or policy.question_context is not None:
+            raise HTTPException(status_code=409, detail="Scoped retry policy is unavailable")
+        container = cast(ApplicationContainer, request.app.state.container)
+        try:
+            restored = container.services.association_suggestions.restore(
+                scoped_receipt.context, original.content, AGENT_OWNER_PRINCIPAL
+            )
+        except TradingPartnerError:
+            raise HTTPException(
+                status_code=409, detail="Prepare the selected material again"
+            ) from None
+        research_policy.update(
+            {
+                "association_context_token": restored["association_context_token"],
+                "private_content_authorized": scoped_receipt.private_content_authorized,
+                "contributor_training_opt_in": scoped_receipt.contributor_training_opt_in,
+            }
+        )
     if research_policy and policy.question_context is not None:
         container = cast(ApplicationContainer, request.app.state.container)
         try:

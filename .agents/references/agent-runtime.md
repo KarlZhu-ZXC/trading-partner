@@ -94,6 +94,39 @@ assistant receipt and survive compaction. Closed progress contains codes/counts,
 never hidden reasoning, prompts, URLs or exception payloads. Reconnect may reconstruct
 completed reads; unavailable model progress/usage must remain explicitly unavailable.
 Explicit retry restores the original policy, failing closed on corrupt policy.
+Console's response-card resend uses the saved turn's assistant and user message
+identifiers to recover the original prompt. Restore all referenced attachments
+before sending. If the turn, prompt or an attachment cannot be read, stop before
+send and preserve the current composer draft. Scoped association and question
+prompts retain their dedicated preparation and failed-turn retry paths.
+
+Association-scoped Research uses an owner-bound prepared context for one exact
+stored field and one to three current assumptions. Preparation and owned result
+reads are local-only. Send requires the exact visible prompt, a specific catalog
+Provider/model, private-content consent and separate Contributor training opt-in
+when applicable; revalidate source attribution, cutoff and target fingerprints
+before selection and before appending the user message. Reject auto routing,
+fallback, attachments, question contexts and ephemeral context for this turn.
+Only the selected material and fixed instructions reach the model: no tools,
+native search, conversation history, preferences, critique, repair or summary call.
+Retain the existing turn cancellation/recovery and single final assistant append.
+
+Association results use a closed, bounded suggestion envelope with host-bound
+target indices; model-supplied source IDs and provenance are forbidden. Preserve
+valid empty results separately from malformed, truncated, failed or stopped turns.
+Private suggestion prose belongs in the owned message answer receipt, never
+progress or diagnostics. A result handoff requires the matching owned completed
+turn, user binding and assistant result. Retry restores the original material,
+cutoff, model and consent or fails closed. All association-marked user/assistant
+messages, including malformed markers, remain excluded from later ordinary model
+history and rolling summaries. A reserved host-generated `association:` external
+message reference preserves that isolation if the receipt is missing; it cannot
+be supplied by an ordinary caller or used to restore absent authorization. The
+tool gateway's general raw-note ban remains.
+Import checks the exact source/target and active pair again and only fills an
+editable impact draft; it cannot create or confirm a Candidate.
+
+Investment-process discussion drafts carry only selected record references, their times and an explicit reading scope. Prep, copy and handoff are local. An explicit Send uses a new conversation and omits incidental page selection and navigation. Keep any existing drafts, attachments and pending actions intact. Research confirmation and broker authority remain separate from the handoff.
 
 Question-scoped Research uses a server-prepared, twenty-minute read-context token,
 never an authorization token. Send must preserve the exact visible prepared prompt;

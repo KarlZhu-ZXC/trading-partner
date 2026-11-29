@@ -34,6 +34,7 @@ from typing import Any
 import httpx
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
@@ -54,10 +55,10 @@ from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchU
 from infrastructure.system.redactor import DefaultSecretRedactor
 from interfaces.cli.agent_behavior_evaluation import run_catalog
 from interfaces.cli.agent_evaluation_support import evaluation_fingerprint_manifest
+from interfaces.cli.workflow_semantic_review import assess_workflow, prepare_answer_sheet
 from interfaces.console.research_links_api import router as research_links_router
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_HEAD = "0073_research_evidence_links"
 WORKLOADS = (1, 10, 100)
 WARMUPS = 2
 NOW = datetime(2026, 9, 23, 12, 0, tzinfo=UTC)
@@ -95,13 +96,18 @@ def _database_url(path: Path) -> str:
     return f"sqlite:///{path}"
 
 
+def _migration_config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
+    return config
+
+
 def _migrate(path: Path) -> None:
     """Create a migration-complete DB without loading AppSettings."""
 
-    config = Config()
-    config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
+    config = _migration_config()
     config.attributes["database_url"] = _database_url(path)
-    command.upgrade(config, MIGRATION_HEAD)
+    command.upgrade(config, "head")
 
 
 def _seed(path: Path, source_count: int) -> str:
@@ -390,6 +396,8 @@ def _fingerprint() -> dict[str, str]:
     for relative in (
         "scripts/evaluate_research_workflow.py",
         "evals/workflow-semantic-holdout.v1.json",
+        "evals/workflow-semantic-sources.v1.json",
+        "src/interfaces/cli/workflow_semantic_review.py",
         "src/application/services/research_links_query_service.py",
         "src/interfaces/console/research_links_api.py",
         "src/infrastructure/persistence/repositories/research_links.py",
@@ -629,41 +637,34 @@ def _baseline_comparison(report: dict[str, Any], baseline_path: Path | None) -> 
     }
 
 
-def _semantic_acceptance() -> dict[str, Any]:
-    path = PROJECT_ROOT / "evals" / "workflow-semantic-holdout.v1.json"
-    raw = path.read_bytes()
-    catalog = json.loads(raw)
-    cases = catalog["cases"]
-    return {
-        "status": "INDEPENDENT_HUMAN_REVIEW_REQUIRED",
-        "catalog_sha256": hashlib.sha256(raw).hexdigest(),
-        "fixture_kind": catalog["fixture_kind"],
-        "denominator": len(cases),
-        "evaluated_count": 0,
-        "dimensions": {
-            dimension: {
-                "denominator": sum(case["dimension"] == dimension for case in cases),
-                "evaluated_count": 0,
-                "critical_failures": None,
-                "passed": None,
-            }
-            for dimension in catalog["dimensions"]
-        },
-        "model_quality_passed": None,
-        "active_user_time_ms": None,
-        "limitation": (
-            "Scripted field/schema checks do not establish semantic quality or user time savings."
-        ),
-    }
+def _semantic_acceptance(
+    answers_path: Path | None = None,
+    review_path: Path | None = None,
+    prepare_path: Path | None = None,
+) -> dict[str, Any]:
+    return assess_workflow(
+        PROJECT_ROOT / "evals" / "workflow-semantic-holdout.v1.json",
+        answers_path=answers_path,
+        review_path=review_path,
+        prepare_path=prepare_path,
+    )
 
 
-def evaluate(*, repeats: int, baseline_path: Path | None = None) -> dict[str, Any]:
+def evaluate(
+    *,
+    repeats: int,
+    baseline_path: Path | None = None,
+    semantic_answers: Path | None = None,
+    semantic_review: Path | None = None,
+) -> dict[str, Any]:
     if not 3 <= repeats <= 100:
         raise ValueError("repeats must be in [3,100]")
+    semantic = _semantic_acceptance(semantic_answers, semantic_review)
+    migration_head = ScriptDirectory.from_config(_migration_config()).get_current_head()
     fixture = {
         "kind": "synthetic_disposable_sqlite",
         "workloads": list(WORKLOADS),
-        "migration_head": MIGRATION_HEAD,
+        "migration_head": migration_head,
         "setup_excluded_from_timing": True,
         "source_kind": "EVIDENCE",
     }
@@ -680,7 +681,7 @@ def evaluate(*, repeats: int, baseline_path: Path | None = None) -> dict[str, An
         "python_version": platform.python_version(),
         "platform": platform.platform(),
         "application_version": APPLICATION_VERSION,
-        "migration_head": MIGRATION_HEAD,
+        "migration_head": migration_head,
         "dependencies": {
             name: version(name) for name in ("SQLAlchemy", "fastapi", "starlette", "httpx")
         },
@@ -702,7 +703,7 @@ def evaluate(*, repeats: int, baseline_path: Path | None = None) -> dict[str, An
         "warmups": WARMUPS,
         "performance": {"workloads": performance},
         "quality": _quality_report(),
-        "semantic_acceptance": _semantic_acceptance(),
+        "semantic_acceptance": semantic,
         "passed_scope": "AUTOMATED_SYNTHETIC_GATES_ONLY",
     }
     report["baseline_comparison"] = _baseline_comparison(report, baseline_path)
@@ -715,14 +716,81 @@ def evaluate(*, repeats: int, baseline_path: Path | None = None) -> dict[str, An
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--repeats", type=int, default=15)
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument(
+        "--semantic-answers", type=Path, help="Captured answers for one synthetic run"
+    )
+    parser.add_argument(
+        "--semantic-review", type=Path, help="Independent verdicts for those exact answers"
+    )
+    parser.add_argument(
+        "--prepare-semantic-review", type=Path, help="Create a new, owner-only review form and exit"
+    )
+    parser.add_argument(
+        "--prepare-semantic-answers",
+        type=Path,
+        help="Create a new prompt-only answer form and exit",
+    )
+    parser.add_argument("--model", help="Model identifier to record on a new answer form")
+    parser.add_argument("--run-id", help="Identifier for this answer set")
     args = parser.parse_args(argv)
+    if args.prepare_semantic_answers:
+        if not (args.model and args.run_id) or any(
+            (
+                args.output,
+                args.baseline,
+                args.semantic_answers,
+                args.semantic_review,
+                args.prepare_semantic_review,
+            )
+        ):
+            parser.error("Prepare the answer form separately with --model and --run-id")
+        try:
+            prepare_answer_sheet(
+                PROJECT_ROOT / "evals" / "workflow-semantic-holdout.v1.json",
+                args.prepare_semantic_answers,
+                model=args.model,
+                run_id=args.run_id,
+            )
+        except (OSError, ValueError):
+            parser.error(
+                "Unable to create a new answer form. Check the model, run ID and destination."
+            )
+        print(args.prepare_semantic_answers)
+        return 0
+    if args.model or args.run_id:
+        parser.error("--model and --run-id apply only to a new answer form")
+    if args.prepare_semantic_review:
+        if args.output or args.baseline or args.semantic_review or not args.semantic_answers:
+            parser.error(
+                "Prepare requires only --semantic-answers and a new --prepare-semantic-review path"
+            )
+        try:
+            _semantic_acceptance(args.semantic_answers, prepare_path=args.prepare_semantic_review)
+        except (OSError, ValueError):
+            parser.error(
+                "Unable to prepare a new review. Check the catalog, answers and destination."
+            )
+        print(args.prepare_semantic_review)
+        return 0
+    if not args.output or (args.semantic_review and not args.semantic_answers):
+        parser.error("An output path is required and a review must have a matching answer set")
+    inputs = [
+        p.resolve() for p in (args.baseline, args.semantic_answers, args.semantic_review) if p
+    ]
+    if args.output.resolve() in inputs:
+        parser.error("The report destination must differ from its inputs")
     if not 3 <= args.repeats <= 100:
         parser.error("repeats must be in [3,100]")
     try:
-        report = evaluate(repeats=args.repeats, baseline_path=args.baseline)
+        report = evaluate(
+            repeats=args.repeats,
+            baseline_path=args.baseline,
+            semantic_answers=args.semantic_answers,
+            semantic_review=args.semantic_review,
+        )
     except Exception:  # noqa: BLE001 - never emit database/config details
         report = {
             "schema_version": 1,

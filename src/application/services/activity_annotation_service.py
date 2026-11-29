@@ -19,6 +19,7 @@ from application.ports.broker_order_repository import BrokerOrderRepository
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
+from application.services.decision_trade_plan import historical_plan_issue
 from application.services.review_item_service import ReviewItemService
 from domain.common.enums import VendorId
 from domain.common.errors import (
@@ -78,6 +79,10 @@ class ActivityAnnotationService:
         self._review_items = review_items
         self._broker_orders = broker_orders
 
+    def recorded_request(self, key: str) -> ActivityAnnotationDTO | None:
+        value = self._annotations.get_by_idempotency_key(key)
+        return ActivityAnnotationDTO.from_domain(value) if value and value.actor == "user" else None
+
     def list_unlinked(
         self,
         *,
@@ -89,29 +94,21 @@ class ActivityAnnotationService:
     ) -> UnlinkedActivityListDTO:
         """List TRADE activities without an annotation, without queue materialization.
 
-        The extra read row is intentional: reaching the requested limit means
-        the source is only partially observed, so the reconciler cannot infer
-        that a previously open item disappeared.
+        The extra matching trade distinguishes a full result page from a complete
+        observation of the requested broker, account and time scope.
         """
 
         self._validate_filters(providers, account_refs, start, end, limit)
         raw = self._transactions.list(
             providers=providers,
+            account_refs=account_refs,
+            kinds=(AccountTransactionKind.TRADE,),
+            unannotated_only=True,
             start=start,
             end=end,
             limit=limit + 1,
         )
         has_more = len(raw) > limit
-        selected = raw[:limit]
-        trades = tuple(item for item in selected if item.kind is AccountTransactionKind.TRADE)
-        latest = self._annotations.list_latest(
-            providers=providers,
-            account_refs=account_refs,
-            limit=None,
-        )
-        annotated_keys = {item.transaction_key for item in latest}
-        unlinked = tuple(item for item in trades if item.transaction_key not in annotated_keys)
-
         activities = tuple(
             UnlinkedActivityDTO(
                 source_key=unlinked_activity_source_key(
@@ -122,7 +119,7 @@ class ActivityAnnotationService:
                 transaction=AccountTransactionDTO.from_domain(item),
                 review_item=None,
             )
-            for item in unlinked
+            for item in raw[:limit]
         )
         return UnlinkedActivityListDTO(
             activities=activities,
@@ -152,6 +149,12 @@ class ActivityAnnotationService:
         return tuple(ActivityAnnotationDTO.from_domain(item) for item in values)
 
     list = list_annotations
+
+    def annotations_for_activities(
+        self, keys: tuple[tuple[VendorId, str, str], ...]
+    ) -> tuple[ActivityAnnotationDTO, ...]:
+        values = self._annotations.list_for_activities(keys)
+        return tuple(ActivityAnnotationDTO.from_domain(item) for item in values)
 
     def append_revision(
         self,
@@ -184,7 +187,8 @@ class ActivityAnnotationService:
                 raise InvalidResearchLink("Broker order intent belongs to another account")
             if order.instrument_id != transaction.instrument_id:
                 raise InvalidResearchLink("Broker order intent belongs to another Instrument")
-        subject_id = self._validate_research_links(request)
+        now = self._clock.now()
+        subject_id = self._validate_research_links(request, transaction, now)
         latest = self._annotations.get_latest(
             provider=request.provider,
             account_ref=request.account_ref,
@@ -208,15 +212,12 @@ class ActivityAnnotationService:
             actor=request.actor,
             authorization_note=request.authorization_note,
             idempotency_key=request.idempotency_key,
-            created_at=self._clock.now(),
+            created_at=now,
         )
         stored = self._annotations.append(
             annotation,
             expected_version=request.expected_version,
         )
-        # ``transaction`` is intentionally touched above only to validate the
-        # exact natural key; no field from it is copied into the annotation.
-        _ = transaction
         return ActivityAnnotationDTO.from_domain(stored)
 
     append = append_revision
@@ -265,19 +266,10 @@ class ActivityAnnotationService:
         account_ref: str,
         provider_transaction_id: str,
     ) -> AccountTransaction:
-        values = self._transactions.list(
-            providers=(provider,),
-            start=None,
-            end=None,
-            limit=None,
-        )
-        for item in values:
-            if (
-                item.provider is provider
-                and item.account_ref == account_ref
-                and item.provider_transaction_id == provider_transaction_id
-            ):
-                return item
+        key = (provider, account_ref, provider_transaction_id)
+        rows = self._transactions.get_many((key,))
+        if len(rows) == 1 and rows[0].transaction_key == key:
+            return rows[0]
         raise InputValidationError(
             "account transaction does not exist",
             details={
@@ -287,7 +279,10 @@ class ActivityAnnotationService:
             },
         )
 
-    def _validate_research_links(self, request: ActivityAnnotationAppendInput) -> str | None:
+    def _validate_research_links(
+        self, request: ActivityAnnotationAppendInput, transaction: AccountTransaction,
+        recorded_at: datetime,
+    ) -> str | None:
         if request.status is not ActivityAnnotationStatus.LINKED_DECISION_PLAN:
             # A caller may optionally keep a non-trading activity under a
             # Research Subject; only Decision/Plan references require the
@@ -295,8 +290,11 @@ class ActivityAnnotationService:
             return request.subject_id
         if self._research_uow_factory is None:
             raise InvalidResearchLink("research links require a Research Unit of Work")
+        if transaction.occurred_at > recorded_at:
+            raise InvalidResearchLink("Activity must have occurred before the link is recorded")
 
         subject_ids: list[str] = []
+        instrument_ids: list[str | None] = []
         with self._research_uow_factory() as uow:
             if request.decision_id is not None:
                 try:
@@ -306,7 +304,10 @@ class ActivityAnnotationService:
                         "referenced Decision does not exist",
                         details={"decision_id": request.decision_id},
                     ) from exc
+                if decision.recorded_at > recorded_at:
+                    raise InvalidResearchLink("Decision must be recorded before the activity link")
                 subject_ids.append(decision.subject_id)
+                instrument_ids.append(decision.primary_instrument_id)
 
             if request.trade_plan_id is not None and request.trade_plan_version is not None:
                 plan = uow.trade_plans.get_version(
@@ -321,7 +322,17 @@ class ActivityAnnotationService:
                             "trade_plan_version": request.trade_plan_version,
                         },
                     )
+                issue = historical_plan_issue(
+                    plan, plan_id=request.trade_plan_id, version=request.trade_plan_version,
+                    subject_id=request.subject_id or plan.subject_id, cutoff=recorded_at,
+                )
+                if issue is not None:
+                    raise InvalidResearchLink(
+                        "Plan version and reference price must be verifiable at the activity link",
+                        details={"reason": issue},
+                    )
                 subject_ids.append(plan.subject_id)
+                instrument_ids.append(plan.instrument_id)
 
         if len(set(subject_ids)) > 1:
             raise InvalidResearchLink(
@@ -334,5 +345,11 @@ class ActivityAnnotationService:
             raise InvalidResearchLink(
                 "Decision or Trade Plan does not belong to the supplied Research Subject",
                 details={"subject_id": request.subject_id, "linked_subject_id": subject_id},
+            )
+        if transaction.instrument_id is None or any(
+            instrument_id != transaction.instrument_id for instrument_id in instrument_ids
+        ):
+            raise InvalidResearchLink(
+                "Activity and referenced Decision/Trade Plan must identify the same Instrument"
             )
         return subject_id

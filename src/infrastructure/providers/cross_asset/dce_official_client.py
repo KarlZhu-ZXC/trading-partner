@@ -56,6 +56,7 @@ from domain.cross_asset.futures_models import (
     FuturesProductDefinition,
 )
 from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.response_values import content_type_matches
 from infrastructure.providers.cross_asset.dce_lh_product_seeds import (
     all_seed_product_definitions,
     seed_product_definition,
@@ -114,16 +115,6 @@ def _meta(
         data_delay_seconds=data_delay_seconds,
         warnings=warnings,
     )
-
-
-def _content_type_ok(headers: dict[str, str] | object) -> bool:
-    if not isinstance(headers, dict):
-        return False
-    raw = headers.get("content-type") or headers.get("Content-Type")
-    if not isinstance(raw, str) or not raw.strip():
-        return False
-    lowered = raw.split(";", 1)[0].strip().casefold()
-    return any(token in lowered for token in _JSON_CONTENT)
 
 
 def _product_key_parts(product_key: str) -> tuple[str, str]:
@@ -322,7 +313,7 @@ class DceOfficialAdapter:
         fetched_at = self._clock.now()
         require_aware_datetime(fetched_at, field_name="fetched_at")
         self._raise_for_http_status(response.status_code, operation=operation)
-        if not _content_type_ok(dict(response.headers)):
+        if not content_type_matches(response.headers, _JSON_CONTENT):
             raise DataContractError(
                 "DCE official response Content-Type is not acceptable",
                 details={

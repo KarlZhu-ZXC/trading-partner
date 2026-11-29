@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -29,6 +30,7 @@ from application.services.commodity_spot_service import (
 from application.services.futures_curve_service import FuturesCurveResult
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.market_tool_coordinator import MarketToolCoordinator
+from application.services.wti_daily_bars import WtiDailyBars
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import (
     AdjustmentMethod,
@@ -41,6 +43,7 @@ from domain.common.enums import (
     TradingSession,
     VendorId,
 )
+from domain.common.errors import ProviderEntitlementError
 from domain.cross_asset.enums import (
     BasisComparability,
     CurveCompleteness,
@@ -50,7 +53,9 @@ from domain.cross_asset.enums import (
     SpotVenueBasis,
 )
 from domain.instruments.models import Instrument
+from domain.market.models import MarketBar
 from domain.us_market.enums import USBarInterval
+from domain.us_market.models import USBarSeries
 from infrastructure.system.redactor import DefaultSecretRedactor
 
 AS_OF = datetime(2026, 7, 24, 20, 0, tzinfo=UTC)
@@ -180,6 +185,59 @@ async def test_snapshot_routes_us_to_us_coordinator() -> None:
     )
     assert env.ok is True
     us.get_market_snapshot.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["moomoo", "yahoo", "unidentified"])
+async def test_clmain_bars_keep_the_returned_instrument_and_source(mode) -> None:
+    now = datetime(2026, 11, 16, tzinfo=UTC)
+    first, last = date(2026, 11, 9), date(2026, 11, 13)
+    bars = tuple(MarketBar(
+        datetime(2026, 11, day, 5, tzinfo=UTC), close, close, close, close, Decimal(1),
+    ) for day, close in zip(
+        range(9, 14), map(Decimal, ("86.85", "86.04", "86.53", "88.74", "88.56")), strict=True,
+    ))
+    primary = AsyncMock(return_value=(now, bars))
+    if mode != "moomoo":
+        primary.side_effect = ProviderEntitlementError("OpenD futures quote permission required")
+
+    async def yahoo(instrument, **kwargs):
+        matches = instrument.symbol == "CL=F" or (
+            instrument.symbol == "CLZ26" and mode == "yahoo"
+        )
+        return SimpleNamespace(ok=True, value=USBarSeries(
+            instrument.instrument_id, kwargs["interval"], kwargs["adjustment"], first, last,
+            bars if matches else bars[:-1],
+        ), meta=SimpleNamespace(vendor=VendorId.YFINANCE, fetched_at=now,
+                                freshness=Freshness.STALE), warnings=())
+
+    data = MagicMock(get_bars=AsyncMock(side_effect=yahoo))
+    access = MagicMock(spec=InstrumentAccessService)
+    clock = FixedClock(now)
+    coord = MarketToolCoordinator(
+        instrument_access=access, clock=clock, id_generator=SequentialIdGenerator(),
+        secret_redactor=DefaultSecretRedactor(), us_tool_coordinator=MagicMock(),
+        data_service=data, wti_daily_bars=WtiDailyBars(data, clock, primary),
+    )
+    result = await coord.get_market_bars(MarketGetBarsInput(
+        instrument_id="NYMEX.CLmain", start=first, end=last,
+    ))
+    access.get.assert_not_called()
+    primary.assert_awaited_once_with(first, last)
+    if mode == "unidentified":
+        assert not result.ok
+        assert result.errors[0].details["code"] == "WTI_MONTHLY_CONTRACT_UNVERIFIED"
+    else:
+        assert result.ok and result.data
+        assert [bar.close for bar in result.data.bars] == [bar.close for bar in bars]
+        if mode == "moomoo":
+            assert result.data.instrument_id == "future:US:CLMAIN"
+            assert result.sources[0].name == "moomoo"
+            data.get_bars.assert_not_awaited()
+        else:
+            assert result.data.instrument_id == "future:CME:CLZ26"
+            assert result.sources[0].role == SourceRole.FALLBACK
+            assert result.warnings[0].details["provider_symbol"] == "CLZ26.NYM"
 
 
 @pytest.mark.asyncio

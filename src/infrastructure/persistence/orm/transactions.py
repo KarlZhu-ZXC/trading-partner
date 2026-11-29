@@ -10,10 +10,14 @@ from infrastructure.persistence.metadata import Base
 
 class AccountTransactionRow(Base):
     __tablename__ = "account_transactions"
+    __table_args__ = (
+        Index("ix_account_transactions_instrument", "instrument_id"),
+    )
 
     provider: Mapped[str] = mapped_column(Text, primary_key=True)
     account_ref: Mapped[str] = mapped_column(Text, primary_key=True)
     provider_transaction_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    provider_order_id: Mapped[str | None] = mapped_column(Text)
     instrument_id: Mapped[str | None] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     side: Mapped[str | None] = mapped_column(Text)

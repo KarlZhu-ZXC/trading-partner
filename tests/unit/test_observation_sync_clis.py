@@ -19,7 +19,7 @@ class _ExternalNotes:
     def __init__(self, status: NoteSyncStatus = NoteSyncStatus.SUCCEEDED) -> None:
         self.status = status
         self.sync_sources: list[str | None] = []
-        self.analysis_requests: list[tuple[int, bool, bool]] = []
+        self.analysis_requests: list[tuple[int, bool, bool, bool]] = []
 
     async def sync(self, *, analyze: bool, source_code: str | None) -> ExternalNoteSyncReceipt:
         assert analyze is False
@@ -48,8 +48,9 @@ class _ExternalNotes:
         limit: int,
         retry_failed: bool,
         reanalyze_succeeded: bool,
+        include_excerpts: bool,
     ) -> tuple[Any, ...]:
-        self.analysis_requests.append((limit, retry_failed, reanalyze_succeeded))
+        self.analysis_requests.append((limit, retry_failed, reanalyze_succeeded, include_excerpts))
         return (
             SimpleNamespace(status="SUCCEEDED", error_code=None),
             SimpleNamespace(status="FAILED", error_code="INVALID_OUTPUT"),
@@ -95,6 +96,7 @@ async def test_observation_sync_clis_report_bounded_analysis(
         analysis_limit=7,
         retry_failed=False,
         reanalyze_all=True,
+        include_excerpts=False,
     )
 
     assert await module._run(args) == 0
@@ -105,7 +107,7 @@ async def test_observation_sync_clis_report_bounded_analysis(
     assert payload["analysis_failed"] == 1
     assert payload["analysis_error_codes"] == {"INVALID_OUTPUT": 1}
     assert service.sync_sources == [source]
-    assert service.analysis_requests == [(7, True, True)]
+    assert service.analysis_requests == [(7, True, True, False)]
 
 
 @pytest.mark.asyncio
