@@ -115,13 +115,30 @@ async def test_note_search_is_a_bounded_no_store_read():
         })
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
-        desk.browse.assert_called_once_with(query="Synthetic title", offset=30, limit=30)
-        for body in ({"limit": 101}, {"offset": -1}, {"query": "x" * 201}, {"unknown": True}):
+        desk.browse.assert_called_once_with(
+            query="Synthetic title", offset=30, limit=30, snapshot=None,
+        )
+        for body in (
+            {"limit": 101}, {"offset": -1}, {"query": "x" * 201}, {"unknown": True},
+            {"snapshot": "not-a-fingerprint"},
+        ):
             assert (await client.post("/api/note-desk/search", json=body)).status_code == 422
+        assert (await client.get("/api/note-desk?snapshot=bad")).status_code == 422
         assert desk.browse.call_count == 1
-        response = await client.get("/api/note-desk?offset=60")
+        snapshot = "a" * 64
+        response = await client.get("/api/note-desk", params={"offset": 60, "snapshot": snapshot})
         assert response.status_code == 200
-        desk.browse.assert_called_with(limit=30, offset=60)
+        assert response.headers["cache-control"] == "no-store"
+        desk.browse.assert_called_with(query="", limit=30, offset=60, snapshot=snapshot)
+        desk.browse.side_effect = DataContractError("synthetic private detail")
+        stale = await client.post("/api/note-desk/search", json={
+            "query": "Synthetic title", "offset": 60, "snapshot": snapshot,
+        })
+        assert stale.status_code == 409
+        assert "synthetic private detail" not in stale.text
+        desk.browse.assert_called_with(
+            query="Synthetic title", limit=30, offset=60, snapshot=snapshot,
+        )
     assert not desk.note.called and not desk.inbox.called
 
 
