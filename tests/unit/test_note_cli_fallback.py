@@ -417,6 +417,73 @@ def test_composition_enables_only_explicit_note_fallback(enabled, secondary, exp
 
 
 @pytest.mark.asyncio
+async def test_deepseek_note_route_repairs_without_replaying_private_reasoning(monkeypatch):
+    from composition_root import external_notes
+    from domain.common.enums import AppEnvironment, LogLevel, VendorId
+    from infrastructure.config.settings import AppSettings
+    from infrastructure.providers.llm import OpenAICompatibleModelProvider
+
+    calls = []
+
+    async def handler(request):
+        payload = json.loads(request.content)
+        calls.append(payload)
+        assert request.url.host == "api.deepseek.com"
+        assert request.url.path == "/chat/completions"
+        assert payload["model"] == "configured-deepseek"
+        assert payload["thinking"] == {"type": "enabled"}
+        assert payload["reasoning_effort"] == "high"
+        assert payload["max_tokens"] == 8000
+        assert [item["function"]["name"] for item in payload["tools"]] == [
+            "submit_note_interpretation"
+        ]
+        assert all(item["role"] in {"system", "user"} for item in payload["messages"])
+        if len(calls) == 2:
+            assert "NOTE_INTERPRETATION_SCHEMA_MISSING" in payload["messages"][-1]["content"]
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "tool_calls",
+            "message": {"reasoning_content": "Private reasoning", "tool_calls": [{
+                "id": "call_synthetic",
+                "type": "function",
+                "function": {
+                    "name": "submit_note_interpretation",
+                    "arguments": "{}" if len(calls) == 1 else json.dumps(_payload()),
+                },
+            }]},
+        }]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(
+            external_notes, "OpenAICompatibleModelProvider",
+            lambda config, **kwargs: OpenAICompatibleModelProvider(config, client=client, **kwargs),
+        )
+        settings = AppSettings(
+            _env_file=None, app_name="tp", app_env=AppEnvironment.TEST, log_level=LogLevel.INFO,
+            mcp_server_name="tp", default_timezone="UTC", provider_timeout_seconds=1,
+            database_url="sqlite:///:memory:", moomoo_notes_remote_enabled=False,
+            external_note_analysis_provider="deepseek",
+            external_note_analysis_max_output_tokens=8000,
+            deepseek_api_key="test-deepseek-key", deepseek_model="configured-deepseek",
+            opencode_enabled=False, opencode_go_api_key="inactive-key",
+            external_note_review_model="inactive-model", external_note_cli_fallback_enabled=True,
+        )
+        bundle = external_notes.build_external_note_services(
+            settings=settings, repository=Mock(), review_repository=Mock(),
+            research_uow_factory=Mock(), instruments=Mock(), account_snapshots=Mock(),
+            monitors=Mock(), clock=SystemClock(), id_generator=Uuid7IdGenerator(),
+            resilience=Mock(acquire=AsyncMock()),
+        )
+        service = bundle.service._interpretation
+        assert service is not None and service._fallback is None
+        assert bundle.review_provider is None
+        result = await service.analyze(_revision(), None)
+    assert len(calls) == 2
+    assert result.status == "SUCCEEDED"
+    assert result.provider == VendorId.DEEPSEEK.value
+    assert result.reasoning_effort == "high"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "beam_error, invalid_author, last_error, expected_model, expected_status",
     [

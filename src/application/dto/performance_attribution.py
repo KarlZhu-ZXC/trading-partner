@@ -51,8 +51,8 @@ class PerformanceAttributionInput(_DTO):
 class InstrumentPerformanceDTO(_DTO):
     instrument_id: str
     currency: str
-    ending_quantity: DecimalWire
-    open_cost_basis: DecimalWire
+    ending_quantity: DecimalWire | None
+    open_cost_basis: DecimalWire | None
     realized_pnl_before_fees: DecimalWire | None
     realized_pnl_after_fees: DecimalWire | None
     unrealized_pnl_before_fees: DecimalWire | None
@@ -86,8 +86,8 @@ class AccountPerformanceDTO(_DTO):
     unrealized_pnl_before_fees: DecimalWire | None
     broker_reported_unrealized_pnl: DecimalWire | None
     broker_reported_realized_pnl: DecimalWire | None
-    dividends: DecimalWire
-    interest: DecimalWire
+    dividends: DecimalWire | None
+    interest: DecimalWire | None
     known_fees: DecimalWire
     fees_complete: bool
     net_external_cash_flow: DecimalWire | None

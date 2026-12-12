@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 from domain.common.errors import DataContractError
 
@@ -36,3 +37,13 @@ def ensure_utc(value: datetime) -> datetime:
     """Normalize an aware datetime to UTC."""
     aware = require_aware_datetime(value)
     return aware.astimezone(UTC)
+
+
+def elapsed_seconds(start: datetime, end: datetime) -> int | Decimal:
+    """Elapsed time between instants, retaining the exact fraction at policy boundaries."""
+    elapsed = ensure_utc(end) - ensure_utc(start)
+    seconds = elapsed // timedelta(seconds=1)
+    if not elapsed.microseconds:
+        return seconds
+    microseconds = seconds * 1_000_000 + elapsed.microseconds
+    return Decimal(f"{microseconds}e-6")

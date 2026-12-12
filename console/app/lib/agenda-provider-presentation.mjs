@@ -15,6 +15,14 @@ export function agendaLimitationLabel(code) {
   return Object.hasOwn(limitationLabels, code) ? limitationLabels[code] : code;
 }
 
+/** @param {Record<string, unknown>} item */
+export function hasUnverifiedAgendaOutcome(item) {
+  const codes = item.limitation_codes;
+  return Array.isArray(codes) && (
+    codes.includes("AGENDA_EVENT_OUTCOME_UNVERIFIED") || codes.includes("AGENDA_OUTCOME_UNVERIFIED")
+  );
+}
+
 /** @param {unknown} value */
 function shanghaiDay(value) {
   if (typeof value !== "string" || !value.trim()) return null;

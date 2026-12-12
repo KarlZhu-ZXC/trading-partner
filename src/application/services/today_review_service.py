@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import batched, islice
 from typing import Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
@@ -17,11 +18,15 @@ from application.ports.catalyst_agenda_repository import CatalystAgendaRepositor
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.external_note_review_repository import ExternalNoteReviewRepository
+from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.monitor_repository import MonitorRepository
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.ports.review_item_repository import ReviewItemRepository
 from application.services._research_support import current_decisions
+from application.services.note_instrument_scope import revision_instrument_id
 from application.services.review_item_projection import decision_review_href, saved_review_href
+from domain.catalyst_agenda.models import CatalystAgendaVersion
+from domain.external_note.enums import ExternalNoteReviewStatus
 from domain.monitoring.models import MonitorEvent
 from domain.research.models import DecisionRecord, ResearchSubject
 from domain.review_item.enums import ReviewItemSourceType, ReviewItemStatus
@@ -87,6 +92,7 @@ class TodayReviewService:
         agenda: CatalystAgendaRepository,
         clock: Clock,
         timezone: str,
+        instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ) -> None:
         ZoneInfo(timezone)
         self._uow = research_uow_factory
@@ -97,6 +103,7 @@ class TodayReviewService:
         self._agenda = agenda
         self._clock = clock
         self._timezone = timezone
+        self._instruments = instruments
 
     def get(self) -> TodayReviewDTO:
         now = self._clock.now()
@@ -160,7 +167,11 @@ class TodayReviewService:
             ("REVIEW_ITEMS", lambda: self._review_items(now)),
             (
                 "OBSERVATIONS",
-                lambda: self._observations(now, subjects, coverage.get("SUBJECTS") == "COMPLETE"),
+                lambda: self._observations(
+                    now, subjects, coverage.get("SUBJECTS") == "COMPLETE",
+                    {e.reason.source_id for e in entries.values()
+                     if e.reason.source_type == "OBSERVATION_REVIEW_DUE"},
+                ),
             ),
             ("MONITORS", lambda: self._monitor_reasons(now)),
             ("NOTE_PROCESSING", lambda: self._note_failures(now, subjects)),
@@ -349,9 +360,22 @@ class TodayReviewService:
         return result, len(rows) >= 1000
 
     def _observations(
-        self, now: datetime, subjects: dict[str, ResearchSubject], allow_instrument_mapping: bool
+        self, now: datetime, subjects: dict[str, ResearchSubject], allow_instrument_mapping: bool,
+        reminder_revision_ids: set[str],
     ) -> tuple[list[_Entry], bool]:
-        rows = self._reviews.list_latest(limit=1000)
+        open_statuses = frozenset({
+            ExternalNoteReviewStatus.PENDING, ExternalNoteReviewStatus.DEFERRED,
+        })
+        rows = self._reviews.list_latest(statuses=open_statuses, limit=500)
+        if len(rows) == 500:
+            rows += self._reviews.list_latest(statuses=open_statuses, limit=500, offset=500)
+        bounded = len(rows) == 1000 and bool(
+            self._reviews.list_latest(statuses=open_statuses, limit=1, offset=1000)
+        )
+        # Reconcile saved reminders even when their reviews are closed or off-page.
+        missing = reminder_revision_ids.difference(row.note_revision_id for row in rows)
+        for ids in batched(sorted(missing), 500, strict=False):
+            rows += tuple(self._reviews.latest_for_revisions(ids).values())
         result = []
         for row in rows:
             if row.created_at > now:
@@ -378,21 +402,22 @@ class TodayReviewService:
             if revision is None or identity is None or revision.observed_at > now:
                 continue
             subject_id = row.subject_id
+            instrument_id = revision_instrument_id(identity, revision, self._instruments)
             if (
                 allow_instrument_mapping
                 and subject_id is None
-                and identity.primary_instrument_id is not None
+                and instrument_id is not None
             ):
                 matches = [
                     s.subject_id
                     for s in subjects.values()
-                    if s.primary_instrument_id == identity.primary_instrument_id
+                    if s.primary_instrument_id == instrument_id
                 ]
                 if len(matches) == 1:
                     subject_id = matches[0]
             if (
                 subject_id in subjects
-                and subjects[subject_id].primary_instrument_id != identity.primary_instrument_id
+                and subjects[subject_id].primary_instrument_id != instrument_id
             ):
                 subject_id = None
             result.append(
@@ -410,59 +435,62 @@ class TodayReviewService:
                     row.status.value == "DEFERRED" and row.due_at is not None and row.due_at > now,
                 )
             )
-        return result, len(rows) >= 1000
+        return result, bounded
 
     def _note_failures(
         self,
         now: datetime,
         subjects: dict[str, ResearchSubject],
     ) -> tuple[list[_Entry], bool]:
-        rows = self._notes.list_latest(limit=500)
+        failures, bounded = self._notes.latest_processing_failures(limit=500, as_of=now)
+        review_ids = tuple(row.note_revision_id for row in failures)
+        reviews = self._reviews.latest_for_revisions(review_ids) if review_ids else {}
         result = []
-        for identity, revision in rows:
-            if revision.observed_at > now or str(revision.coverage) != "FULL":
-                continue
-            interpretation = self._notes.interpretation_for_revision(revision.note_revision_id)
-            if (
-                interpretation is None
-                or interpretation.status != "FAILED"
-                or interpretation.created_at > now
-            ):
-                continue
-            review = self._reviews.latest_for_revision(revision.note_revision_id)
-            subject_id = review.subject_id if review else None
+        for row in failures:
+            review = reviews.get(row.note_revision_id)
+            subject_id = review.subject_id if review and review.created_at <= now else None
+            instrument_id = row.instrument_id
             if subject_id not in subjects:
                 matches = [
                     s.subject_id
                     for s in subjects.values()
-                    if s.primary_instrument_id
-                    and s.primary_instrument_id == identity.primary_instrument_id
+                    if instrument_id is not None and s.primary_instrument_id == instrument_id
                 ]
                 subject_id = matches[0] if len(matches) == 1 and len(subjects) < 500 else None
+            elif subjects[subject_id].primary_instrument_id != instrument_id:
+                subject_id = None
             result.append(
                 _Entry(
                     _reason(
                         "NOTE_PROCESSING",
-                        revision.note_revision_id,
+                        row.note_revision_id,
                         subject_id,
                         "Note interpretation failed",
                         "Note saved; interpretation failed. Open the note to retry failed stages.",
-                        interpretation.created_at,
+                        row.failed_at,
                         None,
                         _href(subject_id) if subject_id else "/decision-workbench#notes",
                         "ERROR",
                     )
                 )
             )
-        return result, len(rows) >= 500
+        return result, bounded
 
     def _agenda_reasons(self, now: datetime) -> tuple[list[_Entry], bool]:
-        rows = self._agenda.list_visible(as_of=now)
-        result = []
-        for row in rows[:1000]:
+        latest: dict[str, CatalystAgendaVersion] = {}
+        for row in self._agenda.list_visible(as_of=now):
             if row.recorded_at > now:
                 continue
-            if row.status.value in {"CANCELLED", "SUPERSEDED"}:
+            previous = latest.get(row.agenda_item_id)
+            if previous is None or row.version > previous.version:
+                latest[row.agenda_item_id] = row
+
+        result = []
+        for row in islice(latest.values(), 1000):
+            upcoming = row.status.value == "UPCOMING"
+            if row.status.value in {"CANCELLED", "SUPERSEDED"} or (
+                upcoming and (row.window_start is None or row.window_start > now)
+            ):
                 result.append(
                     _Entry(
                         _reason(
@@ -470,7 +498,7 @@ class TodayReviewService:
                             row.agenda_item_id,
                             row.subject_id,
                             row.title,
-                            "Agenda item inactive.",
+                            "Agenda item is not due.",
                             row.recorded_at,
                             None,
                             "/agenda",
@@ -479,11 +507,7 @@ class TodayReviewService:
                     )
                 )
                 continue
-            if row.status.value == "UPCOMING" and (
-                row.window_start is None or row.window_start > now
-            ):
-                continue
-            due = row.window_start if row.status.value == "UPCOMING" else None
+            due = row.window_start if upcoming else None
             result.append(
                 _Entry(
                     _reason(
@@ -498,7 +522,7 @@ class TodayReviewService:
                     )
                 )
             )
-        return result, len(rows) >= 1000
+        return result, len(latest) > 1000
 
     def _monitor_reasons(self, now: datetime) -> tuple[list[_Entry], bool]:
         monitors = self._monitors.list_current()

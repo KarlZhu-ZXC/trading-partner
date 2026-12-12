@@ -6,7 +6,6 @@ import asyncio
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
-from application.dto.provider_routing import RouterExecutionResult
 from application.dto.tool_envelope import ToolEnvelope
 from application.dto.us_research import (
     EventsSearchInput,
@@ -25,17 +24,11 @@ from application.dto.us_research import (
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import (
-    begin_request,
-    exception_envelope,
-    router_failure_envelope,
-    success_envelope,
-)
+from application.services._router_envelope_support import USRouterResponses
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.us_company_update_service import USCompanyUpdateService
 from application.services.us_filing_service import USFilingService
 from application.services.us_fundamental_service import USFundamentalService
-from domain.common.enums import Market
 from domain.us_research.models import USFundamentalSnapshot
 
 
@@ -52,9 +45,9 @@ class USResearchToolCoordinator:
         company_update_service: USCompanyUpdateService,
     ) -> None:
         self._instrument_access = instrument_access
-        self._clock = clock
-        self._ids = id_generator
-        self._redactor = secret_redactor
+        self._responses = USRouterResponses(
+            clock, id_generator, secret_redactor, warning_message="US research data warning."
+        )
         self._fundamental = fundamental_service
         self._filing = filing_service
         self._updates = company_update_service
@@ -62,7 +55,7 @@ class USResearchToolCoordinator:
     async def get_fundamental_snapshot(
         self, request: FundamentalGetSnapshotInput
     ) -> ToolEnvelope[USFundamentalSnapshotDTO]:
-        request_id, as_of = self._begin(request.as_of)
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(request.instrument_id, as_of=as_of)
             base, official, actions = await asyncio.gather(
@@ -73,7 +66,7 @@ class USResearchToolCoordinator:
                 ),
             )
             if not base.ok or not isinstance(base.value, USFundamentalSnapshot):
-                return self._router_failure(request_id, as_of, base)
+                return self._responses.router_failure(request_id, as_of, base)
             action_rows = actions.value if actions.ok and isinstance(actions.value, tuple) else ()
             source = base.value
             warning_codes = list(source.warning_codes)
@@ -94,7 +87,7 @@ class USResearchToolCoordinator:
                 warning_codes=tuple(dict.fromkeys(warning_codes)),
                 reported_metrics=reported_metrics,
             )
-            return self._success(
+            return self._responses.success(
                 request_id,
                 as_of,
                 USFundamentalSnapshotDTO.from_domain(snapshot),
@@ -102,12 +95,12 @@ class USResearchToolCoordinator:
                 extra_codes=snapshot.warning_codes,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._exception(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     async def get_fundamental_statements(
         self, request: FundamentalGetStatementsInput
     ) -> ToolEnvelope[USFinancialStatementsDTO]:
-        request_id, as_of = self._begin(request.as_of)
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(request.instrument_id, as_of=as_of)
             result = await self._fundamental.get_statements(
@@ -118,20 +111,20 @@ class USResearchToolCoordinator:
                 as_of=as_of,
             )
             if not result.ok or result.value is None:
-                return self._router_failure(request_id, as_of, result)
-            return self._success(
+                return self._responses.router_failure(request_id, as_of, result)
+            return self._responses.success(
                 request_id,
                 as_of,
                 USFinancialStatementsDTO.from_domain(result.value),
                 (result,),
             )
         except Exception as exc:  # noqa: BLE001
-            return self._exception(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     async def get_filings(
         self, request: USGetFilingsInput
     ) -> ToolEnvelope[tuple[USFilingDTO, ...]]:
-        request_id, as_of = self._begin(request.as_of)
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(request.instrument_id, as_of=as_of)
             result = await self._filing.get_filings(
@@ -144,16 +137,16 @@ class USResearchToolCoordinator:
                 as_of=as_of,
             )
             if not result.ok or result.value is None:
-                return self._router_failure(request_id, as_of, result)
+                return self._responses.router_failure(request_id, as_of, result)
             data = tuple(USFilingDTO.from_domain(row) for row in result.value)
-            return self._success(request_id, as_of, data, (result,))
+            return self._responses.success(request_id, as_of, data, (result,))
         except Exception as exc:  # noqa: BLE001
-            return self._exception(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     async def get_insider_activity(
         self, request: USGetInsiderActivityInput
     ) -> ToolEnvelope[tuple[USInsiderTransactionDTO, ...]]:
-        request_id, as_of = self._begin(request.as_of)
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(request.instrument_id, as_of=as_of)
             result = await self._filing.get_insider_activity(
@@ -164,16 +157,16 @@ class USResearchToolCoordinator:
                 as_of=as_of,
             )
             if not result.ok or result.value is None:
-                return self._router_failure(request_id, as_of, result)
+                return self._responses.router_failure(request_id, as_of, result)
             data = tuple(USInsiderTransactionDTO.from_domain(row) for row in result.value)
-            return self._success(request_id, as_of, data, (result,))
+            return self._responses.success(request_id, as_of, data, (result,))
         except Exception as exc:  # noqa: BLE001
-            return self._exception(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     async def get_company_updates(
         self, request: ResearchGetCompanyUpdatesInput
     ) -> ToolEnvelope[USCompanyUpdateDTO]:
-        request_id, as_of = self._begin(request.as_of)
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(request.instrument_id, as_of=as_of)
             result = await self._updates.get_update(
@@ -182,7 +175,7 @@ class USResearchToolCoordinator:
                 as_of=as_of,
                 limit=request.limit,
             )
-            return self._success(
+            return self._responses.success(
                 request_id,
                 as_of,
                 USCompanyUpdateDTO.from_domain(result.update),
@@ -190,15 +183,15 @@ class USResearchToolCoordinator:
                 extra_codes=result.update.warning_codes,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._exception(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     async def search_events(
         self, request: EventsSearchInput
     ) -> ToolEnvelope[tuple[USExternalEventDTO, ...]]:
-        request_id, as_of = self._begin(request.as_of)
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             if request.instrument_id is None:
-                return self._success(
+                return self._responses.success(
                     request_id,
                     as_of,
                     (),
@@ -225,7 +218,7 @@ class USResearchToolCoordinator:
                 and (request.end is None or event.event_time.astimezone(zone).date() <= request.end)
             )[: request.limit]
             data = tuple(USExternalEventDTO.from_domain(row) for row in rows)
-            return self._success(
+            return self._responses.success(
                 request_id,
                 as_of,
                 data,
@@ -233,54 +226,4 @@ class USResearchToolCoordinator:
                 extra_codes=result.update.warning_codes,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._exception(request_id, as_of, exc)
-
-    def _begin(self, requested: datetime | None) -> tuple[str, datetime]:
-        return begin_request(requested, clock=self._clock, ids=self._ids)
-
-    def _success[T](
-        self,
-        request_id: str,
-        as_of: datetime,
-        data: T,
-        results: tuple[RouterExecutionResult[object], ...],
-        *,
-        extra_codes: tuple[str, ...] = (),
-    ) -> ToolEnvelope[T]:
-        return success_envelope(
-            request_id=request_id,
-            as_of=as_of,
-            data=data,
-            results=results,
-            clock=self._clock,
-            market=Market.US,
-            extra_codes=extra_codes,
-            warning_message="US research data warning.",
-        )
-
-    def _router_failure[T](
-        self,
-        request_id: str,
-        as_of: datetime,
-        result: RouterExecutionResult[object],
-    ) -> ToolEnvelope[T]:
-        return router_failure_envelope(
-            request_id=request_id,
-            as_of=as_of,
-            result=result,
-            clock=self._clock,
-            redactor=self._redactor,
-            market=Market.US,
-        )
-
-    def _exception[T](
-        self, request_id: str, as_of: datetime, exc: BaseException
-    ) -> ToolEnvelope[T]:
-        return exception_envelope(
-            request_id=request_id,
-            as_of=as_of,
-            exc=exc,
-            clock=self._clock,
-            redactor=self._redactor,
-            market=Market.US,
-        )
+            return self._responses.failure(request_id, as_of, exc)

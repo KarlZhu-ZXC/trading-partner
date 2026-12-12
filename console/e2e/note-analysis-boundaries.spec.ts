@@ -43,15 +43,15 @@ async function setup(page: Page, coverage = "FULL", mapped = true) {
     return route.fulfill({ json: {} });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   return { journalReads, writes };
 }
 
 test("summary-only notes never expose analysis or conclusion controls", async ({ page }) => {
   const state = await setup(page, "SUMMARY_ONLY");
-  const reader = page.getByRole("region", { name: "Note Context", exact: true });
+  const reader = page.getByRole("region", { name: "笔记原文与相关记录", exact: true });
   await expect(reader.getByText("分析与仓位", { exact: true })).toHaveCount(0);
-  await expect(reader.getByText("My Conclusion", { exact: true })).toHaveCount(0);
+  await expect(reader.getByText("我的结论", { exact: true })).toHaveCount(0);
   await expect(reader.getByRole("button", { name: "Read Private Note Text", exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.journalReads).toEqual([]);
@@ -69,15 +69,15 @@ test("an unmapped full note supports up to three manual assumptions and an indep
   }
   await expect(add).toBeDisabled();
   await expect(page.getByRole("textbox", { name: /^关键假设 / })).toHaveCount(3);
-  await page.getByText("My Conclusion", { exact: true }).click();
+  await page.getByText("我的结论", { exact: true }).click();
   await page.getByRole("textbox", { name: "关键假设 3", exact: true }).fill("");
   const append = page.getByRole("button", { name: "附到我的结论", exact: true });
   await expect(append).toBeDisabled();
   await page.getByRole("button", { name: "移除假设 3", exact: true }).click();
   await expect(add).toBeEnabled();
   await append.click();
-  await page.getByRole("button", { name: "Save My Conclusion", exact: true }).click();
-  await expect(page.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await page.getByRole("button", { name: "保存我的结论", exact: true }).click();
+  await expect(page.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0].arguments.request.related_entity_id).toBe(revision);
   expect(state.writes[0].arguments.request.body_markdown).toContain("Synthetic independent assumption 2");
@@ -114,8 +114,8 @@ test("history citations retain original author and exact source window while onl
   await page.getByRole("button", { name: "添加关键假设", exact: true }).click();
   const parentAssumption = page.getByRole("textbox", { name: "关键假设 1", exact: true }).first();
   await parentAssumption.fill("Synthetic parent reasoning stays in place");
-  await page.getByText("Thinking History", { exact: true }).click();
-  const history = page.getByRole("region", { name: "Thinking History", exact: true });
+  await page.getByText("思考历史", { exact: true }).click();
+  const history = page.getByRole("region", { name: "思考历史", exact: true });
   await expect(history.getByRole("button", { name: /^Read Saved Record ·/ })).toBeVisible();
   expect(state.journalReads).toEqual([]);
   await history.getByRole("button", { name: /^Read Saved Record ·/ }).click();
@@ -128,9 +128,9 @@ test("history citations retain original author and exact source window while onl
   await expect(parentAssumption).toHaveValue("Synthetic parent reasoning stays in place");
   expect(dialogs).toEqual([]);
   expect(state.journalReads).toHaveLength(2);
-  await page.getByText("My Conclusion", { exact: true }).click();
+  await page.getByText("我的结论", { exact: true }).click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const body = await page.getByRole("textbox", { name: "My Conclusion", exact: true }).inputValue();
+  const body = await page.getByRole("textbox", { name: "我的结论", exact: true }).inputValue();
   for (const value of ["原作者：codex", olderRevision, journalId, "文本偏移 512"]) expect(body).toContain(value);
   expect(body).not.toContain("原作者：未提供");
 
@@ -147,7 +147,7 @@ test("history citations retain original author and exact source window while onl
   await expect(history.getByRole("textbox", { name: "关键假设 1", exact: true })).toHaveCount(0);
   await expect(parentAssumption).toHaveValue("Synthetic parent reasoning stays in place");
   page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("button", { name: /^Close Note ·/ }).click();
+  await page.getByRole("button", { name: /^关闭笔记 ·/ }).click();
   await expect(parentAssumption).toHaveValue("Synthetic parent reasoning stays in place");
   expect(state.writes).toEqual([]);
 });

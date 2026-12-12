@@ -43,7 +43,7 @@ async function setup(page: Page, source: () => Promise<{ status: number; data: D
     return json({ items: [], data: {} });
   });
   await page.goto(initial);
-  const panel = page.getByRole("tabpanel", { name: "Reviews", exact: false });
+  const panel = page.getByRole("tabpanel", { name: "复查", exact: false });
   return { reads, allReads, writes, panel, reader: panel.getByRole("region", { name: `Original Decision ${DECISION}`, exact: true }) };
 }
 test("Today Review opens the original Decision inside the follow-up without changing the draft", async ({ page }) => {
@@ -57,12 +57,12 @@ test("Today Review opens the original Decision inside the follow-up without chan
   const today = page.locator("#today-review");
   await today.getByText("Review Items", { exact: true }).click();
   await today.getByRole("link", { name: /Reviewed Decision follow-up/ }).click();
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
   await expect(editor).toBeVisible();
   await page.reload();
   await expect(editor).toBeVisible();
-  await expect(editor.getByRole("checkbox", { name: "Link Current Trade Plan v3" })).not.toBeChecked();
-  const reason = editor.getByRole("textbox", { name: "Reason", exact: true });
+  await expect(editor.getByRole("checkbox", { name: "关联当前交易计划 v3" })).not.toBeChecked();
+  const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep this separately drafted follow-up.");
   expect(result.reads).toEqual([]);
   await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
@@ -81,7 +81,8 @@ test("Today Review opens the original Decision inside the follow-up without chan
   await expect(reason).toHaveValue("Keep this separately drafted follow-up.");
   expect(result.reads).toEqual(Array(3).fill(`/api/research/${SUBJECT}/decisions/${DECISION}/replay`));
   expect(result.writes).toEqual([]);
-  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "放弃草稿", exact: true }).click();
   await expect(page).not.toHaveURL(/capture=decision/);
   await page.reload();
   await expect(editor).toHaveCount(0);
@@ -147,8 +148,8 @@ test("the original Decision note reads only its saved revision and cutoff inside
     } } });
   });
   await result.panel.getByRole("link", { name: /Decision review due/ }).click();
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
-  const reason = editor.getByRole("textbox", { name: "Reason", exact: true });
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
+  const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep the separate follow-up draft.");
   await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
   const source = editor.locator("summary").filter({ hasText: "Read Original Decision Note" });
@@ -156,9 +157,9 @@ test("the original Decision note reads only its saved revision and cutoff inside
   expect(offsets).toEqual([]);
   await source.press("Enter");
   await expect(editor).toContainText("Original note passage 0");
-  await editor.getByRole("button", { name: "Continue This Section" }).click();
+  await editor.getByRole("button", { name: "继续阅读本段" }).click();
   await expect(editor).not.toContainText("Later note must not be displayed.");
-  await editor.getByRole("button", { name: "Retry Original Passage" }).click();
+  await editor.getByRole("button", { name: "重试读取原文" }).click();
   await expect(editor).toContainText("Original note passage 20");
   await expect(reason).toHaveValue("Keep the separate follow-up draft.");
   expect(offsets).toEqual(["0", "20", "20"]);
@@ -169,8 +170,8 @@ test("a follow-up opened from the queue keeps the reminder's first-seen cutoff",
   let saved = { ...replay(), recorded_at: "2026-10-23T00:00:00.000001Z" };
   const result = await setup(page, async () => ({ status: 200, data: saved }));
   await result.panel.getByRole("link", { name: /Decision review due/ }).click();
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
-  const reason = editor.getByRole("textbox", { name: "Reason", exact: true });
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
+  const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep the follow-up draft during source recovery.");
   await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
   await expect(editor.getByRole("alert")).toContainText("does not match this source");
@@ -185,12 +186,12 @@ test("a follow-up opened from the queue keeps the reminder's first-seen cutoff",
 test("Journal opens a due reminder in place and reopens it with a fresh follow-up draft", async ({ page }) => {
   const result = await setup(page);
   const reminder = result.panel.getByRole("link", { name: /Decision review due/ });
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
-  const reason = editor.getByRole("textbox", { name: "Reason", exact: true });
-  const date = editor.getByLabel("Review Date");
-  const action = editor.getByRole("combobox", { name: "Action", exact: true });
-  const scenario = editor.getByRole("combobox", { name: "Current Scenario" });
-  const record = page.getByRole("button", { name: "Record Decision", exact: true });
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
+  const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
+  const date = editor.getByLabel("复查日期");
+  const action = editor.getByRole("combobox", { name: "决策行动", exact: true });
+  const scenario = editor.getByRole("combobox", { name: "当前情景" });
+  const record = page.getByRole("button", { name: "记录决策", exact: true });
   await reminder.focus();
   await reminder.press("Enter");
   await expect(editor.getByRole("region", { name: `Original Decision ${DECISION}`, exact: true })).toBeVisible();
@@ -199,7 +200,8 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
   await date.fill("2099-01-09");
   await action.selectOption("watch");
   await scenario.selectOption("UPSIDE");
-  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "放弃草稿", exact: true }).click();
   await expect(reminder).toBeFocused();
   await record.click();
   await expect(reason).toHaveValue("");
@@ -207,7 +209,7 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
   await expect(action).toHaveValue("no_action");
   await expect(scenario).toHaveValue("SIDEWAYS");
   await expect(editor.getByRole("region", { name: `Original Decision ${DECISION}`, exact: true })).toHaveCount(0);
-  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
   await reminder.press("Enter");
   await expect(reason).toHaveValue("");
   await expect(date).toHaveValue("");
@@ -224,7 +226,7 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
     } } } });
   });
   await reason.fill("The original condition remains unmet.");
-  await editor.getByRole("button", { name: "Save Decision", exact: true }).click();
+  await editor.getByRole("button", { name: "保存决策", exact: true }).click();
   await expect(editor).toHaveCount(0);
   expect(saves).toHaveLength(1);
   expect(saves[0]).toMatchObject({
@@ -236,7 +238,7 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
   await date.fill("2099-01-16");
   await reason.fill("Revisit after the next dated release.");
   await action.selectOption("watch");
-  await editor.getByRole("button", { name: "Save Decision", exact: true }).click();
+  await editor.getByRole("button", { name: "保存决策", exact: true }).click();
   await expect(editor).toHaveCount(0);
   expect(saves).toHaveLength(2);
   expect(saves[1]).toMatchObject({ supersedes_decision_id: null });
@@ -248,8 +250,8 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
 test("an unsaved review date is protected when no reason has been entered", async ({ page }) => {
   const result = await setup(page);
   await result.panel.getByRole("link", { name: /Decision review due/ }).press("Enter");
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
-  const date = editor.getByLabel("Review Date");
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
+  const date = editor.getByLabel("复查日期");
   await date.fill("2099-01-09");
   const prompt = page.waitForEvent("dialog", { timeout: 3500 }).then(async dialog => {
     await dialog.dismiss();
@@ -288,15 +290,15 @@ test("a due follow-up links the current Plan only when explicitly selected", asy
       ...request, decision_id: `decision_completed_synthetic_${saves.length}`, subject_id: request.case_id,
     } } } });
   });
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
   const reminder = result.panel.getByRole("link", { name: /Decision review due/ });
-  const linkPlan = editor.getByRole("checkbox", { name: "Link Current Trade Plan v3" });
+  const linkPlan = editor.getByRole("checkbox", { name: "关联当前交易计划 v3" });
   await reminder.press("Enter");
-  await expect(editor.getByText("No exact Plan linked", { exact: true })).toBeVisible();
+  await expect(editor.getByText("未关联确切版本", { exact: true })).toBeVisible();
   await expect(linkPlan).not.toBeChecked();
-  const reason = editor.getByRole("textbox", { name: "Reason", exact: true });
-  const action = editor.getByRole("combobox", { name: "Action", exact: true });
-  const save = editor.getByRole("button", { name: "Save Decision", exact: true });
+  const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
+  const action = editor.getByRole("combobox", { name: "决策行动", exact: true });
+  const save = editor.getByRole("button", { name: "保存决策", exact: true });
   await reason.fill("The trigger remains unmet.");
   await action.selectOption("add_intent");
   await save.click();
@@ -348,10 +350,10 @@ test("an uncertain due follow-up reads the original receipt in place", async ({ 
     } } });
   });
   await result.panel.getByRole("link", { name: /Decision review due/ }).click();
-  const editor = page.getByRole("dialog", { name: "Record Decision", exact: true });
-  const reason = editor.getByRole("textbox", { name: "Reason", exact: true });
+  const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
+  const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep the same Decision while checking its receipt.");
-  await editor.getByRole("button", { name: "Save Decision", exact: true }).click();
+  await editor.getByRole("button", { name: "保存决策", exact: true }).click();
   await expect(editor).toContainText("Save outcome is unconfirmed.");
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner:journal-receipt:decision"))).toBeNull();
   const check = editor.getByRole("button", { name: "Check Original Receipt", exact: true });

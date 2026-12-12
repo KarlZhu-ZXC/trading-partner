@@ -18,7 +18,9 @@ async def test_valuation_routes_are_explicit_closed_and_token_gated(monkeypatch)
         calculate=Mock(return_value={"per_share_value": "50.0000"}),
         save=Mock(return_value={"version_id": "journal_synthetic"}),
     )
-    monkeypatch.setattr(api, "_container", lambda r: NS(services=NS(valuation=svc)))
+    monkeypatch.setattr(
+        api.app.state, "container", NS(services=NS(valuation=svc)), raising=False,
+    )
     monkeypatch.setattr(api.app.state, "console_session_token", "test-session-token", raising=False)
     transport = httpx.ASGITransport(app=api.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as client:

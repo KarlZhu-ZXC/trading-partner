@@ -1,5 +1,6 @@
 """Durable Monitoring repository protocol."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
@@ -17,7 +18,20 @@ from domain.monitoring.models import (
 from domain.notifications.models import NotificationMessage
 
 
+@dataclass(frozen=True)
+class MonitorDashboardRecord:
+    monitor: MonitorDefinition
+    created_at: datetime
+    states: tuple[MonitorRuleState, ...]
+    latest_run: MonitorRun | None
+    judgment: MonitorJudgment | None
+
+
 class MonitorRepository(Protocol):
+    def list_dashboard(
+        self, status: MonitorStatus | None,
+    ) -> tuple[MonitorDashboardRecord, ...]: ...
+
     def create(self, monitor: MonitorDefinition) -> MonitorDefinition: ...
 
     def append_version(self, monitor: MonitorDefinition) -> MonitorDefinition: ...
@@ -49,6 +63,8 @@ class MonitorRepository(Protocol):
         events: tuple[MonitorEvent, ...],
         notifications: tuple[NotificationMessage, ...],
         judgments: tuple[MonitorJudgment, ...] = (),
+        *,
+        expected_states: tuple[MonitorRuleState, ...] | None = None,
     ) -> MonitorRun: ...
 
     def get_run(self, run_id: str) -> MonitorRun | None: ...
@@ -65,7 +81,9 @@ class MonitorRepository(Protocol):
         self, monitor_id: str, version: int, limit: int = 100
     ) -> tuple[MonitorEvent, ...]: ...
 
-    def latest_judgment(self, monitor_id: str) -> MonitorJudgment | None: ...
+    def latest_judgment(
+        self, monitor_id: str, *, version: int | None = None,
+    ) -> MonitorJudgment | None: ...
 
     def list_judgments(self, monitor_id: str, limit: int) -> tuple[MonitorJudgment, ...]: ...
 
@@ -80,3 +98,7 @@ class MonitorRepository(Protocol):
     def get_resolution_by_idempotency_key(self, key: str) -> MonitorEventResolution | None: ...
 
     def latest_resolution(self, event_id: str) -> MonitorEventResolution | None: ...
+
+    def latest_resolutions(
+        self, event_ids: tuple[str, ...],
+    ) -> dict[str, MonitorEventResolution]: ...

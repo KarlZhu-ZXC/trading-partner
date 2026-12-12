@@ -27,6 +27,17 @@ def _text(value: object, field: str, maximum: int, *, allow_blank: bool = False)
     return value.strip() if field not in {"body", "authorization_note"} else value
 
 
+def _body(source: NotificationSourceType, value: str) -> None:
+    # Monitor digests are stored before the rich-message renderer collapses quiet
+    # rules. This bounds the intermediate record, not Telegram's plain text.
+    digest = (
+        source is NotificationSourceType.MONITOR_RUN
+        and isinstance(value, str)
+        and value.startswith("POST_MARKET_SUMMARY\n")
+    )
+    _text(value, "body", 65_536 if digest else 4096)
+
+
 def _aware(value: datetime, field: str) -> None:
     require_aware_datetime(value, field_name=field)
 
@@ -62,9 +73,7 @@ class NotificationMessage:
         if not isinstance(self.channel, NotificationChannel):
             raise DataContractError("notification channel is invalid")
         _text(self.title, "title", 200)
-        # The service performs the Telegram escaped-size check. Keep the domain
-        # bound large enough for plain text while rejecting unbounded payloads.
-        _text(self.body, "body", 4096)
+        _body(self.source_type, self.body)
         _aware(self.created_at, "created_at")
         if self.idempotency_key is not None:
             _text(self.idempotency_key, "idempotency_key", 200)
@@ -136,7 +145,7 @@ class NotificationOutboxEntry:
         if not isinstance(self.status, NotificationStatus):
             raise DataContractError("notification status is invalid")
         _text(self.title, "title", 200)
-        _text(self.body, "body", 4096)
+        _body(self.source_type, self.body)
         if type(self.attempt_count) is not int or self.attempt_count < 0:
             raise DataContractError("notification attempt_count must be nonnegative")
         _aware(self.next_attempt_at, "next_attempt_at")

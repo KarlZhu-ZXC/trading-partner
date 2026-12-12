@@ -5,7 +5,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from test_note_desk import NOTE, NOW, REV, revision
 from test_note_relative_strength import BENCHMARK, SUBJECT
 
@@ -15,13 +15,119 @@ from application.services.note_history_service import NoteHistoryService
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import JournalEntryType
 from domain.common.errors import DataContractError
+from domain.common.ids import EntityIdPrefix
 from domain.external_note.enums import NoteCoverage
 from domain.external_note.models import ExternalNoteIdentity
+from domain.research.models import JournalEntry
 from infrastructure.persistence.external_note_repository import SqlAlchemyExternalNoteRepository
+from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
 
 STOCK = "equity:US:SYNM"
+
+
+def test_history_applies_exact_revision_scope_before_its_limit(monkeypatch):
+    engine = create_engine("sqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        notes = SqlAlchemyExternalNoteRepository(engine)
+        clock, ids, redactor = FixedClock(NOW), SequentialIdGenerator(), DefaultSecretRedactor()
+        desk = NoteDeskService(
+            notes, lambda: SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor),
+            clock, redactor,
+        )
+        monkeypatch.setattr(NoteHistoryService, "REVISION_LIMIT", 2)
+        for index, code in enumerate(("US.SYNM", "US.SYNM", "US.OTHER", "US.OTHER")):
+            note_id = f"note-{index}"
+            at = NOW - timedelta(days=4 - index)
+            notes.append_identity(ExternalNoteIdentity(
+                note_id, "MOOMOO_NOTE", note_id, "Synthetic", STOCK, at, NOW,
+            ))
+            notes.append_revision(replace(
+                revision(), note_id=note_id, note_revision_id=f"revision-{index}",
+                related_provider_codes=(code,), observed_at=at,
+            ))
+        history = desk.history("revision-0")
+        assert [item["event_id"] for item in history["items"]] == ["revision-1", "revision-0"]
+        assert not history["has_older_revisions"] and history["coverage"] == "COMPLETE"
+        notes.append_revision(replace(
+            revision(), note_id="note-3", note_revision_id="now-matches",
+            version=2, source_revision_key="second", related_provider_codes=("US.SYNM",),
+        ))
+        history = desk.history("revision-0")
+        assert [item["event_id"] for item in history["items"]] == ["now-matches", "revision-1"]
+        assert history["has_older_revisions"] and history["coverage"] == "PARTIAL"
+    finally:
+        engine.dispose()
+
+
+def test_only_owner_confirmed_global_notes_count_as_personal_conclusions():
+    engine = create_engine("sqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        notes = SqlAlchemyExternalNoteRepository(engine)
+        notes.append_identity(
+            ExternalNoteIdentity(NOTE, "MOOMOO_NOTE", "synthetic", "Synthetic", None, NOW, NOW)
+        )
+        notes.append_revision(revision())
+        clock, ids, redactor = FixedClock(NOW), SequentialIdGenerator(), DefaultSecretRedactor()
+
+        def factory():
+            return SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor)
+
+        desk = NoteDeskService(notes, factory, clock, redactor)
+
+        def save(index, *, confirmer="user", kind=JournalEntryType.NOTE):
+            clock.set(NOW + timedelta(seconds=index))
+            entry = JournalEntry(
+                journal_id=ids.new(EntityIdPrefix.JOURNAL), created_at=clock.now(),
+                subject_id=None, entry_type=kind, title=f"Thought {index}",
+                body_markdown="Synthetic thought", authored_by="user", confirmed_by=confirmer,
+                instrument_ids=(), topic_tags=("personal_conclusion_v1",),
+                related_entity_type="external_note_revision", related_entity_id=REV,
+                supersedes_journal_id=None, schema_version=1,
+            )
+            with factory() as uow:
+                uow.journal.add(entry, idempotency_key=f"note-kind-{index}",
+                                idempotency_payload_sha256="a" * 64)
+                uow.commit()
+            return entry.journal_id
+
+        owner = save(0)
+        assert desk.inbox()["items"][0]["discussion"] is None
+        discussions = [save(index, confirmer="external_agent") for index in range(1, 12)]
+        discussions.append(save(12, kind=JournalEntryType.REFLECTION))
+        latest_owner = save(13)
+        assert desk.inbox()["items"][0]["discussion"]["journal_id"] == discussions[-1]
+        statements = []
+        def capture(conn, cursor, stmt, params, ctx, many):
+            statements.append(stmt)
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            history = desk.history(REV)["items"]
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert any("journal_entries" in stmt for stmt in statements)
+        assert all("body_markdown" not in stmt and "full_body" not in stmt for stmt in statements)
+        assert {row["event_id"] for row in history if row["kind"] == "PERSONAL_CONCLUSION"} == {
+            latest_owner, owner,
+        }
+        conclusions = desk.saved_conclusions(
+            REV, decision_id=None, journal_id=None, private_content_authorized=False, text_offset=0,
+        )
+        assert conclusions["discussion_coverage"] == "COMPLETE"
+        assert [row["journal_id"] for row in conclusions["discussion_history"]] == [
+            latest_owner, owner,
+        ]
+        for journal_id in (discussions[0], discussions[-1]):
+            with pytest.raises(DataContractError):
+                desk.saved_conclusions(
+                    REV, decision_id=None, journal_id=journal_id, private_content_authorized=True,
+                    text_offset=0,
+                )
+    finally:
+        engine.dispose()
 
 
 def test_rebound_note_keeps_its_original_symbol_and_finds_other_historical_matches(
@@ -235,7 +341,7 @@ def test_history_metadata_keeps_unreadable_bodies_and_reports_bounded_and_failed
         def unavailable(*args, **kwargs):
             raise RuntimeError("Synthetic private details")
 
-        monkeypatch.setattr(SqlAlchemyJournalRepository, "list_related", unavailable)
+        monkeypatch.setattr(SqlAlchemyJournalRepository, "note_history_metadata", unavailable)
         desk = NoteDeskService(
             notes,
             lambda: SqlAlchemyResearchUnitOfWork(engine, clock, ids, redactor),

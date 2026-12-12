@@ -243,8 +243,8 @@ test("source conflict preserves draft across tabs and changes require a fresh pr
   await draft(page);
   await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "draft is preserved" })).toBeVisible();
-  await page.getByRole("tab", { name: "Holdings", exact: true }).click();
-  await page.getByRole("tab", { name: "Sleeves", exact: true }).click();
+  await page.getByRole("tab", { name: "持仓", exact: true }).click();
+  await page.getByRole("tab", { name: "仓位职责", exact: true }).click();
   await expect(page.getByRole("button", { name: "Remove Transfer 1", exact: true })).toBeVisible();
   await page.route("**/api/console/api/portfolio/sleeves/preview", async route => {
     const transfers = (route.request().postDataJSON().transfers as SleeveTransfer[])

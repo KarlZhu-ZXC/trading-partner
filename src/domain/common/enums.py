@@ -317,6 +317,7 @@ class VendorId(StrEnum):
     DEEPSEEK = "deepseek"
     OPENCODE_ZEN = "opencode_zen"
     OPENCODE_GO = "opencode_go"
+    AGY = "agy"
 
     # Instrument resolution sources
     LOCAL_MASTER = "local_master"

@@ -5,8 +5,8 @@ relevant to the affected behavior; paths in this document are repository-relativ
 
 ## Implemented boundary
 
-The public `mcp_vnext_shadow` v19 surface has nine entry tools over the
-24-capability/110-operation Registry. `capability_discover` reveals a compact catalog,
+The public `mcp_vnext_shadow` v20 surface has nine entry tools over the
+24-capability/111-operation Registry. `capability_discover` reveals a compact catalog,
 operation names, or one exact original input schema plus `call_tool`. `capability_read`
 routes only READ_DURABLE/READ_PROVIDER capabilities; `capability_write` routes only
 non-reserved confirmation-gated capabilities and requires the original capability
@@ -1128,7 +1128,7 @@ broker execution timestamp and withholds the range.
   `trade_retro`)
 
 QuantConnect/LEAN code generation, backtesting, and result import are removed.
-The public schema is `mcp-vnext-shadow-v19`; `research_workflow_run` rejects the
+The public schema is `mcp-vnext-shadow-v20`; `research_workflow_run` rejects the
 retired `historical_validation_prepare` and `historical_validation_import` operations.
 Existing private artifacts are historical files only, not a runtime capability.
 
@@ -1173,6 +1173,20 @@ The explicit coverage projection reads the original trade references and eligibl
 pre-period snapshot. Current annotation counts and in-period Plan versions remain
 separate, never retrospective evidence of prior adherence.
 
+
+The v20 durable `portfolio_get/activity_review` operation reconstructs saved
+actions without requiring notes or a formal Decision. Broker account, Instrument,
+currency, exact order, cycle and market date govern grouping. Same-day reopening
+can still be open. Treat pre-fill owner word matches as context only. Private prose
+is excluded. The dedicated Console reason command binds one exact fill, actor,
+confirmation, prior Journal version and request. The reserved `activity_reason_v1`
+tag cannot be written through generic Journal append. Reasons never classify or
+annotate transactions. Behavior v6 excludes unverified net results using the fill
+review's source and fee requirements.
+
+The v20 notes, transactions and activity review lists support `cursor`. Follow
+`next_cursor` without changing scope. Trimming a page for transport must retain
+the first undelivered index. An invalidated cursor requires a new first page.
 
 Phase 4B `portfolio_get/trade_cycles` is a rebuildable, durable-only,
 long-only projection over normalized Account Transactions. It groups by exact

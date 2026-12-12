@@ -386,7 +386,8 @@ def test_replay_revision_coverage_includes_exclusions_beyond_the_display_limit()
     assert [item.revision_id for item in result.revisions] == [REVISION_ID]
 
 
-def test_replay_reserves_source_space_for_the_original_note() -> None:
+@pytest.mark.parametrize("explicit_evidence", [False, True])
+def test_replay_reserves_source_space_for_the_original_note(explicit_evidence: bool) -> None:
     original = ResearchSourceRef("OBSERVATION", NOTE_REVISION_ID)
     ambient = tuple(
         _source(
@@ -395,8 +396,9 @@ def test_replay_reserves_source_space_for_the_original_note() -> None:
         )
         for i in range(200)
     )
+    evidence_ids = tuple(item.source.source_id for item in ambient) if explicit_evidence else ()
     service = _service(
-        decision=_decision(external_note_revision_id=NOTE_REVISION_ID, evidence_ids=()),
+        decision=_decision(external_note_revision_id=NOTE_REVISION_ID, evidence_ids=evidence_ids),
         sources=(*ambient, _source(original, recorded_at=CUTOFF - timedelta(days=1))),
     )
     result = service.get(SUBJECT_ID, DECISION_ID)
@@ -404,6 +406,11 @@ def test_replay_reserves_source_space_for_the_original_note() -> None:
     assert result.sources[-1].source.source_id == original.source_id
     assert result.coverage["sources"] == "PARTIAL"
     assert "SOURCE_OUTPUT_CAP_REACHED" in result.warnings
+    if explicit_evidence:
+        assert any(
+            item.reference_id == evidence_ids[-1] and item.reason == "SOURCE_OUTPUT_CAP_REACHED"
+            for item in result.excluded_references
+        )
 
 
 def _plan(**updates: object) -> TradePlan:

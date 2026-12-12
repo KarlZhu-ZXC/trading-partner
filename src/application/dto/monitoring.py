@@ -527,7 +527,7 @@ class MonitorRunDTO(_DTO):
     status: MonitorRunStatus
     monitors_evaluated: int
     rules_evaluated: int
-    events_created: int
+    events_created: int | None
     warning_codes: tuple[str, ...]
     error_codes: tuple[str, ...]
     observation_history_complete: bool

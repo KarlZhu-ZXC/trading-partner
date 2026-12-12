@@ -19,6 +19,7 @@ from application.ports.broker_reconciliation_writer import BrokerReconciliationW
 from application.ports.broker_statement_parser import BrokerStatementParser
 from application.ports.clock import Clock
 from application.ports.performance_attribution_reader import PerformanceAttributionReader
+from application.services.account_cash_flow_coverage import complete_sum
 from domain.attribution.enums import AttributionStatus, CostBasisMethod
 from domain.attribution.reconciliation_models import (
     BrokerRealizedInstrumentReconciliation,
@@ -29,12 +30,6 @@ from domain.common.enums import Market, VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.common.values import parse_instrument_id
-
-
-def _complete_sum(values: list[Decimal | None]) -> Decimal | None:
-    if any(value is None for value in values):
-        return None
-    return sum((value for value in values if value is not None), Decimal(0))
 
 
 def _statement_symbol(value: str) -> str:
@@ -234,14 +229,14 @@ class PerformanceReconciliationService:
             ):
                 codes.add("STATEMENT_COST_BASIS_METHOD_DIFFERS_FROM_FIFO")
 
-            statement_pnl = _complete_sum([item.realized_pnl for item in lots]) if lots else None
+            statement_pnl = complete_sum([item.realized_pnl for item in lots]) if lots else None
             system_before = (
-                _complete_sum([item.realized_pnl_before_fees for item in instruments])
+                complete_sum([item.realized_pnl_before_fees for item in instruments])
                 if instruments
                 else None
             )
             system_after = (
-                _complete_sum([item.realized_pnl_after_fees for item in instruments])
+                complete_sum([item.realized_pnl_after_fees for item in instruments])
                 if instruments
                 else None
             )
@@ -268,7 +263,7 @@ class PerformanceReconciliationService:
                         (item.total_proceeds for item in lots), Decimal(0)
                     ),
                     statement_cost_basis=(
-                        _complete_sum([item.cost_basis for item in lots]) if lots else None
+                        complete_sum([item.cost_basis for item in lots]) if lots else None
                     ),
                     statement_realized_pnl=statement_pnl,
                     system_realized_pnl_before_fees=system_before,
@@ -279,7 +274,7 @@ class PerformanceReconciliationService:
                 )
             )
 
-        statement_total_pnl = _complete_sum(
+        statement_total_pnl = complete_sum(
             [item.realized_pnl for item in statement_lots]
         )
         system_total_before = account.realized_pnl_before_fees
@@ -336,7 +331,7 @@ class PerformanceReconciliationService:
             statement_total_proceeds=sum(
                 (item.total_proceeds for item in statement_lots), Decimal(0)
             ),
-            statement_total_cost_basis=_complete_sum(
+            statement_total_cost_basis=complete_sum(
                 [item.cost_basis for item in statement_lots]
             ),
             statement_total_realized_pnl=statement_total_pnl,

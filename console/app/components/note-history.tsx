@@ -65,13 +65,13 @@ export function NoteHistory({ revision, renderReader, onSource }: { revision: st
   const data = request.data?.data;
   const current = !request.loading && !request.error && data?.note_revision_id === revision && (data.cursor ?? null) === cursor;
   const items = current ? listOf<Dict>(data, "items") : [];
-  return <section aria-label="Thinking History">
-    <p>Notes, their saved versions and personal records, newest first. {data?.scope === "NOTE" ? "This note has no exact Instrument mapping, so only its own history is shown." : "Grouped by the notes’ current exact Instrument mapping; this does not reconstruct historical mappings."}</p>
-    {request.loading && <p role="status">Loading thinking history…</p>}
-    {request.error && <ErrorNote>History changed or could not be read. Reload the first page.</ErrorNote>}
+  return <section aria-label="思考历史">
+    <p>按时间倒序查看笔记版本和个人记录。 {data?.scope === "NOTE" ? "该笔记没有明确关联的标的，仅展示自身历史。" : "按当前证券关联分组，未还原历史关联。"}</p>
+    {request.loading && <p role="status">正在读取思考历史…</p>}
+    {request.error && <ErrorNote>历史记录有变化或暂不可用，请重新读取第一页。</ErrorNote>}
     {current && data?.has_older_revisions === true && <p>This view includes the latest 1,000 source revisions; older revisions are outside its coverage.</p>}
     {current && data?.journals_status !== "AVAILABLE" && <p>Saved conclusions and discussions have {text(data?.journals_status).toLowerCase()} coverage. Missing rows do not mean no records were saved.</p>}
-    {current && items.length === 0 && <p>No history found in the available records.</p>}
+    {current && items.length === 0 && <p>现有资料中未查到历史记录。</p>}
     <ActivityTimeline label="Note Diary" entries={items.map(row => {
       const id = text(row.event_id), note = row.kind === "NOTE_REVISION", personal = row.kind === "PERSONAL_CONCLUSION";
       return { key: `${text(row.kind)}-${id}`, kind: text(row.kind), title: text(row.title), occurredAt: row.at,
@@ -84,10 +84,10 @@ export function NoteHistory({ revision, renderReader, onSource }: { revision: st
         content: selected === id && <NoteDraftScope.Provider value={draftScope.current}>{note ? renderReader(row) : <SavedNoteEntry key={id} revision={text(row.note_revision_id)} journal={row} label={personal ? "Conclusion" : "Discussion"} onSource={onSource} />}</NoteDraftScope.Provider>,
       };
     })} />
-    <Button disabled={request.loading} onClick={() => { if (!confirmNoteDraftDiscard(draftScope.current)) return; setCursor(null); setSelected(null); setShowTrades(false); request.refresh(); }}>Reload First History Page</Button>{" "}
-    {current && typeof data?.next_cursor === "string" && <Button onClick={() => { if (!confirmNoteDraftDiscard(draftScope.current)) return; setCursor(text(data.next_cursor)); setSelected(null); setShowTrades(false); }}>Older Thinking</Button>}
+    <Button disabled={request.loading} onClick={() => { if (!confirmNoteDraftDiscard(draftScope.current)) return; setCursor(null); setSelected(null); setShowTrades(false); request.refresh(); }}>重新读取历史首页</Button>{" "}
+    {current && typeof data?.next_cursor === "string" && <Button onClick={() => { if (!confirmNoteDraftDiscard(draftScope.current)) return; setCursor(text(data.next_cursor)); setSelected(null); setShowTrades(false); }}>更早的思考</Button>}
     {current && typeof data?.instrument_id === "string" && typeof data.window_start === "string" && typeof data.window_end === "string" && <>
-      <Button onClick={() => setShowTrades(value => !value)}>{showTrades ? "Hide Period Transactions" : "Show Transactions in This Period"}</Button>
+      <Button onClick={() => setShowTrades(value => !value)}>{showTrades ? "收起同期流水" : "查看同期流水"}</Button>
       {showTrades && <HistoryTrades key={`${data.window_start}:${data.window_end}`} revision={revision} start={data.window_start} end={data.window_end} />}
     </>}
   </section>;

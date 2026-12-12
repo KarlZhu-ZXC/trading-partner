@@ -583,16 +583,20 @@ def test_memory_round_trips_and_timeline_ordering(uow_factory) -> None:  # type:
         assert uow.subject_evidence_links.exists(subject.subject_id, evidence.evidence_id) is True
         assert uow.subject_evidence_links.exists(subject.subject_id, "missing") is False
 
+        at_cutoff = NOW.astimezone(timezone(timedelta(hours=8)))
+        after_cutoff = (NOW + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4)))
         e2 = _make_evidence(
             uow_factory.ids,
-            observed_at=NOW,
+            observed_at=at_cutoff,
+            effective_from=at_cutoff,
+            effective_to=after_cutoff,
             title="e2",
             summary="s2",
             instrument_ids=(A_SHARE_INSTRUMENT,),
         )
         e3 = _make_evidence(
             uow_factory.ids,
-            observed_at=LATER,
+            observed_at=after_cutoff,
             title="e3",
             summary="s3",
             instrument_ids=(A_SHARE_INSTRUMENT,),
@@ -604,13 +608,13 @@ def test_memory_round_trips_and_timeline_ordering(uow_factory) -> None:  # type:
                 uow_factory.ids,
                 subject_id=subject.subject_id,
                 evidence_id=e2.evidence_id,
-                linked_at=NOW,
+                linked_at=at_cutoff,
             ),
             _make_link(
                 uow_factory.ids,
                 subject_id=subject.subject_id,
                 evidence_id=e3.evidence_id,
-                linked_at=LATER,
+                linked_at=after_cutoff,
             ),
         ):
             uow.subject_evidence_links.add(link)
@@ -651,7 +655,7 @@ def test_memory_round_trips_and_timeline_ordering(uow_factory) -> None:  # type:
             stance=EvidenceStance.SUPPORTS,
             materiality=Decimal("0.5"),
             rationale="early support",
-            assessed_at=NOW,
+            assessed_at=at_cutoff,
             assessed_by="codex",
             confirmed_by="user",
             schema_version=RESEARCH_SCHEMA_VERSION,
@@ -665,7 +669,7 @@ def test_memory_round_trips_and_timeline_ordering(uow_factory) -> None:  # type:
             stance=EvidenceStance.CONTRADICTS,
             materiality=Decimal("0.8"),
             rationale="later contradict",
-            assessed_at=LATER,
+            assessed_at=after_cutoff,
             assessed_by="codex",
             confirmed_by="user",
             schema_version=RESEARCH_SCHEMA_VERSION,
@@ -705,13 +709,15 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         revision_id=rev_id,
         confirmed_at=EARLIER,
     )
+    at_cutoff = NOW.astimezone(timezone(timedelta(hours=8)))
+    after_cutoff = (NOW + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4)))
     r_old = _make_report(
         ids,
         subject_id=subject.subject_id,
         evidence_ids=(evidence.evidence_id,),
         thesis_revision_ids=(rev_id,),
-        created_at=NOW,
-        as_of=EARLIER,
+        created_at=at_cutoff,
+        as_of=EARLIER.astimezone(at_cutoff.tzinfo),
         title="old-report",
         summary="old",
         content_markdown="# old",
@@ -721,7 +727,7 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         subject_id=subject.subject_id,
         evidence_ids=(evidence.evidence_id,),
         thesis_revision_ids=(rev_id,),
-        created_at=LATER,
+        created_at=after_cutoff,
         as_of=NOW,
         title="new-report",
         summary="new",
@@ -733,8 +739,8 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         decision_type=DecisionType.WATCH,
         title="old",
         rationale="r",
-        decided_at=EARLIER,
-        recorded_at=NOW.astimezone(timezone(timedelta(hours=8))),
+        decided_at=EARLIER.astimezone(at_cutoff.tzinfo),
+        recorded_at=at_cutoff,
         decided_by="user",
         confirmation_mode=ConfirmationMode.NORMAL,
         primary_instrument_id=None,
@@ -752,7 +758,7 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         title="new",
         rationale="r",
         decided_at=NOW.astimezone(timezone(timedelta(hours=-4))),
-        recorded_at=(NOW + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4))),
+        recorded_at=after_cutoff,
         decided_by="user",
         confirmation_mode=ConfirmationMode.NORMAL,
         primary_instrument_id=None,
@@ -769,7 +775,7 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         entry_type=JournalEntryType.NOTE,
         title="old",
         body_markdown="b",
-        created_at=NOW,
+        created_at=at_cutoff,
         authored_by="user",
         confirmed_by="user",
         instrument_ids=(),
@@ -785,7 +791,7 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         entry_type=JournalEntryType.NOTE,
         title="new",
         body_markdown="b",
-        created_at=LATER,
+        created_at=after_cutoff,
         authored_by="user",
         confirmed_by="user",
         instrument_ids=(),
@@ -801,8 +807,8 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         event_type=ResearchEventType.COMPANY,
         title="mid",
         summary="s",
-        occurred_at=NOW,
-        recorded_at=NOW,
+        occurred_at=at_cutoff,
+        recorded_at=after_cutoff,
         published_at=None,
         instrument_ids=(),
         evidence_ids=(),
@@ -952,6 +958,15 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
             e_early.event_id,
         ]
 
+        assert uow.events.list_timeline(
+            subject.subject_id, start=NOW, end=NOW, as_of=NOW,
+            event_types=(ResearchEventType.COMPANY,),
+        ) == ()
+        assert uow.events.list_timeline(
+            subject.subject_id, start=NOW, end=NOW, as_of=after_cutoff,
+            event_types=(ResearchEventType.COMPANY,),
+        ) == (e_mid,)
+
         assert uow.decisions.get(decision.decision_id) == decision
         assert uow.decisions.get_by_idempotency_key("decision-key-1") is not None
         assert [d.decision_id for d in uow.decisions.list_by_subject(subject.subject_id)] == [
@@ -973,13 +988,13 @@ def test_report_event_decision_journal_round_trips_and_filters(uow_factory) -> N
         timeline = ResearchTimelineService(
             uow_factory, FixedClock(LATER), ids, DefaultSecretRedactor(),
         )
-        at_cutoff = timeline.get_timeline(
+        timeline_at_cutoff = timeline.get_timeline(
             subject_id=subject.subject_id,
             entity_types=(ResearchTimelineEntityType.DECISION,),
             as_of=NOW,
         )
-        assert at_cutoff.ok and at_cutoff.data
-        assert {item.entity_id for item in at_cutoff.data.items} == {
+        assert timeline_at_cutoff.ok and timeline_at_cutoff.data
+        assert {item.entity_id for item in timeline_at_cutoff.data.items} == {
             d_old.decision_id, decision.decision_id,
         }
 
@@ -1196,6 +1211,28 @@ def test_reject_link_before_evidence_observed_at(uow_factory) -> None:  # type: 
             uow.subject_evidence_links.add(too_early_link)
 
 
+@pytest.mark.parametrize(
+    ("delta", "offset", "accepted"),
+    [(timedelta(), 8, True), (timedelta(microseconds=1), -5, False)],
+)
+def test_report_link_visibility_uses_absolute_instant(uow_factory, delta, offset, accepted):
+    linked = (NOW + delta).astimezone(timezone(timedelta(hours=offset)))
+    subject, evidence, _ = _bootstrap_case_with_evidence(
+        uow_factory, observed_at=EARLIER, linked_at=linked,
+    )
+    report = _make_report(
+        uow_factory.ids, subject_id=subject.subject_id,
+        evidence_ids=(evidence.evidence_id,), as_of=EARLIER, created_at=NOW,
+    )
+    with uow_factory() as uow:
+        if accepted:
+            uow.reports.add(report)
+            assert uow.reports.get(report.report_id) == report
+        else:
+            with pytest.raises(InvalidResearchLink, match="linked"):
+                uow.reports.add(report)
+
+
 def test_reject_report_citing_evidence_after_as_of(uow_factory) -> None:  # type: ignore[no-untyped-def]
     """Report created later still cannot cite evidence observed after as_of.
 
@@ -1205,7 +1242,7 @@ def test_reject_report_citing_evidence_after_as_of(uow_factory) -> None:  # type
     subject, evidence, _ = _bootstrap_case_with_evidence(
         uow_factory,
         instrument_ids=(US_INSTRUMENT,),
-        observed_at=NOW,
+        observed_at=NOW.astimezone(timezone(timedelta(hours=-5))),
         linked_at=NOW,
     )
     ids = uow_factory.ids
@@ -1243,7 +1280,7 @@ def test_reject_report_citing_revision_confirmed_after_as_of(
         thesis_id=thesis.thesis_id,
         subject_id=subject.subject_id,
         revision_id=rev_id,
-        confirmed_at=NOW,
+        confirmed_at=NOW.astimezone(timezone(timedelta(hours=-5))),
     )
     with uow_factory() as uow:
         uow.theses.add(thesis)
@@ -1280,7 +1317,7 @@ def test_reject_assessment_revision_confirmed_after_assessed_at(
         thesis_id=thesis.thesis_id,
         subject_id=subject.subject_id,
         revision_id=rev_id,
-        confirmed_at=LATER,
+        confirmed_at=LATER.astimezone(timezone(timedelta(hours=-5))),
     )
     with uow_factory() as uow:
         uow.theses.add(thesis)

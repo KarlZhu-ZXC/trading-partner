@@ -3,6 +3,8 @@
 from collections.abc import Callable, Mapping
 from functools import partial
 
+from sqlalchemy import Engine
+
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
 from application.ports.account_transaction_repository import AccountTransactionRepository
 from application.ports.activity_annotation_repository import ActivityAnnotationRepository
@@ -21,6 +23,9 @@ from application.ports.secret_redactor import SecretRedactor
 from application.ports.trade_retro_repository import TradeRetroRepository
 from application.runtime import ReviewWorkspace
 from application.services.account_transaction_coordinator import AccountTransactionCoordinator
+from application.services.activity_context import ActivityContext
+from application.services.activity_reason_service import ActivityReasonService
+from application.services.activity_review_service import ActivityReviewService
 from application.services.association_suggestion_service import AssociationSuggestionService
 from application.services.catalyst_impact_review_service import CatalystImpactReviewService
 from application.services.chart_adjusted_daily import load_adjusted_chart_daily
@@ -40,6 +45,7 @@ from application.services.note_position_preview_service import NotePositionPrevi
 from application.services.note_relative_strength_service import NoteRelativeStrengthService
 from application.services.plan_workflow_query_service import PlanWorkflowQueryService
 from application.services.portfolio_budget_service import PortfolioBudgetService
+from application.services.portfolio_diagnostics import PortfolioDiagnostics
 from application.services.portfolio_opportunity_service import PortfolioOpportunityService
 from application.services.position_sleeve_service import PositionSleeveService
 from application.services.question_research_service import QuestionResearchService
@@ -54,13 +60,16 @@ from application.services.theme_membership_service import ThemeMembershipService
 from application.services.today_review_service import TodayReviewService
 from application.services.valuation_service import ValuationService
 from application.services.weekly_review_service import WeeklyReviewService
+from application.services.workspace_service import WorkspaceService
 from composition_root.market_facts import MarketFactsBundle
 from domain.common.enums import Market
 from infrastructure.composition.providers import ProviderInfrastructure
+from infrastructure.persistence.workspace_search import SqlAlchemyWorkspaceSearch
 
 
 def build_review_workspace(
     *,
+    engine: Engine,
     notes: ExternalNoteRepository,
     note_reviews: ExternalNoteReviewRepository,
     review_items: ReviewItemRepository,
@@ -87,7 +96,7 @@ def build_review_workspace(
 ) -> ReviewWorkspace:
     changes = ResearchChangesService(notes, uow, monitors, agenda, clock, instrument_uow)
     today = TodayReviewService(
-        uow, review_items, note_reviews, notes, monitors, agenda, clock, timezone
+        uow, review_items, note_reviews, notes, monitors, agenda, clock, timezone, instrument_uow,
     )
     note_desk = NoteDeskService(
         notes, uow, clock, redactor,
@@ -101,6 +110,12 @@ def build_review_workspace(
     )
     theme_memberships = ThemeMembershipService(uow, journal, clock)
     return ReviewWorkspace(
+        workspace=WorkspaceService(SqlAlchemyWorkspaceSearch(engine), snapshots, clock, redactor),
+        activity_review=ActivityReviewService(
+            transactions, account_transactions, snapshots, clock,
+            ActivityContext(notes, annotations, instrument_uow, timezone, uow),
+            ActivityReasonService(transactions, uow, journal, clock),
+        ),
         note_desk=note_desk,
         research_links=research_links,
         question_research=QuestionResearchService(uow, clock),
@@ -146,6 +161,7 @@ def build_review_workspace(
         reference_returns=ReferenceReturnService(
             snapshots, transactions, account_transactions, reference_providers.journal_fx.read
         ),
+        portfolio_diagnostics=PortfolioDiagnostics(snapshots, transactions, clock),
         portfolio_budget=PortfolioBudgetService(
             snapshots, instrument_uow, clock, risk_policies=risk_policies,
             read_fx=reference_providers.ecb_reference.read,

@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import secrets
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import asdict, fields
+from dataclasses import asdict
 from datetime import datetime
-from difflib import SequenceMatcher
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -17,46 +15,19 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, ValidationError
 
 from application import __version__
-from application.dto.account_transactions import TradeCycleQueryInput
-from application.dto.activity_annotations import ActivityAnnotationAppendInput
 from application.dto.behavior import BehaviorSummaryQueryInput
-from application.dto.behavior_review import BehaviorReviewRunInput
 from application.dto.catalyst_agenda_sync import (
     CatalystAgendaSyncInput,
 )
-from application.dto.external_note_review import (
-    ExternalNoteReviewDTO,
-    ExternalNoteReviewTransitionInput,
-)
 from application.dto.monitoring import MonitorArchiveInput
-from application.dto.quick_review import QuickReviewInput
-from application.dto.review_item import ReviewItemTransitionInput
-from application.dto.trade_cycle_overrides import TradeCycleOverrideAppendInput
-from application.dto.valuation import (
-    ValuationCalculateInput,
-    ValuationFilingComparisonInput,
-    ValuationPriceComparisonInput,
-    ValuationSaveInput,
-    ValuationSourceInput,
-)
-from application.services.external_note_sync_service import (
-    ExternalNoteInboxItem,
-    ExternalObservationCaptureRequest,
-)
 from application.services.trade_retro_schedule import trade_retro_weekly_windows
 from bootstrap import ApplicationContainer, build_default_application
 from domain.common.enums import VendorId
 from domain.common.errors import TradingPartnerError
-from domain.external_note.attribution import attributed_blocks
 from domain.portfolio.enums import AccountTransactionKind
-from interfaces.capabilities import (
-    CapabilityConfirmationRequiredError,
-    CapabilityNotFoundError,
-    CompactCapabilityRegistry,
-)
 from interfaces.console._shared import (
     ConsoleRequestModel,
     failure_payload,
@@ -64,6 +35,7 @@ from interfaces.console._shared import (
 )
 from interfaces.console._shared import canonical_subject_transport as _canonical_subject_transport
 from interfaces.console.account_aliases import read_account_aliases
+from interfaces.console.activity_review_api import router as activity_review_router
 from interfaces.console.agent_api import build_agent_runtime_state
 from interfaces.console.agent_api import router as agent_router
 from interfaces.console.capabilities import create_capability_registry
@@ -71,24 +43,30 @@ from interfaces.console.capability_usage_api import router as capability_usage_r
 from interfaces.console.catalog import registry_catalog
 from interfaces.console.catalyst_impact_api import router as catalyst_impact_router
 from interfaces.console.chart_drawing_api import router as chart_drawing_router
+from interfaces.console.execution_review_api import router as execution_review_router
 from interfaces.console.investment_process_api import router as investment_process_router
 from interfaces.console.journal_history import journal_history
 from interfaces.console.note_position_api import router as note_position_router
 from interfaces.console.note_relative_strength_api import router as note_relative_strength_router
+from interfaces.console.observation_api import router as observation_router
 from interfaces.console.observation_refresh_api import router as observation_refresh_router
-from interfaces.console.observation_research_draft import (
-    project_observation_research_draft,
-)
 from interfaces.console.overview_api import router as overview_router
 from interfaces.console.playbook_api import router as playbook_router
 from interfaces.console.portfolio_budget_api import router as portfolio_budget_router
 from interfaces.console.portfolio_opportunity_api import router as portfolio_opportunity_router
 from interfaces.console.position_sleeve_api import router as position_sleeve_router
 from interfaces.console.process_navigation import router as process_navigation_router
+from interfaces.console.request_context import (
+    _container,
+    _invoke_capability,
+    _sanitized_error,
+)
 from interfaces.console.research_links_api import router as research_links_router
+from interfaces.console.review_api import router as review_router
 from interfaces.console.runtime_identity import build_runtime_identity, python_source_fingerprint
+from interfaces.console.valuation_api import router as valuation_router
+from interfaces.console.workspace_api import router as workspace_router
 from interfaces.shared.durable_reads import run_sync_read
-from interfaces.shared.result_compaction import compact_mcp_result
 
 
 @asynccontextmanager
@@ -145,6 +123,8 @@ app.include_router(catalyst_impact_router)
 app.include_router(note_relative_strength_router)
 app.include_router(investment_process_router)
 app.include_router(playbook_router)
+app.include_router(activity_review_router)
+app.include_router(workspace_router)
 app.include_router(position_sleeve_router)
 app.include_router(process_navigation_router)
 
@@ -204,10 +184,6 @@ app.add_middleware(
 app.include_router(agent_router)
 
 
-def _container(request: Request) -> ApplicationContainer:
-    return cast(ApplicationContainer, request.app.state.container)
-
-
 def _runtime_identity(request: Request) -> dict[str, object]:
     """Return safe on-disk source/build identity for Operations diagnostics."""
 
@@ -240,127 +216,16 @@ async def account_aliases(request: Request) -> JSONResponse:
     return JSONResponse({"aliases": aliases}, headers={"Cache-Control": "no-store"})
 
 
-def _registry(request: Request) -> CompactCapabilityRegistry:
-    return cast(CompactCapabilityRegistry, request.app.state.capability_registry)
-
-
-class _RequestModel(ConsoleRequestModel):
-    pass
-
-
-class ToolInvokeRequest(_RequestModel):
+class ToolInvokeRequest(ConsoleRequestModel):
     tool_name: str = Field(min_length=1, max_length=100)
     arguments: dict[str, Any] = Field(default_factory=dict)
     confirmation: str | None = Field(default=None, max_length=100)
     preserve_full_result: bool = False
 
 
-class MonitorArchiveRequest(_RequestModel):
+class MonitorArchiveRequest(ConsoleRequestModel):
     expected_version: int = Field(ge=1)
     confirmation: Literal["monitor_archive"]
-
-
-class MoomooNotesSyncRequest(_RequestModel):
-    analyze: bool = False
-
-
-class ObservationSyncRequest(_RequestModel):
-    source_code: str | None = Field(default=None, min_length=1, max_length=64)
-    analyze: bool = False
-
-
-class ObservationCaptureRequest(_RequestModel):
-    source_code: str = Field(min_length=3, max_length=64, pattern=r"^[A-Z][A-Z0-9_]+$")
-    external_id: str = Field(min_length=1, max_length=200)
-    title: str = Field(min_length=1, max_length=500)
-    full_body: str = Field(min_length=1, max_length=100_000)
-    observed_at: datetime
-    summary: str | None = Field(default=None, min_length=1, max_length=50_000)
-    source_timestamp: datetime | None = None
-    primary_instrument_id: str | None = Field(default=None, min_length=1, max_length=200)
-    related_provider_stock_ids: tuple[str, ...] = Field(default=(), max_length=100)
-    related_provider_codes: tuple[str, ...] = Field(default=(), max_length=100)
-    visibility: str = Field(default="SELF", min_length=1, max_length=40)
-    analyze: bool = False
-
-    @model_validator(mode="after")
-    def _aware_timestamps(self) -> ObservationCaptureRequest:
-        for field_name in ("observed_at", "source_timestamp"):
-            value = getattr(self, field_name)
-            if value is not None and (value.tzinfo is None or value.utcoffset() is None):
-                raise ValueError(f"{field_name} must be timezone-aware")
-        return self
-
-
-class ObservationAnalysisRequest(_RequestModel):
-    retry_failed: bool = True
-
-
-class ObservationReviewEnsureRequest(_RequestModel):
-    subject_id: str | None = Field(default=None, min_length=1, max_length=128)
-
-
-class ObservationReviewTransitionRequest(_RequestModel):
-    status: Literal["DEFERRED", "ADOPTED", "NO_ACTION"]
-    expected_version: int = Field(ge=1)
-    subject_id: str | None = Field(default=None, min_length=1, max_length=128)
-    decision_id: str | None = Field(default=None, min_length=1, max_length=128)
-    due_at: datetime | None = None
-    authorization_note: str = Field(min_length=1, max_length=4_000)
-    idempotency_key: str = Field(min_length=1, max_length=200)
-    confirmation: Literal["observation_review_update"]
-
-
-class ObservationDeepReviewRequest(_RequestModel):
-    force: bool = False
-
-
-class ActivityAnnotationRequest(_RequestModel):
-    provider: str = Field(min_length=1, max_length=64)
-    account_ref: str = Field(min_length=1, max_length=128)
-    provider_transaction_id: str = Field(min_length=1, max_length=256)
-    status: str = Field(min_length=1, max_length=64)
-    classification: str | None = Field(default=None, min_length=1, max_length=64)
-    order_intent_id: str | None = Field(default=None, min_length=1, max_length=128)
-    decision_id: str | None = Field(default=None, min_length=1, max_length=128)
-    trade_plan_id: str | None = Field(default=None, min_length=1, max_length=128)
-    trade_plan_version: int | None = Field(default=None, ge=1)
-    subject_id: str | None = Field(default=None, min_length=1, max_length=128)
-    note: str | None = Field(default=None, min_length=1, max_length=2_000)
-    expected_version: int | None = Field(default=None, ge=0)
-    idempotency_key: str = Field(min_length=1, max_length=200)
-    authorization_note: str = Field(min_length=1, max_length=4_000)
-
-
-class TradeCycleOverrideRequest(_RequestModel):
-    root_cycle_id: str = Field(min_length=1, max_length=160)
-    operation: Literal["SPLIT", "MERGE", "RELINK"]
-    cycle_ids: tuple[str, ...]
-    activity_ids: tuple[str, ...] = ()
-    split_groups: tuple[tuple[str, ...], ...] = ()
-    target_cycle_id: str | None = Field(default=None, min_length=1, max_length=160)
-    note: str | None = Field(default=None, min_length=1, max_length=2_000)
-    expected_version: int | None = Field(default=None, ge=0)
-    idempotency_key: str = Field(min_length=1, max_length=200)
-    authorization_note: str = Field(min_length=1, max_length=4_000)
-
-
-class BehaviorReviewRequest(_RequestModel):
-    period_kind: Literal["WEEKLY", "MONTHLY", "QUARTERLY"]
-    period_start: datetime
-    period_end: datetime
-    strategy_code: str | None = Field(default="strategy_v1", min_length=1, max_length=128)
-    instrument_ids: tuple[str, ...] = ()
-    cycle_ids: tuple[str, ...] = ()
-    decision_ids: tuple[str, ...] = ()
-    retro_run_ids: tuple[str, ...] = ()
-    retro_review_ids: tuple[str, ...] = ()
-    review_item_source_keys: tuple[str, ...] = ()
-    subject_ids: tuple[str, ...] = ()
-    action_items: tuple[dict[str, Any], ...] = ()
-    source_read_complete: bool = True
-    source_error_code: str | None = Field(default=None, min_length=1, max_length=160)
-    idempotency_key: str = Field(min_length=1, max_length=200)
 
 
 ConsoleAction = Literal[
@@ -377,13 +242,13 @@ ConsoleAction = Literal[
 ]
 
 
-class ConsoleActionRequest(_RequestModel):
+class ConsoleActionRequest(ConsoleRequestModel):
     action: ConsoleAction
     confirmation: str = Field(min_length=1, max_length=100)
     retention_days: int = Field(default=30, ge=1, le=3650)
 
 
-class AgendaSyncRequest(_RequestModel):
+class AgendaSyncRequest(ConsoleRequestModel):
     window_days: int = Field(default=30, ge=1, le=180)
     instrument_ids: tuple[str, ...] = ()
     fred_release_ids: tuple[int, ...] = ()
@@ -391,33 +256,12 @@ class AgendaSyncRequest(_RequestModel):
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
-class AgendaMeetingNoticeRequest(_RequestModel):
+class AgendaMeetingNoticeRequest(ConsoleRequestModel):
     version: int = Field(ge=1, strict=True)
 
 
-class AgendaSummaryRequest(_RequestModel):
+class AgendaSummaryRequest(ConsoleRequestModel):
     window_days: int = Field(default=7, ge=1, le=30)
-
-
-class ConsoleReviewItemTransitionRequest(_RequestModel):
-    status: Literal["ACKNOWLEDGED", "RESOLVED"]
-    expected_version: int = Field(ge=1)
-    resolution_note: str | None = Field(default=None, min_length=1, max_length=2_000)
-    resolution_ref: str | None = Field(default=None, min_length=1, max_length=256)
-    due_at: datetime | None = None
-    idempotency_key: str = Field(min_length=1, max_length=200)
-    authorization_note: str = Field(min_length=1, max_length=4_000)
-    confirmation: Literal["review_item_update"]
-
-    @model_validator(mode="after")
-    def require_resolution_note(self) -> ConsoleReviewItemTransitionRequest:
-        if self.status == "RESOLVED" and self.resolution_note is None:
-            raise ValueError("RESOLVED ReviewItem requires resolution_note")
-        return self
-
-
-def _sanitized_error(request: Request, error: Exception) -> str:
-    return _container(request).context.secret_redactor.redact_text(str(error))
 
 
 def _schwab_oauth_status(request: Request) -> dict[str, Any]:
@@ -473,42 +317,6 @@ async def _start_schwab_oauth(
         if task.done() or manager.status().state.value == "ACTIVE":
             break
     return _schwab_oauth_status(request)
-
-
-async def _invoke_capability(
-    request: Request,
-    tool_name: str,
-    arguments: dict[str, Any],
-    *,
-    confirmation: str | None = None,
-    preserve_full_result: bool = False,
-) -> Any:
-    try:
-        if preserve_full_result:
-            return await _registry(request).invoke_uncompacted(
-                tool_name,
-                arguments,
-                confirmation=confirmation,
-            )
-        result = await _registry(request).invoke_uncompacted(
-            tool_name, arguments, confirmation=confirmation,
-        )
-        return compact_mcp_result(result, capability=tool_name, arguments=arguments)
-    except CapabilityNotFoundError:
-        raise HTTPException(
-            status_code=404,
-            detail="MCP tool is not in the vNext surface",
-        ) from None
-    except CapabilityConfirmationRequiredError:
-        raise HTTPException(
-            status_code=409,
-            detail="Capability requires an explicit matching confirmation",
-        ) from None
-    except Exception as error:
-        raise HTTPException(
-            status_code=422,
-            detail=_sanitized_error(request, error),
-        ) from None
 
 
 @app.get("/api/health")
@@ -854,204 +662,10 @@ def _research_state_failure(request: Request, error: Exception) -> dict[str, Any
     return failure_payload("CONSOLE_RESEARCH_STATE_READ_FAILED", _sanitized_error(request, error))
 
 
-@app.get("/api/weekly-review")
-async def weekly_review(request: Request) -> JSONResponse:
-    result = await asyncio.to_thread(_container(request).services.weekly_review.get)
-    return JSONResponse(content={"data": result.model_dump(mode="json")},
-                        headers={"Cache-Control": "no-store"})
+app.include_router(review_router)
 
 
-@app.get("/api/review-digest")
-async def review_digest(request: Request) -> JSONResponse:
-    result = await asyncio.to_thread(_container(request).services.today_review.get)
-    return JSONResponse(content={"data": result.model_dump(mode="json")},
-                        headers={"Cache-Control": "no-store"})
-
-
-@app.get("/api/research/{subject_id}/quick-review")
-async def quick_review(request: Request, subject_id: str) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(_container(request).services.quick_review.get, subject_id)
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.get("/api/research/{subject_id}/thesis-proposal-receipt")
-async def thesis_proposal_receipt(
-    request: Request,
-    subject_id: str,
-    key: Annotated[
-        str, Query(pattern=r"^console-thesis-propose-(?:[0-9a-f]{32}|[0-9]{13}-[a-z0-9]{8})$")
-    ],
-) -> JSONResponse:
-    receipt = await run_sync_read(
-        _container(request).services.research_state.thesis_proposal_receipt, subject_id, key,
-    )
-    return JSONResponse(
-        {"subject_id": subject_id, "key": key, "receipt": receipt},
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@app.get("/api/research/subject-creation-receipt")
-async def subject_creation_receipt(
-    request: Request,
-    key: Annotated[str, Query(pattern=r"^console-subject-create-[0-9a-f]{32}$")],
-) -> JSONResponse:
-    receipt = await run_sync_read(
-        _container(request).services.research_state.subject_creation_receipt, key,
-    )
-    return JSONResponse({"key": key, "receipt": receipt}, headers={"Cache-Control": "no-store"})
-
-
-@app.get("/api/research/{subject_id}/quick-review/submissions/{idempotency_key}")
-async def quick_review_submission_status(
-    request: Request, subject_id: str, idempotency_key: str,
-) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(
-            _container(request).services.quick_review.submission_status,
-            subject_id, idempotency_key,
-        )
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.post("/api/research/{subject_id}/quick-review")
-async def quick_review_submit(
-    request: Request, subject_id: str, body: QuickReviewInput,
-) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(
-            _container(request).services.quick_review.submit, subject_id, body,
-        )
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.get("/api/research/{subject_id}/calibration")
-async def judgment_calibration(
-    request: Request,
-    subject_id: str,
-    decision_id: str | None = None,
-) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(
-            _container(request).services.judgment_calibration.get,
-            subject_id,
-            decision_id=decision_id,
-        )
-        return JSONResponse(
-            content={"data": result.model_dump(mode="json")}, headers={"Cache-Control": "no-store"}
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.get("/api/research/{subject_id}/valuation")
-async def valuation_history(request: Request, subject_id: str) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(_container(request).services.valuation.history, subject_id)
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.post("/api/research/{subject_id}/valuation/source")
-async def valuation_source(
-    request: Request, subject_id: str, body: ValuationSourceInput | None = None,
-) -> JSONResponse:
-    """Explicit financial read; no page-load Provider work or durable writes."""
-    try:
-        result = await _container(request).services.valuation.prepare(subject_id, body)
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.post("/api/research/{subject_id}/valuation/compare-filings")
-async def valuation_compare_filings(
-    request: Request, subject_id: str, body: ValuationFilingComparisonInput,
-) -> JSONResponse:
-    try:
-        result = await _container(request).services.valuation.compare_filings(subject_id, body)
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.post("/api/research/{subject_id}/valuation/compare-prices")
-async def valuation_compare_prices(
-    request: Request, subject_id: str, body: ValuationPriceComparisonInput
-) -> JSONResponse:
-    try:
-        result = await _container(request).services.valuation.compare_prices(subject_id, body)
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.post("/api/research/{subject_id}/valuation/calculate")
-async def valuation_calculate(
-    request: Request,
-    subject_id: str,
-    body: ValuationCalculateInput,
-) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(
-            _container(request).services.valuation.calculate,
-            subject_id,
-            body,
-        )
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.post("/api/research/{subject_id}/valuation/versions")
-async def valuation_save(
-    request: Request,
-    subject_id: str,
-    body: ValuationSaveInput,
-) -> JSONResponse:
-    try:
-        result = await asyncio.to_thread(
-            _container(request).services.valuation.save,
-            subject_id,
-            body,
-        )
-        return JSONResponse(content={"data": result}, headers={"Cache-Control": "no-store"})
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-
-
-@app.get("/api/research/{subject_id}/changes")
-async def research_changes(
-    request: Request,
-    subject_id: str,
-    baseline_decision_id: str | None = None,
-    change_id: str | None = None,
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=25, ge=1, le=100),
-) -> JSONResponse:
-    """Read a deterministic change projection; never refresh or confirm anything."""
-    try:
-        result = await asyncio.to_thread(
-            _container(request).services.research_changes.get,
-            subject_id,
-            baseline_decision_id=baseline_decision_id,
-            offset=offset,
-            limit=limit,
-            change_id=change_id,
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(status_code=422, detail=_sanitized_error(request, error)) from None
-    return JSONResponse(
-        content={"data": result.model_dump(mode="json")}, headers={"Cache-Control": "no-store"}
-    )
+app.include_router(valuation_router)
 
 
 @app.get("/api/research")
@@ -1240,144 +854,7 @@ async def _console_subject_choices(
     return subjects, {"total": len(subjects), "page_size": page_size, "ok": read_ok}
 
 
-def _trade_cycle_override_input(
-    payload: TradeCycleOverrideRequest,
-) -> TradeCycleOverrideAppendInput:
-    return TradeCycleOverrideAppendInput.model_validate(
-        {**payload.model_dump(), "actor": "user", "algorithm_version": "trade_cycle_v1"}
-    )
-
-
-def _trade_cycle_override_projection(request: Request) -> Any:
-    return _container(request).services.account_transactions.project_trade_cycles_for_override(
-        TradeCycleQueryInput(limit=500)
-    )
-
-
-@app.get("/api/behavior-reviews/observations/{observation_id}/previous")
-async def previous_behavior_observation(request: Request, observation_id: str) -> JSONResponse:
-    value = await run_sync_read(
-        _container(request).services.behavior_reviews.previous_observation, observation_id,
-    )
-    if value is None:
-        raise HTTPException(
-            status_code=404, detail="The saved previous observation is unavailable.",
-        )
-    return JSONResponse(
-        {"data": value.model_dump(mode="json")}, headers={"Cache-Control": "no-store"},
-    )
-
-
-@app.get("/api/behavior-reviews/observations/{observation_id}/review-item")
-async def behavior_review_item_source(
-    request: Request, observation_id: str, source_index: int = Query(ge=0),
-) -> JSONResponse:
-    value = await run_sync_read(
-        _container(request).services.behavior_reviews.review_item_source,
-        observation_id, source_index,
-    )
-    if value is None:
-        raise HTTPException(status_code=404, detail="The saved Review Item source is unavailable.")
-    observed_at, item, observed_status = value
-    return JSONResponse(
-        {"data": {
-            "observation_id": observation_id,
-            "source_index": source_index,
-            "observed_at": observed_at.isoformat(),
-            "observed_status": observed_status.value if observed_status is not None else None,
-            "item": item.model_dump(mode="json"),
-        }},
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@app.post("/api/behavior-reviews")
-async def run_behavior_review(request: Request, payload: BehaviorReviewRequest) -> dict[str, Any]:
-    try:
-        value = _container(request).services.behavior_reviews.run(
-            BehaviorReviewRunInput.model_validate(payload.model_dump())
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=409 if "IDEMPOTENCY" in error.code else 422,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return value.model_dump(mode="json")
-
-
-@app.post("/api/trade-cycle-overrides/preview")
-async def preview_trade_cycle_override(
-    request: Request, payload: TradeCycleOverrideRequest
-) -> dict[str, Any]:
-    try:
-        value = _container(request).services.trade_cycle_overrides.preview_revision(
-            _trade_cycle_override_input(payload),
-            projection=_trade_cycle_override_projection(request),
-        )
-    except (ValidationError, ValueError, TradingPartnerError) as error:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "INPUT_VALIDATION_ERROR", "message": str(error)},
-        ) from None
-    return value.model_dump(mode="json")
-
-
-@app.post("/api/trade-cycle-overrides")
-async def append_trade_cycle_override(
-    request: Request, payload: TradeCycleOverrideRequest
-) -> dict[str, Any]:
-    try:
-        value = _container(request).services.trade_cycle_overrides.append_revision(
-            _trade_cycle_override_input(payload),
-            projection=_trade_cycle_override_projection(request),
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=(409 if "VERSION" in error.code or "IDEMPOTENCY" in error.code else 422),
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return value.model_dump(mode="json")
-
-
-@app.post("/api/activity-annotations")
-async def append_activity_annotation(
-    request: Request, payload: ActivityAnnotationRequest
-) -> dict[str, Any]:
-    """Append one explicit activity classification or exact Decision/Plan link."""
-
-    try:
-        result = _container(request).services.activity_annotations.append_revision(
-            ActivityAnnotationAppendInput.model_validate(
-                {
-                    **payload.model_dump(),
-                    "actor": "user",
-                }
-            )
-        )
-    except ValidationError:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "INPUT_VALIDATION_ERROR",
-                "message": "Activity annotation input is invalid",
-            },
-        ) from None
-    except TradingPartnerError as error:
-        status_code = (
-            409
-            if error.code
-            in {
-                "ACTIVITY_ANNOTATION_VERSION_CONFLICT",
-                "IDEMPOTENCY_CONFLICT",
-                "DUPLICATE_IDEMPOTENCY_KEY",
-            }
-            else 422
-        )
-        raise HTTPException(
-            status_code=status_code,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return result.model_dump(mode="json")
+app.include_router(execution_review_router)
 
 
 @app.get("/api/decision-workbench")
@@ -1712,570 +1189,7 @@ async def decision_workbench(
     return {**response, "behavior_review_runs": behavior_review_runs}
 
 
-def _start_observation_analysis(
-    request: Request,
-    note_revision_id: str,
-    *,
-    retry_failed: bool,
-) -> bool:
-    """Start one supervised analysis task and retain only closed error codes."""
-
-    task = getattr(request.app.state, "observation_analysis_task", None)
-    if task is not None and not task.done():
-        return False
-    errors: dict[str, str] = request.app.state.observation_analysis_errors
-    errors.pop(note_revision_id, None)
-
-    async def run() -> None:
-        try:
-            await _container(request).services.external_notes.analyze_revision(
-                note_revision_id, retry_failed=retry_failed
-            )
-        except TradingPartnerError as error:
-            errors[note_revision_id] = error.code
-        except Exception:  # noqa: BLE001 - never retain private payload or exception text
-            errors[note_revision_id] = "OBSERVATION_ANALYSIS_UNEXPECTED"
-
-    request.app.state.observation_analysis_task = asyncio.create_task(run())
-    return True
-
-
-def _observation_item_payload(
-    item: ExternalNoteInboxItem, review: ExternalNoteReviewDTO | None,
-) -> dict[str, Any]:
-    revision = item.revision
-    blocks = attributed_blocks(revision.full_body) if revision.full_body else revision.blocks
-    return {
-        "identity": asdict(item.identity),
-        "revision": {
-            **{field.name: getattr(revision, field.name) for field in fields(revision)
-               if field.name != "blocks"},
-            "blocks": [asdict(block) for block in blocks],
-        },
-        "interpretation": (
-            {**asdict(item.interpretation), "payload": json.loads(item.interpretation.payload_json)}
-            if item.interpretation is not None
-            else None
-        ),
-        "review": review.model_dump(mode="json") if review is not None else None,
-    }
-
-
-def _observation_summary_payload(item: ExternalNoteInboxItem) -> dict[str, Any]:
-    identity, revision, interpretation = item.identity, item.revision, item.interpretation
-    return {
-        "identity": {
-            "note_id": identity.note_id,
-            "title": identity.title,
-            "primary_instrument_id": identity.primary_instrument_id,
-        },
-        "revision": {
-            "note_revision_id": revision.note_revision_id,
-            "observed_at": revision.observed_at,
-            "summary": revision.summary,
-            "coverage": revision.coverage,
-        },
-        "interpretation": None if interpretation is None else {
-            "status": interpretation.status,
-            "payload": {
-                "material_change_summary": json.loads(interpretation.payload_json).get(
-                    "material_change_summary",
-                ),
-            },
-        },
-    }
-
-
-def _observation_inbox_payload(
-    request: Request, *, limit: int, summary_only: bool = False,
-) -> dict[str, Any]:
-    container = _container(request)
-    services = container.services
-    service = services.external_notes
-    sources = [asdict(item) for item in service.source_capabilities()]
-    items = service.inbox(limit=limit)
-    if summary_only:
-        notes = [_observation_summary_payload(item) for item in items]
-    else:
-        reviews = services.external_note_reviews.get_for_revisions(
-            tuple(item.revision.note_revision_id for item in items)
-        )
-        notes = [
-            _observation_item_payload(item, reviews.get(item.revision.note_revision_id))
-            for item in items
-        ]
-    return {
-        "external_notes": jsonable_encoder(notes),
-        "observation_sources": jsonable_encoder(sources),
-        "review_workflow_enabled": container.settings.observation_review_workflow_enabled,
-    }
-
-
-@app.get("/api/observations")
-async def observation_inbox(
-    request: Request,
-    limit: int = Query(default=100, ge=1, le=200),
-    view: Literal["full", "summary"] = "full",
-) -> JSONResponse:
-    """Read the Journal inbox or its summary projection for Overview."""
-
-    try:
-        data = await run_sync_read(
-            _observation_inbox_payload, request, limit=limit, summary_only=view == "summary",
-        )
-        return JSONResponse({"data": data}, headers={"Cache-Control": "no-store"})
-    except Exception as error:  # noqa: BLE001 - retain a closed, secret-safe failure
-        raise HTTPException(
-            status_code=422,
-            detail=_sanitized_error(request, error),
-        ) from None
-
-
-async def _sync_observations(
-    request: Request,
-    *,
-    source_code: str | None,
-    analyze: bool,
-) -> dict[str, Any]:
-    service = _container(request).services.external_notes
-    try:
-        receipt = await service.sync(analyze=analyze, source_code=source_code)
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=503 if error.retryable else 422,
-            detail={"code": error.code, "retryable": error.retryable},
-        ) from None
-    return {
-        "data": {
-            **jsonable_encoder(asdict(receipt)),
-            "analysis_started": False,
-            "source_code": source_code,
-        }
-    }
-
-
-@app.get("/api/observations/sources")
-async def observation_sources(request: Request) -> dict[str, Any]:
-    return {
-        "items": [
-            asdict(item)
-            for item in _container(request).services.external_notes.source_capabilities()
-        ]
-    }
-
-
-@app.post("/api/observations/sync")
-async def observation_sync(
-    request: Request,
-    payload: ObservationSyncRequest,
-) -> dict[str, Any]:
-    return await _sync_observations(
-        request,
-        source_code=payload.source_code,
-        analyze=payload.analyze,
-    )
-
-
-@app.post("/api/observations/import")
-async def observation_import(
-    request: Request,
-    payload: ObservationCaptureRequest,
-) -> dict[str, Any]:
-    service = _container(request).services.external_notes
-    try:
-        receipt = await service.capture(
-            ExternalObservationCaptureRequest(
-                source_code=payload.source_code,
-                external_id=payload.external_id,
-                title=payload.title,
-                full_body=payload.full_body,
-                observed_at=payload.observed_at,
-                summary=payload.summary,
-                source_timestamp=payload.source_timestamp,
-                primary_instrument_id=payload.primary_instrument_id,
-                related_provider_stock_ids=payload.related_provider_stock_ids,
-                related_provider_codes=payload.related_provider_codes,
-                visibility=payload.visibility,
-            ),
-            analyze=payload.analyze,
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=503 if error.retryable else 422,
-            detail={"code": error.code, "retryable": error.retryable},
-        ) from None
-    return {
-        "data": {
-            **jsonable_encoder(asdict(receipt)),
-            "source_code": payload.source_code,
-            "analysis_started": False,
-        }
-    }
-
-
-@app.post("/api/observations/{note_revision_id}/analyze")
-async def observation_analyze(
-    request: Request,
-    note_revision_id: str,
-    payload: ObservationAnalysisRequest,
-) -> dict[str, Any]:
-    task = getattr(request.app.state, "observation_analysis_task", None)
-    if task is not None and not task.done():
-        return {"data": {"analysis_started": False, "reason": "ANALYSIS_ALREADY_RUNNING"}}
-    started = _start_observation_analysis(
-        request,
-        note_revision_id,
-        retry_failed=payload.retry_failed,
-    )
-    return {"data": {"analysis_started": started, "note_revision_id": note_revision_id}}
-
-
-@app.get("/api/observations/{note_revision_id}/analysis")
-async def observation_analysis_status(
-    request: Request,
-    note_revision_id: str,
-) -> dict[str, Any]:
-    interpretation = _container(request).services.external_notes.interpretation_for_revision(
-        note_revision_id
-    )
-    errors: dict[str, str] = request.app.state.observation_analysis_errors
-    return {
-        "data": {
-            "note_revision_id": note_revision_id,
-            "status": (
-                interpretation.status
-                if interpretation is not None
-                else "FAILED" if note_revision_id in errors else "PENDING"
-            ),
-            "error_code": (
-                interpretation.error_code
-                if interpretation is not None
-                else errors.get(note_revision_id)
-            ),
-        }
-    }
-
-
-@app.get("/api/observations/{note_revision_id}/revision")
-async def observation_exact_revision(
-    request: Request,
-    note_revision_id: str,
-    subject_id: str | None = None,
-) -> JSONResponse:
-    """Restore one exact private revision, independent of the latest inbox window."""
-    services = _container(request).services
-    item = services.external_notes.read_revision(note_revision_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Observation revision was not found")
-    if subject_id is not None:
-        state = await _invoke_capability(
-            request,
-            "research_get",
-            {"request": {"operation": "state", "case_id": subject_id}},
-            preserve_full_result=True,
-        )
-        data = state.get("data") if isinstance(state, dict) and state.get("ok") is True else None
-        subject = data.get("subject") if isinstance(data, dict) else None
-        if not isinstance(subject, dict):
-            # The public state shape uses case at the compatibility boundary.
-            subject = data.get("case") if isinstance(data, dict) else None
-        if (
-            not isinstance(subject, dict)
-            or not item.identity.primary_instrument_id
-            or subject.get("primary_instrument_id") != item.identity.primary_instrument_id
-        ):
-            raise HTTPException(
-                status_code=422, detail="Observation does not match this Research Subject"
-            )
-    review = services.external_note_reviews.get_for_revision(note_revision_id)
-    payload = _observation_item_payload(item, review)
-    payload["review_workflow_enabled"] = (
-        _container(request).settings.observation_review_workflow_enabled is not False
-    )
-    return JSONResponse(
-        content={"data": jsonable_encoder(payload)}, headers={"Cache-Control": "no-store"}
-    )
-
-
-@app.get("/api/observations/{note_revision_id}/research-draft")
-async def observation_research_draft(
-    request: Request,
-    note_revision_id: str,
-) -> JSONResponse:
-    """Read one exact Observation research draft without any model/provider work."""
-
-    service = _container(request).services.external_notes
-    item = service.read_revision(note_revision_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Observation revision was not found")
-    draft = _container(request).services.external_note_review_drafts.latest(
-        item.revision.note_revision_id
-    )
-    return JSONResponse(
-        content={"data": project_observation_research_draft(item, escalated_review=draft)},
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@app.post("/api/observations/{note_revision_id}/review/ensure")
-async def observation_review_ensure(
-    request: Request,
-    note_revision_id: str,
-    payload: ObservationReviewEnsureRequest,
-) -> dict[str, Any]:
-    try:
-        value = _container(request).services.external_note_reviews.ensure_pending(
-            note_revision_id=note_revision_id,
-            subject_id=payload.subject_id,
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return {"data": value.model_dump(mode="json")}
-
-
-@app.get("/api/observations/{note_revision_id}/review")
-async def observation_view_review(
-    request: Request,
-    note_revision_id: str,
-) -> dict[str, Any]:
-    try:
-        value = _container(request).services.view_reviews.get(
-            note_revision_id,
-            explicit_review=True,
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return {"data": value.model_dump(mode="json")}
-
-
-@app.get("/api/current-view")
-async def current_view(
-    request: Request,
-    subject_id: str = Query(min_length=1, max_length=128),
-) -> dict[str, Any]:
-    try:
-        value = _container(request).services.view_reviews.current(subject_id)
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return {"data": value.model_dump(mode="json") if value is not None else None}
-
-
-@app.post("/api/observations/{note_revision_id}/deep-review")
-async def observation_deep_review(
-    request: Request,
-    note_revision_id: str,
-    payload: ObservationDeepReviewRequest,
-) -> dict[str, Any]:
-    try:
-        async with _container(request).services.external_notes.exclusive_session():
-            value = await _container(request).services.external_note_review_drafts.review(
-                note_revision_id,
-                explicit_review=True,
-                force=payload.force,
-            )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return {"data": value.model_dump(mode="json") if value is not None else None}
-
-
-@app.get("/api/observations/{note_revision_id}/deep-review")
-async def observation_deep_review_status(
-    request: Request,
-    note_revision_id: str,
-) -> dict[str, Any]:
-    value = _container(request).services.external_note_review_drafts.latest(
-        note_revision_id
-    )
-    return {"data": value.model_dump(mode="json") if value is not None else None}
-
-
-@app.post("/api/observation-reviews/{review_id}")
-async def observation_review_transition(
-    request: Request,
-    review_id: str,
-    payload: ObservationReviewTransitionRequest,
-) -> dict[str, Any]:
-    try:
-        value = _container(request).services.external_note_reviews.transition(
-            ExternalNoteReviewTransitionInput(
-                review_id=review_id,
-                status=payload.status,
-                expected_version=payload.expected_version,
-                subject_id=payload.subject_id,
-                decision_id=payload.decision_id,
-                due_at=payload.due_at,
-                actor="user",
-                authorization_note=payload.authorization_note,
-                idempotency_key=payload.idempotency_key,
-            )
-        )
-    except TradingPartnerError as error:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return {"data": value.model_dump(mode="json")}
-
-
-@app.get("/api/observations/{note_id}/history")
-async def observation_history(
-    request: Request,
-    note_id: str,
-    limit: int = Query(default=50, ge=1, le=200),
-) -> dict[str, Any]:
-    items = _container(request).services.external_notes.history(note_id, limit)
-    result: list[dict[str, Any]] = []
-    for index, item in enumerate(items):
-        older = items[index + 1].revision if index + 1 < len(items) else None
-        current_text = item.revision.full_body or item.revision.summary
-        older_text = (older.full_body or older.summary) if older is not None else ""
-        added_lines, removed_lines = _bounded_observation_diff(older_text, current_text)
-        interpretation_payload: dict[str, Any] = {}
-        if item.interpretation is not None and item.interpretation.status == "SUCCEEDED":
-            try:
-                raw_payload = json.loads(item.interpretation.payload_json)
-                if isinstance(raw_payload, dict):
-                    interpretation_payload = {
-                        "change_relation": raw_payload.get("change_relation"),
-                        "material_change_summary": raw_payload.get(
-                            "material_change_summary"
-                        ),
-                    }
-            except (TypeError, ValueError):
-                interpretation_payload = {}
-        result.append(
-            {
-                "revision": {
-                    "note_revision_id": item.revision.note_revision_id,
-                    "version": item.revision.version,
-                    "coverage": item.revision.coverage.value,
-                    "source_timestamp": item.revision.source_timestamp,
-                    "observed_at": item.revision.observed_at,
-                    "content_sha256": item.revision.content_sha256,
-                    "text_length": len(current_text),
-                    "added_lines": added_lines,
-                    "removed_lines": removed_lines,
-                },
-                "interpretation": (
-                    {
-                        "status": item.interpretation.status,
-                        "error_code": item.interpretation.error_code,
-                        **interpretation_payload,
-                    }
-                    if item.interpretation is not None
-                    else None
-                ),
-            }
-        )
-    return {"data": {"note_id": note_id, "items": jsonable_encoder(result)}}
-
-
-def _bounded_observation_diff(
-    older: str,
-    current: str,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    older_lines = tuple(line.strip() for line in older.splitlines() if line.strip())
-    current_lines = tuple(line.strip() for line in current.splitlines() if line.strip())
-    matcher = SequenceMatcher(a=older_lines, b=current_lines, autojunk=False)
-    added: list[str] = []
-    removed: list[str] = []
-    for tag, older_start, older_end, current_start, current_end in matcher.get_opcodes():
-        if tag in {"insert", "replace"}:
-            added.extend(current_lines[current_start:current_end])
-        if tag in {"delete", "replace"}:
-            removed.extend(older_lines[older_start:older_end])
-    def bound(values: list[str]) -> tuple[str, ...]:
-        return tuple(value[:500] for value in values[:5])
-
-    return bound(added), bound(removed)
-
-
-@app.post("/api/moomoo-notes/sync")
-async def moomoo_notes_sync(
-    request: Request,
-    payload: MoomooNotesSyncRequest,
-) -> dict[str, Any]:
-    """Compatibility route for pre-source-hub Console builds."""
-
-    return await _sync_observations(
-        request,
-        source_code="MOOMOO_NOTE",
-        analyze=payload.analyze,
-    )
-
-
-@app.get("/api/review-items")
-def review_items(
-    request: Request,
-    subject_id: str | None = Query(default=None, min_length=1, max_length=128),
-    limit: int = Query(default=100, ge=1, le=500),
-    include_resolved: bool = False,
-) -> dict[str, Any]:
-    """Read materialized items without changing their source or human state."""
-    service = _container(request).services.review_items
-    items = (
-        service.list_recent(subject_id=subject_id, limit=limit)
-        if include_resolved
-        else service.list_open(subject_id=subject_id, limit=limit)
-    )
-    metrics = service.metrics(subject_id=subject_id)
-    return {
-        "items": [item.model_dump(mode="json") for item in items],
-        "total": (
-            metrics.total_items
-            if include_resolved
-            else metrics.open_count + metrics.acknowledged_count
-        ),
-        "page_count": len(items),
-        "metrics": metrics.model_dump(mode="json"),
-        "generated_at": _container(request).context.clock.now(),
-        "materialized_at": service.latest_observed_at(),
-        "complete": (metrics.total_items if include_resolved else
-                     metrics.open_count + metrics.acknowledged_count) <= len(items),
-    }
-
-
-@app.post("/api/review-items/{review_item_id}/transition")
-def transition_review_item(
-    review_item_id: str,
-    payload: ConsoleReviewItemTransitionRequest,
-    request: Request,
-) -> dict[str, Any]:
-    """Apply one explicit, versioned human acknowledgement or resolution."""
-
-    try:
-        item = _container(request).services.review_items.transition(
-            ReviewItemTransitionInput(
-                review_item_id=review_item_id,
-                status=payload.status,
-                expected_version=payload.expected_version,
-                actor="user",
-                authorization_note=payload.authorization_note,
-                resolution_note=payload.resolution_note,
-                resolution_ref=payload.resolution_ref,
-                due_at=payload.due_at,
-                idempotency_key=payload.idempotency_key,
-            )
-        )
-    except TradingPartnerError as error:
-        status_code = 404 if error.code == "REVIEW_ITEM_NOT_FOUND" else 409
-        raise HTTPException(
-            status_code=status_code,
-            detail={"code": error.code, "message": _sanitized_error(request, error)},
-        ) from None
-    return {"item": item.model_dump(mode="json")}
+app.include_router(observation_router)
 
 
 @app.get("/api/scorecards")
@@ -2481,30 +1395,44 @@ async def catalyst_agenda_summary_send(
 @app.get("/api/operations")
 async def operations(request: Request, include_backups: bool = True) -> dict[str, Any]:
     container = _container(request)
-    health = await _invoke_capability(
-        request,
-        "system_health",
-        {},
-        preserve_full_result=True,
+    missing: list[str] = []
+
+    async def capability(name: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        try:
+            result = await _invoke_capability(request, name, inputs, preserve_full_result=True)
+            if isinstance(result, dict) and result.get("ok") is True:
+                return result
+        except Exception:
+            pass  # Raw provider and maintenance errors must not reach a diagnostic response.
+        missing.append(name)
+        return failure_payload("STATUS_UNAVAILABLE", "Local status unavailable.")
+
+    health = await capability("system_health", {})
+    monitor_dashboard = await capability(
+        "monitor_read", {"request": {"operation": "dashboard", "status": None}},
     )
-    monitor_dashboard = await _invoke_capability(
-        request,
-        "monitor_read",
-        {"request": {"operation": "dashboard", "status": None}},
-        preserve_full_result=True,
-    )
-    identity = await run_sync_read(_runtime_identity, request)
+    try:
+        identity = await run_sync_read(_runtime_identity, request)
+    except Exception:
+        identity = {}
+        missing.append("identity")
     local = await run_sync_read(_operations_status, container)
-    status = container.operations.maintenance.status
-    maintenance = (
-        await run_backup_inventory_read(request, status)
-        if include_backups else await run_sync_read(status, include_backups=False)
-    )
+    try:
+        status = container.operations.maintenance.status
+        maintenance = (
+            await run_backup_inventory_read(request, status)
+            if include_backups else await run_sync_read(status, include_backups=False)
+        )
+        details = maintenance.model_dump(mode="json")
+    except Exception:
+        details = {}
+        missing.append("maintenance")
     return {
         "runtime_identity": identity,
-        "maintenance": maintenance.model_dump(mode="json"),
+        "maintenance": details,
         "health": health,
         "monitor_dashboard": _canonical_subject_transport(monitor_dashboard),
+        "unavailable": sorted(missing + [key for key, value in local.items() if value is None]),
         **local,
     }
 
@@ -2520,15 +1448,22 @@ async def backup_inventory(request: Request) -> JSONResponse:
 
 def _operations_status(container: ApplicationContainer) -> dict[str, Any]:
     services = container.operations
+
+    def read(reader: Callable[[], Any]) -> Any:
+        try:
+            return reader()
+        except Exception:
+            return None
+
     return {
-        "post_market_sync": services.post_market_sync.status().model_dump(mode="json"),
-        "notifications": services.notifications.status().model_dump(mode="json"),
-        "observation_review_metrics": (
-            container.services.external_note_reviews.metrics().model_dump(
-                mode="json"
-            )
+        "post_market_sync": read(
+            lambda: services.post_market_sync.status().model_dump(mode="json")
         ),
-        "sync_receipts": [
+        "notifications": read(lambda: services.notifications.status().model_dump(mode="json")),
+        "observation_review_metrics": read(
+            lambda: container.services.external_note_reviews.metrics().model_dump(mode="json")
+        ),
+        "sync_receipts": read(lambda: [
             {
                 "run_id": item.run_id,
                 "market_session_date": item.market_session_date,
@@ -2548,8 +1483,8 @@ def _operations_status(container: ApplicationContainer) -> dict[str, Any]:
                 "attempt_count": item.attempt_count,
             }
             for item in services.post_market_sync.recent_runs(20)
-        ],
-        "outbox_entries": [
+        ]),
+        "outbox_entries": read(lambda: [
             {
                 "notification_id": item.notification_id,
                 "source_type": item.source_type,
@@ -2566,7 +1501,7 @@ def _operations_status(container: ApplicationContainer) -> dict[str, Any]:
                 "expires_at": item.expires_at,
             }
             for item in services.notifications.recent_entries(50)
-        ],
+        ]),
     }
 
 

@@ -39,10 +39,10 @@ test("native-date futures chart disables historical cutoff and retains snapshot 
   scene.timeframes[0].smart_money.limitations = ["SMC_FUTURES_DATE_LABEL_CONFIRMATION_TIME_UNKNOWN"];
   const html = renderToStaticMarkup(React.createElement(InteractiveTechnicalChart, { scene }));
   assert.match(html, /type="datetime-local"[^>]*disabled=""/);
-  assert.match(html, /not verified availability times/);
-  assert.match(html, /Historical cutoff filtering is unavailable/);
+  assert.match(html, /可用时间未经核实/);
+  assert.match(html, /无法按历史截止时间筛选/);
   assert.match(html, /<option value="event-0">/);
-  assert.match(html, /260 bars/);
+  assert.match(html, /260 根 K 线/);
 });
 
 test("long weekly chart renders every limitation even when ATR200 is ready", () => {
@@ -55,10 +55,10 @@ test("long weekly chart renders every limitation even when ATR200 is ready", () 
   for (const ready of [false, true]) {
     scene.timeframes[0].smart_money.atr_200_ready = ready;
     const html = renderToStaticMarkup(React.createElement(InteractiveTechnicalChart, { scene }));
-    assert.match(html, /SMC Limitations/);
-    assert.match(html, /structures involving an unfinished week remain provisional/);
-    assert.match(html, /Percentage-based fair-value gaps are unavailable for those candles/);
-    assert.match(html, /An additional SMC limitation applies/);
+    assert.match(html, /SMC 使用限制/);
+    assert.match(html, /涉及未结束周的结构仍为暂定/);
+    assert.match(html, /无法计算这些 K 线的百分比公允价值缺口/);
+    assert.match(html, /另有 SMC 使用限制/);
     for (const code of scene.timeframes[0].smart_money.limitations) assert.ok(html.includes(code));
   }
 });
@@ -67,23 +67,23 @@ test("daily chart without limitations keeps its disclosed price basis and no ext
   const scene = syntheticTechnicalChartScene();
   const html = renderToStaticMarkup(React.createElement(InteractiveTechnicalChart, { scene }));
   assert.match(html, /split and dividend adjusted daily close/);
-  assert.match(html, /Snapshot SMC bullish/);
-  assert.doesNotMatch(html, /aria-label="SMC Limitations"/);
+  assert.match(html, /快照 SMC bullish/);
+  assert.doesNotMatch(html, /aria-label="SMC 使用限制"/);
 });
 
 test("SMC guidance retains ATR history limitations and deduplicates codes", () => {
   const code = "SMC_ATR_200_UNAVAILABLE_ORDER_BLOCK_FILTER_AND_EQH_EQL";
   const notes = smcDisclosures([code, ` ${code} `, ""]);
   assert.equal(notes.length, 1);
-  assert.match(notes[0].message, /History is too short/);
-  assert.match(notes[0].message, /equal-high\/low levels are limited/);
+  assert.match(notes[0].message, /历史不足 200 根/);
+  assert.match(notes[0].message, /等高、等低水平的识别受限/);
 });
 
 test("source warnings preserve session, boundary, price basis and history guidance", () => {
   const codes = ["US_NON_SESSION_DAILY_BAR", "TECHNICAL_WEEKLY_BOUNDARIES_MAY_BE_PARTIAL", "FUTURES_CONTRACT_NOT_SPOT", "TECHNICAL_HISTORY_INCOMPLETE", "VOLUME_BEST_BID_ASK_NOT_EXCHANGE"];
   const notes = chartWarningDisclosures(codes.map((code) => ({ code, message: "Provider supplied this warning code." })));
   assert.deepEqual(notes.map((note) => note.code), codes);
-  for (const phrase of ["outside exchange sessions", "weeks may be incomplete", "futures contract prices", "remain unavailable", "broker quote-side activity"]) assert.ok(notes.some((note) => note.message.includes(phrase)));
+  for (const phrase of ["交易所交易时段之外", "首尾两周可能不完整", "期货合约价格", "暂不可用", "经纪商报价侧活动"]) assert.ok(notes.some((note) => note.message.includes(phrase)));
   assert.ok(notes.every((note) => !note.message.includes("Provider supplied")));
 });
 
@@ -95,7 +95,7 @@ test("unknown warnings retain human source messages or fallback and secondary so
   ]);
   assert.equal(notes.length, 2);
   assert.equal(notes[0].message, "Only part of the requested history is available.");
-  assert.match(notes[1].message, /A source limitation applies/);
+  assert.match(notes[1].message, /该图表存在来源限制/);
   assert.equal(notes[1].code, "OTHER_SOURCE_LIMIT");
 });
 
@@ -105,10 +105,10 @@ test("futures chart caveats distinguish a conservative bound from unknown comple
     { code: "FUTURES_DAILY_CONSERVATIVE_COMPLETION_BOUND", message: "Provider supplied this warning code." },
     { code: "FUTURES_DAILY_DATE_ONLY_COMPLETION_UNKNOWN", message: "Provider supplied this warning code." },
   ]);
-  assert.match(notes[0].message, /17:00 New York availability bound/);
-  assert.match(notes[0].message, /not a proven last-trade time/);
-  assert.match(notes[0].message, /actual holiday close/);
-  assert.match(notes[1].message, /native New York date labels/);
-  assert.match(notes[1].message, /next local date/);
-  assert.match(notes[1].message, /completion time are unknown/);
+  assert.match(notes[0].message, /纽约时间 17:00 保守估计可用时间/);
+  assert.match(notes[0].message, /不能证明最后成交时刻/);
+  assert.match(notes[0].message, /节假日实际收盘时刻/);
+  assert.match(notes[1].message, /纽约原始日期标签/);
+  assert.match(notes[1].message, /当地次日/);
+  assert.match(notes[1].message, /实际完成时间未知/);
 });

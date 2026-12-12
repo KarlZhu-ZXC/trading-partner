@@ -135,7 +135,7 @@ def test_win_denominator_excludes_open_unresolved_missing_pnl_and_sgov() -> None
 
     result = BehaviorSummaryCalculator().calculate(cycles, ())
 
-    assert result.algorithm_version == "behavior_summary_v5"
+    assert result.algorithm_version == "behavior_summary_v6"
     assert result.closed_active_trade_cycles.numerator == 4
     assert result.closed_active_trade_cycles.denominator == 7
     assert result.wins.numerator == 1
@@ -352,7 +352,7 @@ def test_empty_sample_is_factful_and_derived_values_are_null_and_deterministic()
     assert first.return_payoff_ratio.value is None
     assert first.no_action_count.value == 0
     dto = BehaviorSummaryDTO.from_domain(first)
-    assert dto.algorithm_version == "behavior_summary_v5"
+    assert dto.algorithm_version == "behavior_summary_v6"
     assert dto.return_basis == "NET_PNL_OVER_MAXIMUM_DEPLOYED_CAPITAL"
     assert dto.avg_win_return.value is None
     assert dto.execution_effect is False
@@ -482,7 +482,7 @@ def test_return_metrics_are_serialized_as_fraction_strings_with_basis_metadata()
     )
     payload = result.model_dump(mode="json")
 
-    assert payload["algorithm_version"] == "behavior_summary_v5"
+    assert payload["algorithm_version"] == "behavior_summary_v6"
     assert payload["return_basis"] == "NET_PNL_OVER_MAXIMUM_DEPLOYED_CAPITAL"
     assert payload["avg_win_return"]["value"] == "0.2"
     assert payload["avg_loss_return"]["value"] == "-0.1"

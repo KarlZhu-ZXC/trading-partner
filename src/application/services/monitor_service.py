@@ -207,21 +207,23 @@ class MonitorService:
 
     def get(self, request: MonitorGetInput) -> MonitorDetailDTO:
         monitor = self._require(request.monitor_id)
-        current_rule_codes = {item.rule_code for item in monitor.rules}
-        states = tuple(
-            item
-            for item in self._repository.get_rule_states(monitor.monitor_id)
-            if item.rule_code in current_rule_codes
-        )
         return MonitorDetailDTO(
             monitor=MonitorDefinitionDTO.from_domain(monitor),
-            rule_states=tuple(MonitorRuleStateDTO.from_domain(item) for item in states),
-            latest_judgment=(
-                MonitorJudgmentDTO.from_domain(value)
-                if (value := self._repository.latest_judgment(monitor.monitor_id)) is not None
-                else None
-            ),
+            rule_states=self._current_states(monitor),
+            latest_judgment=self._current_judgment(monitor),
         )
+
+    def _current_states(self, monitor: MonitorDefinition) -> tuple[MonitorRuleStateDTO, ...]:
+        codes = {rule.rule_code for rule in monitor.rules}
+        return tuple(
+            MonitorRuleStateDTO.from_domain(item)
+            for item in self._repository.get_rule_states(monitor.monitor_id)
+            if item.monitor_version == monitor.version and item.rule_code in codes
+        )
+
+    def _current_judgment(self, monitor: MonitorDefinition) -> MonitorJudgmentDTO | None:
+        value = self._repository.latest_judgment(monitor.monitor_id, version=monitor.version)
+        return MonitorJudgmentDTO.from_domain(value) if value is not None else None
 
     def list(self, request: MonitorListInput) -> MonitorListDTO:
         return MonitorListDTO(
@@ -234,38 +236,26 @@ class MonitorService:
     def dashboard(self, request: MonitorDashboardInput) -> MonitorDashboardDTO:
         now = self._clock.now()
         items: list[MonitorDashboardItemDTO] = []
-        for monitor in self._repository.list_current(request.status):
-            latest = self._repository.latest_run_for_monitor(monitor.monitor_id)
+        for record in self._repository.list_dashboard(request.status):
+            monitor, latest = record.monitor, record.latest_run
             schedule = self._schedule.status(
                 monitor,
                 latest,
                 now,
             )
-            current_rule_codes = {item.rule_code for item in monitor.rules}
-            states = tuple(
-                MonitorRuleStateDTO.from_domain(item)
-                for item in self._repository.get_rule_states(monitor.monitor_id)
-                if item.rule_code in current_rule_codes
-            )
             items.append(
                 MonitorDashboardItemDTO(
                     monitor=MonitorDefinitionDTO.from_domain(monitor),
-                    monitor_created_at=(
-                        self._repository.get_created_at(monitor.monitor_id) or monitor.created_at
-                    ),
+                    monitor_created_at=record.created_at,
                     monitor_updated_at=monitor.created_at,
-                    rule_states=states,
+                    rule_states=tuple(MonitorRuleStateDTO.from_domain(s) for s in record.states),
                     latest_run=(
                         MonitorLatestRunSummaryDTO.from_domain(latest)
                         if latest is not None
                         else None
                     ),
-                    latest_judgment=(
-                        MonitorJudgmentDTO.from_domain(value)
-                        if (value := self._repository.latest_judgment(monitor.monitor_id))
-                        is not None
-                        else None
-                    ),
+                    latest_judgment=(MonitorJudgmentDTO.from_domain(record.judgment)
+                                     if record.judgment is not None else None),
                     last_run_at=latest.completed_at if latest is not None else None,
                     next_due_at=schedule.next_due_at,
                     due=schedule.due,
@@ -285,9 +275,10 @@ class MonitorService:
 
     def list_events(self, request: MonitorEventListInput) -> MonitorEventListDTO:
         events = self._repository.list_events(request.monitor_id, request.limit)
+        resolutions = self._repository.latest_resolutions(tuple(item.event_id for item in events))
         return MonitorEventListDTO(
             events=tuple(
-                MonitorEventDTO.from_domain(item, self._repository.latest_resolution(item.event_id))
+                MonitorEventDTO.from_domain(item, resolutions.get(item.event_id))
                 for item in events
             )
         )

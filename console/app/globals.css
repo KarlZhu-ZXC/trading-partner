@@ -5,7 +5,7 @@
 ::before { box-sizing:border-box; border-width:0; border-style:solid; border-color:currentColor; }
 
 ::after { box-sizing:border-box; border-width:0; border-style:solid; border-color:currentColor; }
-html { background:var(--canvas); color-scheme:light; line-height:1.5; -webkit-text-size-adjust:100%; }
+html { scroll-padding-block:var(--reading-inset) 18px; background:var(--canvas); color-scheme:light; line-height:1.5; -webkit-text-size-adjust:100%; }
 html[data-theme="dark"] { color-scheme: dark; }
 body {
   margin: 0;
@@ -59,24 +59,17 @@ html.agent-rail-resizing { cursor:col-resize!important; user-select:none!importa
 html.agent-rail-resizing * { cursor:col-resize!important; user-select:none!important; }
 code { font-family: var(--font-geist-mono), monospace; }
 
-/* Shared Agent Runtime · Agent Rail */
-
-/* Trade Retro keeps generated facts immutable while human review remains editable
-   through append-only revisions. */
-
-/* Research workspace: the horizontal library preserves fast Subject switching while the
-   durable Research Subject detail receives the full content width. */
-
-/* Workbench is an orchestration view; specialist workspaces remain intact. */
-
-/* Portfolio Hub: five durable-state workspaces share one compact, mobile-safe shell. */
-
-/* Global Agent rail.  The rail shares the Console's durable Agent API with
-   the debug Chat route; it has no second transport or renderer. */
+::selection { background:color-mix(in srgb, var(--accent) 20%, transparent); }
 thead th { text-transform:capitalize; }
 
-@media (prefers-reduced-motion:reduce) { * { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
-
-@media (prefers-reduced-motion:reduce) { *::before { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
-
-@media (prefers-reduced-motion:reduce) { *::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration:.01ms!important; animation-iteration-count:1!important;
+    transition-duration:.01ms!important; scroll-behavior:auto!important;
+  }
+}
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation:none!important; transition:none!important; scroll-behavior:auto!important;
+}

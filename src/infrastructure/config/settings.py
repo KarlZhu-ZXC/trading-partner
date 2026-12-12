@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,7 @@ from pydantic_settings import BaseSettings, DotEnvSettingsSource, NoDecode, Sett
 
 from domain.common.enums import AppEnvironment, DataCategory, LogLevel
 from domain.common.errors import ConfigurationError
+from infrastructure.config.agy import AgyNoteConfig
 from infrastructure.config.llm import LLMEndpointConfig, resolve_llm_endpoint_config
 from infrastructure.config.opencode import (
     OpenCodeModelId,
@@ -48,6 +50,7 @@ _SECRET_FIELD_NAMES = frozenset(
         "schwab_account_hashes",
         "schwab_token_path",
         "account_basis_checkpoints_path",
+        "external_note_agy_account_sha256",
         "provider_proxy_url",
         "moomoo_notes_proxy_url",
         "apify_api_token",
@@ -435,6 +438,10 @@ class AppSettings(BaseSettings):
     )
     opencode_go_model: OpenCodeModelId | None = None
     external_note_analysis_enabled: bool = True
+    external_note_agy_model: str | None = None
+    external_note_agy_account_sha256: str | None = Field(default=None, repr=False)
+    external_note_agy_executable: Path = Path("~/.local/bin/agy")
+    external_note_analysis_provider: Literal["deepseek", "opencode_go"] = "opencode_go"
     external_note_analysis_model: OpenCodeModelId | None = None
     external_note_analysis_reasoning_effort: (
         Literal["low", "medium", "high", "xhigh", "max"] | None
@@ -577,6 +584,8 @@ class AppSettings(BaseSettings):
         "opencode_go_model",
         "opencode_zen_model",
         "external_note_analysis_model",
+        "external_note_agy_model",
+        "external_note_agy_account_sha256",
         "external_note_review_model",
         "external_note_cli_fallback_model",
         "external_note_cli_secondary_fallback_model",
@@ -1030,9 +1039,31 @@ class AppSettings(BaseSettings):
         return configs
 
     @property
-    def resolved_external_note_analysis_config(self) -> LLMEndpointConfig | None:
+    def resolved_external_note_analysis_config(self) -> AgyNoteConfig | LLMEndpointConfig | None:
         """Resolve the private-note draft extractor independently from Monitor/Agent."""
 
+        if not self.external_note_analysis_enabled:
+            return None
+        if self.external_note_agy_model is not None:
+            return AgyNoteConfig(
+                model=self.external_note_agy_model,
+                account_sha256=self.external_note_agy_account_sha256 or "",
+                executable=self.external_note_agy_executable.expanduser(),
+                timeout_seconds=self.external_note_analysis_timeout_seconds,
+            )
+        if self.external_note_analysis_provider == "deepseek":
+            if self.deepseek_api_key is None:
+                return None
+            return LLMEndpointConfig(
+                api_style="chat_completions",
+                base_url=self.deepseek_base_url,
+                api_key=self.deepseek_api_key,
+                model=self.external_note_analysis_model or self.deepseek_model,
+                reasoning_mode="thinking",
+                reasoning_effort=self.external_note_analysis_reasoning_effort or "high",
+                timeout_seconds=self.external_note_analysis_timeout_seconds,
+                max_output_tokens=self.external_note_analysis_max_output_tokens,
+            )
         return self._external_note_open_code_config(
             model=self.external_note_analysis_model,
             reasoning_effort=self.external_note_analysis_reasoning_effort,
@@ -1074,7 +1105,8 @@ class AppSettings(BaseSettings):
 
         api_key = self.opencode_go_api_key or self.opencode_api_key
         configured_models = (
-            self.external_note_analysis_model,
+            self.external_note_analysis_model
+            if self.external_note_analysis_provider == "opencode_go" else None,
             self.external_note_review_model,
         )
         if (
@@ -1503,7 +1535,20 @@ class AppSettings(BaseSettings):
                 details={"project_root": str(PROJECT_ROOT)},
             )
 
+        pinned = os.environ.get("TP_PINNED_DATABASE")
         try:
+            if pinned:
+                root = Path(os.environ["RUNTIME_ROOT"]).resolve(strict=True)
+                path = root / "runtime.env"
+                if (
+                    not path.is_file()
+                    or path.is_symlink()
+                    or path.stat().st_mode & 0o077
+                    or path.stat().st_uid != os.getuid()
+                    or (env_file is not None and env_file != path)
+                ):
+                    raise ConfigurationError("Pinned runtime requires its owner-only configuration")
+                env_file = path
             if env_file is not None:
                 path = Path(env_file)
                 if not path.is_file():
@@ -1521,7 +1566,12 @@ class AppSettings(BaseSettings):
                     env_file_encoding="utf-8",
                 )()
                 values.setdefault("runtime_root", path.parent.resolve())
-                return cls(_env_file=None, **values)  # type: ignore[call-arg]
+                settings = cls(_env_file=None, **values)  # type: ignore[call-arg]
+                if pinned and (
+                    settings.runtime_root != root or settings.database_url != "sqlite:///" + pinned
+                ):
+                    raise ConfigurationError("Pinned runtime identity mismatch")
+                return settings
             if source_layout:
                 default_env = PROJECT_ROOT / ".env"
                 if default_env.is_file():
@@ -1533,6 +1583,8 @@ class AppSettings(BaseSettings):
         except ConfigurationError:
             raise
         except Exception as exc:  # pydantic ValidationError etc.
+            if pinned:
+                raise ConfigurationError("Invalid pinned runtime configuration") from None
             raise ConfigurationError(
                 f"Failed to load AppSettings: {exc}",
                 details={"error_type": type(exc).__name__},

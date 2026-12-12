@@ -53,7 +53,7 @@ async function mock(page: Page, options: { unavailable?: boolean; changedPlan?: 
 
 test("a reviewed action prepares an editable Plan proposal and preserves the saved condition instruments and source times", async ({ page }) => {
   const writes = await mock(page, { withReview: true });
-  await page.getByRole("button", { name: "Find Prior Review Actions" }).click();
+  await page.getByRole("button", { name: "查找以往复查行动" }).click();
   const source = page.getByRole("region", { name: "Prior Review Actions" });
   const filing = source.locator("article").filter({ hasText: "Check the filing before another addition." });
   const exit = source.locator("article").filter({ hasText: "Review the exit conditions." });
@@ -61,11 +61,11 @@ test("a reviewed action prepares an editable Plan proposal and preserves the sav
   await page.route("**/api/investment-process/lessons/read", route => route.fulfill({
     status: 409, json: { detail: "Synthetic read failure" },
   }), { times: 1 });
-  await source.getByRole("button", { name: "Reload Prior Review Actions" }).click();
+  await source.getByRole("button", { name: "重新读取复查行动" }).click();
   await expect(source).toContainText("The previous read is available for review.");
   await expect(source.getByText(/retro_review_synthetic_period v2 #1/)).toBeVisible();
   await expect(filing.getByRole("button", { name: "Draft Plan Revision" })).toBeDisabled();
-  await source.getByRole("button", { name: "Reload Prior Review Actions" }).click();
+  await source.getByRole("button", { name: "重新读取复查行动" }).click();
   await filing.getByRole("button", { name: "Draft Plan Revision" }).click();
   const reason = page.getByRole("textbox", { name: "Reason for This Revision" });
   await expect(reason).toHaveValue(/Check the filing[\s\S]*retro_review_synthetic_period v2 #1/);
@@ -95,13 +95,13 @@ test("new Plan retains old Monitor and requires explicit readiness action", asyn
     if (url.pathname.endsWith("/workflow")) dependencyReads.push(url.searchParams.get("version") ?? "");
   });
   const writes = await mock(page, { overview: true });
-  await expect(page.getByRole("tab", { name: /^Overview/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /^概览/ })).toHaveAttribute("aria-selected", "true");
   expect(dependencyReads).toEqual([]);
-  const tradePlan = page.getByRole("tab", { name: "Trade Plan", exact: true });
+  const tradePlan = page.getByRole("tab", { name: "交易计划", exact: true });
   await tradePlan.click();
   const panel = page.getByRole("region", { name: "Plan Dependency Review" });
   await expect(panel.getByText("UNCONFIGURED", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: /^Overview/ }).click();
+  await page.getByRole("tab", { name: /^概览/ }).click();
   await tradePlan.click();
   await expect(panel.getByText("UNCONFIGURED", { exact: true })).toBeVisible();
   expect(dependencyReads).toEqual(["2"]);

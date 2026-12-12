@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from domain.common.enums import EvidenceStance
@@ -110,13 +110,7 @@ class SqlAlchemyEvidenceAssessmentRepository:
         self, evidence_id: str, *, as_of: datetime | None = None
     ) -> tuple[EvidenceAssessment, ...]:
         stmt = select(EvidenceAssessmentRow).where(EvidenceAssessmentRow.evidence_id == evidence_id)
-        if as_of is not None:
-            stmt = stmt.where(EvidenceAssessmentRow.assessed_at <= dt_to_db(as_of))
-        stmt = stmt.order_by(
-            EvidenceAssessmentRow.assessed_at.asc(),
-            EvidenceAssessmentRow.assessment_id.asc(),
-        )
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+        return self._visible_assessments(stmt, as_of)
 
     def list_for_thesis(
         self,
@@ -128,10 +122,17 @@ class SqlAlchemyEvidenceAssessmentRepository:
         stmt = select(EvidenceAssessmentRow).where(EvidenceAssessmentRow.thesis_id == thesis_id)
         if stance is not None:
             stmt = stmt.where(EvidenceAssessmentRow.stance == stance.value)
+        return self._visible_assessments(stmt, as_of)
+
+    def _visible_assessments(
+        self, stmt: Select[tuple[EvidenceAssessmentRow]], as_of: datetime | None,
+    ) -> tuple[EvidenceAssessment, ...]:
         if as_of is not None:
-            stmt = stmt.where(EvidenceAssessmentRow.assessed_at <= dt_to_db(as_of))
-        stmt = stmt.order_by(
-            EvidenceAssessmentRow.assessed_at.asc(),
-            EvidenceAssessmentRow.assessment_id.asc(),
+            stmt = stmt.where(
+                func.julianday(EvidenceAssessmentRow.assessed_at) <= func.julianday(dt_to_db(as_of))
+            )
+        visible = (
+            _to_domain(row) for row in self._session.scalars(stmt)
+            if as_of is None or dt_from_db(row.assessed_at, field_name="assessed_at") <= as_of
         )
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+        return tuple(sorted(visible, key=lambda a: (a.assessed_at, a.assessment_id)))

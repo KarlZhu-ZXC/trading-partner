@@ -16,7 +16,7 @@ from domain.common.enums import AssetType, Market
 from domain.common.values import parse_instrument_id
 from domain.watchlist.enums import WatchlistSource
 
-# These describe valuation/metadata, not missing holdings. Unknown warnings block
+# These preserve the complete set of nonzero holdings. Unknown warnings block
 # reconciliation rather than treating an incomplete account as an empty account.
 _HOLDINGS_SAFE_WARNINGS = {
     "ACCOUNT_AS_OF_FETCH_TIME",
@@ -24,6 +24,7 @@ _HOLDINGS_SAFE_WARNINGS = {
     "ASSET_TYPE_ASSUMED_EQUITY",
     "PRICE_TIME_IS_FETCH_TIME",
     "MOOMOO_CASH_MATCHES_NATIVE_FIELD",
+    "MOOMOO_ZERO_QUANTITY_POSITION_OMITTED",
 }
 
 

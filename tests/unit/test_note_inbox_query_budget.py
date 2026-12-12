@@ -1,7 +1,7 @@
 """Bound inbox SQL without changing identity limits or note/discussion visibility."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -33,7 +33,7 @@ from infrastructure.persistence.orm.operations import (
     ExternalNoteRevisionRow,
 )
 from infrastructure.system.redactor import DefaultSecretRedactor
-from interfaces.console.api import _observation_inbox_payload
+from interfaces.console.observation_api import _observation_inbox_payload
 
 NOW = datetime(2026, 10, 1, tzinfo=UTC)
 
@@ -122,6 +122,29 @@ def test_latest_revision_batch_matches_full_legacy_result_with_two_selects(
         engine.dispose()
 
 
+def test_latest_identity_limit_uses_exact_instants_across_offsets(migrated_sqlite_url):
+    engine = create_engine(migrated_sqlite_url)
+    try:
+        notes = SqlAlchemyExternalNoteRepository(engine)
+        fixture(notes, 3)
+        with engine.begin() as conn:
+            for index, value in enumerate((
+                NOW.astimezone(timezone(timedelta(hours=8))),
+                (NOW + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4))),
+                NOW,
+            )):
+                conn.execute(
+                    ExternalNoteIdentityRow.__table__.update()
+                    .where(ExternalNoteIdentityRow.note_id == f"synthetic_{index}")
+                    .values(last_seen_at=value.isoformat())
+                )
+        # The empty identity still consumes the first slot. Resolve ties by note ID.
+        assert [i.note_id for i, _ in notes.list_latest(2)] == ["synthetic_1"]
+        assert [i.note_id for i, _ in notes.list_latest(3)] == ["synthetic_1", "synthetic_0"]
+    finally:
+        engine.dispose()
+
+
 def test_inbox_compares_only_visible_rows_but_keeps_full_discussion_coverage():
     notes, uow = MagicMock(), MagicMock()
     uow.__enter__.return_value = uow
@@ -164,7 +187,7 @@ def test_inbox_compares_only_visible_rows_but_keeps_full_discussion_coverage():
         )
     )
     values.append((replace(identity, source="OTHER_SOURCE"), revision))
-    notes.list_latest.return_value = tuple(reversed(values))
+    notes.latest_for_identities.return_value = tuple(reversed(values))
     desk = NoteDeskService(notes, lambda: uow, FixedClock(NOW), DefaultSecretRedactor())
     result = desk.inbox(limit=2, observed_after=NOW - timedelta(seconds=6))
     assert [row["note_revision_id"] for row in result["items"]] == ["revision_00", "revision_01"]
@@ -248,7 +271,7 @@ def test_inbox_batch_distinguishes_absent_unreadable_and_future_predecessors():
         NoteCoverage.FULL, NOW, NOW, "PRIVATE", (), (),
         (AttributedNoteBlock(0, NoteSpeakerKind.USER, "USER", "Owner text"),),
     )
-    notes.list_latest.return_value = ((identity, current),)
+    notes.latest_for_identities.return_value = ((identity, current),)
     service = NoteDeskService(notes, lambda: uow, FixedClock(NOW), DefaultSecretRedactor())
     for predecessors, change in (
         ({"note": None}, "NEW_USER_NOTE"),
@@ -265,6 +288,38 @@ def test_inbox_batch_distinguishes_absent_unreadable_and_future_predecessors():
     assert "synthetic private error" not in str(result)
     notes.previous_revision.assert_not_called()
     uow.commit.assert_not_called()
+
+
+def test_processing_failures_read_only_visible_latest_status_without_private_bodies(
+    migrated_sqlite_url,
+):
+    engine = create_engine(migrated_sqlite_url)
+    try:
+        notes = SqlAlchemyExternalNoteRepository(engine)
+        fixture(notes, 40, full_latest=True)
+        for suffix, status, at in (
+            ("0_3", "FAILED", NOW), ("1_1", "FAILED", NOW), ("1_3", "SUCCEEDED", NOW),
+            ("2_3", "FAILED", NOW + timedelta(microseconds=1)),
+        ):
+            notes.append_interpretation(ExternalNoteInterpretation(
+                f"interpretation_{suffix}", f"synthetic_revision_{suffix}", status,
+                "test", "test", "test", "test", "{}", None, at,
+            ))
+        with engine.begin() as conn:
+            conn.execute(ExternalNoteRevisionRow.__table__.update().values(blocks_json="unreadable"))
+        statements = []
+        event.listen(engine, "before_cursor_execute", lambda c, cur, stmt, p, ctx, many:
+                     statements.append(stmt.lower()))
+        failures, bounded = notes.latest_processing_failures(limit=500, as_of=NOW)
+        assert not bounded and [(f.note_revision_id, f.failed_at) for f in failures] == [
+            ("synthetic_revision_0_3", NOW),
+        ]
+        assert len(statements) == 2 and all(s.lstrip().startswith("select") for s in statements)
+        private_columns = ("blocks_json", "full_body", "payload_json")
+        assert all(column not in sql for sql in statements for column in private_columns)
+        assert notes.latest_processing_failures(limit=1, as_of=NOW) == ((), True)
+    finally:
+        engine.dispose()
 
 
 def test_journal_inbox_batches_exact_interpretations_and_review_revisions(migrated_sqlite_url):
@@ -350,13 +405,13 @@ def test_browse_reaches_older_notes_and_searches_latest_titles_without_loading_a
             connection.execute(update(ExternalNoteRevisionRow).where(
                 ExternalNoteRevisionRow.note_revision_id == "synthetic_revision_0_3"
             ).values(blocks_json="unreadable"))
-        page, more = repository.browse_latest(
+        page, more, snapshot = repository.browse_latest(
             limit=30, offset=480, query="", observed_through=NOW,
         )
         assert len(page) == 25 and not more
         assert page[-1][1].note_revision_id == "synthetic_revision_504_3"
         for query in ("100%", "THINKING", "us:synm", "clmain", "nymeX.CLMAIN"):
-            found, more = repository.browse_latest(
+            found, more, _ = repository.browse_latest(
                 limit=30, offset=0, query=query, observed_through=NOW,
             )
             assert [revision.note_revision_id for _, revision in found] == [
@@ -368,6 +423,66 @@ def test_browse_reaches_older_notes_and_searches_latest_titles_without_loading_a
         assert match["related_provider_codes"] == ("NYMEX.CLmain",)
         assert repository.browse_latest(
             limit=30, offset=510, query="", observed_through=NOW,
-        ) == ((), False)
+        ) == ((), False, snapshot)
     finally:
         engine.dispose()
+
+
+def test_archive_snapshot_rejects_shifted_pages_and_only_reads_revision_ids(migrated_sqlite_url):
+    from domain.common.errors import DataContractError
+
+    engine = create_engine(migrated_sqlite_url)
+    try:
+        repo = SqlAlchemyExternalNoteRepository(engine)
+        fixture(repo, 3)
+        desk = NoteDeskService(repo, MagicMock(), FixedClock(NOW), DefaultSecretRedactor())
+        first = desk.browse(limit=1)
+        next_page = desk.browse(limit=1, offset=1, snapshot=first["snapshot"])
+        assert next_page["items"][0]["note_id"] == "synthetic_1"
+        original = repo.latest_revision("synthetic_2")
+        repo.append_revision(replace(original, version=4, source_revision_key="4",
+                                     observed_at=NOW, note_revision_id="top_revision"))
+        with pytest.raises(DataContractError, match="Reload the first page"):
+            desk.browse(limit=1, offset=1, snapshot=first["snapshot"])
+        assert desk.browse(limit=1)["items"][0]["note_revision_id"] == "top_revision"
+
+        statements = []
+        event.listen(engine, "before_cursor_execute",
+                     lambda conn, cur, stmt, params, ctx, many: statements.append(stmt))
+        assert repo.visible_revision_ids("synthetic_2", observed_through=NOW, limit=2) == (
+            "top_revision", "synthetic_revision_2_3",
+        )
+        assert len(statements) == 1
+        assert all(field not in statements[0] for field in ("full_body", "blocks_json", "summary"))
+    finally:
+        engine.dispose()
+
+
+def test_archive_cache_respects_future_observations_and_external_commit(migrated_sqlite_url):
+    engine = create_engine(migrated_sqlite_url)
+    other = create_engine(migrated_sqlite_url)
+    try:
+        repo = SqlAlchemyExternalNoteRepository(engine)
+        fixture(repo, 3)
+        now = NOW
+        def page(when):
+            return repo.browse_latest(limit=3, offset=0, query="", observed_through=when)
+        original = repo.latest_revision("synthetic_2")
+        later = now + timedelta(microseconds=1)
+        SqlAlchemyExternalNoteRepository(other).append_revision(replace(
+            original, note_revision_id="future", version=4, observed_at=later,
+            source_revision_key="future",
+        ))
+        before = page(now)
+        assert page(now) == before
+        after = page(later)
+        assert after[2] != before[2] and after[0][0][1].note_revision_id == "future"
+        assert page(now) == before
+        SqlAlchemyExternalNoteRepository(other).append_revision(replace(
+            original, note_revision_id="changed", version=5, observed_at=now,
+            source_revision_key="5",
+        ))
+        assert page(now)[2] != before[2]
+    finally:
+        engine.dispose()
+        other.dispose()

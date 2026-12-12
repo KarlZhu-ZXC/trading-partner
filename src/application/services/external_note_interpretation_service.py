@@ -170,6 +170,8 @@ class ExternalNoteInterpretationService:
         id_generator: IdGenerator,
         timeout_seconds: float = 300.0,
         reasoning_effort: ModelReasoningEffort | Literal["provider_default"] = "max",
+        max_output_tokens: int = 5000,
+        replay_failed_tool_call: bool = True,
         fallback: ExternalNoteInterpretationService | None = None,
     ) -> None:
         if reasoning_effort not in {"low", "medium", "high", "xhigh", "max", "provider_default"}:
@@ -181,6 +183,8 @@ class ExternalNoteInterpretationService:
         self._clock = clock
         self._ids = id_generator
         self._timeout_seconds = max(1.0, min(timeout_seconds, 300.0))
+        self._max_output_tokens = max_output_tokens
+        self._replay_failed_tool_call = replay_failed_tool_call
         self._fallback = fallback
 
     async def analyze(
@@ -244,7 +248,7 @@ class ExternalNoteInterpretationService:
             reasoning_effort=(
                 None if self._reasoning_effort == "provider_default" else self._reasoning_effort
             ),
-            max_output_tokens=5000,
+            max_output_tokens=self._max_output_tokens,
             native_web_search=False,
         )
         try:
@@ -255,6 +259,10 @@ class ExternalNoteInterpretationService:
                 candidate = request
                 response = ModelResponse()
                 if attempt == 1:
+                    instruction = _repair_instruction(validation_error)
+                    if not repair_context and validation_error is not None:
+                        hints = json.dumps(_validation_hint(validation_error), ensure_ascii=False)
+                        instruction += f"\nvalidation: {hints}"
                     candidate = replace(
                         request,
                         messages=(
@@ -262,7 +270,7 @@ class ExternalNoteInterpretationService:
                             *repair_context,
                             {
                                 "role": "user",
-                                "content": _repair_instruction(validation_error),
+                                "content": instruction,
                             },
                         ),
                     )
@@ -276,7 +284,9 @@ class ExternalNoteInterpretationService:
                     break
                 except (ValidationError, TypeError, ValueError) as error:
                     validation_error = error
-                    if response.tool_calls:
+                    # Some thinking endpoints require the original private reasoning
+                    # when replaying a tool call. Repair from the source instead.
+                    if self._replay_failed_tool_call and response.tool_calls:
                         call = response.tool_calls[0]
                         repair_context = (
                             ModelMessage(

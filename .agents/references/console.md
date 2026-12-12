@@ -52,7 +52,20 @@ they do not already cover.
 
 ## Console design-system implementation
 
-The Console uses `console/app/tokens.css` for navy/cyan dark and light themes.
+The Console uses `console/app/tokens.css` for the **Private Wealth Studio** light/dark
+themes (light default: ivory-parchment `#FAF8F4` canvas, warm sand `#F2EFE7` sidebar,
+white elevated cards, deep forest green `#163A32` accent, serif display headings via
+`--font-display`, tabular monospace figures, 12px panel / 8px control radii, moderate
+density; dark: deep pine `#0D1311` canvas with `#73BFA6` jade accent). Both themes must
+preserve >= 4.5:1 WCAG AA contrast for `--ink`, `--muted`, and `--dim` on `--canvas` and
+`--panel`.
+
+Desktop navigation starts expanded with three-tier semantic grouping — **Core Workspace**
+(Notes, Journal, Research, Portfolio), **Analysis & Signals** (Charts, Monitors, Catalyst
+Agenda) + **Discipline** (Playbook, Trade Retro, Scorecards), and bottom-grounded
+**System** (System, Capabilities) — and persists desktop collapse state via
+`trading-partner-sidebar-collapsed`. Narrow viewports (`<= 1100px`) use a closed drawer.
+
 Ordinary controls must come from `console/app/components/ui/`; `components/ui.tsx`
 is a compatibility export, not a second visual implementation. Page CSS Modules own
 layout and domain content, never a competing button/input/select/status skin. Add

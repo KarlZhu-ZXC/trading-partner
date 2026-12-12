@@ -25,7 +25,7 @@ from application.dto.trade_retro import (
     RetroReviewReference,
 )
 from bootstrap import ApplicationContainer
-from domain.common.errors import TradingPartnerError
+from domain.common.errors import DataContractError, TradingPartnerError
 from interfaces.console._shared import preview_response
 from interfaces.shared.durable_reads import run_sync_read
 
@@ -495,13 +495,14 @@ async def note_desk(
     request: Request,
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    snapshot: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ) -> JSONResponse:
-    container = cast(ApplicationContainer, request.app.state.container)
-    data = await asyncio.to_thread(container.services.note_desk.browse, limit=limit, offset=offset)
-    return JSONResponse({"data": jsonable_encoder(data)}, headers={"Cache-Control": "no-store"})
+    body = NoteSearchRequest(limit=limit, offset=offset, snapshot=snapshot)
+    return await search_notes(request, body)
 
 
 class NoteSearchRequest(BaseModel):
+    snapshot: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     model_config = ConfigDict(extra="forbid")
     query: str = Field(default="", max_length=200)
     offset: int = Field(default=0, ge=0)
@@ -512,7 +513,10 @@ class NoteSearchRequest(BaseModel):
 async def search_notes(request: Request, body: NoteSearchRequest) -> JSONResponse:
     # Read-only POST keeps private title searches out of URLs/access logs.
     container = cast(ApplicationContainer, request.app.state.container)
-    data = await asyncio.to_thread(container.services.note_desk.browse, **body.model_dump())
+    try:
+        data = await asyncio.to_thread(container.services.note_desk.browse, **body.model_dump())
+    except DataContractError:
+        raise HTTPException(409, "Saved notes changed. Reload the first page.") from None
     return JSONResponse({"data": jsonable_encoder(data)}, headers={"Cache-Control": "no-store"})
 
 

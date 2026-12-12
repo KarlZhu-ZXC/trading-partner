@@ -229,7 +229,7 @@ async def test_discovery_covers_all_109_exact_operations_without_invoking_servic
     server = create_mcp_server(container)
     container.services.reset_mock()
     descriptors = registry.operation_descriptors()
-    assert len(descriptors) == 110
+    assert len(descriptors) == 111
     for descriptor in descriptors:
         arguments = {"tool": descriptor.capability}
         if descriptor.operation is not None:
@@ -626,7 +626,7 @@ async def test_console_catalog_lists_all_merged_query_operations() -> None:
     tools = registry.list_tools()
     catalog = {item["name"]: item for item in capability_catalog(tools, registry.policies)}
     assert "capability_discover" not in catalog
-    for name, count in (("research_get", 11), ("portfolio_get", 16), ("us_get_facts", 10)):
+    for name, count in (("research_get", 11), ("portfolio_get", 17), ("us_get_facts", 10)):
         expected = {
             descriptor.operation
             for descriptor in registry.operation_descriptors()
@@ -869,7 +869,7 @@ async def test_system_health_discloses_the_active_surface_profile() -> None:
         },
         "mcp_surface_profile": "mcp_vnext_shadow",
         "public_tool_count": len(PUBLIC_TOOL_NAMES),
-        "surface_schema_version": "mcp-vnext-shadow-v19",
+        "surface_schema_version": "mcp-vnext-shadow-v20",
         "attention_summary": {
             "generated_at": "2026-08-17T12:00:00+00:00",
             "basis": "materialized_review_items",

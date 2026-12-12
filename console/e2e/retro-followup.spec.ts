@@ -302,7 +302,7 @@ test("action history retries the same cutoff and keeps the previous page and dra
 test("Retro coverage stays unknown and linking a question needs an explicit review save", async ({ page }) => {
   const writes = await mock(page);
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   const coverage = page.getByRole("region", { name: "Retro Coverage Basis" });
   await coverage.getByText("Coverage and Timing", { exact: true }).click();
   await expect(coverage.getByRole("row", { name: "Trades with one active pre-period Plan match Unknown" })).toBeVisible();
@@ -324,7 +324,7 @@ test("Retro coverage stays unknown and linking a question needs an explicit revi
 test("no-follow-up requires rationale and source handoff only opens an editable question draft", async ({ page }) => {
   const writes = await mock(page);
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("NO_PRETRADE_PLAN disposition").selectOption("ACCEPTED");
   await page.getByLabel("Follow-Up Choice").selectOption("NO_FOLLOWUP");
   await page.getByRole("button", { name: "Append Review Revision" }).click();
@@ -360,7 +360,7 @@ test("follow-up next step explains changed versions without claiming completion 
 test("lost save response opens the original saved review even after a newer version", async ({ page }) => {
   const writes = await mock(page, undefined, "committed");
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("Synthetic recovery rationale");
   await page.getByLabel("NO_PRETRADE_PLAN disposition").selectOption("DISPUTED");
   await page.getByLabel("NO_PRETRADE_PLAN note").fill("Original disposition rationale");
@@ -396,7 +396,7 @@ test("lost save response opens the original saved review even after a newer vers
 test("a successful response for a different review request requires the original receipt", async ({ page }) => {
   const writes = await mock(page, undefined, "mismatched_success");
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("Synthetic original rationale");
   await page.getByRole("button", { name: "Append Review Revision" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Recovered the original receipt" })).toBeVisible();
@@ -406,7 +406,7 @@ test("a successful response for a different review request requires the original
 test("unconfirmed save retries only the frozen original request after explicit selection", async ({ page }) => {
   const writes = await mock(page, undefined, "not_committed");
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("Do not change this submitted draft");
   await page.getByRole("button", { name: "Append Review Revision" }).click();
   await expect(page.getByText("Save not confirmed yet. Check again or retry the original review with its same request key.")).toBeVisible();
@@ -424,7 +424,7 @@ test("unconfirmed save retries only the frozen original request after explicit s
 test("version conflict preserves edits and requires explicit comparison before a new save", async ({ page }) => {
   const writes = await mock(page, undefined, "conflict");
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("My unsaved rationale");
   await page.getByLabel("Action Items").fill("My planned follow-up");
   await page.getByRole("button", { name: "Append Review Revision" }).click();
@@ -446,13 +446,13 @@ test("navigation and partial question proposal preserve the unsubmitted Retro dr
   await page.setViewportSize({ width: 390, height: 844 });
   const writes = await mock(page);
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("Retain while I investigate");
   await page.getByLabel("Subject for New Question").selectOption(RESEARCH_SAMPLE);
   await page.getByRole("link", { name: "Prepare Question from Finding" }).click();
   await page.getByRole("button", { name: "Use Retro Finding in Question Draft" }).click();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.getByRole("region", { name: "create research question" }).getByRole("button", { name: "Propose Candidate" }).click();
+  await page.getByRole("region", { name: "create research question" }).getByRole("button", { name: "提交提议" }).click();
   await expect(page.getByText("Candidate proposal created. Review it in Pending Candidates before confirmation.")).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ tool_name: "research_judgment_propose" });
@@ -466,7 +466,7 @@ test("navigation and partial question proposal preserve the unsubmitted Retro dr
 test("reload of an unresolved submission reads the receipt and never replays the POST", async ({ page }) => {
   const writes = await mock(page, undefined, "receipt_unavailable");
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("Persist my exact submitted request");
   await page.getByRole("button", { name: "Append Review Revision" }).click();
   await expect(page.getByText(/Receipt read unavailable/)).toBeVisible();
@@ -480,7 +480,7 @@ for (const theme of ["light", "dark"]) test(`populated review is usable by keybo
   await page.addInitScript(value => localStorage.setItem("trading-partner-theme", value), theme);
   const writes = await mock(page);
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  const open = page.getByRole("button", { name: "Review Findings", exact: true });
+  const open = page.getByRole("button", { name: "复查发现", exact: true });
   await open.focus(); await page.keyboard.press("Enter");
   await expect(page.getByLabel("Review Note")).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -513,7 +513,7 @@ test("later reviews open in place and preserve the current draft without writes"
   const writes = await mock(page, { coverage: "COMPLETE", due_count: 1, resolved_due_count: 0,
     rows: [{ finding_key: FINDING, title: "Current finding", finding_code: finding.code, instrument_id: finding.instrument_id, state: "DUE", later_similar_runs: ["retro_later"] }], warning_codes: [] });
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
-  await page.getByRole("button", { name: "Review Findings", exact: true }).click();
+  await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("Review Note").fill("Keep my current interpretation");
   const entry = page.getByText("Inspect Historical Review · retro_later", { exact: true });
   await entry.click();

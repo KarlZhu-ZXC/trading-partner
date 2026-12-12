@@ -1,7 +1,7 @@
 import { Button, LinkButton, Input, Textarea, IconButton, MenuItem, SortButton } from "./ui/controls";
 import patternStyles from "./ui/patterns.module.css";
 export { CardTrigger, CardLink, Button, LinkButton, IconButton, TextLink, Input, Select, Textarea, DateRange, FilterBar, FilterChip, Tag, Table, SelectableRow } from "./ui/controls";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronsUpDown, EllipsisVertical } from "lucide-react";
 
 export type PageActionItem = {
@@ -193,6 +193,10 @@ export function MetricTile({
 }
 
 type DialogProps = {
+  wide?: boolean;
+  returnFocusRef?: { readonly current: HTMLElement | null };
+  closeLabel?: string;
+  busyLabel?: string;
   open: boolean;
   title: string;
   description?: ReactNode;
@@ -217,6 +221,10 @@ export function ConfirmationDialog({
   title,
   description,
   children,
+  wide = false,
+  returnFocusRef,
+  closeLabel = "Close Dialog",
+  busyLabel,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   busy = false,
@@ -228,44 +236,50 @@ export function ConfirmationDialog({
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const onCancelRef = useRef(onCancel);
+  const cancel = useRef({ onCancel, busy, cancelDisabled });
+  useLayoutEffect(() => {
+    cancel.current = { onCancel, busy, cancelDisabled };
+  }, [onCancel, busy, cancelDisabled]);
 
-  useEffect(() => {
-    onCancelRef.current = onCancel;
-  }, [onCancel]);
-
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
+  // A pending receipt or a validation retry must not reopen the focus trap.
+  useLayoutEffect(() => {
+    const panel = dialogRef.current;
+    if (!open || !panel) return;
+    const previous = returnFocusRef?.current ?? document.activeElement as HTMLElement | null;
+    (panel.querySelector<HTMLElement>("[data-dialog-initial]") ?? panel).focus({ preventScroll: true });
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !busy && !cancelDisabled) onCancelRef.current();
-      if (event.key === "Tab" && dialogRef.current) {
-        const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary[tabindex]'
-        )).filter((element) => element.getClientRects().length > 0);
-        if (focusable.length === 0) {
-          event.preventDefault();
-          dialogRef.current.focus();
-          return;
-        }
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      const layers = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (layers[layers.length - 1] !== panel) return;
+      if (event.key === "Escape" && !cancel.current.busy && !cancel.current.cancelDisabled) {
+        event.preventDefault();
+        cancel.current.onCancel();
+      }
+      if (event.key === "Tab") {
+        const focusable = Array.from(panel.querySelectorAll<HTMLElement>(
+          'button,input,select,textarea,a[href],summary,[tabindex]'
+        )).filter(element => element.tabIndex >= 0 && !element.matches(":disabled")
+          && !element.closest("[inert]") && element.getClientRects().length > 0);
         const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+        const last = focusable.at(-1);
+        const outside = !focusable.includes(document.activeElement as HTMLElement);
+        if (outside || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
           event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
+          ((event.shiftKey ? last : first) ?? panel).focus();
         }
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      previous?.focus?.();
+      // Closing a discard prompt may also remove its parent editor in this commit.
+      queueMicrotask(() => {
+        const remaining = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+        const top = remaining[remaining.length - 1];
+        if (previous?.isConnected && (!top || top.contains(previous))) previous?.focus?.();
+      });
     };
-  }, [busy, cancelDisabled, open]);
+  }, [open, returnFocusRef]);
 
   if (!open) return null;
   return (
@@ -273,6 +287,7 @@ export function ConfirmationDialog({
       <div
         ref={dialogRef}
         className="dialog-panel"
+        data-wide={wide || undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -281,13 +296,15 @@ export function ConfirmationDialog({
       >
         <header className="dialog-header">
           <h2 id={titleId}>{title}</h2>
-          <IconButton onClick={onCancel} disabled={busy || cancelDisabled} aria-label="Close Dialog">×</IconButton>
+          <IconButton onClick={onCancel} disabled={busy || cancelDisabled} aria-label={closeLabel}>×</IconButton>
         </header>
-        {description && <p id={descriptionId} className="dialog-description">{description}</p>}
-        {children}
+        <div className="dialog-scroll">
+          {description && <p id={descriptionId} className="dialog-description">{description}</p>}
+          {children}
+        </div>
         <div className="dialog-actions">
-          <Button onClick={onCancel} disabled={busy || cancelDisabled}>{cancelLabel}</Button>
-          <Button variant={tone === "warning" ? "danger" : "primary"} onClick={onConfirm} busy={busy}>{confirmLabel}</Button>
+          <Button wrap onClick={onCancel} disabled={busy || cancelDisabled}>{cancelLabel}</Button>
+          <Button wrap variant={tone === "warning" ? "danger" : "primary"} onClick={onConfirm} busy={busy} busyLabel={busyLabel}>{confirmLabel}</Button>
         </div>
       </div>
     </div>
@@ -362,7 +379,7 @@ export function TextInputDialog({
     >
       <form className="dialog-form" onSubmit={submit}>
         <label htmlFor={labelId}><span>{required && <b className="required-mark" aria-hidden="true">*</b>}{label}</span>
-          {multiline ? <Textarea id={labelId} required={required} aria-required={required || undefined} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} rows={5} autoFocus /> : <Input id={labelId} required={required} aria-required={required || undefined} type={inputType} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoFocus />}
+          {multiline ? <Textarea id={labelId} required={required} aria-required={required || undefined} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} rows={5} data-dialog-initial /> : <Input id={labelId} required={required} aria-required={required || undefined} type={inputType} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} data-dialog-initial />}
         </label>
         {helperText && <small className="dialog-helper">{helperText}</small>}
         <ErrorNote role="alert">{error ?? localError}</ErrorNote>
@@ -419,6 +436,34 @@ export function HorizontalTabs<T extends string>({
   panelIdPrefix: string;
   className?: string;
 }) {
+  const strip = useRef<HTMLElement>(null);
+  const previous = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const selected = strip.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    const prior = previous.current;
+    previous.current = selected ?? null;
+    // Keep a deep-linked selection visible without moving the page vertically.
+    const nav = strip.current;
+    if (selected && nav && nav.scrollWidth > nav.clientWidth) {
+      const bounds = nav.getBoundingClientRect();
+      const tab = selected.getBoundingClientRect();
+      if (tab.right > bounds.right) nav.scrollLeft += tab.right - bounds.right;
+      else if (tab.left < bounds.left) nav.scrollLeft -= bounds.left - tab.left;
+    }
+    const indicator = selected?.querySelector<HTMLElement>("[data-indicator]");
+    if (!selected || !indicator || !prior?.isConnected || selected === prior ||
+        document.documentElement.dataset.motion === "reduced" ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const start = prior.getBoundingClientRect();
+    const end = selected.getBoundingClientRect();
+    if (!end.width || !start.width || Math.abs(start.top - end.top) > 2) return;
+    const motion = indicator.animate([
+      { transform: "translateX(" + (start.x - end.x) + "px) scaleX(" + start.width / end.width + ")" },
+      { transform: "none" },
+    ], { duration: 190, easing: "cubic-bezier(.2,.75,.25,1)" });
+    return () => motion.cancel();
+  }, [value]);
+
   function move(event: KeyboardEvent<HTMLButtonElement>, current: T) {
     const index = items.findIndex((item) => item.id === current);
     let nextIndex: number;
@@ -433,7 +478,7 @@ export function HorizontalTabs<T extends string>({
     document.getElementById(`${idPrefix}-${next.id}`)?.focus();
   }
 
-  return <nav className={`${patternStyles.tabs} horizontal-tabs ${className}`.trim()} aria-label={ariaLabel} role="tablist">{items.map((item) => <button id={`${idPrefix}-${item.id}`} key={item.id} className={`${value === item.id ? "selected" : ""}${item.attention ? " attention" : ""}`} type="button" role="tab" aria-selected={value === item.id} aria-controls={`${panelIdPrefix}-${item.id}`} tabIndex={value === item.id ? 0 : -1} onKeyDown={(event) => move(event, item.id)} onClick={() => onChange(item.id)}><span>{item.label}</span>{item.suffix}</button>)}</nav>;
+  return <nav ref={strip} className={`${patternStyles.tabs} horizontal-tabs ${className}`.trim()} aria-label={ariaLabel} role="tablist">{items.map((item) => <button id={`${idPrefix}-${item.id}`} key={item.id} className={`${value === item.id ? "selected" : ""}${item.attention ? " attention" : ""}`} type="button" role="tab" aria-selected={value === item.id} aria-controls={`${panelIdPrefix}-${item.id}`} tabIndex={value === item.id ? 0 : -1} onKeyDown={(event) => move(event, item.id)} onClick={() => onChange(item.id)}><span>{item.label}</span>{item.suffix}{item.id === value && <span className={patternStyles.indicator} data-indicator="" aria-hidden="true" />}</button>)}</nav>;
 }
 
 export function SectionHeader({ title, subtitle, kicker, action }: { title?: string; subtitle?: string; kicker?: string; action?: ReactNode }) {
@@ -485,9 +530,11 @@ export function DescriptionList({
 
 export function Badge({
   value,
+  display,
   tone: toneOverride,
 }: {
   value: string | null | undefined;
+  display?: string;
   tone?: "good" | "warn" | "bad" | "neutral";
 }) {
   const label = value ?? "UNKNOWN";
@@ -501,7 +548,7 @@ export function Badge({
         ? "bad"
         : "neutral";
   const tone = toneOverride ?? inferredTone;
-  return <span className={`${patternStyles.badge} ${patternStyles[tone]} badge ${tone}`}>{label}</span>;
+  return <span className={`${patternStyles.badge} ${patternStyles[tone]} badge ${tone}`}>{display ?? label}</span>;
 }
 
 export function RefreshButton({
@@ -591,15 +638,7 @@ export function formatBytes(value: unknown): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-export function formatDecimal(value: unknown, maximumFractionDigits = 2): string {
-  if (value === null || value === undefined || value === "") return "—";
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return String(value);
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits,
-  }).format(numeric);
-}
+export { formatDecimal } from "../lib/financial-format";
 
 export function shortId(value: unknown): string {
   if (typeof value !== "string") return "—";

@@ -1,5 +1,5 @@
 
-.root { display:grid; gap:16px; }
+.root { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:var(--space-4); }
 .root :global(.notes-review-baseline) { display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface-subtle); }
 .root :global(.journal-current-view) { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }.root :global(.journal-current-view > div) { min-width:0; padding:11px; border:1px solid var(--line); background:var(--surface-subtle); }.root :global(.journal-current-view span),.root :global(.journal-current-view p) { color:var(--muted); font-size:var(--text-body); }.root :global(.journal-current-view strong) { display:block; margin:6px 0; color:var(--ink); font-size:var(--text-body); overflow-wrap:anywhere; }.root :global(.journal-current-view p) { margin:0; line-height:1.5; }
 .root :global(.journal-panel-stack) { display:grid; gap:14px; }
@@ -165,8 +165,8 @@
 @media (max-width:700px) {.root :global(.cycle-status-guide > span:last-child) { border-bottom:0; } }
 @media (max-width:700px) {.root :global(.journal-review-progress) { grid-template-columns:1fr; } }
 @media (max-width:700px) {.root :global(.journal-subject-context p),.root :global(.journal-subject-context .mono) { display:none; } }
-@media (max-width:700px) { .root > :global(.horizontal-tabs) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); overflow:visible; } }
-@media (max-width:700px) {.root > :global(.horizontal-tabs button) { min-width:0; } }
+@container workspace (max-width:720px) { .root > :global(.horizontal-tabs) { display:flex; min-width:0; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:thin; } }
+@container workspace (max-width:720px) { .root > :global(.horizontal-tabs button) { flex:0 0 auto; } }
 @media (max-width:700px) {.root > :global(.horizontal-tabs .horizontal-tab-count) { display:none; } }
 @media (max-width:900px) { .root :global(.journal-current-view) { grid-template-columns:1fr 1fr; } }
 @media (max-width:560px) { .root :global(.journal-current-view) { grid-template-columns:1fr; } }
@@ -233,4 +233,31 @@
 @media (max-width:700px) {
   .root :global(.journal-result-grid.cycle-metrics) { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .root :global(.journal-result-grid.cycle-metrics > span:last-child) { grid-column:1/-1; }
+}
+
+.root .filters { grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); align-items:start; }
+.root .filters > :last-child { align-self:end; }
+@container workspace (min-width:760px) and (max-width:1380px) {
+  .root .filters:has(> :nth-child(7)) { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .root .filters:has(> :nth-child(9)) { grid-template-columns:repeat(5,minmax(0,1fr)); }
+}
+.root :global(.journal-current-view > div) { border-radius:var(--radius-control); padding:var(--space-3); }
+.root :global(.journal-current-view p) { line-height:1.65; }
+.root :global(.journal-capture-form) { gap:var(--space-4); grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+.root :global(.journal-capture-form > *) { min-width:0; }
+.root :global(.journal-capture-form .confirmation-facts) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.root :global(.journal-capture-form .confirmation-facts > span) { border-radius:var(--radius-control); min-width:0; align-content:start; overflow-wrap:anywhere; }
+.root :global(.journal-capture-form .journal-plan-link) { display:flex; gap:var(--space-2); align-items:center; }
+.root :global(.journal-capture-form .journal-plan-link input) { width:auto; }
+.root :global(.journal-capture-form textarea) { line-height:1.7; min-height:118px; }
+.root :global(.journal-capture-form .inline-error) { overflow-wrap:anywhere; }
+@container workspace (max-width:600px) {
+  .root .filters { grid-template-columns:repeat(2,minmax(0,1fr)); padding:var(--space-3); gap:var(--space-2); }
+}
+@media (max-width:600px) {
+  .root :global(.journal-capture-form) { grid-template-columns:minmax(0,1fr); gap:var(--space-3); }
+}
+@media (max-width:360px) {
+  .root .filters { grid-template-columns:minmax(0,1fr); }
+  .root :global(.journal-capture-form .confirmation-facts) { grid-template-columns:minmax(0,1fr); }
 }

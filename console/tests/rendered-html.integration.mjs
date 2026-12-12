@@ -68,30 +68,31 @@ test("server-renders the local control room", async () => {
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
   assert.match(html, /Trading Partner/);
-  assert.match(html, /Notes/);
-  assert.match(html, /<html data-theme="light" lang="en"/);
-  assert.match(html, /Loopback only/);
+  assert.match(html, /笔记/);
+  assert.match(html, /<html data-theme="light" lang="zh-CN"/);
+  assert.match(html, /仅限本机/);
   assert.match(html, /data-theme="light"/);
   assert.match(html, /Theme/);
   assert.match(html, /Light/);
   assert.match(html, /Dark/);
-  assert.match(html, /Notes/);
-  assert.match(html, /Capabilities/);
+  assert.match(html, /笔记/);
+  assert.match(html, /工具箱/);
   assert.doesNotMatch(html, /aria-label="Copilot Rail"/);
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 
 test("renders all primary local-console routes", async () => {
   for (const [route, heading] of [
-    ["/monitors", "Monitors"],
-    ["/decision-workbench", "Journal"],
-    ["/research", "Research"],
-    ["/agenda", "Catalyst Agenda"],
-    ["/scorecards", "Scorecards"],
-    ["/capabilities", "Capabilities"],
-    ["/portfolio", "Portfolio"],
-    ["/retro", "Journal"],
-    ["/operations", "Operations"],
+    ["/instrument", "标的工作区"],
+    ["/monitors", "监控"],
+    ["/decision-workbench", "日志"],
+    ["/research", "研究档案"],
+    ["/agenda", "事件日历"],
+    ["/scorecards", "评分卡"],
+    ["/capabilities", "工具箱"],
+    ["/portfolio", "投资组合"],
+    ["/retro", "日志"],
+    ["/operations", "系统"],
   ]) {
     const response = await render(route);
     assert.equal(response.status, 200);
@@ -104,5 +105,5 @@ test("legacy Chat route redirects to the shared Copilot Rail", async () => {
   assert.equal(response.status, 200);
   assert.match(response.url, /\/?\?agent=open$/);
   const html = await response.text();
-  assert.match(html, /Notes/);
+  assert.match(html, /笔记/);
 });

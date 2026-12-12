@@ -42,7 +42,7 @@ from application.dto.tool_envelope import (
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import exception_envelope
+from application.services._router_envelope_support import ToolResponses
 from application.services.a_share_capital_service import AShareCapitalService
 from application.services.a_share_company_operating_metrics_service import (
     AShareCompanyOperatingMetricsService,
@@ -61,7 +61,6 @@ from application.services.research_report_search_service import (
 )
 from domain.common.enums import Freshness, Market, ReliabilityLevel, SourceRole
 from domain.common.errors import TradingPartnerError
-from domain.common.ids import EntityIdPrefix
 from domain.instruments.models import Instrument
 
 T = TypeVar("T")
@@ -164,8 +163,7 @@ class AShareToolCoordinator:
     ) -> None:
         self._instrument_access = instrument_access
         self._clock = clock
-        self._id_generator = id_generator
-        self._secret_redactor = secret_redactor
+        self._responses = ToolResponses(clock, id_generator, secret_redactor, Market.A_SHARE)
         self._snapshot_service = snapshot_service
         self._market_structure_service = market_structure_service
         self._capital_service = capital_service
@@ -179,22 +177,20 @@ class AShareToolCoordinator:
     async def get_snapshot(
         self, request: AShareGetSnapshotInput
     ) -> ToolEnvelope[AShareCompositeSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_required(request.instrument_id, as_of=effective_as_of)
             result = await self._snapshot_service.get_snapshot(
                 instrument, effective_as_of, request.detail
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_financial_statements(
         self, request: AShareGetFinancialStatementsInput
     ) -> ToolEnvelope[AShareFinancialStatementsDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_required(request.instrument_id, as_of=effective_as_of)
             result = await self._snapshot_service.get_financial_statements(
@@ -204,16 +200,14 @@ class AShareToolCoordinator:
                 periods=request.periods,
                 metric_codes=request.metric_codes,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_industry_cycle(
         self, request: AShareGetIndustryCycleInput
     ) -> ToolEnvelope[IndustryCycleSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             result = await self._industry_cycle_service.get_hog_cycle(
                 lookback_months=request.lookback_months,
@@ -223,16 +217,14 @@ class AShareToolCoordinator:
                 offset=request.offset,
                 limit=request.limit,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_company_operating_metrics(
         self, request: AShareGetCompanyOperatingMetricsInput
     ) -> ToolEnvelope[CompanyOperatingMetricsSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_required(request.instrument_id, as_of=effective_as_of)
             result = await self._company_operating_metrics_service.get_company_operating_metrics(
@@ -242,16 +234,14 @@ class AShareToolCoordinator:
                 metric_codes=request.metric_codes,
                 as_of=effective_as_of,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_market_structure(
         self, request: AShareGetMarketStructureInput
     ) -> ToolEnvelope[AShareMarketStructureSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_optional(request.instrument_id, as_of=effective_as_of)
             result = await self._market_structure_service.get(
@@ -271,16 +261,14 @@ class AShareToolCoordinator:
                 tick_limit=request.tick_limit,
                 as_of=effective_as_of,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_capital_snapshot(
         self, request: AShareGetCapitalSnapshotInput
     ) -> ToolEnvelope[AShareCapitalSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_optional(request.instrument_id, as_of=effective_as_of)
             result = await self._capital_service.get(
@@ -290,32 +278,28 @@ class AShareToolCoordinator:
                 end=request.end,
                 as_of=effective_as_of,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_limit_up_context(
         self, request: AShareGetLimitUpContextInput
     ) -> ToolEnvelope[AShareLimitUpContextProductDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             result = await self._limit_up_service.get(
                 trade_date=request.trade_date,
                 pools=request.pools,
                 as_of=effective_as_of,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_sentiment_snapshot(
         self, request: AShareGetSentimentSnapshotInput
     ) -> ToolEnvelope[AShareSentimentSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_optional(request.instrument_id, as_of=effective_as_of)
             result = await self._sentiment_service.get(
@@ -324,16 +308,14 @@ class AShareToolCoordinator:
                 trade_date=request.trade_date,
                 as_of=effective_as_of,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_etf_option_snapshot(
         self, request: AShareGetEtfOptionSnapshotInput
     ) -> ToolEnvelope[EtfOptionSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             underlying = await self._resolve_required(
                 request.underlying_instrument_id, as_of=effective_as_of
@@ -345,16 +327,14 @@ class AShareToolCoordinator:
                 strike_count_each_side=request.strike_count_each_side,
                 as_of=effective_as_of,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def search_reports(
         self, request: ResearchSearchReportsInput
     ) -> ToolEnvelope[ResearchReportSearchDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._resolve_optional(request.instrument_id, as_of=effective_as_of)
             result = await self._report_search_service.search(
@@ -368,17 +348,9 @@ class AShareToolCoordinator:
                 limit=request.limit,
                 offset=request.offset,
             )
-        except TradingPartnerError as exc:
-            return self._exception_failure(request_id, effective_as_of, exc)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
-
-    def _begin(self, as_of: datetime | None) -> tuple[str, datetime]:
-        """Sample request_id once; sample effective as_of only when caller omitted it."""
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
-        effective_as_of = self._clock.now() if as_of is None else as_of
-        return request_id, effective_as_of
 
     async def _resolve_required(self, instrument_id: str, *, as_of: datetime) -> Instrument:
         return await self._instrument_access.get(instrument_id, as_of=as_of)
@@ -426,25 +398,10 @@ class AShareToolCoordinator:
             fetched_at=fetched_at,
             freshness=freshness,
             sources=sources,
-            errors=[to_error_info(result.error, self._secret_redactor)],
+            errors=[to_error_info(result.error, self._responses.redactor)],
             degraded=True,
             warnings=warnings,
             data=None,
-        )
-
-    def _exception_failure(
-        self,
-        request_id: str,
-        effective_as_of: datetime,
-        exc: BaseException,
-    ) -> ToolEnvelope[T]:
-        return exception_envelope(
-            request_id=request_id,
-            market=Market.A_SHARE,
-            as_of=effective_as_of,
-            exc=exc,
-            clock=self._clock,
-            redactor=self._secret_redactor,
         )
 
 

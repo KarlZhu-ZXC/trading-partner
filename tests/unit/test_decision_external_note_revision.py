@@ -26,6 +26,7 @@ from domain.common.enums import (
     ResearchTimelineEntityType,
 )
 from domain.common.ids import EntityIdPrefix
+from domain.research.evidence_impact import ResearchSourceRef
 from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
 from infrastructure.persistence.instrument_repository import SqlAlchemyInstrumentRepository
 from infrastructure.persistence.orm import (
@@ -86,6 +87,7 @@ def _subject(
 def _insert_note(
     engine: Engine, *, observed_at: datetime, instrument_id: str | None, coverage: str = "FULL",
     source: str = "LOCAL_OBSERVATION_BRIDGE", related_codes: tuple[str, ...] = (),
+    source_timestamp: datetime | None = EARLIER,
 ) -> None:
     with Session(engine) as session, session.begin():
         session.add(
@@ -110,7 +112,7 @@ def _insert_note(
                 summary="Observation",
                 full_body="Observation" if coverage == "FULL" else None,
                 coverage=coverage,
-                source_timestamp=observed_at.isoformat(),
+                source_timestamp=source_timestamp.isoformat() if source_timestamp else None,
                 observed_at=observed_at.isoformat(),
                 visibility="SELF",
                 related_stock_ids=(),
@@ -238,17 +240,20 @@ def test_decision_note_revision_round_trips_and_appears_in_timeline(
 
 
 @pytest.mark.parametrize(
-    "coverage,observed_at,accepted",
+    "coverage,observed_at,source_timestamp,accepted",
     [
-        ("FULL", EARLIER, True),
-        ("SUMMARY_ONLY", EARLIER, False),
-        ("FULL", NOW, False),
+        ("FULL", EARLIER, EARLIER, True),
+        ("FULL", EARLIER, None, True),
+        ("SUMMARY_ONLY", EARLIER, EARLIER, False),
+        ("FULL", NOW, EARLIER, False),
+        ("FULL", EARLIER, EARLIER + timedelta(microseconds=1), False),
     ],
 )
 def test_independent_human_decision_requires_full_known_source_without_model(
     migrated_sqlite_url,
     coverage,
     observed_at,
+    source_timestamp,
     accepted,
 ):
     engine = create_engine(migrated_sqlite_url)
@@ -263,7 +268,8 @@ def test_independent_human_decision_requires_full_known_source_without_model(
 
     subject_id = _subject(factory, ids, clock)
     _insert_note(
-        engine, observed_at=observed_at, instrument_id=SUBJECT_INSTRUMENT, coverage=coverage
+        engine, observed_at=observed_at, instrument_id=SUBJECT_INSTRUMENT,
+        coverage=coverage, source_timestamp=source_timestamp,
     )
     result = DecisionRecordService(factory, clock, ids, redactor).append(
         **_append_base(
@@ -273,6 +279,8 @@ def test_independent_human_decision_requires_full_known_source_without_model(
         )
     )
     assert result.ok is accepted
+    if not accepted:
+        assert result.errors[0].code == "INVALID_RESEARCH_LINK"
     # No interpretation/review is created or required by a human Decision.
     from sqlalchemy import func, select
 
@@ -282,6 +290,7 @@ def test_independent_human_decision_requires_full_known_source_without_model(
     )
 
     with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(DecisionRecordRow)) == int(accepted)
         assert session.scalar(select(func.count()).select_from(ExternalNoteInterpretationRow)) == 0
         assert session.scalar(select(func.count()).select_from(ExternalNoteReviewRevisionRow)) == 0
     engine.dispose()
@@ -368,12 +377,24 @@ def test_independent_decision_uses_original_moomoo_binding_after_rebind(
     saved = service.append(**body)
     assert saved.ok and saved.data.external_note_revision_id == NOTE_REVISION_ID
 
+    source = ResearchSourceRef("OBSERVATION", NOTE_REVISION_ID)
+    with factory() as uow:
+        sources = uow.research_sources
+        exact = sources.get(original, source, as_of=EARLIER)
+        assert exact and sources.list_for_subject(original, as_of=EARLIER) == (exact,)
+        assert sources.get(rebound, source, as_of=EARLIER) is None
+        assert sources.list_for_subject(rebound, as_of=EARLIER) == ()
+        assert sources.get(original, source, as_of=EARLIER - timedelta(microseconds=1)) is None
+
     with Session(engine) as session, session.begin():
         SqlAlchemyInstrumentRepository(session, clock).upsert_instrument(replace(
             us_instrument, asset_type=AssetType.ETF, instrument_id="etf:US:NVDA",
         ))
     ambiguous = service.append(**{**body, "idempotency_key": "ambiguous-note"})
     assert not ambiguous.ok and ambiguous.errors[0].code == "INVALID_RESEARCH_LINK"
+    with factory() as uow:
+        assert uow.research_sources.get(original, source, as_of=NOW) is None
+        assert uow.research_sources.list_for_subject(original, as_of=NOW) == ()
     recovered = service.append(**body)
     assert recovered.ok and recovered.data == saved.data
     engine.dispose()

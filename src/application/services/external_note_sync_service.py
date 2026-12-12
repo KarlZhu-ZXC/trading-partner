@@ -364,6 +364,10 @@ class ExternalNoteSyncService:
                         else None,
                     )
                 )
+        # The next bounded scan must not pass notes this batch failed to save.
+        for result in successful_scans:
+            if result.commit_progress is not None and (warning := result.commit_progress()):
+                warning_codes.append(warning)
         interpretations_created = 0
         if analyze and self._interpretation is not None and pending:
             interpretation_service = self._interpretation
@@ -494,6 +498,7 @@ class ExternalNoteSyncService:
             and previous.coverage is NoteCoverage.FULL
             and previous.title == revision.title
             and previous.summary == revision.summary
+            and _source_not_newer(revision.source_timestamp, previous.source_timestamp)
         ):
             previous_body = previous.full_body or ""
             complete = prefer_proven_complete_text(previous_body, revision.summary)
@@ -785,10 +790,15 @@ def _same_visible_content(
         and latest.coverage is NoteCoverage.FULL
         and latest.title == snapshot.title
         and latest.summary == snapshot.summary
+        and _source_not_newer(snapshot.source_timestamp, latest.source_timestamp)
         and summary_matches_body(latest.full_body or "", snapshot.summary)
         and latest.related_provider_stock_ids == snapshot.related_provider_stock_ids
         and latest.related_provider_codes == snapshot.related_provider_codes
     )
+
+
+def _source_not_newer(current: datetime | None, saved: datetime | None) -> bool:
+    return current is None or (saved is not None and current <= saved)
 
 
 __all__ = [

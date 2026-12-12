@@ -157,6 +157,21 @@ def test_missing_fee_preserves_gross_but_hides_net() -> None:
     assert "TRANSACTION_FEES_UNAVAILABLE" in cycle.warning_codes
 
 
+def test_closed_cycle_deducts_whole_fees_after_partial_sales() -> None:
+    projection = _calculate(
+        _trade("open", AccountTransactionSide.BUY, "3", "10", "0.04", day=1),
+        _trade("reduce", AccountTransactionSide.SELL, "1", "10.02", "0.02", day=2),
+        _trade("close", AccountTransactionSide.SELL, "2", "10.02", "0", day=3),
+    )
+
+    (cycle,) = projection.cycles
+    assert cycle.gross_realized_pnl == Decimal("0.06")
+    assert cycle.net_realized_pnl == 0
+    summary = BehaviorSummaryCalculator().calculate(projection.cycles, ())
+    assert summary.flat.numerator == 1
+    assert summary.win_rate.numerator == 0
+
+
 def test_same_account_reference_keeps_provider_lots_and_reentry_separate() -> None:
     schwab = (
         _trade("open", AccountTransactionSide.BUY, "2", "100", "0", day=1),
@@ -211,6 +226,47 @@ def test_basis_checkpoint_replacement_is_scoped_to_provider_and_account() -> Non
         cycle = by_account[item.provider, item.account_ref]
         assert cycle.activity_ids == ("import",)
         assert cycle.current_average_cost == Decimal("50")
+
+
+def test_checkpoint_without_a_fill_preserves_other_cycles_until_first_real_trade() -> None:
+    imported = _trade("import", AccountTransactionSide.BUY, "10", "50", "0", day=1)
+    checkpoint = PositionBasisCheckpoint(
+        checkpoint_id="basis_import",
+        provider=imported.provider,
+        account_ref=imported.account_ref,
+        instrument_id="equity:US:ABC",
+        currency=imported.currency,
+        effective_at=imported.occurred_at,
+        quantity=Decimal("10"),
+        total_cost_basis=Decimal("900"),
+        source_type="BROKER_POSITION_IMPORT",
+        source_ref="synthetic_import",
+        replaces_activity_id=imported.provider_transaction_id,
+    )
+    calculator = TradeCycleCalculator((checkpoint,))
+    other = _trade(
+        "other", AccountTransactionSide.BUY, "1", "50", "0", day=1, instrument="equity:US:XYZ",
+    )
+    initial = calculator.calculate(
+        transactions=(imported, other),
+        as_of=imported.occurred_at,
+        coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    )
+    assert [cycle.activity_ids for cycle in initial.cycles] == [("other",)]
+    assert "BASIS_CHECKPOINT_OPENING_DATE_UNAVAILABLE" in initial.warning_codes
+
+    reduce = _trade("reduce", AccountTransactionSide.SELL, "2", "100", "0", day=2)
+    later = calculator.calculate(
+        transactions=(imported, reduce),
+        as_of=reduce.occurred_at,
+        coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    )
+    (cycle,) = later.cycles
+    assert cycle.activity_ids == ("reduce",)
+    assert cycle.basis_checkpoint_ids == ("basis_import",)
+    assert cycle.ending_quantity == 8
+    assert cycle.current_average_cost == 90
+    assert cycle.net_realized_pnl is None
 
 
 def test_missing_price_and_oversell_fail_closed_without_short_cycle() -> None:
@@ -421,3 +477,56 @@ def test_current_average_cost_is_unavailable_for_unresolved_cost() -> None:
         _trade("unknown", AccountTransactionSide.BUY, "10", None, "0", day=1),
     ).cycles[0]
     assert cycle.current_average_cost is None
+
+
+def test_cutoff_excludes_later_fills_even_when_full_history_was_supplied() -> None:
+    buy = _trade("buy", AccountTransactionSide.BUY, "1", "100", "0", day=0)
+    sell = _trade("sell", AccountTransactionSide.SELL, "1", "110", "0", day=1)
+    result = TradeCycleCalculator().calculate(
+        transactions=(sell, buy), as_of=sell.occurred_at - timedelta(microseconds=1),
+        coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    )
+    assert len(result.cycles) == 1
+    assert result.cycles[0].activity_ids == ("buy",)
+    assert result.cycles[0].status is TradeCycleStatus.OPEN
+
+
+def test_fifo_retains_small_lot_after_high_value_sale_and_partial_repurchase() -> None:
+    result = _calculate(
+        _trade("open", AccountTransactionSide.BUY, "1", "1E+40", "0", day=1),
+        _trade("tiny", AccountTransactionSide.BUY, "0.25", "0.04", "0", day=2),
+        _trade("reduce", AccountTransactionSide.SELL, "1.125", "1", "0", day=3),
+        _trade("rebuy", AccountTransactionSide.BUY, "0.125", "0.06", "0", day=4),
+    )
+    cycle = result.cycles[0]
+    assert cycle.current_average_cost == Decimal("0.05")
+    assert cycle.maximum_deployed_capital == Decimal("10000000000000000000000000000000000000000.01")
+
+
+def test_incremental_cycle_projection_matches_fresh_replay_after_edits_and_partial_exits():
+    from datetime import timezone
+
+    buy = _trade("a", AccountTransactionSide.BUY, "4", "100", "0.09", day=0)
+    reduce = _trade("b", AccountTransactionSide.SELL, "2", "120", "0", day=1)
+    close = replace(reduce, provider_transaction_id="c", occurred_at=T0 + timedelta(days=2))
+    again = replace(buy, provider_transaction_id="d", occurred_at=T0 + timedelta(days=3))
+    corrected = replace(buy, price=Decimal("101"), fees=Decimal("0.12"))
+    offset = replace(corrected, occurred_at=corrected.occurred_at.astimezone(
+        timezone(timedelta(hours=8)),
+    ))
+    calculator = TradeCycleCalculator()
+    for rows in (
+        (buy,), (buy, reduce), (buy, reduce, close), (buy, reduce, close, again),
+        (corrected, reduce, close), (offset, reduce, close), (offset, reduce),
+        (offset, replace(reduce, price=None)), (buy, reduce, close), (),
+    ):
+        options = dict(
+            transactions=rows, as_of=T0 + timedelta(days=10), limit=None,
+            coverage_status=AccountActivityCoverageStatus.COMPLETE,
+        )
+        actual = calculator.calculate(**options, incremental=True)
+        expected = TradeCycleCalculator().calculate(**options)
+        assert actual == expected
+        assert [str(c.opened_at) for c in actual.cycles] == [
+            str(c.opened_at) for c in expected.cycles
+        ]

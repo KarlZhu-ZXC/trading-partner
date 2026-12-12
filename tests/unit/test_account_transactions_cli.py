@@ -78,6 +78,31 @@ async def test_cli_honors_provider_filter(
     assert request.limit == 25
 
 
+async def test_cli_uses_explicit_cutoff_on_dst_transition_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = _Container()
+    monkeypatch.setattr(lifecycle, "build_default_application", lambda: container)
+
+    assert await cli._run(["--date", "2026-11-01", "--end-at", "2026-11-01T21:15:00Z"]) == 0
+    request = container.services.account_transactions.request
+    assert request.start.astimezone(UTC) == datetime(2026, 11, 1, 4, tzinfo=UTC)
+    assert request.end.astimezone(UTC) == datetime(2026, 11, 1, 21, 15, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("cutoff", ["2026-07-21T16:15:00", "2026-07-22T04:00:00Z"])
+async def test_cli_rejects_cutoff_without_offset_or_outside_trade_date(
+    cutoff: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_container() -> None:
+        pytest.fail("invalid cutoff must be rejected before opening providers")
+
+    monkeypatch.setattr(lifecycle, "build_default_application", unexpected_container)
+    with pytest.raises(SystemExit) as exc:
+        await cli._run(["--date", "2026-07-21", "--end-at", cutoff])
+    assert exc.value.code == 2
+
+
 async def test_cli_supports_a_share_local_trade_date(monkeypatch: pytest.MonkeyPatch) -> None:
     container = _Container()
     monkeypatch.setattr(lifecycle, "build_default_application", lambda: container)

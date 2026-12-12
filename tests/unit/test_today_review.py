@@ -3,8 +3,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
+import pytest
+from sqlalchemy import create_engine
+
 from application.services.today_review_service import TodayReviewService
 from domain.review_item.enums import ReviewItemSourceType, ReviewItemStatus
+from infrastructure.persistence.external_note_review_repository import (
+    SqlAlchemyExternalNoteReviewRepository,
+)
+from infrastructure.persistence.orm.operations import ExternalNoteReviewRevisionRow
 
 NOW = datetime(2026, 9, 15, tzinfo=UTC)
 OLD = NOW - timedelta(days=2)
@@ -59,13 +66,21 @@ def service(subjects=None, decisions=(), items=(), observations=(), events=(), a
             list_by_subject=lambda sid, **kw: tuple(d for d in decisions if d.subject_id == sid)
         ),
     )
-    reviews = NS(list_latest=lambda **kw: observations)
+    reviews = NS(
+        list_latest=lambda *, statuses, limit, offset=0: tuple(
+            row for row in observations if row.status.value in statuses
+        )[offset:offset + limit],
+        latest_for_revisions=lambda ids: {
+            row.note_revision_id: row for row in observations if row.note_revision_id in ids
+        },
+    )
     notes = NS(
-        list_latest=lambda **kw: (),
+        latest_processing_failures=lambda **kw: ((), False),
         revision_by_id=lambda identity: NS(
-            note_id="note1", note_revision_id=identity, observed_at=OLD, title="Synthetic Note"
+            note_id="note1", note_revision_id=identity, observed_at=OLD, title="Synthetic Note",
+            related_provider_codes=(),
         ),
-        get=lambda identity: NS(primary_instrument_id="equity:US:SYNTHETIC"),
+        get=lambda identity: NS(source="MOOMOO_NOTE", primary_instrument_id="equity:US:SYNTHETIC"),
     )
     monitors = NS(
         get_rule_states=lambda _: (),
@@ -234,6 +249,41 @@ def test_observation_duplicate_dedup_and_source_resolution_tombstone():
     assert s.get().groups[0].status == "DEFERRED"
 
 
+@pytest.mark.parametrize("open_count", [1, 501, 1000, 1001])
+def test_today_observations_page_open_reviews_and_reconcile_closed_reminder(open_count):
+    engine = create_engine("sqlite://")
+    table = ExternalNoteReviewRevisionRow.__table__
+    try:
+        table.create(engine)
+
+        def pending(key):
+            return dict(
+                review_id=f"external_note_review_{key}", note_revision_id=key,
+                note_id="note1", version=1,
+                status="PENDING", subject_id="s1", decision_id=None, actor="system",
+                authorization_note="Synthetic observation", idempotency_key=key,
+                created_at=NOW.isoformat(),
+            )
+
+        with engine.begin() as conn:
+            conn.execute(table.insert(), [pending(f"rev-{i:04d}") for i in range(open_count)])
+            conn.execute(table.insert(), pending("closed"))
+            conn.execute(table.insert(), pending("closed") | dict(
+                version=2, status="ADOPTED", decision_id="decision", actor="user",
+                idempotency_key="adopt",
+            ))
+        svc, _ = service(items=(item("closed"),))
+        svc._reviews = SqlAlchemyExternalNoteReviewRepository(engine)
+        digest = svc.get()
+        group, = digest.groups
+        assert {r.source_id for r in group.reasons} == {
+            f"rev-{i:04d}" for i in range(max(0, open_count - 1000), open_count)
+        }
+        assert digest.coverage["OBSERVATIONS"] == ("PARTIAL" if open_count > 1000 else "COMPLETE")
+    finally:
+        engine.dispose()
+
+
 def event(identity, at, kind="TRIGGERED"):
     return NS(
         event_id=identity,
@@ -310,6 +360,29 @@ def test_canceled_agenda_removes_materialized_duplicate():
     assert s.get().groups == ()
 
 
+def test_rescheduled_agenda_replaces_old_due_reminder_until_the_new_window():
+    new_start = NOW + timedelta(days=2)
+    original = dict(
+        agenda_item_id="a1", subject_id="s1", status=code("UPCOMING"), version=1,
+        title="Original appointment", recorded_at=OLD, window_start=OLD,
+        expected_question=None, outcome_note=None,
+    )
+    revised = original | dict(
+        version=2, title="Revised appointment", recorded_at=NOW, window_start=new_start,
+    )
+    s, _ = service(
+        items=(item("a1", kind="CATALYST_AGENDA", due_at=OLD),),
+        agenda=(NS(**original), NS(**revised)),
+    )
+
+    assert s.get().groups == ()
+    s._clock.now = lambda: new_start
+    group, = s.get().groups
+    reminder, = group.reasons
+    assert group.priority == "DUE"
+    assert (reminder.title, reminder.due_at) == ("Revised appointment", new_start)
+
+
 def test_research_failure_preserves_materialized_due_decision():
     s, _ = service(items=(item("d1", kind="DECISION_REVIEW_DUE", due_at=OLD),))
 
@@ -357,16 +430,24 @@ def test_unscoped_observation_maps_only_one_exact_instrument_subject():
     assert s.get().unscoped[0].subject_id is None
 
 
+def test_rebound_revision_does_not_send_a_reminder_to_the_current_instrument():
+    svc, _ = service(observations=(observation(),))
+    svc._notes.revision_by_id = lambda key: NS(
+        note_id="note1", note_revision_id=key, observed_at=OLD, title="Synthetic",
+        related_provider_codes=("US.OLD",),
+    )
+    digest = svc.get()
+    assert digest.groups == () and digest.unscoped[0].subject_id is None
+
+
 def test_failed_note_processing_remains_visible_even_after_general_review():
     svc, *_ = service(decisions=(decision(),))
-    svc._notes.list_latest = lambda **k: (
-        (
-            NS(primary_instrument_id="equity:US:SYNTHETIC"),
-            NS(observed_at=OLD, coverage="FULL", note_revision_id="revision_failed"),
-        ),
-    )
-    svc._notes.interpretation_for_revision = lambda _: NS(status="FAILED", created_at=OLD)
-    svc._reviews.latest_for_revision = lambda _: NS(subject_id="s1")
+    svc._notes.latest_processing_failures = lambda **kw: ((
+        NS(instrument_id="equity:US:SYNTHETIC", note_revision_id="revision_failed", failed_at=OLD),
+    ), False)
+    svc._reviews.latest_for_revisions = lambda ids: {
+        key: NS(subject_id="s1", created_at=OLD) for key in ids
+    }
     digest = svc.get()
     group = next(
         g for g in digest.groups if any(r.source_type == "NOTE_PROCESSING" for r in g.reasons)

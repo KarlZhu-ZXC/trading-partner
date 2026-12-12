@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from domain.common.errors import InvalidResearchLink, ResearchMemoryNotFound
@@ -114,19 +114,20 @@ class SqlAlchemySubjectEvidenceLinkRepository:
             .where(SubjectEvidenceLinkRow.subject_id == subject_id)
         )
         if as_of is not None:
-            as_of_text = dt_to_db(as_of)
+            cutoff = func.julianday(dt_to_db(as_of))
             stmt = stmt.where(
-                SubjectEvidenceLinkRow.linked_at <= as_of_text,
-                ResearchEvidenceRow.observed_at <= as_of_text,
+                func.julianday(SubjectEvidenceLinkRow.linked_at) <= cutoff,
+                func.julianday(ResearchEvidenceRow.observed_at) <= cutoff,
             )
-        stmt = stmt.order_by(
-            SubjectEvidenceLinkRow.linked_at.asc(),
-            SubjectEvidenceLinkRow.link_id.asc(),
-        )
-        return tuple(
-            evidence_to_domain(evidence_row)
-            for evidence_row, _link_row in self._session.execute(stmt).all()
-        )
+        visible = []
+        for row, link in self._session.execute(stmt.order_by(SubjectEvidenceLinkRow.link_id)):
+            linked_at = dt_from_db(link.linked_at, field_name="linked_at")
+            if as_of is None or (
+                linked_at <= as_of
+                and dt_from_db(row.observed_at, field_name="observed_at") <= as_of
+            ):
+                visible.append((linked_at, evidence_to_domain(row)))
+        return tuple(evidence for _, evidence in sorted(visible, key=lambda item: item[0]))
 
     def list_subjects(self, evidence_id: str) -> tuple[str, ...]:
         stmt = (

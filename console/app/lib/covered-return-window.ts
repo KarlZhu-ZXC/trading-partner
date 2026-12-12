@@ -83,7 +83,7 @@ function transferFreeReturn(value: unknown, series: Row, parent: Row): TransferF
   return value as TransferFreeReturn;
 }
 
-function windowValuations(series: Row, w: Row) {
+export function windowValuations(series: Row, w: Row) {
   if (!Array.isArray(series.points)) return null;
   const from = historicalTime(w.period_start), to = historicalTime(w.period_end);
   const start = historicalTime(series.period_start), end = historicalTime(series.period_end);

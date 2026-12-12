@@ -17,7 +17,8 @@ class AccountSnapshotRepository(Protocol):
     def get_accounts(self, snapshot_ids: tuple[str, ...]) -> dict[str, AccountSnapshot]: ...
 
     def latest_accounts(
-        self, *, visible_through: datetime | None = None,
+        self, *, visible_through: datetime | None = None, as_of: datetime | None = None,
+        providers: tuple[VendorId, ...] = (), account_refs: tuple[str, ...] = (),
     ) -> tuple[AccountSnapshot, ...]: ...
 
     def list_account_history(

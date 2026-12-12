@@ -11,17 +11,20 @@ from application.dto.risk import RiskCheckInput
 from application.services.account_service import AccountService
 from application.services.position_sizing_service import PositionSizingService
 from application.services.risk_policy_service import RiskPolicyService
+from domain.common.enums import AssetType, Market, VendorId
 from domain.common.errors import DataContractError
-from domain.common.time import require_aware_datetime
+from domain.common.time import elapsed_seconds, require_aware_datetime
 from domain.common.values import parse_instrument_id
 from domain.portfolio.enums import AccountOpenOrderSide, AccountOpenOrderStatus
-from domain.portfolio.models import AccountSnapshot
+from domain.portfolio.models import AccountSnapshot, distinct_open_orders
+from domain.portfolio.position_preview import reported_positions_complete
 from domain.risk.enums import (
     RiskCheckStatus,
     RiskOverallStatus,
     RiskSeverity,
 )
 from domain.risk.models import (
+    BuyOrderValuation,
     PositionSizingResult,
     RiskCheck,
     RiskCheckResult,
@@ -30,6 +33,15 @@ from domain.risk.models import (
 )
 
 _HUNDRED = Decimal("100")
+_MARKET_CURRENCY = {Market.A_SHARE: "CNY", Market.US: "USD", Market.KR: "KRW"}
+# These adapter warnings indicate missing order rows. A missing submission time
+# alone leaves the reported order and its quantity available.
+_ORDER_ROWS_MISSING = frozenset({
+    "MOOMOO_OPEN_ORDERS_UNAVAILABLE", "SCHWAB_OPEN_ORDERS_UNAVAILABLE",
+    "SCHWAB_OPEN_ORDERS_NOT_INGESTED", "SCHWAB_OPEN_ORDER_ID_UNAVAILABLE",
+    "SCHWAB_COMPLEX_OPEN_ORDER_NOT_INGESTED", "SCHWAB_UNSUPPORTED_OPEN_ORDER_ASSET_TYPE",
+    "SCHWAB_UNSUPPORTED_OPEN_ORDER_INSTRUCTION", "SCHWAB_INVALID_OPEN_ORDER_QUANTITY",
+})
 
 
 class RiskEngineService:
@@ -55,6 +67,9 @@ class RiskEngineService:
             snapshots = refreshed.snapshots
         else:
             snapshots = self._accounts.get_snapshots(request.account_snapshot_ids)
+        identities = {(s.provider, s.environment, s.account_ref) for s in snapshots}
+        if len(identities) != len(snapshots):
+            raise DataContractError("Select only one snapshot per account for a risk check")
         policy = self._policies.get_current()
         sizing: PositionSizingResult | None = None
         duplicate_intent_count: int | None = None
@@ -122,34 +137,65 @@ class RiskEngineService:
             if code not in quality:
                 quality.append(code)
 
+        qualify_accounts = len({s.account_ref for s in snapshots}) < len(snapshots)
         for account in snapshots:
             if account.degraded:
                 add_quality("ACCOUNT_SNAPSHOT_DEGRADED")
             for code in account.warning_codes:
                 add_quality(code)
-            self._account_checks(account, policy, as_of, checks, add_quality)
+            scope = (
+                f"{account.provider.value}:{account.environment.value}:{account.account_ref}"
+                if qualify_accounts else account.account_ref
+            )
+            self._account_checks(account, scope, policy, as_of, checks, add_quality)
 
         by_currency: defaultdict[str, Decimal] = defaultdict(Decimal)
         by_instrument: defaultdict[tuple[str, str], Decimal] = defaultdict(Decimal)
         accounts_by_instrument: defaultdict[str, set[str]] = defaultdict(set)
-        position_currencies: set[str] = set()
+        unvalued_exposures: set[tuple[str, str | None]] = set()
+        missing_order_sides: set[AccountOpenOrderSide] = set()
+        if any(_ORDER_ROWS_MISSING.intersection(s.warning_codes) for s in snapshots):
+            missing_order_sides.update(AccountOpenOrderSide)
         open_buy_orders = 0
         open_sell_orders = 0
+        order_evidence: list[BuyOrderValuation] = []
         valued_open_buy_orders = 0
         for account in snapshots:
             for position in account.positions:
-                accounts_by_instrument[position.instrument_id].add(account.account_ref)
-                position_currencies.add(position.currency.upper())
+                accounts_by_instrument[position.instrument_id].add(account.snapshot_id)
+                currency = position.currency.upper()
                 if position.market_value is None:
+                    unvalued_exposures.add((position.instrument_id, currency))
                     add_quality("MISSING_MARKET_VALUE")
                     continue
                 value = abs(position.market_value)
-                currency = position.currency.upper()
                 by_currency[currency] += value
                 by_instrument[(position.instrument_id, currency)] += value
-            for order in account.open_orders:
-                remaining = order.quantity - order.filled_quantity
-                if remaining <= 0:
+            orders, conflicts = distinct_open_orders(account.open_orders)
+            if conflicts:
+                add_quality("OPEN_ORDER_RECORDS_CONFLICT")
+                missing_order_sides.update(
+                    o.side for o in account.open_orders if o.provider_order_id in conflicts
+                )
+                for key, instrument in sorted({
+                    (o.provider_order_id, o.instrument_id) for o in account.open_orders
+                    if o.provider_order_id in conflicts and o.side is AccountOpenOrderSide.BUY
+                }):
+                    order_evidence.append(BuyOrderValuation(
+                        account.snapshot_id, key, instrument, None, None, None, None,
+                        ("OPEN_ORDER_RECORDS_CONFLICT",),
+                    ))
+            for order in orders:
+                if order.submitted_at is not None and order.submitted_at > account.fetched_at:
+                    add_quality("OPEN_ORDER_AFTER_SNAPSHOT")
+                    missing_order_sides.add(order.side)
+                    if order.side is AccountOpenOrderSide.BUY:
+                        order_evidence.append(BuyOrderValuation(
+                            account.snapshot_id, order.provider_order_id, order.instrument_id,
+                            None, None, order.limit_price, None, ("OPEN_ORDER_AFTER_SNAPSHOT",),
+                        ))
+                    continue
+                if order.quantity <= order.filled_quantity:
                     continue
                 if order.status is AccountOpenOrderStatus.UNKNOWN:
                     add_quality("OPEN_ORDER_STATUS_UNKNOWN")
@@ -157,76 +203,67 @@ class RiskEngineService:
                     open_sell_orders += 1
                     continue
                 open_buy_orders += 1
-                order_currency = _instrument_native_currency(order.instrument_id)
+                asset, market, _ = parse_instrument_id(order.instrument_id)
+                order_currency = _MARKET_CURRENCY.get(market)
+                filled = order.observed_filled_quantity
+                reasons = []
+                if order.status is AccountOpenOrderStatus.UNKNOWN:
+                    reasons.append("OPEN_ORDER_STATUS_UNKNOWN")
                 if order_currency is None or order_currency != account.base_currency.upper():
-                    add_quality("OPEN_ORDER_CURRENCY_UNAVAILABLE")
-                    continue
-                if order.limit_price is None:
-                    add_quality("OPEN_ORDER_PRICE_UNAVAILABLE")
-                    continue
-                value = remaining * order.limit_price
-                valued_open_buy_orders += 1
-                position_currencies.add(order_currency)
-                by_currency[order_currency] += value
-                by_instrument[(order.instrument_id, order_currency)] += value
+                    reasons.append("OPEN_ORDER_CURRENCY_UNAVAILABLE")
+                if order.limit_price is None or order.limit_price <= 0:
+                    reasons.append("OPEN_ORDER_PRICE_UNAVAILABLE")
+                if filled is None:
+                    reasons.append("OPEN_ORDER_FILL_QUANTITY_UNAVAILABLE")
+                if asset not in {AssetType.EQUITY, AssetType.ETF}:
+                    reasons.append("OPEN_ORDER_NOTIONAL_BASIS_UNAVAILABLE")
+                if account.provider in {VendorId.SCHWAB, VendorId.MOOMOO} and (
+                    not order.single_limit_verified
+                ):
+                    reasons.append("OPEN_ORDER_TYPE_UNVERIFIED")
+                remaining = order.quantity - filled if filled is not None else None
+                order_value: Decimal | None = None
+                if not reasons and remaining is not None and order.limit_price is not None:
+                    assert order_currency is not None
+                    order_value = remaining * order.limit_price
+                    valued_open_buy_orders += 1
+                    by_currency[order_currency] += order_value
+                    by_instrument[(order.instrument_id, order_currency)] += order_value
+                else:
+                    for reason in reasons:
+                        add_quality(reason)
+                    unvalued_exposures.add((order.instrument_id, order_currency))
+                order_evidence.append(BuyOrderValuation(
+                    account.snapshot_id, order.provider_order_id, order.instrument_id,
+                    order_currency, remaining, order.limit_price, order_value, tuple(reasons),
+                ))
 
+        missing_buys = AccountOpenOrderSide.BUY in missing_order_sides
+        missing_sells = AccountOpenOrderSide.SELL in missing_order_sides
+        buy_coverage_complete = not missing_buys and valued_open_buy_orders == open_buy_orders
         checks.extend(
             (
-                RiskCheck(
-                    rule_code="OPEN_BUY_ORDERS_PRESENT",
-                    status=(
-                        RiskCheckStatus.WARN if open_buy_orders else RiskCheckStatus.PASS
-                    ),
-                    severity=(
-                        RiskSeverity.MEDIUM if open_buy_orders else RiskSeverity.INFO
-                    ),
-                    actual=open_buy_orders,
-                    limit=0,
-                    unit="active_orders",
-                    scope="portfolio",
-                    message=(
-                        "Active BUY orders were included in prospective exposure where valuated."
-                        if open_buy_orders
-                        else "No active BUY orders were reported."
-                    ),
-                ),
-                RiskCheck(
-                    rule_code="OPEN_SELL_ORDERS_PRESENT",
-                    status=(
-                        RiskCheckStatus.WARN if open_sell_orders else RiskCheckStatus.PASS
-                    ),
-                    severity=(
-                        RiskSeverity.MEDIUM if open_sell_orders else RiskSeverity.INFO
-                    ),
-                    actual=open_sell_orders,
-                    limit=0,
-                    unit="active_orders",
-                    scope="portfolio",
-                    message=(
-                        "Active SELL orders may reduce the durable position snapshot."
-                        if open_sell_orders
-                        else "No active SELL orders were reported."
-                    ),
-                ),
+                self._order_presence("BUY", open_buy_orders, missing_buys),
+                self._order_presence("SELL", open_sell_orders, missing_sells),
                 RiskCheck(
                     rule_code="OPEN_BUY_ORDER_VALUATION_COVERAGE",
                     status=(
                         RiskCheckStatus.NOT_EVALUATED
-                        if valued_open_buy_orders != open_buy_orders
+                        if not buy_coverage_complete
                         else RiskCheckStatus.PASS
                     ),
                     severity=(
                         RiskSeverity.HIGH
-                        if valued_open_buy_orders != open_buy_orders
+                        if not buy_coverage_complete
                         else RiskSeverity.INFO
                     ),
                     actual=valued_open_buy_orders,
-                    limit=open_buy_orders,
+                    limit=None if missing_buys else open_buy_orders,
                     unit="valued_active_buy_orders",
                     scope="portfolio",
                     message=(
-                        "Some active BUY orders lacked a safe native-currency limit valuation."
-                        if valued_open_buy_orders != open_buy_orders
+                        "The order list is incomplete or some BUY orders lack a verified value."
+                        if not buy_coverage_complete
                         else "Every active BUY order was safely valued for prospective exposure."
                     ),
                 ),
@@ -237,18 +274,19 @@ class RiskEngineService:
             value = hypothetical.quantity * hypothetical.assumed_price
             by_currency[hypothetical.currency] += value
             by_instrument[(hypothetical.instrument_id, hypothetical.currency)] += value
-            position_currencies.add(hypothetical.currency)
 
+        incomplete_currencies = {currency for _, currency in unvalued_exposures}
+        holdings_incomplete = any(not reported_positions_complete(s) for s in snapshots)
+        if holdings_incomplete:
+            add_quality("POSITION_COVERAGE_UNKNOWN")
+        if missing_buys or holdings_incomplete:
+            incomplete_currencies.add(None)
         self._concentration_checks(
-            policy, by_currency, by_instrument, checks, add_quality
+            policy, by_currency, by_instrument, unvalued_exposures, incomplete_currencies,
+            checks, add_quality,
         )
         self._gross_nav_check(
-            policy,
-            snapshots,
-            by_currency,
-            position_currencies,
-            checks,
-            add_quality,
+            policy, snapshots, by_currency, incomplete_currencies, checks, add_quality,
         )
         for instrument_id, account_refs in sorted(accounts_by_instrument.items()):
             if len(account_refs) > 1:
@@ -319,6 +357,7 @@ class RiskEngineService:
             account_snapshot_ids=tuple(item.snapshot_id for item in snapshots),
             as_of=as_of,
             checks=tuple(checks),
+            buy_order_valuations=tuple(order_evidence),
             data_quality_codes=tuple(quality),
             hypothetical=hypothetical,
             overall_status=overall,
@@ -386,19 +425,27 @@ class RiskEngineService:
             and position.average_cost > 0
             and position.market_price is not None
         )
-        checks.append(
-            RiskEngineService._maximum_check(
+        drawdown = max(eligible_drawdowns, default=None)
+        if drawdown is not None and (
+            len(eligible_drawdowns) < len(matching_positions)
+            or "POSITION_COVERAGE_UNKNOWN" in sizing.data_quality_codes
+        ):
+            checks.append(RiskEngineService._partial_maximum_check(
+                "DRAWDOWN_FROM_REPORTED_COST", drawdown, policy.drawdown_max_percent,
+                "percent_from_reported_cost", sizing.instrument_id,
+                f"The largest observed loss from cost is {drawdown}%. "
+                "Holdings, cost or price coverage is incomplete.",
+            ))
+        else:
+            checks.append(RiskEngineService._maximum_check(
                 "DRAWDOWN_FROM_REPORTED_COST",
-                max(eligible_drawdowns, default=Decimal(0))
-                if eligible_drawdowns
-                else None,
+                drawdown,
                 policy.drawdown_max_percent,
                 "percent_from_reported_cost",
                 sizing.instrument_id,
                 "Loss from reported average cost is within policy.",
                 "Loss from reported average cost exceeds policy.",
-            )
-        )
+            ))
 
         duplicate_actual = duplicate_intent_count or 0
         duplicate_status = (
@@ -526,23 +573,24 @@ class RiskEngineService:
     def _account_checks(
         self,
         account: AccountSnapshot,
+        account_scope: str,
         policy: RiskPolicy,
         as_of: datetime,
         checks: list[RiskCheck],
         add_quality: Callable[[str], None],
     ) -> None:
-        if account.account_as_of > as_of:
+        elapsed = elapsed_seconds(account.account_as_of, as_of)
+        account_age: int | Decimal | None = elapsed
+        if elapsed < 0:
             add_quality("ACCOUNT_AS_OF_AFTER_CHECK_TIME")
-            account_age: int | None = None
-        else:
-            account_age = int((as_of - account.account_as_of).total_seconds())
+            account_age = None
         checks.append(
             self._maximum_check(
                 "ACCOUNT_AGE",
                 account_age,
                 policy.max_account_age_seconds,
                 "seconds",
-                account.account_ref,
+                account_scope,
                 "Account snapshot age is within policy.",
                 "Account snapshot exceeds the maximum age.",
             )
@@ -551,15 +599,15 @@ class RiskEngineService:
         for position in account.positions:
             if position.market_value is None and position.market_price is None:
                 continue
-            scope = f"{account.account_ref}:{position.instrument_id}"
+            scope = f"{account_scope}:{position.instrument_id}"
             if position.market_price_at is None:
                 add_quality("PRICE_TIME_UNAVAILABLE")
                 age = None
-            elif position.market_price_at > as_of:
-                add_quality("PRICE_TIME_AFTER_CHECK_TIME")
-                age = None
             else:
-                age = int((as_of - position.market_price_at).total_seconds())
+                age = elapsed_seconds(position.market_price_at, as_of)
+                if age < 0:
+                    add_quality("PRICE_TIME_AFTER_CHECK_TIME")
+                    age = None
             checks.append(
                 self._maximum_check(
                     "PRICE_AGE",
@@ -572,19 +620,20 @@ class RiskEngineService:
                 )
             )
 
-        net_assets = account.net_assets
-        if net_assets is None or net_assets <= 0 or account.cash is None:
+        net_assets = account.native_net_assets
+        cash = account.native_book_cash
+        if net_assets is None or net_assets <= 0 or cash is None:
             add_quality("ACCOUNT_NAV_OR_CASH_UNAVAILABLE")
             cash_percent = None
         else:
-            cash_percent = (account.cash / net_assets) * _HUNDRED
+            cash_percent = (cash / net_assets) * _HUNDRED
         checks.append(
             self._minimum_check(
                 "MINIMUM_CASH_PERCENT",
                 cash_percent,
                 policy.minimum_cash_percent,
                 "percent",
-                account.account_ref,
+                account_scope,
                 "Account cash is at or above the policy minimum.",
                 "Account cash is below the policy minimum.",
             )
@@ -601,7 +650,7 @@ class RiskEngineService:
                 margin_percent,
                 policy.margin_usage_max_percent,
                 "percent",
-                account.account_ref,
+                account_scope,
                 "Account margin usage is within policy.",
                 "Account margin usage exceeds the policy maximum.",
             )
@@ -612,11 +661,14 @@ class RiskEngineService:
         policy: RiskPolicy,
         by_currency: dict[str, Decimal],
         by_instrument: dict[tuple[str, str], Decimal],
+        unvalued_exposures: set[tuple[str, str | None]],
+        incomplete_currencies: set[str | None],
         checks: list[RiskCheck],
         add_quality: Callable[[str], None],
     ) -> None:
         if not by_instrument:
             add_quality("NO_VALUED_POSITIONS")
+        if not by_instrument and not unvalued_exposures:
             checks.append(
                 RiskCheck(
                     rule_code="SINGLE_POSITION_CONCENTRATION",
@@ -630,16 +682,21 @@ class RiskEngineService:
                 )
             )
             return
-        for (instrument_id, currency), value in sorted(by_instrument.items()):
-            total = by_currency[currency]
-            percent = (value / total) * _HUNDRED if total > 0 else None
+        scopes = by_instrument.keys() | unvalued_exposures
+        for instrument_id, currency in sorted(scopes, key=lambda key: (key[0], key[1] or "")):
+            percent = None
+            if (
+                currency is not None and None not in incomplete_currencies
+                and currency not in incomplete_currencies and by_currency[currency] > 0
+            ):
+                percent = by_instrument[instrument_id, currency] / by_currency[currency] * _HUNDRED
             checks.append(
                 RiskEngineService._maximum_check(
                     "SINGLE_POSITION_CONCENTRATION",
                     percent,
                     policy.single_position_max_percent,
                     "percent_within_currency",
-                    f"{instrument_id}/{currency}",
+                    f"{instrument_id}/{currency}" if currency is not None else instrument_id,
                     "Position concentration is within policy.",
                     "Position concentration exceeds the policy maximum.",
                 )
@@ -650,12 +707,13 @@ class RiskEngineService:
         policy: RiskPolicy,
         snapshots: tuple[AccountSnapshot, ...],
         by_currency: dict[str, Decimal],
-        position_currencies: set[str],
+        incomplete_currencies: set[str | None],
         checks: list[RiskCheck],
         add_quality: Callable[[str], None],
     ) -> None:
         account_currencies = {item.base_currency.upper() for item in snapshots}
-        navs = [item.net_assets for item in snapshots]
+        position_currencies = by_currency.keys() | (incomplete_currencies - {None})
+        navs = [item.native_net_assets for item in snapshots]
         evaluable = (
             len(account_currencies) == 1
             and position_currencies <= account_currencies
@@ -673,6 +731,14 @@ class RiskEngineService:
                 actual = (sum(by_currency.values(), Decimal(0)) / total_nav) * _HUNDRED
             else:
                 add_quality("ACCOUNT_NAV_UNAVAILABLE")
+        if actual is not None and incomplete_currencies:
+            # Gross holding values and prospective buys are both nonnegative.
+            checks.append(RiskEngineService._partial_maximum_check(
+                "GROSS_EXPOSURE_TO_NAV", actual, policy.gross_exposure_max_percent,
+                "percent", "portfolio", f"Valued exposure alone is {actual}% of NAV. "
+                "Additional holdings or prospective buys may be missing a valuation.",
+            ))
+            return
         checks.append(
             RiskEngineService._maximum_check(
                 "GROSS_EXPOSURE_TO_NAV",
@@ -683,6 +749,34 @@ class RiskEngineService:
                 "Gross exposure is within the policy maximum.",
                 "Gross exposure exceeds the policy maximum.",
             )
+        )
+
+    @staticmethod
+    def _order_presence(side: str, count: int, missing_orders: bool) -> RiskCheck:
+        if count:
+            status, severity = RiskCheckStatus.WARN, RiskSeverity.MEDIUM
+            message = f"The snapshot reports {count} active {side} orders."
+        elif missing_orders:
+            status, severity = RiskCheckStatus.NOT_EVALUATED, RiskSeverity.HIGH
+            message = f"The incomplete order list cannot establish the absence of {side} orders."
+        else:
+            status, severity = RiskCheckStatus.PASS, RiskSeverity.INFO
+            message = f"No active {side} orders were reported."
+        return RiskCheck(
+            rule_code=f"OPEN_{side}_ORDERS_PRESENT", status=status, severity=severity,
+            actual=None if missing_orders else count, limit=0, unit="active_orders",
+            scope="portfolio", message=message,
+        )
+
+    @staticmethod
+    def _partial_maximum_check(
+        rule_code: str, lower_bound: Decimal, limit: Decimal, unit: str, scope: str, message: str,
+    ) -> RiskCheck:
+        return RiskCheck(
+            rule_code=rule_code,
+            status=RiskCheckStatus.BREACH if lower_bound > limit else RiskCheckStatus.NOT_EVALUATED,
+            severity=RiskSeverity.HIGH, actual=None, limit=limit, unit=unit, scope=scope,
+            message=message,
         )
 
     @staticmethod
@@ -757,12 +851,3 @@ class RiskEngineService:
         ):
             return RiskOverallStatus.WARN
         return RiskOverallStatus.PASS
-
-
-def _instrument_native_currency(instrument_id: str) -> str | None:
-    _asset, market, _symbol = parse_instrument_id(instrument_id)
-    return {
-        "A_SHARE": "CNY",
-        "US": "USD",
-        "KR": "KRW",
-    }.get(market.value)

@@ -1,5 +1,6 @@
 "use client";
 
+import { HealthSummary } from "./health-summary";
 import { ObservationRefreshStatus } from "../components/observation-refresh-status";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
@@ -169,6 +170,8 @@ export default function OperationsPage() {
     ]} />}>
       <ObservationRefreshStatus />
       <DataBoundary loading={result.loading} error={result.error}>
+        <HealthSummary data={result.data} inventory={backupInventory} requested={readBackups}
+          loading={backupResult.loading} error={backupResult.error} />
         <Card kicker="RUNTIME" title="Build & Database Identity">
           <p className="card-note">Source and build identifiers describe files currently on disk. Uncommitted changes are marked explicitly; they do not prove which edits an already-running process has loaded.</p>
           <DescriptionList columns={3} items={[
@@ -219,10 +222,10 @@ export default function OperationsPage() {
             </div>
           </Card>
           <Card className="span-3" kicker="OUTBOX" title="Telegram Notifications">
-            <div className="operation-hero compact"><Badge value={notification?.configured ? "HEALTHY" : "NOT CONFIGURED"} /><strong>{String(notification?.pending ?? 0)} pending</strong><span>{String(notification?.delivered ?? 0)} delivered · {String(notification?.dead_letter ?? 0)} dead</span></div>
+            <div className="operation-hero compact"><Badge value={notification?.configured === true ? Number(notification.dead_letter) > 0 ? "ATTENTION" : "CONFIGURED" : notification?.configured === false ? "NOT CONFIGURED" : "UNKNOWN"} /><strong>{String(notification?.pending ?? "—")} pending</strong><span>{String(notification?.delivered ?? "—")} delivered · {String(notification?.dead_letter ?? "—")} dead</span></div>
           </Card>
           <Card className="span-12" kicker="JUDGMENT INTAKE" title="Observation Review Health">
-            <div className="metric-pairs"><MetricTile label="Pending" value={String(observationReviews?.pending ?? 0)} detail={<>Oldest {durationLabel(observationReviews?.oldest_unresolved_age_seconds)}</>} /><MetricTile label="Deferred" value={String(observationReviews?.deferred ?? 0)} detail="Explicitly postponed" /><MetricTile label="Adopted" value={String(observationReviews?.adopted ?? 0)} detail="Confirmed Decisions" /><MetricTile label="No Action" value={String(observationReviews?.no_action ?? 0)} detail="Confirmed Decisions" /><MetricTile label="Exact Provenance" value={`${String(observationReviews?.terminal_with_exact_decision ?? 0)} / ${String(Number(observationReviews?.adopted ?? 0) + Number(observationReviews?.no_action ?? 0))}`} detail={observationReviews?.truncated ? "Bounded read" : "Complete local read"} /></div>
+            <div className="metric-pairs"><MetricTile label="Pending" value={String(observationReviews?.pending ?? "—")} detail={<>Oldest {durationLabel(observationReviews?.oldest_unresolved_age_seconds)}</>} /><MetricTile label="Deferred" value={String(observationReviews?.deferred ?? "—")} detail="Explicitly postponed" /><MetricTile label="Adopted" value={String(observationReviews?.adopted ?? "—")} detail="Confirmed Decisions" /><MetricTile label="No Action" value={String(observationReviews?.no_action ?? "—")} detail="Confirmed Decisions" /><MetricTile label="Exact Provenance" value={`${String(observationReviews?.terminal_with_exact_decision ?? "—")} / ${typeof observationReviews?.adopted === "number" && typeof observationReviews?.no_action === "number" ? observationReviews.adopted + observationReviews.no_action : "—"}`} detail={observationReviews?.truncated === true ? "Bounded read" : observationReviews?.truncated === false ? "Complete local read" : "Coverage unknown"} /></div>
           </Card>
           <Card className="span-4" kicker="DATABASE" title="Local Data">
             <div className="big-number">{formatBytes(maintenance?.database_bytes)}</div><p className="mono muted">{String(maintenance?.database_filename ?? "—")}</p>
@@ -254,10 +257,10 @@ export default function OperationsPage() {
             <p className="card-note">Only title, source, and delivery metadata are shown to avoid exposing message bodies or authorization notes.</p>
             <div className="table-wrap"><Table><thead><tr><th>Notification</th><th>Source</th><th>Created</th><th>Last Attempt / Delivered</th><th>Attempts</th><th>Error</th><th>Status</th></tr></thead><tbody>{outboxEntries.map((entry) => <tr key={String(entry.notification_id)}><td><strong>{String(entry.title)}</strong><small className="mono">{String(entry.notification_id)}</small></td><td><strong>{String(entry.source_type)}</strong><small className="mono">{String(entry.source_id)}</small></td><td>{formatDate(entry.created_at)}</td><td>{formatDate(entry.delivered_at ?? entry.last_attempt_at)}</td><td>{String(entry.attempt_count ?? 0)}</td><td className="mono">{String(entry.last_error_code ?? "—")}</td><td><Badge value={String(entry.status)} /></td></tr>)}</tbody></Table></div>
           </Card>
-          <Card className="span-6" kicker="SCHEDULER" title="Monitor Schedule & Next Due" action={<Badge value={monitorSchedules.some(({ item }) => item.schedule_health !== "OK") ? "ATTENTION" : "READY"} />}>
+          <Card className="span-6" kicker="SCHEDULER" title="Monitor Schedule & Next Due" action={<Badge value={!Array.isArray(monitorDashboard?.items) || maintenance?.monitor_scheduler_loaded == null ? "UNKNOWN" : !maintenance.monitor_scheduler_loaded || monitorSchedules.some(({ item }) => item.schedule_health !== "OK") ? "ATTENTION" : "READY"} />}>
             <p className="card-note">This shows definition-level schedule health and next due time. launchd installation remains an explicit local command and page loads never change system configuration.</p>
-            <dl className="detail-list"><div><dt>LaunchAgent Plist</dt><dd><Badge value={maintenance?.monitor_scheduler_plist_present ? "INSTALLED" : "MISSING"} /></dd></div><div><dt>launchd Loaded</dt><dd><Badge value={maintenance?.monitor_scheduler_loaded === true ? "LOADED" : maintenance?.monitor_scheduler_loaded === false ? "NOT LOADED" : "UNKNOWN"} /></dd></div><div><dt>Last Exit</dt><dd>{String(maintenance?.monitor_scheduler_last_exit_code ?? "—")}</dd></div></dl>
-            <div className="operations-detail-list">{monitorSchedules.length === 0 ? <span className="muted">No active Monitors.</span> : monitorSchedules.map(({ monitor, item }) => <div key={String(monitor.monitor_id)}><div><strong>{String(monitor.name ?? "Untitled Monitor")}</strong><small className="mono">{String(monitor.primary_instrument_id ?? "portfolio")}</small></div><div><Badge value={String(item.schedule_health ?? "UNKNOWN")} /><small>Next {formatDate(item.next_due_at)}</small></div></div>)}</div>
+            <dl className="detail-list"><div><dt>LaunchAgent Plist</dt><dd><Badge value={maintenance?.monitor_scheduler_plist_present === true ? "INSTALLED" : maintenance?.monitor_scheduler_plist_present === false ? "MISSING" : "UNKNOWN"} /></dd></div><div><dt>launchd Loaded</dt><dd><Badge value={maintenance?.monitor_scheduler_loaded === true ? "LOADED" : maintenance?.monitor_scheduler_loaded === false ? "NOT LOADED" : "UNKNOWN"} /></dd></div><div><dt>Last Exit</dt><dd>{String(maintenance?.monitor_scheduler_last_exit_code ?? "—")}</dd></div></dl>
+            <div className="operations-detail-list">{!Array.isArray(monitorDashboard?.items) ? <span className="muted">Monitor status unavailable.</span> : monitorSchedules.length === 0 ? <span className="muted">No active Monitors.</span> : monitorSchedules.map(({ monitor, item }) => <div key={String(monitor.monitor_id)}><div><strong>{String(monitor.name ?? "Untitled Monitor")}</strong><small className="mono">{String(monitor.primary_instrument_id ?? "portfolio")}</small></div><div><Badge value={String(item.schedule_health ?? "UNKNOWN")} /><small>Next {formatDate(item.next_due_at)}</small></div></div>)}</div>
             <code className="command-block">uv run trading-partner-monitor-scheduler status</code>
             <code className="command-block">uv run trading-partner-monitor-scheduler install</code>
           </Card>

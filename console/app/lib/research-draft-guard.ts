@@ -6,8 +6,9 @@ import { protectEvidenceImpactHistory } from "./evidence-impact-history-guard";
 // Only opaque identities are shared. Source text and draft content stay in component memory.
 const drafts = new Map<symbol, string>();
 let releaseHistory: (() => void) | null = null;
-export function confirmResearchDraftDiscard(): boolean {
-  return !drafts.size || window.confirm([...new Set(drafts.values())].join("\n\n"));
+export function confirmResearchDraftDiscard(except?: symbol): boolean {
+  const warnings = [...drafts].filter(([key]) => key !== except).map(([, message]) => message);
+  return !warnings.length || window.confirm([...new Set(warnings)].join("\n\n"));
 }
 function beforeUnload(event: BeforeUnloadEvent) { if (drafts.size) { event.preventDefault(); event.returnValue = ""; } }
 function beforeNavigation(event: MouseEvent) {
@@ -35,4 +36,5 @@ export function useResearchDraftGuard(dirty: boolean, warning: string) {
       }
     };
   }, [dirty, warning]);
+  return identity.current;
 }

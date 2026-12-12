@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 
 from application.dto.provider_routing import ProviderResultMeta, RouterExecutionResult
 from application.dto.tool_envelope import WarningInfo
+from application.dto.us_context import USGetMacroContextInput
 from application.dto.us_market import (
     MarketGetBarsInput,
     MarketGetContextInput,
@@ -19,8 +21,11 @@ from application.dto.us_market import (
     TechnicalGetSnapshotInput,
     USGetSnapshotInput,
 )
+from application.dto.us_research import USGetInsiderActivityInput
 from application.services.instrument_access_service import InstrumentAccessService
+from application.services.us_context_tool_coordinator import USContextToolCoordinator
 from application.services.us_market_context_service import USMarketContextResult
+from application.services.us_research_tool_coordinator import USResearchToolCoordinator
 from application.services.us_tool_coordinator import USToolCoordinator
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import (
@@ -35,7 +40,12 @@ from domain.common.enums import (
     TradingSession,
     VendorId,
 )
-from domain.common.errors import InvalidInstrument, NoMarketData, ProviderUnavailableError
+from domain.common.errors import (
+    DataContractError,
+    InvalidInstrument,
+    NoMarketData,
+    ProviderUnavailableError,
+)
 from domain.instruments.models import Instrument
 from domain.market.models import MarketBar, TechnicalIndicators
 from domain.us_market.enums import USBarInterval
@@ -670,3 +680,40 @@ async def test_market_snapshot_explains_futures_time_uncertainty(
         assert phrase in warning.message
     assert envelope.data is not None
     assert envelope.data.quote_at == QUOTE_AT
+
+
+async def test_research_and_context_keep_provenance_warnings_and_reject_future_reads() -> None:
+    filings = AsyncMock()
+    meta = _meta(role=SourceRole.FALLBACK, freshness=Freshness.DELAYED)
+    filings.get_insider_activity.return_value = _ok((), meta)
+    research = USResearchToolCoordinator(
+        instrument_access=AsyncMock(),
+        clock=FixedClock(AS_OF), id_generator=SequentialIdGenerator(),
+        secret_redactor=DefaultSecretRedactor(), fundamental_service=AsyncMock(),
+        filing_service=filings, company_update_service=AsyncMock(),
+    )
+    result = await research.get_insider_activity(
+        USGetInsiderActivityInput(instrument_id=_INSTRUMENT_ID)
+    )
+    assert result.ok and result.degraded and result.market == Market.US
+    assert result.freshness == Freshness.DELAYED
+    assert result.sources[0].retrieved_at == meta.fetched_at
+    assert [w.code for w in result.warnings] == ["FALLBACK_US_SOURCE"]
+
+    macro = AsyncMock()
+    warning = WarningInfo(code="PARTIAL", message="Incomplete coverage")
+    error = ProviderUnavailableError("secret=test-secret-value", retryable=True)
+    macro.get_context.return_value = replace(_fail(error), warnings=(warning,))
+    context = USContextToolCoordinator(
+        instrument_access=AsyncMock(),
+        clock=FixedClock(AS_OF), id_generator=SequentialIdGenerator(),
+        secret_redactor=DefaultSecretRedactor(), news_service=AsyncMock(), macro_service=macro,
+        sentiment_service=AsyncMock(), prediction_service=AsyncMock(),
+    )
+    with pytest.raises(DataContractError):
+        await context.get_macro_context(USGetMacroContextInput(as_of=AS_OF + timedelta(seconds=1)))
+    macro.get_context.assert_not_awaited()
+    failed = await context.get_macro_context(USGetMacroContextInput())
+    assert not failed.ok and failed.warnings == (warning,)
+    assert failed.errors[0].code == error.code and failed.errors[0].retryable
+    assert "test-secret-value" not in failed.model_dump_json()

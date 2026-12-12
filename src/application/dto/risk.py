@@ -178,7 +178,19 @@ class PositionSizingResultDTO(_DTO):
     execution_effect: bool
 
 
+class BuyOrderValuationDTO(_DTO):
+    snapshot_id: str
+    provider_order_id: str
+    instrument_id: str
+    currency: str | None
+    remaining_quantity: DecimalWire | None
+    limit_price: DecimalWire | None
+    value: DecimalWire | None
+    reasons: tuple[str, ...]
+
+
 class RiskCheckResultDTO(_DTO):
+    buy_order_valuations: tuple[BuyOrderValuationDTO, ...] = ()
     policy: RiskPolicyDTO
     account_snapshot_ids: tuple[str, ...]
     as_of: datetime

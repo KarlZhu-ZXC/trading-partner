@@ -101,15 +101,11 @@ from infrastructure.persistence.catalyst_agenda_outcome_reader import (
 from infrastructure.persistence.challenge_review_repository import (
     SqlAlchemyChallengeReviewRepository,
 )
-from infrastructure.persistence.instrument_unit_of_work import (
-    SqlAlchemyInstrumentUnitOfWork,
-)
+from infrastructure.persistence.instrument_unit_of_work import SqlAlchemyInstrumentUnitOfWork
 from infrastructure.persistence.monitor_repository import SqlAlchemyMonitorRepository
 from infrastructure.persistence.operational_maintenance import SqliteOperationalMaintenance
 from infrastructure.persistence.research_attention_reader import SqlAlchemyResearchAttentionReader
-from infrastructure.persistence.review_scan_receipt_store import (
-    SqlAlchemyReviewScanReceiptStore,
-)
+from infrastructure.persistence.review_scan_receipt_store import SqlAlchemyReviewScanReceiptStore
 from infrastructure.persistence.risk_policy_repository import (
     SqlAlchemyRiskPolicyRepository,
 )
@@ -504,6 +500,7 @@ def build_application(
         id_generator=id_generator,
         resilience=provider_infrastructure.llm_resilience,
         instruments=instrument_unit_of_work_factory,
+        watchlist_uow_factory=watchlist_hub_unit_of_work_factory,
     )
     trade_retro_narrative_provider = build_trade_retro_narrative_provider(settings)
     agent_model_providers = build_agent_model_providers(
@@ -728,6 +725,7 @@ def build_application(
         ),
     )
     review_workspace = build_review_workspace(
+        engine=engine,
         reference_providers=provider_infrastructure,
         broker_orders=persistence.broker_orders,
         account_transactions=phase4.account_transactions,
@@ -748,9 +746,7 @@ def build_application(
         journal=journal_service,
         session_calendars=monitor_schedule_service.session_calendars,
         decisions=decision_record_service,
-        clock=clock,
-        redactor=secret_redactor,
-        timezone=settings.default_timezone,
+        clock=clock, redactor=secret_redactor, timezone=settings.default_timezone,
     )
     return ApplicationContainer(
         settings=settings,
@@ -832,11 +828,14 @@ def build_application(
             external_note_reviews=external_notes.reviews,
             external_note_review_drafts=external_notes.review_drafts,
             view_reviews=external_notes.view_reviews,
+            workspace=review_workspace.workspace,
+            activity_review=review_workspace.activity_review,
             note_desk=review_workspace.note_desk,
             note_position_preview=review_workspace.note_position_preview,
             note_relative_strength=review_workspace.note_relative_strength,
             reference_returns=review_workspace.reference_returns,
             portfolio_budget=review_workspace.portfolio_budget,
+            portfolio_diagnostics=review_workspace.portfolio_diagnostics,
             held_position_risk=review_workspace.held_position_risk,
             theme_memberships=review_workspace.theme_memberships,
             portfolio_opportunities=review_workspace.portfolio_opportunities,

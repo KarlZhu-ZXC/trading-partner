@@ -79,9 +79,9 @@ test("prepared durable source opens an editable Candidate draft and never confir
   await page.goto(`/research?subject_id=${RESEARCH_SAMPLE}&section=evidence&research_conversation_id=${CONVERSATION}&research_message_id=${MESSAGE}`);
   await page.getByRole("button", { name: "Use Source in Link Draft", exact: true }).click();
   expect(writes).toEqual([]);
-  await expect(page.locator("#research-section-evidence-impact").getByLabel("Rationale")).toHaveValue("");
-  await page.locator("#research-section-evidence-impact").getByLabel("Rationale").fill("I reviewed the original record against the exact assumption.");
-  await page.getByRole("button", { name: "Propose Candidate", exact: true }).click();
+  await expect(page.locator("#research-section-evidence-impact").getByLabel("判断依据")).toHaveValue("");
+  await page.locator("#research-section-evidence-impact").getByLabel("判断依据").fill("I reviewed the original record against the exact assumption.");
+  await page.getByRole("button", { name: "提交提议", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0].body.tool_name).toBe("research_judgment_propose");
   expect(JSON.stringify(writes[0].body)).toContain(context.thesis_revision_id);

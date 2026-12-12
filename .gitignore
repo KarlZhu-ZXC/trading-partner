@@ -65,6 +65,7 @@ tmp/
 temp/
 .cache/
 /.codex-audits/
+/.codex-attachments/
 
 docs/archive
 docs/progress

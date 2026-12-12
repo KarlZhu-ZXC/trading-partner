@@ -483,3 +483,252 @@ async def test_compact_monitoring_handlers_are_registered_and_delegate() -> None
     coordinator.list_runs.assert_called_once()
     coordinator.resolve_event.assert_called_once()
     coordinator.evaluate.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_monitor_history_uses_real_instants_for_limits_recovery_and_resolutions(
+    tmp_path, fixed_clock, id_generator,
+):
+    from datetime import timezone
+
+    from sqlalchemy import event
+
+    from application.dto.monitoring import MonitorEventListInput, MonitorGetInput
+    from domain.monitoring.models import MonitorJudgment
+
+    repo = _repository(tmp_path)
+    rule = MonitorRuleInput(
+        rule_code="floor", description="Synthetic floor", rule_type="PRICE_BELOW",
+        instrument_id="equity:US:NVDA", price_threshold=Decimal(12), max_fact_age_seconds=3600,
+    )
+    monitor = repo.create(_monitor(rule))
+    first_at = NOW.astimezone(timezone(timedelta(hours=8)))
+    next_at = (NOW + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4)))
+    fixed_clock.set(first_at)
+    market = MagicMock()
+    market.get_market_snapshot = AsyncMock(side_effect=[_quote("10"), _quote("13")])
+    evaluate = MonitorEvaluationService(
+        repo, MagicMock(), market, MagicMock(), fixed_clock, id_generator,
+    )
+    first = await evaluate.evaluate(MonitorEvaluateInput())
+    fixed_clock.set(next_at)
+    second = await evaluate.evaluate(MonitorEvaluateInput())
+    service = MonitorService(repo, MagicMock(), fixed_clock, id_generator)
+    for scope in (None, monitor.monitor_id):
+        assert [r.run_id for r in repo.list_runs(scope, 1)] == [second.run_id]
+    version_run = repo.latest_run_for_monitor_version(monitor.monitor_id, 1)
+    assert version_run and version_run.run_id == second.run_id
+    assert service.dashboard(MonitorDashboardInput()).items[0].last_run_at == next_at
+    assert first.run_id != second.run_id
+    before = NOW - timedelta(microseconds=1)
+    assert not repo.last_evaluated_rule_states(monitor.monitor_id, 1, before)
+    for cutoff, state in ((NOW, "TRIGGERED"), (next_at, "QUIET")):
+        (prior,) = repo.last_evaluated_rule_states(monitor.monitor_id, 1, cutoff)
+        assert prior.state.value == state
+
+    latest, original = repo.list_events_for_monitor_version(monitor.monitor_id, 1)
+    assert latest.created_at == next_at and original.created_at == first_at
+    for when, action in ((first_at, "ACKNOWLEDGE"), (next_at, "RESOLVE")):
+        fixed_clock.set(when)
+        service.resolve_event(MonitorEventResolveInput(
+            event_id=original.event_id, action=action, note="Synthetic review",
+            confirmed_by="user", idempotency_key=f"review-{action}",
+        ))
+    statements = []
+    event.listen(repo._engine, "before_cursor_execute",
+                 lambda conn, cur, stmt, p, ctx, many: statements.append(stmt))
+    events = service.list_events(MonitorEventListInput()).events
+    assert events[0].latest_resolution is None
+    assert events[1].latest_resolution.action.value == "RESOLVE"
+    assert len(statements) == 2 and all(s.lstrip().startswith("SELECT") for s in statements)
+
+    replay = replace(
+        second, run_id="judged-run", started_at=first_at, completed_at=next_at,
+        observations=tuple(replace(o, run_id="judged-run") for o in second.observations),
+    )
+    judgment = MonitorJudgment(
+        judgment_id="judgment-v1", run_id=replay.run_id, monitor_id=monitor.monitor_id,
+        monitor_version=1, status="SKIPPED", urgency=None, phase=None, market_state=None,
+        divergence=None, conclusion=None, quantity_min=None, quantity_max=None, summary="Synthetic",
+        evidence_feature_ids=(), next_trigger=None, invalidation=None, feature_signature="test",
+        result_fingerprint=None, provider="test", model="test", reasoning_effort="test",
+        prompt_version="test", warning_codes=(), error_codes=(), created_at=next_at,
+    )
+    repo.record_evaluation(replay, (), (), (), judgments=(judgment,))
+    assert repo.get_run(replay.run_id) == replay
+    assert service.dashboard(MonitorDashboardInput()).items[0].latest_judgment is not None
+    repo.append_version(replace(monitor, version=2, idempotency_key="v2", created_at=next_at))
+    for current in (service.get(MonitorGetInput(monitor_id=monitor.monitor_id)),
+                    service.dashboard(MonitorDashboardInput()).items[0]):
+        assert not current.rule_states and current.latest_judgment is None
+    assert repo.latest_judgment(monitor.monitor_id) == judgment
+
+
+@pytest.mark.asyncio
+async def test_late_monitor_run_is_archived_without_replacing_state_or_sending_an_alert(
+    tmp_path, fixed_clock, id_generator,
+):
+    import asyncio
+
+    from domain.notifications.enums import NotificationChannel
+
+    repo = _repository(tmp_path)
+    monitor = repo.create(_monitor(MonitorRuleInput(
+        rule_code="floor", description="Synthetic floor", rule_type="PRICE_BELOW",
+        instrument_id="equity:US:NVDA", price_threshold=Decimal(12), max_fact_age_seconds=3600,
+    )))
+    waiting, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_quote(*args, **kwargs):
+        waiting.set()
+        await release.wait()
+        return _quote("10")
+
+    def evaluator(response):
+        market = MagicMock()
+        market.get_market_snapshot = response
+        return MonitorEvaluationService(
+            repo, MagicMock(), market, MagicMock(), fixed_clock, id_generator,
+        )
+
+    fixed_clock.set(NOW)
+    request = MonitorEvaluateInput(monitor_ids=(monitor.monitor_id,))
+    slow = asyncio.create_task(evaluator(AsyncMock(side_effect=slow_quote)).evaluate(request))
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=3)
+        fixed_clock.set(NOW + timedelta(seconds=1))
+        fresh = await evaluator(AsyncMock(return_value=_quote("13"))).evaluate(request)
+        fixed_clock.set(NOW + timedelta(seconds=2))
+    finally:
+        release.set()
+        late = await slow
+
+    assert fresh.observations[0].state is MonitorRuleStateValue.QUIET
+    assert late.observations[0].state is MonitorRuleStateValue.TRIGGERED
+    assert repo.get_rule_states(monitor.monitor_id)[0].state is MonitorRuleStateValue.QUIET
+    assert late.status is MonitorRunStatus.PARTIAL and late.events_created == 0
+    assert "MONITOR_EVALUATION_SUPERSEDED" in late.warning_codes
+    assert repo.get_run(late.run_id) == late
+    scoped = repo.list_runs(monitor.monitor_id, 2)
+    assert [r.run_id for r in scoped] == [late.run_id, fresh.run_id]
+    assert scoped[0].status is MonitorRunStatus.PARTIAL
+    assert repo.latest_run_for_monitor(monitor.monitor_id).run_id == fresh.run_id
+    assert repo.latest_run_for_monitor_version(monitor.monitor_id, 1).run_id == fresh.run_id
+    prior = repo.last_evaluated_rule_states(monitor.monitor_id, 1, fixed_clock.now())
+    assert prior[0].state is MonitorRuleStateValue.QUIET
+    assert not repo.list_events(None, 10)
+    assert not repo.list_due(NotificationChannel.TELEGRAM, fixed_clock.now(), 10)
+
+    # Even a new request that sees the up-to-date baseline may ask for an older cutoff.
+    historical = await evaluator(AsyncMock(return_value=_quote("10"))).evaluate(
+        MonitorEvaluateInput(monitor_ids=(monitor.monitor_id,), as_of=NOW),
+    )
+    assert "MONITOR_EVALUATION_SUPERSEDED" in historical.warning_codes
+    assert historical.events_created == 0 and repo.get_run(historical.run_id) == historical
+    assert repo.latest_run_for_monitor(monitor.monitor_id).run_id == fresh.run_id
+
+
+def test_concurrent_first_writers_publish_one_transition_and_one_notification(tmp_path):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from conftest import FixedClock, SequentialIdGenerator
+    from domain.notifications.enums import NotificationChannel
+
+    repo = _repository(tmp_path)
+    monitor = repo.create(_monitor(MonitorRuleInput(
+        rule_code="floor", description="Synthetic floor", rule_type="PRICE_BELOW",
+        instrument_id="equity:US:NVDA", price_threshold=Decimal(12), max_fact_age_seconds=3600,
+    )))
+    ready = Barrier(2)
+
+    def evaluate(seed):
+        async def quote(*args, **kwargs):
+            ready.wait(timeout=5)
+            return _quote("10")
+
+        market = MagicMock()
+        market.get_market_snapshot = AsyncMock(side_effect=quote)
+        service = MonitorEvaluationService(
+            repo, MagicMock(), market, MagicMock(), FixedClock(NOW), SequentialIdGenerator(seed),
+        )
+        request = MonitorEvaluateInput(monitor_ids=(monitor.monitor_id,))
+        return asyncio.run(service.evaluate(request))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = tuple(pool.map(evaluate, (100, 200)))
+    assert sorted(r.events_created for r in runs) == [0, 1]
+    assert len(repo.list_runs(monitor.monitor_id, None)) == 2
+    assert len(repo.list_events(monitor.monitor_id, None)) == 1
+    assert len(repo.list_due(NotificationChannel.TELEGRAM, NOW, 10)) == 1
+
+
+@pytest.mark.asyncio
+async def test_definition_edit_before_commit_keeps_old_observation_in_history_only(
+    tmp_path, fixed_clock, id_generator,
+):
+    from domain.notifications.enums import NotificationChannel
+
+    repo = _repository(tmp_path)
+    monitor = repo.create(_monitor(MonitorRuleInput(
+        rule_code="floor", description="Synthetic floor", rule_type="PRICE_BELOW",
+        instrument_id="equity:US:NVDA", price_threshold=Decimal(12), max_fact_age_seconds=3600,
+    )))
+    fixed_clock.set(NOW)
+
+    async def edit_then_return_quote(*args, **kwargs):
+        repo.append_version(replace(monitor, version=2, idempotency_key="edit-while-running"))
+        return _quote("10")
+
+    market = MagicMock()
+    market.get_market_snapshot = AsyncMock(side_effect=edit_then_return_quote)
+    evaluator = MonitorEvaluationService(
+        repo, MagicMock(), market, MagicMock(), fixed_clock, id_generator,
+    )
+    archived = await evaluator.evaluate(MonitorEvaluateInput(cadence=monitor.cadence))
+    assert archived.status is MonitorRunStatus.PARTIAL
+    assert archived.observations[0].monitor_version == 1
+    assert not repo.get_rule_states(monitor.monitor_id)
+    assert repo.latest_run_for_monitor(monitor.monitor_id) is None
+    assert not repo.list_due(NotificationChannel.TELEGRAM, NOW, 10)
+
+@pytest.mark.asyncio
+async def test_batch_counts_and_dashboard_query_budget(tmp_path, fixed_clock, id_generator):
+    from sqlalchemy import event, update
+
+    from infrastructure.persistence.orm import MonitorRunRow
+
+    repo = _repository(tmp_path)
+    rule = MonitorRuleInput(rule_code="floor", description="Synthetic threshold",
+                            rule_type="PRICE_BELOW", instrument_id="equity:US:NVDA",
+                            price_threshold=Decimal(12), max_fact_age_seconds=3600)
+    monitors = []
+    for i in range(1, 13):
+        condition = rule.model_copy(update={"price_threshold": Decimal(i)}).to_domain()
+        monitor = replace(_monitor(rule), monitor_id=f"monitor_{i}",
+                          idempotency_key=f"key_{i}", rules=(condition,))
+        monitors.append(repo.create(monitor))
+    fixed_clock.set(NOW)
+    market = MagicMock()
+    market.get_market_snapshot = AsyncMock(return_value=_quote("10.5"))
+    evaluation = MonitorEvaluationService(repo, MagicMock(), market, MagicMock(),
+                                          fixed_clock, id_generator)
+    run = await evaluation.evaluate(MonitorEvaluateInput())
+    assert run.events_created == 2
+    statements = []
+    def count(conn, cursor, stmt, params, ctx, many):
+        if stmt.lstrip().upper().startswith("SELECT"):
+            statements.append(stmt)
+    event.listen(repo._engine, "before_cursor_execute", count)
+    records = repo.list_dashboard(MonitorStatus.ACTIVE)
+    assert len(records) == 12 and len(statements) == 5
+    counts = {record.monitor.monitor_id: record.latest_run.events_created for record in records}
+    assert counts == {monitor.monitor_id: int(i > 10) for i, monitor in enumerate(monitors, 1)}
+    assert repo.list_runs("monitor_11", 1)[0].events_created == 1
+    with repo._engine.begin() as conn:
+        conn.execute(update(MonitorRunRow).values(event_counts_json=None))
+    legacy = repo.list_runs("monitor_11", 1)[0]
+    assert legacy.events_created is None
+    assert "MONITOR_EVENT_COUNT_UNAVAILABLE" in legacy.warning_codes
+    assert repo.get_run(run.run_id).events_created == 2

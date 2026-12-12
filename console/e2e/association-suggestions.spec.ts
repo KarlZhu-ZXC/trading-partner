@@ -50,7 +50,7 @@ async function fixture(page: Page, options: { disabled?: boolean; zero?: boolean
 async function prepare(page: Page, count = 1) {
   const panel = page.locator("#research-section-evidence-impact");
   await panel.getByRole("button", { name: "Link Evidence to Thesis" }).click();
-  await panel.getByLabel("Thesis Revision and Assumption").selectOption({ index: 1 }); await panel.getByLabel("Evidence Source").selectOption({ index: 1 }); await panel.getByLabel("Rationale").fill("Original synthetic draft");
+  await panel.getByLabel("Thesis Revision and Assumption").selectOption({ index: 1 }); await panel.getByLabel("Evidence Source").selectOption({ index: 1 }); await panel.getByLabel("判断依据").fill("Original synthetic draft");
   await panel.getByRole("button", { name: "Inspect Source Fields" }).click(); await panel.getByRole("button", { name: "Use This Field" }).click();
   await panel.getByText("Prepare Association Suggestions", { exact: true }).click();
   for (let index = 1; index <= count; index++) await panel.getByRole("checkbox", { name: new RegExp(`Synthetic premise ${index}$`) }).check();
@@ -74,18 +74,18 @@ test("exact private material needs separate consent; three suggestions import on
   await expect(page.getByRole("button", { name: "Edit This Prompt and Resend" })).toHaveCount(0); await expect(page.getByRole("button", { name: "Retry the Prompt for This Response" })).toHaveCount(0);
   let dialogs = 0; page.on("dialog", async dialog => { dialogs++; await dialog.dismiss(); });
   await page.getByRole("article", { name: "Association Suggestion 2", exact: true }).getByRole("button", { name: "Use Suggestion in Link Draft" }).click();
-  await expect(panel.getByLabel("Rationale")).toHaveValue("Synthetic suggested rationale 2"); expect(dialogs).toBe(0); expect(api.candidates()).toEqual([]);
-  await panel.getByLabel("Rationale").fill("Owner reviewed the synthetic suggestion"); await panel.getByRole("button", { name: "Propose Candidate" }).click();
+  await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 2"); expect(dialogs).toBe(0); expect(api.candidates()).toEqual([]);
+  await panel.getByLabel("判断依据").fill("Owner reviewed the synthetic suggestion"); await panel.getByRole("button", { name: "提交提议" }).click();
   await expect.poll(() => api.candidates().length).toBe(1); const candidate = api.candidates()[0].body;
   expect(candidate.tool_name).toBe("research_judgment_propose"); expect(((candidate.arguments as Body).request as Body).payload).toMatchObject({ action: "revise", impact_id: "impact_synthetic_association", expected_version: 8, assumption_id: "synthetic_2", source_locator: LOCATOR, source_reviewed_as_of: AT, rationale: "Owner reviewed the synthetic suggestion" });
   expect(JSON.stringify(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } })))).not.toContain("SYNTHETIC_PRIVATE_ASSOCIATION"); expect(page.url()).not.toContain("SYNTHETIC_PRIVATE_ASSOCIATION");
 });
 
 test("edited drafts require explicit replacement; a newer server version blocks Propose without losing text", async ({ page }) => {
-  const api = await fixture(page), panel = await prepare(page); await send(page); await panel.getByLabel("Rationale").fill("Owner changed the draft while waiting");
-  const dismissHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.dismiss(); resolve(); })); await page.getByRole("button", { name: "Use Suggestion in Link Draft" }).click(); await dismissHandled; await expect(panel.getByLabel("Rationale")).toHaveValue("Owner changed the draft while waiting");
-  const acceptHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.accept(); resolve(); })); await page.getByRole("button", { name: "Use Suggestion in Link Draft" }).click(); await acceptHandled; await expect(panel.getByLabel("Rationale")).toHaveValue("Synthetic suggested rationale 1");
-  api.advanceVersion(); await panel.getByRole("button", { name: "Propose Candidate" }).click(); await expect(panel.getByRole("alert")).toContainText("active link changed"); await expect(panel.getByLabel("Rationale")).toHaveValue("Synthetic suggested rationale 1"); expect(api.candidates()).toEqual([]);
+  const api = await fixture(page), panel = await prepare(page); await send(page); await panel.getByLabel("判断依据").fill("Owner changed the draft while waiting");
+  const dismissHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.dismiss(); resolve(); })); await page.getByRole("button", { name: "Use Suggestion in Link Draft" }).click(); await dismissHandled; await expect(panel.getByLabel("判断依据")).toHaveValue("Owner changed the draft while waiting");
+  const acceptHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.accept(); resolve(); })); await page.getByRole("button", { name: "Use Suggestion in Link Draft" }).click(); await acceptHandled; await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 1");
+  api.advanceVersion(); await panel.getByRole("button", { name: "提交提议" }).click(); await expect(panel.getByRole("alert")).toContainText("active link changed"); await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 1"); expect(api.candidates()).toEqual([]);
 });
 
 test("Contributor consent is separate and model changes clear both consents; clearing preparation sends nothing", async ({ page }) => {

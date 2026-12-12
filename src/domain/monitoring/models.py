@@ -591,7 +591,7 @@ class MonitorRun:
     status: MonitorRunStatus
     monitors_evaluated: int
     rules_evaluated: int
-    events_created: int
+    events_created: int | None
     warning_codes: tuple[str, ...]
     error_codes: tuple[str, ...]
     observation_history_complete: bool
@@ -611,7 +611,10 @@ class MonitorRun:
             raise DataContractError("monitor run completed_at precedes started_at")
         if not isinstance(self.status, MonitorRunStatus):
             raise DataContractError("monitor run status is invalid")
-        for value in (self.monitors_evaluated, self.rules_evaluated, self.events_created):
+        counts = [self.monitors_evaluated, self.rules_evaluated]
+        if self.events_created is not None:
+            counts.append(self.events_created)
+        for value in counts:
             if type(value) is not int or value < 0:
                 raise DataContractError("monitor run counts must be nonnegative ints")
         _codes(self.warning_codes, "warning_codes")

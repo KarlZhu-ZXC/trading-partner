@@ -1,6 +1,7 @@
-import { coveredReturnWindow } from "../lib/covered-return-window";
+import { useState } from "react";
+import { coveredReturnWindow, windowValuations } from "../lib/covered-return-window";
 import { historicalTime } from "../lib/historical-trade-plan";
-import { DescriptionList, Disclosure } from "./ui";
+import { DescriptionList, Disclosure, Paginator } from "./ui";
 import { ReferenceAccountReturns } from "./reference-account-returns";
 import { CoveredTransferEvidence } from "./covered-transfer-evidence";
 import { referenceCurrencies } from "../lib/reference-returns";
@@ -8,11 +9,15 @@ import { referenceCurrencies } from "../lib/reference-returns";
 export function CoveredAccountReturns({ series, percent }: {
   series: Record<string, unknown>; percent: (value: unknown) => string;
 }) {
+  const [openLedger, setOpenLedger] = useState(false);
+  const [pageOffset, setPageOffset] = useState(0);
   const window = coveredReturnWindow(series);
   if (!window) return null;
+  const points = openLedger ? windowValuations(series, window)?.points ?? [] : [];
+  const offset = pageOffset < points.length ? pageOffset : 0;
   const shorter = historicalTime(window.period_start) !== historicalTime(series.period_start)
     || historicalTime(window.period_end) !== historicalTime(series.period_end);
-  const display = (v: string | null) => v === null ? "无法计算" : `${percent(v)}%`;
+  const display = (v: string | null) => v === null ? "无法计算" : percent(v);
   const transferFree = window.transfer_free_return;
   const uncertainCash = window.warning_codes.includes("EXTERNAL_FLOW_CLASSIFICATION_UNVERIFIED");
   return <section aria-label="可核对区间收益">
@@ -42,6 +47,7 @@ export function CoveredAccountReturns({ series, percent }: {
       </Disclosure>
     </section>}
     <Disclosure title="查看收益计算依据" variant="compact">
+      {shorter && <p>请求区间 {String(series.period_start)} → {String(series.period_end)}。上列可核对区间以外的日期未计入该段收益。</p>}
       <p>最近一段连续可核对的估值覆盖 {window.valuation_count} 个时点。转账覆盖来自同一账户的已保存回执。</p>
       {window.warning_codes.includes("TWR_CASH_FLOW_BOUNDARY_MISSING") && <p>转账时缺少对应估值，时间加权收益和基于它的回撤无法计算。</p>}
       {window.warning_codes.some(code => code.endsWith("TRANSFER_ORDER_UNVERIFIED")) && <p>转账和估值处于同一读取时点，两者入账先后未知。</p>}
@@ -55,6 +61,21 @@ export function CoveredAccountReturns({ series, percent }: {
         { label: "转账覆盖回执", value: window.coverage_receipt_ids.join("、") },
         { label: "区间转账", value: window.external_flow_ids.length ? `${window.external_flow_ids.length} 笔` : uncertainCash ? "外部现金流待核实" : "已核对覆盖，未见转账记录" },
       ]} />
+      {window.warning_codes.includes("XIRR_MULTIPLE_ROOTS") && <p>这组现金流对应多个年化收益率，无法确定唯一的 XIRR。</p>}
+      {window.warning_codes.includes("XIRR_NON_CONVERGENT") && <p>无法数值验证唯一的 XIRR。</p>}
+      <Disclosure title="逐期核对净值与转账" variant="compact" onToggle={setOpenLedger}>
+        {openLedger && <>
+          <p>{String(series.provider)} · {String(series.account_ref)} · {String(series.currency)}。各期从上个估值之后算起，含本期末。</p>
+          <ol start={offset + 1}>{points.slice(offset, offset + 20).map((point, i) => <li key={point.source_snapshot_id}>
+            {point.valuation_at} · 净值 {point.equity_value} · {point.source_snapshot_id}
+            {offset + i > 0 ? <> · 自上期转账 {point.net_external_cash_flow_since_previous ?? "未知"}
+              {Array.isArray(point.external_flow_ids) && point.external_flow_ids.length > 0 && <> · {point.external_flow_ids.join("、")}</>}
+            </> : " · 期初估值"}
+          </li>)}</ol>
+          {points.length > 20 && <Paginator offset={offset} step={20} hasMore={offset + 20 < points.length}
+            onOffsetChange={setPageOffset} summary={`${offset + 1}–${Math.min(offset + 20, points.length)} / ${points.length}`} />}
+        </>}
+      </Disclosure>
       <CoveredTransferEvidence key={window.window_id} series={series} window={window} />
       {window.recorded_flow_difference_count > 0 && <>
         <p>{window.recorded_flow_difference_count} 个估值时点的旧转账小计与流水核对值有差异。本次收益采用流水。</p>

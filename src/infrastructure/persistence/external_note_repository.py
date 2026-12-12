@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache, partial
+from heapq import nlargest
+from itertools import groupby, islice
+from operator import attrgetter, itemgetter
 
 from sqlalchemy import Engine, Select, and_, func, or_, select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Subquery
 
-from application.ports.external_note_repository import NoteHistoryMetadata
+from application.ports.external_note_repository import (
+    NoteDiscoverySeed,
+    NoteHistoryMetadata,
+    NoteProcessingFailure,
+)
+from domain.common.errors import DataContractError
 from domain.external_note.enums import NoteCoverage, NoteSpeakerKind
-from domain.external_note.instrument_scope import moomoo_code_for_instrument
 from domain.external_note.models import (
     AttributedNoteBlock,
     ExternalNoteIdentity,
@@ -20,12 +30,28 @@ from domain.external_note.models import (
     ExternalNoteRevision,
     ExternalNoteSyncReceipt,
 )
+from infrastructure.persistence.note_instrument_scope import (
+    note_instrument_candidates,
+    note_scope_candidates,
+    stored_note_instrument,
+)
 from infrastructure.persistence.orm.operations import (
     ExternalNoteIdentityRow,
     ExternalNoteInterpretationRow,
     ExternalNoteRevisionRow,
     ExternalNoteSyncReceiptRow,
 )
+from infrastructure.persistence.read_snapshot import sqlite_read_generation
+
+
+@dataclass(frozen=True)
+class _BrowseIndex:
+    generation: tuple[int, int]
+    query_hash: bytes
+    cutoff: datetime
+    next_observation: datetime | None
+    revision_ids: tuple[str, ...]
+    fingerprint: str
 
 
 class SqlAlchemyExternalNoteRepository:
@@ -260,6 +286,25 @@ class SqlAlchemyExternalNoteRepository:
                 )
             )
 
+    def activity_revisions(
+        self, instrument_ids: tuple[str, ...], *, observed_through: datetime,
+    ) -> tuple[tuple[str | None, ExternalNoteRevision], ...]:
+        if not instrument_ids:
+            return ()
+        if len(instrument_ids) > 200:
+            raise DataContractError("Activity note scope exceeds 200 instruments")
+        identity, revision = ExternalNoteIdentityRow, ExternalNoteRevisionRow
+        statement = (
+            select(identity.primary_instrument_id, revision)
+            .join_from(revision, identity, identity.note_id == revision.note_id)
+            .where(identity.source == "MOOMOO_NOTE", note_scope_candidates(instrument_ids))
+        )
+        with Session(self._engine) as session:
+            return tuple(
+                (primary, _revision(row)) for primary, row in session.execute(statement)
+                if datetime.fromisoformat(row.observed_at) <= observed_through
+            )
+
     def list_revisions_for_instrument(
         self,
         instrument_id: str,
@@ -274,7 +319,7 @@ class SqlAlchemyExternalNoteRepository:
                 ExternalNoteIdentityRow,
                 ExternalNoteIdentityRow.note_id == ExternalNoteRevisionRow.note_id,
             )
-            .where(_instrument_candidates(instrument_id))
+            .where(note_instrument_candidates(instrument_id))
         )
         with Session(self._engine) as session:
             revisions = []
@@ -287,27 +332,56 @@ class SqlAlchemyExternalNoteRepository:
             revisions.sort(key=lambda item: (item.observed_at, item.note_revision_id))
             return tuple(revisions)
 
+    def discovery_seeds(self, source: str) -> tuple[NoteDiscoverySeed, ...]:
+        identity, revision = ExternalNoteIdentityRow, ExternalNoteRevisionRow
+        latest = (
+            select(revision.note_id, func.max(revision.version).label("version"))
+            .join(identity, identity.note_id == revision.note_id)
+            .where(identity.source == source)
+            .group_by(revision.note_id)
+            .subquery()
+        )
+        statement = (
+            select(
+                identity.external_id, revision.title, revision.summary, revision.source_timestamp,
+                revision.related_stock_ids, revision.visibility, revision.coverage,
+                revision.related_codes, identity.primary_instrument_id,
+            )
+            .join(revision, revision.note_id == identity.note_id)
+            .join(latest, and_(
+                revision.note_id == latest.c.note_id, revision.version == latest.c.version,
+            ))
+        )
+        with Session(self._engine) as session:
+            return tuple(
+                NoteDiscoverySeed(
+                    external_id, title, summary,
+                    datetime.fromisoformat(timestamp) if timestamp else None,
+                    stock_ids, visibility, NoteCoverage(coverage), codes, instrument_id,
+                )
+                for (
+                    external_id, title, summary, timestamp, stock_ids, visibility, coverage,
+                    codes, instrument_id,
+                ) in session.execute(statement)
+            )
+
     def list_latest(
         self, limit: int = 100
     ) -> tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...]:
+        return tuple(
+            (identity, revision) for identity, revision in self.latest_for_identities(limit)
+            if revision is not None
+        )
+
+    def latest_for_identities(
+        self, limit: int,
+    ) -> tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision | None], ...]:
         bounded = max(1, min(limit, 500))
         with Session(self._engine) as session:
-            identities = session.scalars(
-                select(ExternalNoteIdentityRow)
-                .order_by(ExternalNoteIdentityRow.last_seen_at.desc())
-                .limit(bounded)
-            ).all()
+            identities = _recent_identities(session, bounded)
             if not identities:
                 return ()
-            latest = (
-                select(
-                    ExternalNoteRevisionRow.note_id,
-                    func.max(ExternalNoteRevisionRow.version).label("version"),
-                )
-                .where(ExternalNoteRevisionRow.note_id.in_(row.note_id for row in identities))
-                .group_by(ExternalNoteRevisionRow.note_id)
-                .subquery()
-            )
+            latest = _latest_note_versions(identities)
             revisions = {
                 row.note_id: row
                 for row in session.scalars(
@@ -320,14 +394,49 @@ class SqlAlchemyExternalNoteRepository:
             # Preserve the existing identity-first bound and ordering, including
             # identities without revisions consuming a slot in that bound.
             return tuple(
-                (_identity(row), _revision(revisions[row.note_id]))
+                (_identity(row), _revision(revisions[row.note_id]) if row.note_id in revisions
+                 else None)
                 for row in identities
-                if row.note_id in revisions
             )
+
+    def latest_processing_failures(
+        self, *, limit: int, as_of: datetime,
+    ) -> tuple[tuple[NoteProcessingFailure, ...], bool]:
+        bounded = max(1, min(limit, 500))
+        revision, interpretation = ExternalNoteRevisionRow, ExternalNoteInterpretationRow
+        with Session(self._engine) as session:
+            identities = _recent_identities(session, bounded)
+            if not identities:
+                return (), False
+            latest = _latest_note_versions(identities)
+            by_id = {identity.note_id: identity for identity in identities}
+            stmt = (
+                select(
+                    revision.note_id, revision.note_revision_id, revision.related_codes,
+                    revision.observed_at, interpretation.created_at,
+                )
+                .join(latest, and_(revision.note_id == latest.c.note_id,
+                                   revision.version == latest.c.version))
+                .join(interpretation, interpretation.note_revision_id == revision.note_revision_id)
+                .where(revision.coverage == "FULL", interpretation.status == "FAILED")
+            )
+            failures = {}
+            binding = lru_cache(maxsize=bounded)(partial(stored_note_instrument, session))
+            for note_id, revision_id, codes, observed, failed in session.execute(stmt):
+                at = datetime.fromisoformat(failed)
+                if at <= as_of and datetime.fromisoformat(observed) <= as_of:
+                    identity = by_id[note_id]
+                    instrument_id = binding(identity.source, identity.primary_instrument_id, codes)
+                    failures[note_id] = NoteProcessingFailure(
+                        revision_id, instrument_id, at,
+                    )
+            ordered = tuple(failures[key] for key in by_id if key in failures)
+            return ordered, len(identities) == bounded
 
     def browse_latest(
         self, *, limit: int, offset: int, query: str, observed_through: datetime,
-    ) -> tuple[tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...], bool]:
+        snapshot: str | None = None,
+    ) -> tuple[tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...], bool, str]:
         latest = select(
             ExternalNoteRevisionRow.note_id,
             func.max(ExternalNoteRevisionRow.version).label("version"),
@@ -335,7 +444,7 @@ class SqlAlchemyExternalNoteRepository:
         with Session(self._engine) as session:
             # Sort aware timestamps in Python: persisted ISO offsets need not match.
             # Read only the lightweight index; private bodies are loaded for one page.
-            index = session.execute(select(
+            index = select(
                 ExternalNoteRevisionRow.note_revision_id,
                 ExternalNoteRevisionRow.observed_at,
                 ExternalNoteRevisionRow.title,
@@ -346,20 +455,63 @@ class SqlAlchemyExternalNoteRepository:
                 ExternalNoteRevisionRow.version == latest.c.version,
             )).join(ExternalNoteIdentityRow,
                     ExternalNoteIdentityRow.note_id == ExternalNoteRevisionRow.note_id
-            ).where(ExternalNoteIdentityRow.source == "MOOMOO_NOTE")).all()
+            ).where(ExternalNoteIdentityRow.source == "MOOMOO_NOTE")
+            index = index.order_by(ExternalNoteRevisionRow.note_revision_id)
+            digest = hashlib.sha256()
             needle = query.strip().casefold()
-            eligible = sorted(
-                ((datetime.fromisoformat(row.observed_at), row.note_revision_id)
-                 for row in index
-                 if datetime.fromisoformat(row.observed_at) <= observed_through
-                 and (not needle or needle in row.title.casefold()
-                      or needle in (row.primary_instrument_id or "").casefold()
-                      or any(needle in code.casefold() for code in row.related_codes))),
-                reverse=True,
-            )
-            ids = [revision_id for _, revision_id in eligible[offset:offset + limit]]
+
+            connection = session.connection()
+            generation = sqlite_read_generation(connection)
+            key = "note_search_index" if needle else "note_archive_index"
+            cached: _BrowseIndex | None = connection.info.get(key) if generation else None
+            query_hash = hashlib.sha256(needle.encode()).digest()
+            if cached is not None and (
+                cached.generation == generation and cached.query_hash == query_hash
+                and cached.cutoff <= observed_through
+                and (cached.next_observation is None or observed_through < cached.next_observation)
+            ):
+                ids = list(cached.revision_ids[offset:offset + limit])
+                fingerprint = cached.fingerprint
+                more = len(cached.revision_ids) > offset + limit
+            else:
+                future = None
+                cache_rows: list[tuple[datetime, str]] | None = (
+                    [] if generation is not None else None
+                )
+
+                def matches() -> Iterator[tuple[datetime, str]]:
+                    nonlocal future, cache_rows
+                    for row in session.execute(index.execution_options(yield_per=128)):
+                        observed = datetime.fromisoformat(row.observed_at)
+                        if observed > observed_through:
+                            if future is None or observed < future:
+                                future = observed
+                            continue
+                        if (not needle or needle in row.title.casefold()
+                                or needle in (row.primary_instrument_id or "").casefold()
+                                or any(needle in code.casefold() for code in row.related_codes)):
+                            digest.update(row.note_revision_id.encode() + b"\0")
+                            item = (observed, row.note_revision_id)
+                            if cache_rows is not None:
+                                if len(cache_rows) < 50_000:
+                                    cache_rows.append(item)
+                                else:
+                                    cache_rows = None
+                            yield item
+
+                eligible = nlargest(offset + limit + 1, matches())
+                fingerprint = digest.hexdigest()
+                ids = [revision_id for _, revision_id in eligible[offset:offset + limit]]
+                more = len(eligible) > offset + limit
+                if generation is not None and cache_rows is not None:
+                    connection.info[key] = _BrowseIndex(
+                        generation, query_hash, observed_through, future,
+                        tuple(item[1] for item in sorted(cache_rows, reverse=True)), fingerprint,
+                    )
+            if snapshot is not None and snapshot != fingerprint:
+                raise DataContractError("Saved notes changed. Reload the first page.")
             if not ids:
-                return (), len(eligible) > offset + limit
+                return (), False, fingerprint
             rows = session.execute(select(
                 ExternalNoteIdentityRow, ExternalNoteRevisionRow,
             ).join(ExternalNoteRevisionRow,
@@ -367,24 +519,44 @@ class SqlAlchemyExternalNoteRepository:
             ).where(ExternalNoteRevisionRow.note_revision_id.in_(ids))).all()
             values = {revision.note_revision_id: (_identity(identity), _revision(revision))
                       for identity, revision in rows}
-            return tuple(values[revision_id] for revision_id in ids), len(eligible) > offset + limit
+            return tuple(values[key] for key in ids), more, fingerprint
 
     def history_metadata(
         self, *, note_id: str, instrument_id: str | None,
         observed_through: datetime, limit: int,
+        include: Callable[[NoteHistoryMetadata], bool] | None = None,
     ) -> tuple[tuple[NoteHistoryMetadata, ...], bool]:
         identity = ExternalNoteIdentityRow
         condition = identity.note_id == note_id
         if instrument_id:
-            condition = or_(condition, _instrument_candidates(instrument_id))
+            condition = or_(condition, note_instrument_candidates(instrument_id))
         with Session(self._engine) as session:
-            rows = session.execute(_metadata_read().where(condition))
-            # No private bodies are decoded for the historical index. Aware sorting
-            # retains exact microseconds across legacy ISO timezone offsets.
-            items = [_metadata(*row._tuple()) for row in rows
-                     if datetime.fromisoformat(row.observed_at) <= observed_through]
-        items.sort(key=lambda row: (row.observed_at, row.note_revision_id), reverse=True)
+            stmt = _metadata_read().where(condition)
+
+            def matches() -> Iterator[NoteHistoryMetadata]:
+                for row in session.execute(stmt.execution_options(yield_per=128)):
+                    if datetime.fromisoformat(row.observed_at) <= observed_through:
+                        item = _metadata(*row._tuple())
+                        if include is None or include(item):
+                            yield item
+
+            items = nlargest(
+                limit + 1, matches(), key=attrgetter("observed_at", "note_revision_id"),
+            )
         return tuple(items[:limit]), len(items) > limit
+
+    def visible_revision_ids(
+        self, note_id: str, *, observed_through: datetime, limit: int,
+    ) -> tuple[str, ...]:
+        revision = ExternalNoteRevisionRow
+        with Session(self._engine) as session:
+            rows = session.execute(
+                select(revision.note_revision_id, revision.observed_at)
+                .where(revision.note_id == note_id).order_by(revision.version.desc())
+                .execution_options(yield_per=64)
+            )
+            visible = (key for key, at in rows if datetime.fromisoformat(at) <= observed_through)
+            return tuple(islice(visible, limit))
 
     def list_revisions(self, note_id: str, limit: int = 50) -> tuple[ExternalNoteRevision, ...]:
         bounded = max(1, min(limit, 200))
@@ -398,18 +570,33 @@ class SqlAlchemyExternalNoteRepository:
             return tuple(_revision(row) for row in rows)
 
 
-def _instrument_candidates(instrument_id: str) -> ColumnElement[bool]:
-    identity = ExternalNoteIdentityRow
-    current = identity.primary_instrument_id == instrument_id
-    code = moomoo_code_for_instrument(instrument_id)
-    if code is None:
-        return current
-    related = ExternalNoteRevisionRow.related_codes
-    return or_(current, and_(
-        identity.source == "MOOMOO_NOTE",
-        func.json_array_length(related) == 1,
-        func.upper(func.trim(func.json_extract(related, "$[0]"))) == code,
-    ))
+def _recent_identities(session: Session, bounded: int) -> list[ExternalNoteIdentityRow]:
+    # Stored ISO offsets vary. SQLite orders millisecond buckets; resolve
+    # sub-millisecond instants before taking the identity-first limit.
+    bucket = func.julianday(ExternalNoteIdentityRow.last_seen_at)
+    statement = select(ExternalNoteIdentityRow, bucket).order_by(
+        bucket.desc(), ExternalNoteIdentityRow.note_id,
+    )
+    identities: list[ExternalNoteIdentityRow] = []
+    with session.execute(statement.execution_options(yield_per=128)) as rows:
+        for _, tied in groupby(rows, key=itemgetter(1)):
+            identities.extend(nlargest(
+                bounded - len(identities), (row for row, _ in tied),
+                key=lambda row: datetime.fromisoformat(row.last_seen_at),
+            ))
+            if len(identities) == bounded:
+                break
+    return identities
+
+
+def _latest_note_versions(identities: list[ExternalNoteIdentityRow]) -> Subquery:
+    row = ExternalNoteRevisionRow
+    return (
+        select(row.note_id, func.max(row.version).label("version"))
+        .where(row.note_id.in_(identity.note_id for identity in identities))
+        .group_by(row.note_id)
+        .subquery()
+    )
 
 
 def _metadata_read() -> Select[

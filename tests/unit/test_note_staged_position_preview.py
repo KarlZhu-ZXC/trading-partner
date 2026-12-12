@@ -14,6 +14,7 @@ from domain.common.enums import Market, VendorId
 from domain.common.errors import DataContractError
 from domain.external_note.enums import NoteCoverage
 from domain.portfolio.enums import AccountPositionSide
+from domain.portfolio.models import AccountFundsDetails, AccountNativeCash
 from domain.portfolio.position_preview import calculate_position_preview
 from domain.portfolio.staged_position_preview import (
     PositionStage,
@@ -30,6 +31,27 @@ def calculate(*stages, account=None, instrument=INSTRUMENT):
     return calculate_staged_position_preview(
         account or snapshot(), instrument, stages=stages, now=NOW
     )
+
+
+@pytest.mark.parametrize(("currency", "expected_cash"), [("USD", D(0)), ("HKD", None)])
+def test_unverified_report_preserves_only_matching_cash_in_previews(currency, expected_cash):
+    account = snapshot(
+        provider=VendorId.MOOMOO, warning_codes=("MOOMOO_FUNDS_REPORT_CURRENCY_UNVERIFIED",),
+        funds_details=AccountFundsDetails(None, (AccountNativeCash(currency, D(0), None, None),)),
+    )
+    single = calculate_position_preview(
+        account, INSTRUMENT, price=D(100), target_percent=D(15), stress_price=None, now=NOW,
+    )
+    staged = calculate(stage(), stage("120", "5"), account=account)
+    for result in (single, staged):
+        assert result["status"] == "UNAVAILABLE"
+        assert result["account"]["quantity"] == D(100)
+        assert result["account"]["cash"] == expected_cash
+        assert result["account"]["net_assets"] is None
+        assert "NET_ASSETS_UNAVAILABLE" in result["warning_codes"]
+    assert single["delta_quantity"] is None
+    assert all(row["delta_quantity"] is None for row in staged["stages"])
+    assert account.cash == D(30000) and account.net_assets == D(100000)
 
 
 def test_ordered_prices_revalue_and_conserve_cash_nav_without_replacing_snapshot():

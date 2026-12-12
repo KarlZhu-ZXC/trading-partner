@@ -62,11 +62,11 @@ test("notes support keyboard reading at narrow width with private text only afte
   await page.setViewportSize({ width: 390, height: 844 });
   const state = await mock(page);
   await page.goto("/");
-  await expect(page.getByRole("tab", { name: "Your Notes", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "我的笔记", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByText("My Moomoo thinking", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Unresolved Synthetic Order", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Update Review Queue", exact: true })).not.toBeVisible();
-  const open = page.getByRole("button", { name: /^Open Note ·/ });
+  const open = page.getByRole("button", { name: /^打开笔记 ·/ });
   await open.focus();
   await page.keyboard.press("Enter");
   expect(state.writes).toEqual([]);
@@ -79,9 +79,9 @@ test("notes support keyboard reading at narrow width with private text only afte
 test("sync only requests notes and discussion receipts do not hide owner changes", async ({ page }) => {
   const state = await mock(page, true);
   await page.goto("/");
-  await expect(page.getByText(/Discussion recorded/)).toBeVisible();
+  await expect(page.getByText(/已保存讨论/)).toBeVisible();
   await expect(page.getByText("My Moomoo thinking", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Sync Moomoo Notes" }).click();
+  await page.getByRole("button", { name: "同步 Moomoo" }).click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(state.writes[0]).toMatchObject({ tool_name: "external_state_sync", arguments: { request: { operation: "notes" } }, confirmation: "external_state_sync" });
   expect(state.contentReads).toEqual([]);
@@ -91,17 +91,17 @@ test("cancelled home tab and browser history navigation preserve the note conclu
   const state = await mock(page);
   await page.goto("/portfolio");
   await page.getByRole("navigation", { name: "Console Navigation", exact: true })
-    .getByRole("link", { name: "Notes", exact: true }).click();
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+    .getByRole("link", { name: "笔记", exact: true }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByText("Synthetic private thought, not a formal judgment.")).toBeVisible();
-  await page.getByText("My Conclusion", { exact: true }).click();
-  const draft = page.getByRole("textbox", { name: "My Conclusion" });
+  await page.getByText("我的结论", { exact: true }).click();
+  const draft = page.getByRole("textbox", { name: "我的结论" });
   await draft.fill("Synthetic unsaved conclusion.");
   let prompts = 0;
   page.on("dialog", async dialog => { prompts++; await dialog.dismiss(); });
 
-  await page.getByRole("tab", { name: "Changes and Risks" }).click();
-  await expect(page.getByRole("tab", { name: "Your Notes" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "变化与风险" }).click();
+  await expect(page.getByRole("tab", { name: "我的笔记" })).toHaveAttribute("aria-selected", "true");
   await expect(draft).toHaveValue("Synthetic unsaved conclusion.");
   await page.evaluate(() => history.back());
   await expect.poll(() => prompts).toBe(2);
@@ -109,8 +109,8 @@ test("cancelled home tab and browser history navigation preserve the note conclu
   await expect(draft).toHaveValue("Synthetic unsaved conclusion.");
 
   await draft.clear();
-  await page.getByRole("tab", { name: "Changes and Risks" }).click();
-  await expect(page.getByRole("tab", { name: "Changes and Risks" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "变化与风险" }).click();
+  await expect(page.getByRole("tab", { name: "变化与风险" })).toHaveAttribute("aria-selected", "true");
   expect(prompts).toBe(2);
   expect(state.writes).toEqual([]);
 });
@@ -119,20 +119,20 @@ test("cancelled home tab and browser history navigation preserve the note conclu
 test("notes, holdings and trades work without opening a discussion, including reload", async ({ page }) => {
   const state = await mock(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
-  await expect(page.getByRole("button", { name: "Copy Codex Request" })).not.toBeVisible();
-  await expect(page.getByRole("link", { name: "Review This Note in Journal" })).toHaveAttribute("href", `/decision-workbench?note_revision_id=${revision}#notes`);
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+  await expect(page.getByRole("button", { name: "复制 Codex 请求" })).not.toBeVisible();
+  await expect(page.getByRole("link", { name: "在日志中复盘" })).toHaveAttribute("href", `/decision-workbench?note_revision_id=${revision}#notes`);
   await expect(page.getByText("Synthetic private thought, not a formal judgment.")).toBeVisible();
-  await page.getByRole("button", { name: "More Trades and Holdings" }).click();
+  await page.getByRole("button", { name: "更多持仓与流水" }).click();
   await expect(page.getByText(/synthetic-two/)).toBeVisible();
-  await page.getByRole("button", { name: "Reload Note Context" }).click();
+  await page.getByRole("button", { name: "重新读取笔记" }).click();
   await expect(page.getByText(/synthetic-one/).first()).toBeVisible();
   expect(state.accountReads).toEqual([null, "synthetic-next", null]);
   const privateReads = state.contentReads.length;
   await page.reload();
-  await expect(page.getByRole("button", { name: /^Close Note ·/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^关闭笔记 ·/ })).toBeVisible();
   await expect(page.getByText("Synthetic private thought, not a formal judgment.")).toBeVisible();
-  await page.getByRole("button", { name: "Reload Note Context" }).click();
+  await page.getByRole("button", { name: "重新读取笔记" }).click();
   await expect(page.getByText(/synthetic-one/).first()).toBeVisible();
   await expect.poll(() => state.contentReads.length).toBeGreaterThan(privateReads);
   expect(state.reads.filter(path => path.startsWith("/api/agent/"))).toEqual([]);
@@ -142,9 +142,9 @@ test("notes, holdings and trades work without opening a discussion, including re
 test("returning from another page restores the original note even after the inbox advances", async ({ page }) => {
   const state = await mock(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).press("Enter");
-  await expect(page.getByRole("region", { name: "Note Context" })).toBeVisible();
-  await page.getByRole("link", { name: "Draft Thesis from Note" }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).press("Enter");
+  await expect(page.getByRole("region", { name: "笔记原文与相关记录" })).toBeVisible();
+  await page.getByRole("link", { name: "起草研究判断" }).click();
   await expect(page).toHaveURL(/\/research\?/);
   const newer = { ...item, note_revision_id: "revision_newer", title: "Newer synthetic note" };
   await page.route("**/api/console/api/note-desk", route => route.fulfill({
@@ -153,13 +153,13 @@ test("returning from another page restores the original note even after the inbo
   const metadata = `**/api/console/api/note-desk/${revision}?include_portfolio=false`;
   await page.route(metadata, route => route.fulfill({ json: { data: newer } }), { times: 1 });
   await page.goBack();
-  await expect(page.getByRole("button", { name: "Retry Saved Note" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Note Context" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Retry Saved Note" }).press("Enter");
+  await expect(page.getByRole("button", { name: "重试读取版本" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "笔记原文与相关记录" })).toHaveCount(0);
+  await page.getByRole("button", { name: "重试读取版本" }).press("Enter");
   await expect(page.getByText("Synthetic private thought, not a formal judgment.")).toBeVisible();
-  const open = page.getByRole("button", { name: "Close Note · My Moomoo thinking" });
+  const open = page.getByRole("button", { name: "关闭笔记 · My Moomoo thinking" });
   await expect(open).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("button", { name: "Open Note · Newer synthetic note" })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "打开笔记 · Newer synthetic note" })).toHaveAttribute("aria-expanded", "false");
   await open.click();
   await expect(page).toHaveURL(/\/$/);
   expect(state.writes).toEqual([]);
@@ -174,25 +174,24 @@ test("unchanged notes remain available and discussion failure does not hide owne
   await page.goto("/");
   await expect(page.getByText("My Moomoo thinking", { exact: true })).toBeVisible();
   await expect(page.getByText("Unchanged synthetic note", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Show All Notes on This Page" }).click();
+  await page.getByRole("button", { name: "显示本页全部" }).click();
   await expect(page.getByText("Unchanged synthetic note", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Available notes remain readable/)).toBeVisible();
+  await expect(page.getByText(/已存笔记仍可阅读/)).toBeVisible();
   expect(state.writes).toEqual([]);
 });
 
 
-test("compact navigation expands on request and resets safely across reload and narrow screens", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("trading-partner-sidebar-collapsed", "false"));
+test("navigation starts expanded on desktop, persists collapse preference, and uses a drawer on narrow screens", async ({ page }) => {
   const state = await mock(page);
   await page.goto("/");
   const closeNavigation = page.getByRole("button", { name: "Close navigation panel", exact: true });
   const openNavigation = page.getByRole("button", { name: "Open navigation panel", exact: true });
   const label = page.locator(".nav-label").first();
-  await expect(label).toBeHidden();
-  await expect(openNavigation).toHaveAttribute("aria-expanded", "false");
-  await openNavigation.click();
-  await expect(closeNavigation).toHaveAttribute("aria-expanded", "true");
   await expect(label).toBeVisible();
+  await expect(closeNavigation).toHaveAttribute("aria-expanded", "true");
+  await closeNavigation.click();
+  await expect(openNavigation).toHaveAttribute("aria-expanded", "false");
+  await expect(label).toBeHidden();
   await page.reload();
   await expect(openNavigation).toBeVisible();
   await expect(label).toBeHidden();
@@ -206,12 +205,12 @@ test("compact navigation expands on request and resets safely across reload and 
   await page.keyboard.press("Escape");
   await expect(page.locator(".sidebar")).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(openNavigation).toBeVisible();
-  await expect(label).toBeHidden();
+  await expect(closeNavigation).toBeVisible();
+  await expect(label).toBeVisible();
   expect(state.writes).toEqual([]);
 });
 
-test("daily navigation is compact and Copilot only loads on request", async ({ page }) => {
+test("daily navigation is grouped by tier and Copilot only loads on request", async ({ page }) => {
   const state = await mock(page);
   await page.goto("/");
   await expect(page.getByText("My Moomoo thinking", { exact: true })).toBeVisible();
@@ -219,7 +218,9 @@ test("daily navigation is compact and Copilot only loads on request", async ({ p
   await expect(navigation.getByRole("link")).toHaveCount(4);
   const advanced = page.getByRole("navigation", { name: "Advanced Navigation" });
   await expect(advanced).toBeVisible();
-  await expect(advanced.getByRole("link", { name: "Playbook", exact: true })).toBeVisible();
+  await expect(advanced.getByRole("link", { name: "经验手册", exact: true })).toBeVisible();
+  const system = page.getByRole("navigation", { name: "System Navigation" });
+  await expect(system.getByRole("link")).toHaveCount(2);
   expect(state.reads.filter(path => path.startsWith("/api/agent/"))).toEqual([]);
   await expect.poll(async () => {
     const bounds = await advanced.boundingBox();
@@ -227,9 +228,8 @@ test("daily navigation is compact and Copilot only loads on request", async ({ p
     return Boolean(bounds && sidebar && bounds.x >= sidebar.x
       && bounds.x + bounds.width <= sidebar.x + sidebar.width);
   }).toBe(true);
-  await page.getByRole("button", { name: "Open navigation panel", exact: true }).click();
   await expect(page.getByRole("button", { name: "Close navigation panel", exact: true })).toBeVisible();
-  await expect(navigation.getByRole("link", { name: "Research", exact: true })).toBeVisible();
+  await expect(navigation.getByRole("link", { name: "研究档案", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open Copilot Panel", exact: true }).click();
   await expect.poll(() => state.reads.filter(path => path.startsWith("/api/agent/")).length).toBeGreaterThan(0);
   expect(state.writes).toEqual([]);
@@ -247,7 +247,7 @@ test("narrow navigation keeps keyboard focus inside and restores the opening con
   const first = panel.getByRole("link", { name: "Trading Partner Console Home", exact: true });
   await expect(first).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(panel.getByRole("link", { name: "System", exact: true })).toBeFocused();
+  await expect(panel.getByRole("link").last()).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(first).toBeFocused();
   await page.keyboard.press("Escape");
@@ -265,7 +265,7 @@ test("desktop header controls stay separate and reachable in Copilot focus view"
   await page.emulateMedia({ reducedMotion: "reduce" });
   const state = await mock(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Open navigation panel", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Close navigation panel", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open Copilot Panel", exact: true }).click();
   await page.getByRole("button", { name: "Expand Copilot Focus View", exact: true }).click();
   await expect(page.locator("html")).toHaveClass(/agent-focus-mode/);
@@ -277,7 +277,10 @@ test("desktop header controls stay separate and reachable in Copilot focus view"
       && rects.slice(index + 1).every(other => Math.min(rect.right, other.right) <= Math.max(rect.left, other.left)
         || Math.min(rect.bottom, other.bottom) <= Math.max(rect.top, other.top)));
   })).toBe(true);
+  const appearance = page.getByRole("button", { name: "显示与动效", exact: true });
+  await appearance.click();
   await page.getByRole("button", { name: "Dark Theme", exact: true }).click();
+  await appearance.click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "Close Copilot Panel", exact: true }).click();
   await expect(page.getByRole("button", { name: "Open Copilot Panel", exact: true })).toBeVisible();
@@ -287,11 +290,11 @@ test("desktop header controls stay separate and reachable in Copilot focus view"
 test("partial sync exposes authentication failure rather than claiming fresh cloud notes", async ({ page }) => {
   await mock(page, false, true);
   await page.goto("/");
-  await page.getByRole("button", { name: "Sync Moomoo Notes" }).click();
-  const syncStatus = page.getByRole("status").filter({ hasText: /^Sync incomplete\./ });
-  await expect(syncStatus).toContainText("Sync incomplete");
-  await expect(syncStatus).toContainText("Cloud changes are not confirmed");
-  await expect(syncStatus).not.toContainText("Notes synced.");
+  await page.getByRole("button", { name: "同步 Moomoo" }).click();
+  const syncStatus = page.getByRole("status").filter({ hasText: /^同步未完成。/ });
+  await expect(syncStatus).toContainText("同步未完成");
+  await expect(syncStatus).toContainText("尚未核实云端变化");
+  await expect(syncStatus).not.toContainText("笔记已同步");
 });
 
 test("theme switches with the keyboard and persists across pages and reloads", async ({ page }) => {
@@ -301,8 +304,8 @@ test("theme switches with the keyboard and persists across pages and reloads", a
   await dark.focus();
   await dark.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("navigation", { name: "Console Navigation", exact: true }).getByRole("link", { name: "Portfolio", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Portfolio" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Console Navigation", exact: true }).getByRole("link", { name: "投资组合", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "投资组合" })).toBeVisible();
   await expect(dark).toHaveAttribute("aria-pressed", "true");
   await page.reload();
   await expect(dark).toHaveAttribute("aria-pressed", "true");
@@ -314,10 +317,10 @@ test("theme switches with the keyboard and persists across pages and reloads", a
 test("note context includes paginated holdings and trades before private text", async ({ page }) => {
   const state = await mock(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByText(/Symbol-derived relation · recorded multiplier Unavailable/)).toBeVisible();
   await expect(page.getByText(/Broker cost and reported P.L do not reconcile/)).toBeVisible();
-  await page.getByRole("button", { name: "More Trades and Holdings" }).click();
+  await page.getByRole("button", { name: "更多持仓与流水" }).click();
   await expect(page.getByText(`${item.instrument_id} · Recorded Transaction`, { exact: true })).toBeVisible();
   await expect(page.getByText(/synthetic-two/)).toBeVisible();
   await expect.poll(() => state.contentReads.length).toBe(1);
@@ -328,7 +331,7 @@ test("note context includes paginated holdings and trades before private text", 
 test("adjusted option distinguishes recorded series and multiplier from unverified deliverables", async ({ page }) => {
   const state = await mock(page, false, false, true);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByText(/Saved instrument relation · recorded multiplier 25/)).toBeVisible();
   await expect(page.getByText(/Class SYNM1 · call · Expiry 2026-12-18 · Strike 120/)).toBeVisible();
   await expect(page.getByText(/Share and cash deliverables, exercise, settlement and Greeks require separate sources/)).toBeVisible();
@@ -340,11 +343,11 @@ test(`saved receipt windows retain gaps and full-history uncertainty at 390px`, 
   await page.setViewportSize({ width, height: 900 });
   const state = await mock(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
-  const summary = page.locator("summary").filter({ hasText: "Recorded Transaction Coverage" });
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+  const summary = page.locator("summary").filter({ hasText: "交易流水覆盖情况" });
   await summary.focus();
   await summary.press("Enter");
-  await expect(page.getByText("Saved source windows do not prove complete account history.")).toBeVisible();
+  await expect(page.getByText("已存回执仅覆盖所列区间，无法证明整个账户历史完整。")).toBeVisible();
   await expect(page.getByText(/Recorded window:.*INCOMPLETE/)).toBeVisible();
   await expect(page.getByText(/Requested window:/)).toBeVisible();
   await expect(page.getByText("Unavailable activity types: dividend")).toBeVisible();
@@ -366,12 +369,12 @@ test("note home loads only recovery context until background details are opened"
   await expect(page.getByRole("link", { name: "Unresolved Synthetic Order", exact: true })).toBeVisible();
   expect(state.overviewScopes).toEqual(["notes"]);
   await expect(page.getByRole("heading", { name: "Operations & Workflow", exact: true })).toHaveCount(0);
-  await page.getByText("Background Workspace Details", { exact: true }).click();
+  await page.getByText("查看后台状态与待办", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Update Review Queue", exact: true })).toBeVisible();
   expect(state.overviewScopes).toEqual(["notes", "full"]);
   await expect(page.getByRole("link", { name: "System Health and Maintenance", exact: true })).toHaveAttribute("href", "/operations");
   await expect(page.getByRole("link", { name: "Monitor Status and Runs", exact: true })).toHaveAttribute("href", "/monitors");
-  await page.getByText("Background Workspace Details", { exact: true }).click();
+  await page.getByText("查看后台状态与待办", { exact: true }).click();
   await expect.poll(() => state.overviewScopes.at(-1)).toBe("notes");
   await expect(page.getByRole("link", { name: "Unresolved Synthetic Order", exact: true })).toBeVisible();
   expect(state.writes).toEqual([]);
@@ -385,7 +388,7 @@ for (const failure of ["partial", "failed"]) {
       : { json: { review_coverage: { scope: "operations", complete: false }, monitor_dashboard: { ok: false } } }));
     await page.goto("/");
     await expect(page.getByText("My Moomoo thinking", { exact: true })).toBeVisible();
-    await expect(page.getByText(failure === "failed" ? /Risk and operational coverage is unavailable/ : /Some risk or recovery sources are incomplete/)).toBeVisible();
+    await expect(page.getByText(failure === "failed" ? /尚未核实风险和运行状态/ : /部分风险或恢复记录不完整/)).toBeVisible();
     expect(state.writes).toEqual([]);
   });
 }
@@ -403,9 +406,9 @@ for (const clipboardWorks of [true, false]) {
       } });
     }, clipboardWorks);
     await page.goto("/");
-    await page.getByRole("button", { name: /^Open Note ·/ }).click();
-    await page.getByText("Optional Discussion", { exact: true }).click();
-    await page.getByRole("button", { name: "Copy Codex Request", exact: true }).click();
+    await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+    await page.getByText("相关讨论", { exact: true }).click();
+    await page.getByRole("button", { name: "复制 Codex 请求", exact: true }).click();
     const copied = clipboardWorks
       ? await page.locator("html").getAttribute("data-copied-request")
       : await page.getByRole("textbox", { name: "Codex Request", exact: true }).inputValue();
@@ -460,15 +463,15 @@ test(`saved discussions read exact historical revisions on demand at 390px`, asy
   await page.setViewportSize({ width, height: 900 });
   const state = await savedDiscussions(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   expect(state.historyReads).toEqual([]);
-  await page.getByText("Optional Discussion", { exact: true }).click();
+  await page.getByText("相关讨论", { exact: true }).click();
   expect(state.historyReads).toEqual([]);
-  await page.getByText("Saved Discussions", { exact: true }).click();
+  await page.getByText("已存讨论", { exact: true }).click();
   await expect(page.getByText("Earlier saved conversation", { exact: true })).toBeVisible();
   expect(state.historyReads).toHaveLength(1);
   expect(state.discussionReads).toEqual([]);
-  await page.getByRole("button", { name: "Read Saved Discussion", exact: true }).first().click();
+  await page.getByRole("button", { name: "阅读已存讨论", exact: true }).first().click();
   const reader = page.getByRole("region", { name: "Saved Discussion Text" });
   await expect(reader.getByText("First saved discussion page", { exact: true })).toBeVisible();
   await expect(reader).toContainText(previousRevision);
@@ -477,7 +480,7 @@ test(`saved discussions read exact historical revisions on demand at 390px`, asy
   await expect(reader.getByText("First saved discussion page", { exact: true })).toHaveCount(0);
   await reader.getByRole("button", { name: "Back to Discussion Start" }).click();
   await expect(reader.getByText("First saved discussion page", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Read Saved Discussion", exact: true }).click();
+  await page.getByRole("button", { name: "阅读已存讨论", exact: true }).click();
   await expect(reader.getByText("Second saved discussion body", { exact: true })).toBeVisible();
   await expect(reader.getByText("First saved discussion page", { exact: true })).toHaveCount(0);
   expect(state.discussionReads).toEqual([
@@ -492,9 +495,10 @@ test(`saved discussions read exact historical revisions on demand at 390px`, asy
     await page.screenshot({ path: testInfo.outputPath(`note-conversation-${width}.png`), fullPage: true, animations: "disabled" });
   }
   await page.reload();
-  await expect(page.getByRole("button", { name: /^Close Note ·/ })).toBeVisible();
-  await page.getByText("Optional Discussion", { exact: true }).click();
-  await page.getByText("Saved Discussions", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "返回列表", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "笔记原文与相关记录" })).toBeVisible();
+  await page.getByText("相关讨论", { exact: true }).click();
+  await page.getByText("已存讨论", { exact: true }).click();
   await expect(reader).toHaveCount(0);
   expect(state.discussionReads).toHaveLength(4);
 });
@@ -503,10 +507,10 @@ test("failed saved discussion read retries without a duplicate save and rejects 
   const state = await savedDiscussions(page);
   state.fail(true);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
-  await page.getByText("Optional Discussion", { exact: true }).click();
-  await page.getByText("Saved Discussions", { exact: true }).click();
-  await page.getByRole("button", { name: "Read Saved Discussion", exact: true }).first().click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+  await page.getByText("相关讨论", { exact: true }).click();
+  await page.getByText("已存讨论", { exact: true }).click();
+  await page.getByRole("button", { name: "阅读已存讨论", exact: true }).first().click();
   await expect(page.getByText(/Saved discussion unavailable. Retry this read/)).toBeVisible();
   state.fail(false);
   await page.getByRole("button", { name: "Retry Discussion Read" }).click();
@@ -530,11 +534,11 @@ test("summary-only handoff requests cached text without claiming complete conten
     } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByRole("button", { name: "Read Private Note Text" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Review This Note in Journal" })).toHaveCount(0);
-  await page.getByText("Optional Discussion", { exact: true }).click();
-  await page.getByRole("button", { name: "Copy Codex Request" }).click();
+  await expect(page.getByRole("link", { name: "在日志中复盘" })).toHaveCount(0);
+  await page.getByText("相关讨论", { exact: true }).click();
+  await page.getByRole("button", { name: "复制 Codex 请求" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-copied-request", /read the available cached original text/);
   await expect(page.locator("html")).toHaveAttribute("data-copied-request", /not verified as the complete note/);
   await expect.poll(() => state.contentReads.length).toBe(1);
@@ -551,25 +555,26 @@ test("older notes and private title searches have real paging with no URL leakag
     const body = request.method() === "POST" ? request.postDataJSON() : null;
     if (body) { searches.push(body); expect(url.search).toBe(""); }
     const offset = body?.offset ?? Number(url.searchParams.get("offset") ?? 0);
+    if (offset > 0) expect(url.searchParams.get("snapshot")).toBe("a".repeat(64));
     const providerMatch = body?.query === "clmain";
     const title = providerMatch ? "Synthetic energy note" : body ? "Private synthetic match" : offset ? "Older synthetic note" : item.title;
     const result = providerMatch
       ? { ...item, title, instrument_id: null, related_provider_codes: ["NYMEX.CLmain"] }
       : { ...item, title };
-    return route.fulfill({ json: { data: { items: [result], offset, has_more: !body && offset === 0 } } });
+    return route.fulfill({ json: { data: { items: [result], snapshot: "a".repeat(64), offset, has_more: !body && offset === 0 } } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Older Notes", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Open Note · Older synthetic note", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Newer Notes", exact: true }).click();
-  await expect(page.getByRole("button", { name: `Open Note · ${item.title}`, exact: true })).toBeVisible();
-  await page.getByLabel("Find Saved Notes").fill("Private synthetic");
-  await page.getByRole("button", { name: "Search Notes", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Open Note · Private synthetic match", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "更早笔记", exact: true }).click();
+  await expect(page.getByRole("button", { name: "打开笔记 · Older synthetic note", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "较新笔记", exact: true }).click();
+  await expect(page.getByRole("button", { name: `打开笔记 · ${item.title}`, exact: true })).toBeVisible();
+  await page.getByLabel("查找已存笔记").fill("Private synthetic");
+  await page.getByRole("button", { name: "搜索笔记", exact: true }).click();
+  await expect(page.getByRole("button", { name: "打开笔记 · Private synthetic match", exact: true })).toBeVisible();
   expect(page.url()).not.toContain("Private");
-  await page.getByLabel("Find Saved Notes").fill("clmain");
-  await page.getByRole("button", { name: "Search Notes", exact: true }).click();
-  const providerCard = page.getByRole("button", { name: "Open Note · Synthetic energy note" });
+  await page.getByLabel("查找已存笔记").fill("clmain");
+  await page.getByRole("button", { name: "搜索笔记", exact: true }).click();
+  const providerCard = page.getByRole("button", { name: "打开笔记 · Synthetic energy note" });
   await expect(providerCard).toContainText("NYMEX.CLmain");
   await providerCard.click();
   await expect(page.getByRole("link", { name: "Moomoo CLmain Contract Specs" })).toHaveAttribute(
@@ -579,8 +584,8 @@ test("older notes and private title searches have real paging with no URL leakag
     "href", "https://www.cmegroup.com/markets/energy/crude-oil/light-sweet-crude.calendar.html",
   );
   expect(searches).toEqual([{ query: "Private synthetic", offset: 0 }, { query: "clmain", offset: 0 }]);
-  await page.getByRole("button", { name: "Clear Search", exact: true }).click();
-  await expect(page.getByRole("button", { name: `Open Note · ${item.title}`, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "清除搜索", exact: true }).click();
+  await expect(page.getByRole("button", { name: `打开笔记 · ${item.title}`, exact: true })).toBeVisible();
   expect(state.writes).toEqual([]);
 });
 
@@ -609,17 +614,17 @@ test("Open Note reads cached original pages and opens the latest revision after 
     return route.fulfill({ json: {} });
   });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /^Open Note ·/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^打开笔记 ·/ })).toBeVisible();
   expect(textReads).toEqual([]);
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByText("Latest original revision 1", { exact: true })).toBeVisible();
   await expect(page.getByText(/以下为已保存的缓存原文/)).toBeVisible();
-  await page.getByRole("button", { name: "Continue This Section", exact: true }).click();
+  await page.getByRole("button", { name: "继续阅读本段", exact: true }).click();
   await expect(page.getByText("Remaining cached original text", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Review This Note in Journal" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Sync Moomoo Notes", exact: true }).click();
-  await expect(page.getByText(/Moomoo remote authentication is unavailable/)).toBeVisible();
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await expect(page.getByRole("link", { name: "在日志中复盘" })).toHaveCount(0);
+  await page.getByRole("button", { name: "同步 Moomoo", exact: true }).click();
+  await expect(page.getByText(/Moomoo 远程认证不可用/)).toBeVisible();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByText("Latest original revision 2", { exact: true })).toBeVisible();
   await expect(page.getByText("Latest original revision 1", { exact: true })).toHaveCount(0);
   expect(writes).toEqual([expect.objectContaining({ tool_name: "external_state_sync" })]);
@@ -628,12 +633,12 @@ test("Open Note reads cached original pages and opens the latest revision after 
 test("note card surface opens the reader while inner content never toggles it", async ({ page }, testInfo) => {
   const state = await mock(page);
   await page.goto("/");
-  const card = page.getByRole("button", { name: /^Open Note ·/ });
+  const card = page.getByRole("button", { name: /^打开笔记 ·/ });
   await expect(card).toBeVisible();
   await expect(card).not.toContainText("Open Note");
   expect(state.contentReads).toEqual([]);
   await card.getByText("My Moomoo thinking", { exact: true }).click();
-  const close = page.getByRole("button", { name: /^Close Note ·/ });
+  const close = page.getByRole("button", { name: /^关闭笔记 ·/ });
   await expect(close).toHaveAttribute("aria-expanded", "true");
   const original = page.getByText("Synthetic private thought, not a formal judgment.", { exact: true });
   await expect(original).toBeVisible();
@@ -643,6 +648,6 @@ test("note card surface opens the reader while inner content never toggles it", 
   await close.focus();
   await page.keyboard.press("Space");
   await expect(original).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^Open Note ·/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: /^打开笔记 ·/ })).toHaveAttribute("aria-expanded", "false");
   expect(state.writes).toEqual([]);
 });

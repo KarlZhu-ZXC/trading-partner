@@ -30,6 +30,10 @@ def _parser() -> argparse.ArgumentParser:
         help="Inclusive local end date; valid only with --start-date (defaults to start).",
     )
     parser.add_argument(
+        "--end-at",
+        help="Inclusive cutoff within --date, as an ISO 8601 timestamp with offset.",
+    )
+    parser.add_argument(
         "--timezone", choices=(_DEFAULT_ZONE, "Asia/Shanghai"), default=_DEFAULT_ZONE,
         help="Calendar used for the date window (default: America/New_York).",
     )
@@ -74,6 +78,18 @@ async def _run(argv: list[str] | None = None) -> int:
     zone = ZoneInfo(args.timezone)
     start = datetime.combine(start_day, time.min, tzinfo=zone)
     end = datetime.combine(end_day, time.max, tzinfo=zone)
+    if args.end_at is not None:
+        if not args.date:
+            parser.error("--end-at requires --date")
+        try:
+            cutoff = datetime.fromisoformat(args.end_at)
+        except ValueError:
+            parser.error("--end-at must be an ISO 8601 timestamp with offset")
+        if cutoff.utcoffset() is None:
+            parser.error("--end-at must include a timezone offset")
+        if not start <= cutoff <= end:
+            parser.error("--end-at must fall on --date in the selected timezone")
+        end = cutoff
     providers = tuple(
         VendorId(value)
         for value in (args.provider or (VendorId.SCHWAB.value, VendorId.MOOMOO.value))

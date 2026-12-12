@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal
@@ -32,12 +32,14 @@ from domain.common.enums import Freshness, SourceRole, VendorId
 from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from interfaces.mcp.validation import unexpected_failure as _unexpected_failure
+from interfaces.shared.activity_page import ActivityPages
 from interfaces.shared.behavior_evidence import (
     BehaviorEvidenceCursor,
     BehaviorMetricName,
     behavior_evidence_cutoff,
     behavior_metric_page,
 )
+from interfaces.shared.durable_page import DurableCursor, durable_page
 from interfaces.shared.durable_reads import run_sync_read
 from interfaces.shared.fill_cycle_page import FillCycleCursor, FillCyclePageSize, fill_cycle_page
 
@@ -346,6 +348,38 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
         except ValidationError:
             raise
         except Exception as exc:  # noqa: BLE001 - use the shared redacted envelope
+            return _unexpected_failure(container, exc)
+
+    activity_pages = ActivityPages()
+
+    async def portfolio_get_activity_review(
+        through: date | None = None,
+        days: Annotated[int, Field(ge=1, le=92)] = 7,
+        limit: Annotated[int, Field(ge=1, le=100)] = 25,
+        cursor: DurableCursor | None = None,
+    ) -> dict[str, Any]:
+        """Read actions and prior-window comparisons on the saved ledger, no private prose."""
+        try:
+            data = await run_sync_read(
+                activity_pages.read, container.services.activity_review,
+                through=through, days=days, limit=limit, cursor=cursor,
+            )
+            now = container.context.clock.now()
+            return ToolEnvelope.success(
+                request_id=container.context.id_generator.new(EntityIdPrefix.REQ),
+                market=None, as_of=datetime.fromisoformat(data["window_end"]),
+                fetched_at=now, freshness=Freshness.UNKNOWN,
+                sources=(SourceReference(
+                    name="Saved broker transaction ledger", role=SourceRole.PRIMARY,
+                    retrieved_at=now,
+                ),),
+                data=data, degraded=bool(data["warning_codes"]),
+                warnings=tuple(
+                    WarningInfo(code=code, message="Activity review coverage limitation.")
+                    for code in data["warning_codes"]
+                ),
+            ).model_dump(mode="json")
+        except Exception as exc:
             return _unexpected_failure(container, exc)
 
     def portfolio_get_unlinked_activity(
@@ -670,15 +704,23 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
         start: datetime | None = None,
         end: datetime | None = None,
         limit: int = 200,
+        cursor: DurableCursor | None = None,
     ) -> dict[str, Any]:
         """Read normalized durable transactions without contacting a broker."""
         try:
             inp = AccountGetTransactionsInput.model_validate(
                 {"providers": providers, "start": start, "end": end, "limit": limit}
             )
-            return container.services.account_transactions.list_durable_transactions(
-                inp
+            result = container.services.account_transactions.list_durable_transactions(
+                inp, complete_history=True,
             ).model_dump(mode="json")
+            data = result.get("data")
+            if result.get("ok") and isinstance(data, dict) and "transactions" in data:
+                result["data"] = durable_page(
+                    result["data"], "transactions", cursor, inp.limit,
+                    scope=(providers, start, end),
+                )
+            return result
         except ValidationError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -697,6 +739,7 @@ def build_portfolio_adapters(container: ApplicationContainer) -> SimpleNamespace
         portfolio_get_fill_cycle_review=portfolio_get_fill_cycle_review,
         portfolio_get_performance_series=portfolio_get_performance_series,
         portfolio_get_behavior_summary=portfolio_get_behavior_summary,
+        portfolio_get_activity_review=portfolio_get_activity_review,
         portfolio_get_unlinked_activity=portfolio_get_unlinked_activity,
         portfolio_get_journal_timeline=portfolio_get_journal_timeline,
         portfolio_preview_trade_cycle_override=portfolio_preview_trade_cycle_override,

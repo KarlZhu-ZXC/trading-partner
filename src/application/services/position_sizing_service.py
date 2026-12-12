@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from decimal import ROUND_DOWN, Decimal
 
@@ -11,8 +11,11 @@ from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.services._research_support import current_decisions
 from domain.common.enums import AssetType, DecisionType, Market
 from domain.common.errors import DataContractError, TradePlanNotFound
+from domain.common.time import elapsed_seconds
 from domain.common.values import parse_instrument_id
-from domain.portfolio.models import AccountSnapshot
+from domain.portfolio.enums import AccountPositionSide
+from domain.portfolio.models import UNVERIFIED_FUNDS_CURRENCY, AccountSnapshot
+from domain.portfolio.position_preview import reported_positions_complete
 from domain.risk.enums import RiskCheckStatus
 from domain.risk.models import (
     PositionSizingConstraint,
@@ -74,25 +77,37 @@ class PositionSizingService:
         quality: list[str] = []
         constraints: list[PositionSizingConstraint] = []
         currency = plan.currency.upper()
-        matching = tuple(item for item in snapshots if item.base_currency.upper() == currency)
-        if len(matching) != len(snapshots):
+        if any(UNVERIFIED_FUNDS_CURRENCY in item.warning_codes for item in snapshots):
+            quality.append(UNVERIFIED_FUNDS_CURRENCY)
+        if any(item.base_currency.upper() != currency for item in snapshots):
             quality.append("FX_CONVERSION_UNAVAILABLE")
-        nav = self._sum_complete(matching, "net_assets")
-        cash = self._sum_complete(matching, "cash")
-        current_quantity = sum(
-            (
-                position.quantity
-                for snapshot in snapshots
-                for position in snapshot.positions
-                if position.instrument_id == plan.instrument_id
-                and position.currency.upper() == currency
-            ),
-            Decimal(0),
+            nav = cash = None
+        else:
+            nav = self._sum_complete(s.native_net_assets for s in snapshots)
+            cash = self._sum_complete(s.native_book_cash for s in snapshots)
+        if nav is not None and nav <= 0:
+            nav = None
+        held_positions = tuple(
+            position
+            for snapshot in snapshots
+            for position in snapshot.positions
+            if position.instrument_id == plan.instrument_id
         )
+        if any(position.side is AccountPositionSide.SHORT for position in held_positions):
+            raise DataContractError("Long-only position sizing cannot size a short holding")
+        current_quantity = sum((p.quantity for p in held_positions), Decimal(0))
+        currency_matches = all(p.currency.upper() == currency for p in held_positions)
+        if not currency_matches:
+            quality.append("POSITION_CURRENCY_MISMATCH")
+        holdings_complete = all(
+            reported_positions_complete(s, plan.instrument_id) for s in snapshots
+        )
+        if not holdings_complete:
+            quality.append("POSITION_COVERAGE_UNKNOWN")
 
         _asset, market, _symbol = parse_instrument_id(plan.instrument_id)
         lot_size = self._lot_size(_asset, market)
-        price_age = (as_of - plan.reference_price_at).total_seconds()
+        price_age = elapsed_seconds(plan.reference_price_at, as_of)
         price_usable = 0 <= price_age <= policy.max_price_age_seconds
         if not price_usable:
             quality.append("TRADE_PLAN_REFERENCE_PRICE_STALE")
@@ -108,7 +123,7 @@ class PositionSizingService:
                     constraint_code="REFERENCE_PRICE_FRESHNESS",
                     status=RiskCheckStatus.PASS,
                     max_quantity=None,
-                    limiting_value=Decimal(int(price_age)),
+                    limiting_value=Decimal(price_age),
                     unit="seconds",
                     message="Trade Plan reference price is within policy age.",
                 )
@@ -136,12 +151,13 @@ class PositionSizingService:
                 "Policy position cap requires same-currency account NAV.",
             )
         )
-        cash_max = cash / plan.reference_price if cash is not None and cash >= 0 else None
+        spendable_cash = max(Decimal(0), cash) if cash is not None else None
+        cash_max = spendable_cash / plan.reference_price if spendable_cash is not None else None
         constraints.append(
             self._quantity_constraint(
                 "AVAILABLE_CASH",
                 cash_max,
-                cash,
+                spendable_cash,
                 currency,
                 "Cash cap requires same-currency account cash.",
             )
@@ -171,6 +187,7 @@ class PositionSizingService:
             )
         )
 
+        liquidity_max = None
         if request.average_daily_value is None:
             constraints.append(
                 self._missing(
@@ -186,10 +203,11 @@ class PositionSizingService:
                 policy.liquidity_participation_max_percent,
             )
             liquid_value = request.average_daily_value * effective_participation / _HUNDRED
+            liquidity_max = liquid_value / plan.reference_price
             constraints.append(
                 self._quantity_constraint(
                     "LIQUIDITY_PARTICIPATION",
-                    liquid_value / plan.reference_price,
+                    liquidity_max,
                     effective_participation,
                     "percent_adv",
                     "",
@@ -239,41 +257,39 @@ class PositionSizingService:
                 )
             )
 
-        mandatory = (plan_max, policy_max, cash_max, risk_max)
         if nav is None:
             quality.append("ACCOUNT_NAV_UNAVAILABLE")
         if cash is None:
             quality.append("ACCOUNT_CASH_UNAVAILABLE")
-        if not price_usable or any(value is None for value in mandatory):
+        if (
+            not price_usable or not currency_matches or not holdings_complete
+            or nav is None or cash_max is None
+            or plan_max is None or policy_max is None or risk_max is None
+        ):
             target_total = None
             max_total = None
             min_additional = None
             max_additional = None
             estimated_loss = None
         else:
-            optional_limits = tuple(
+            position_limits = [
+                plan_max, policy_max, risk_max,
+                current_quantity + cash_max,
+            ]
+            if liquidity_max is not None:
+                position_limits.append(current_quantity + liquidity_max)
+            position_limits.extend(
                 item.max_quantity
                 for item in constraints
-                if item.constraint_code
-                in {
-                    "LIQUIDITY_PARTICIPATION",
-                    "ATR_RISK_BUDGET",
-                    "VOLATILITY_TARGET",
-                }
+                if item.constraint_code in {"ATR_RISK_BUDGET", "VOLATILITY_TARGET"}
                 and item.max_quantity is not None
             )
-            raw_max = min(*(value for value in mandatory if value is not None), *optional_limits)
-            assert nav is not None
+            raw_max = min(position_limits)
             raw_target = nav * plan.target_position_percent / _HUNDRED / plan.reference_price
-            max_total = self._round_down(raw_max, lot_size)
-            target_total = self._round_down(min(raw_target, max_total), lot_size)
-            max_additional = self._round_down(
-                max(Decimal(0), max_total - current_quantity), lot_size
+            max_total, max_additional = self._size_in_lots(raw_max, current_quantity, lot_size)
+            target_total, min_additional = self._size_in_lots(
+                min(raw_target, raw_max), current_quantity, lot_size
             )
-            min_additional = self._round_down(
-                max(Decimal(0), target_total - current_quantity), lot_size
-            )
-            min_additional = min(min_additional, max_additional)
             estimated_loss = max_total * per_unit_loss if per_unit_loss is not None else None
 
         return PositionSizingResult(
@@ -297,13 +313,13 @@ class PositionSizingService:
         )
 
     @staticmethod
-    def _sum_complete(snapshots: tuple[AccountSnapshot, ...], field: str) -> Decimal | None:
-        if not snapshots:
-            return None
-        values = tuple(getattr(snapshot, field) for snapshot in snapshots)
-        if any(value is None for value in values):
-            return None
-        return sum((value for value in values if value is not None), Decimal(0))
+    def _sum_complete(values: Iterable[Decimal | None]) -> Decimal | None:
+        total = None
+        for value in values:
+            if value is None:
+                return None
+            total = value if total is None else total + value
+        return total
 
     @staticmethod
     def _percent_quantity(nav: Decimal | None, percent: Decimal, price: Decimal) -> Decimal | None:
@@ -318,9 +334,16 @@ class PositionSizingService:
         return Decimal("1")
 
     @staticmethod
-    def _round_down(value: Decimal, lot_size: Decimal) -> Decimal:
-        lots = (value / lot_size).to_integral_value(rounding=ROUND_DOWN)
-        return lots * lot_size
+    def _size_in_lots(
+        ceiling: Decimal, held: Decimal, lot_size: Decimal,
+    ) -> tuple[Decimal, Decimal]:
+        """Round new shares in lots, preserving odd lots already held."""
+        if ceiling < held:
+            lots = (ceiling / lot_size).to_integral_value(rounding=ROUND_DOWN)
+            return lots * lot_size, Decimal(0)
+        lots = ((ceiling - held) / lot_size).to_integral_value(rounding=ROUND_DOWN)
+        additional = lots * lot_size
+        return held + additional, additional
 
     @staticmethod
     def _missing(code: str, message: str) -> PositionSizingConstraint:

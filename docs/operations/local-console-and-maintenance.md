@@ -41,6 +41,13 @@ state 或原始响应；关闭旧标签后再显式确认新流程，不自动�
 **Reauthorize Manually**，再点 **Open Authorization**。若页面保留上一次成功的流程，
 当前状态仍以 Authorization Health 为准。页面菜单的 **Refresh** 会重新读取当前状态。
 
+### 系统健康中心
+
+打开 Operations，先核对版本、数据库、账户快照时间、计划任务与异常恢复状态。
+备份库存按需读取，「尚未扫描」和「读取失败」都不能解释为没有备份。库存只说明发现了相应文件，
+可恢复性仍需通过隔离恢复演练确认。展开「查看异常和恢复依据」区分预计自动恢复和需人工处理的项目。
+打开健康中心不会触发外部连通性检查、券商刷新或任务重跑。
+
 ### 能力调用统计
 
 Capabilities 页面显示公开工具、业务能力和操作的独立数量，并展示最近 30 天观测到的
@@ -115,6 +122,10 @@ fingerprint。真实 Provider smoke 由操作者单独以有界只读请求执�
 不会意外联网或调用 LLM。
 
 ### 本机更新与回退
+
+构建前，在源码检出目录运行 `uv run python scripts/check_release_inputs.py --revision HEAD`。
+若候选版本位于其他本地提交，用该提交号替换 `HEAD`。检查会核对发布输入、锁文件和迁移链，
+输出提交号、文件数与迁移头。工作区与候选提交不一致时先查清差异。此命令不会更改运行库或切换版本。
 
 1. 核对 Console 两个 launchd 作业实际使用的源码目录。在 `/api/runtime-identity` 查看启动及磁盘源码指纹、运行库迁移头和 Web 构建编号。API 从提供自身模块的检出目录读取源码及配套 Web 构建身份。对照运行中 API 的 `/openapi.json` 查入口，查 `/api/capabilities` 核对变更的参数。同一应用版本可以对应不同源码和构建。
 2. 在仅所有者可访问的目录保留 SQLite 在线备份、原 Web 构建与配套后端源码或安装包。把备份恢复到新的临时路径，检查完整性、外键和迁移头。在独立回环端口用恢复副本启动回退版本，经 Web 代理取得会话，再读一条本次发布涉及的原记录，确认回退后仍可使用哪些入口。
@@ -216,14 +227,37 @@ OPENCODE_MODEL_PROFILES='{"YOUR_MODEL_ID":{"protocol":"responses","reasoning_mod
 由上游决定输出预算，Messages 保留必填预算，Zen 保留本地输出上限。
 接入使用 Trading Partner 私有配置，浏览器只收到模型信息。
 
+### 笔记后台解析
+
+首次解读优先使用本机 Antigravity CLI（`agy`）。选择模型时先比较同一组止盈、采纳、
+条件、转引与旧挂单案例，再以获授权的脱敏真实样本核对语义。满足这些条件后优先使用
+较低的推理档。具体判定和失败分母见[笔记解析模型评测](note-model-evaluation.md)。
+
+在希望使用该入口的机器上配置 `EXTERNAL_NOTE_AGY_MODEL=gemini-4-neon-low`。
+模型 ID 包含推理档，以 `agy models` 列表为准。设置 `EXTERNAL_NOTE_AGY_EXECUTABLE`
+指定绝对路径，默认 `~/.local/bin/agy`。先确认 `agy login --status` 使用预期账号，
+在同一账号的 Account 中核实 Enable telemetry 关闭，再将该账号小写邮箱去掉首尾空格后
+按 UTF-8 计算的 SHA-256 十六进制写到 `EXTERNAL_NOTE_AGY_ACCOUNT_SHA256`。
+账号不符时停止发送。CLI 无法逐次读出遥测开关，重新登录或隐私偏好变化后须重新核对。
+Google 仍可能保留会话，详见[数据使用说明](https://antigravity.google/terms/)。
+
+该入口沿用首次解读的授权、超时和原文归属校验。每次以标准输入发送内容，禁用额外积分、
+斜杠命令、文件操作、终端、网页及 MCP，使用 CLI 自身的登录和网络环境，不传项目密钥或代理配置。
+模型不可用、限流或输出不合格时保留失败状态，不能自动切换其他供应商。
+清空 `EXTERNAL_NOTE_AGY_MODEL` 可恢复以下原 HTTP 配置；关闭 `EXTERNAL_NOTE_ANALYSIS_ENABLED`
+会同时停用所有首次解读路径。切换后重启相应长驻进程。
+
 首页 **Your Notes** 的 **Sync Moomoo Notes** 只捕获笔记。Journal 的 **Refresh Sources**
-可在所有者明确授权私人正文处理后请求首次解读。首次解读和升级复核分别要求明确配置
-`EXTERNAL_NOTE_ANALYSIS_MODEL` 和 `EXTERNAL_NOTE_REVIEW_MODEL`，两者沿用显式接入的
-OpenCode Go 密钥。推理档分别通过对应的 `*_REASONING_EFFORT` 配置；单次超时上限为 300 秒。
+可在所有者明确授权私人正文处理后请求首次解读。设置 `EXTERNAL_NOTE_ANALYSIS_PROVIDER=deepseek`
+可通过 DeepSeek 官方接口处理首次解读，使用 `DEEPSEEK_API_KEY`，默认沿用 `DEEPSEEK_MODEL` 和
+`high` 推理档。`EXTERNAL_NOTE_ANALYSIS_MODEL` 可选择专用模型。
+选择 OpenCode Go 首次解读或升级复核时，需要启用 OpenCode 并分别配置
+`EXTERNAL_NOTE_ANALYSIS_MODEL` 或 `EXTERNAL_NOTE_REVIEW_MODEL`。推理档分别通过对应的
+`*_REASONING_EFFORT` 配置，单次超时上限为 300 秒。
 若选用 Contributor 模型，还需所有者明确接受提示及补全用于训练，并配置
 `EXTERNAL_NOTE_CONTRIBUTOR_TRAINING_OPT_IN=true`。草稿的结构、来源归属与复核要求继续适用。
 
-首次解读可另行启用 `EXTERNAL_NOTE_CLI_FALLBACK_ENABLED`。需要 OpenCode 1.18.0 或更新版本，
+OpenCode Go 首次解读可另行启用 `EXTERNAL_NOTE_CLI_FALLBACK_ENABLED`。需要 OpenCode 1.18.0 或更新版本，
 并设置 `EXTERNAL_NOTE_CLI_FALLBACK_MODEL`；第二个备用可用
 `EXTERNAL_NOTE_CLI_SECONDARY_FALLBACK_MODEL` 设置。所有者须核实模型免费、数据不会用于训练，
 且账户与实际使用地区符合条款，然后在对应模型的 `OPENCODE_MODEL_PROFILES` 中设
@@ -270,13 +304,30 @@ uv run trading-partner-observation-sync --source MOOMOO_NOTE
 `MOOMOO_NOTES_REQUEST_DELAY_MIN_SECONDS`–`MOOMOO_NOTES_REQUEST_DELAY_MAX_SECONDS`
 之间重新抽取随机等待，全部串行执行，并受 stock/note 数量上限约束。缺少或过期 Cookie、429、
 网络错误或内部页面结构变化只产生闭合 warning 并回退缓存；缓存原文仍为 `SUMMARY_ONLY`，可通过 Open Note 或授权的 `view_get/note` 分页读取，
-不再隐藏为只有元数据。每次同步都刷新已知标的的远端列表并跟随分页，达到扫描上限
-会明确报缺口；后续认证失败保留此前成功读取的结果。该接口
+不再隐藏为只有元数据。远端按标的发现笔记，合并已保存笔记、桌面笔记缓存、项目保存的有效
+Moomoo 自选成员和单一非游客桌面账户的本地自选记录。项目自选代码通过本地证券目录精确映射；
+未找到唯一匹配时显示提示。存在多个桌面账户时跳过本地自选，避免混用。该同步只读已有自选，
+不会刷新或修改自选。已保存的笔记有标的映射且 Web 会话有效时，无需运行桌面 App。
+该发现范围无法核实全账户笔记清单。
+同步回执的全文数和笔记数反映本次扫描，账户范围显示未核验。扫描轮转受限的标的和正文读取，
+优先读取缺正文或已变化的条目。已保存的分页与轮转位置在本次源版本入库后推进。
+达到扫描上限会明确报缺口。远端编辑器的笔记 ID、标题、可比较的来源时间与摘要须相符，
+校验失败时保留已保存的旧全文，并如实记录当前版本只能读到的文本。该接口
 不是 Moomoo OpenAPI，可能随版本变化，不得用于写回、发帖或任何交易操作。
 Moomoo 桌面原生桥接注入的会话票据不会写入标准 CEF Cookie 数据库。禁止用 Computer Use、
 坐标点击或 UI 自动化读取 Moomoo；经用户明确授权，可只读分析进程元数据、本地 IPC 与网络协议
 形态，但不得修改应用、系统代理/证书、账户或交易状态，也不得显示或持久化恢复出的凭据。
 缓存中的完整 editor HTML 仍可只读恢复。
+
+如果回执出现 `MOOMOO_NOTES_REMOTE_CONNECTION_BLOCKED`，运行同步的进程在建立连接时被本机环境
+拒绝，尚未收到远端 HTTP 响应。同步立即结束远端扫描并回退缓存。可通过有正常网络权限的宿主运行
+同一条同步命令；凭据有效性仍需用该宿主收到的 HTTP 响应判定。
+
+**已知笔记只显示摘要时的排查顺序**
+
+1. 查受影响笔记的最新 revision。若已有非空的 `FULL` 正文，继续查解读是否仍引用旧 revision 或尚待生成。若为 `SUMMARY_ONLY`，先用已保存的凭据运行一次 Moomoo 笔记同步。此步骤可以在本机 Console 首页的 **Your Notes → Sync Moomoo Notes** 完成。
+2. 调用超时时，先查本轮同步回执和任务状态。任务仍在运行就等它结束；确认任务已停止且没有新回执，再从本机 Console 重试一次。连接受阻时按上段处理。若可联网的宿主返回 `MOOMOO_NOTES_REMOTE_AUTH_REQUIRED`，检查本机笔记凭据是否需要更新。更新时用上面的标准输入命令，在本机传入 Cookie 值，避免把带登录字段的 cURL 粘贴到聊天。
+3. 同步结束后逐篇核对最新 revision 的 coverage 和正文，报告已知笔记总数、最新全文数，以及仍缺正文的标题。回执为 `PARTIAL` 时检查具体 warning；即使所有已知笔记已有全文，也可能还有解读待生成或个别远端请求未完成。账户总数仍需独立清单核实。
 
 Agent 模型请求失败会在对话区显示专用通知卡，并随 durable turn 保留。通知只包含
 Provider、模型、内部错误码、安全 HTTP 状态、是否可重试、尝试次数与固定说明。例如
@@ -400,6 +451,23 @@ Portfolio 页面使用 Holdings、Activity、Performance、Risk 四个稳定标�
 仍可在 Capabilities 工作台中使用。
 所有写入继续经过 compact Registry 的 expected-version、confirmation 与 idempotency 校验，
 页面不提供订单、隐含 FX 汇总或后台自动刷新。
+
+固定版本的日常任务使用下方的[独立入口](#将服务和定时任务绑定到同一版本)。
+仅使用源码安装时，可直接调用项目的 `.venv/bin/trading-partner-retro` 和
+`.venv/bin/trading-partner-post-market-sync`，避免定时任务临时初始化 uv 缓存。
+任务启动失败时检查解释器、可执行文件和工作目录权限，不重复提交写命令。
+在源码根目录可单独运行以下**只读**命令核对结果。
+
+```sh
+.venv/bin/trading-partner-retro activity --days 7 --summary
+```
+
+可用 `--through YYYY-MM-DD` 指定美东截止日，摘要只列最近八组非现金管理操作和最多三个复盘问题，期内计数覆盖完整读取结果。
+省略 `--summary` 可在私有本机会话核对操作明细。
+日常自动化以交易日为截止，周回顾统计截至周五的七天，每月首个周六另统计上个完整自然月。
+这些只读摘要不更改原周任务的 UTC 审计窗口。周任务返回的 `previous_scheduled_run`
+只核对上周默认幂等键及区间。缺回执或读取失败时单独提示，不补造当时的快照。
+[口径及操作](../guide/note-decision-workflow.md#从成交开始复盘)
 
 Trade Retro 页面读取不可变的历史运行，不会刷新券商。用户应在周期开始前点击
 `Prepare next week` 固化当前 Trade Plan 和 Decision Record；周期结束后点击
@@ -580,6 +648,81 @@ Monitor Run/observation/event、研究记录、交易和账户快照都不自动
 使用暂存目录前先标记 `.keep`，结束后可移除标记。正在被进程引用、存在打开文件、目录内
 近期仍有写入，或清理前发生变化的文件会跳过。每日备份和候选检查结束后，删除前再扫描一次文件占用。
 占用检查失败时整次停止删除。无法完整读取的目录单独报错并保留。
+
+发布或回退要复用旧 Console 构建时，先用与已安装清理任务相同的运行库和源码目录执行
+`uv run trading-partner-maintenance backup-retention pin-web-build .next-release-版本号`
+（将目录名替换为实际名称）。命令持有清理锁时核实构建仍存在，并在目录内创建或保留
+`.keep`。收到 `WEB_BUILD_PINNED` 后，使用相同路径参数执行 `backup-retention activate-web-build .next-release-版本号`。它在清理锁内核对 BUILD_ID 与静态清单，再原子切换 .next 符号链接。现有 .next 为实体目录时须按前述本机更新流程安排首次切换；若返回 `BACKUP_RETENTION_BUSY`，待清理结束后重试。
+完成切换并核对运行版本后，可按保留需要移除标记。手工切换符号链接不会取得清理锁。
+
+| 0077 → 0078 后的恢复路径 | 可读记录 |
+|---|---|
+| 继续使用 0078 | 保留旧整批事件数。旧多监控记录无法归属的分项显示未知，新分项可逐个回读。 |
+| 尚未写入新分项，原库降到 0077 | 保留降级时已有记录与旧格式事件总数。 |
+| 已写入新分项，尝试原库降级 | 命令拒绝，0078 原库保留新旧记录。 |
+| 用升级前备份启动 0077 | 仅含备份时点及以前的记录。另存升级后原库以便核对后续新增记录。 |
+
+### 将服务和定时任务绑定到同一版本
+
+`scripts/pinned_release.py` 管理独立版本目录，只用于已经准备好的可信构建。日常开发目录、
+运行库和版本目录分开。调用脚本本身也应放在所有者控制的固定路径。将新版本放入
+`$STORE/$NAME` 的最终位置，勿在封存后移动。临时构建与回退演练仍在已挂载外盘的
+`build-staging/` 下完成。长期保留当前版和可恢复的上一版，其他恢复包沿用备份保留策略。
+
+1. 准备固定的源码、配置默认文件、迁移、`pyproject.toml`、`uv.lock`、Console 源码与锁文件。
+   不带 Git 元数据、运行数据、个人基准文件或环境文件。使用独立的可编辑安装，
+   在版本根目录运行 `UV_LINK_MODE=copy uv sync --locked --no-dev --extra all`，
+   在它的 `console/` 下运行 `npm ci` 和 `npm run build`。按实际启用能力核对可选依赖。
+   用户配置保留在外部运行目录的所有者专用 `runtime.env`。路径和 SQLite URL 须与启用参数一致。
+2. 封存会复制 Node 可执行文件，核对 Python 实际导入路径，并固定源码、依赖、迁移头和 Web 构建指纹。
+   将回显的摘要独立保存在可信回执中。Python 基础解释器的真实路径与文件指纹也会核对，
+   更换解释器需重新准备版本。回退需要原解释器仍可用。
+3. 按前述流程备份并完成独立回退验证。切换前暂停相关服务和本次要切换的定时入口，
+   记录当前摘要。首次启用的 `$CURRENT` 取 `empty`，以后均使用当前版本摘要。
+   启用会核对期望值、目标摘要、运行配置与实际迁移头，原子更新 `selection.json`。
+   数据库不兼容时保持原选择。工具不会迁移、还原数据库或修改 launchd。
+
+```bash
+python3 "$LAUNCHER" "$STORE" seal "$NAME" --node "$NODE"
+python3 "$LAUNCHER" "$STORE" verify "$NAME" --digest "$DIGEST"
+python3 "$LAUNCHER" "$STORE" activate "$NAME" --digest "$DIGEST" --expect "$CURRENT" --runtime "$RUNTIME_ROOT" --database "$DATABASE_PATH"
+```
+
+已授权的服务可把启动命令固定为 `python3 "$LAUNCHER" "$STORE" run api` 或
+`python3 "$LAUNCHER" "$STORE" run web`，launchd 使用绝对路径。两者都只监听本机。
+`daily` 与 `monthly` 分别读取 1 天和 30 天摘要，Console 的自然月回看另按日历分组。
+`weekly` 使用原周度任务并禁用模型。已授权的监控与盘后流程对应 `monitor` 和
+`post-market`。保留原调度和授权边界。专用 SGOV 安装及 LAN Web 不经过此入口。
+
+本机 Mac 的固定入口为 `$HOME/Library/Application Support/TradingPartner/run`。
+它使用同目录的独立启动器与 `releases/selection.json`，启动时解析具体目录并校验封存内容。
+项目 MCP 通过 `scripts/project_mcp.py` 在新连接中选择该入口。首次安装前的源码检出仍可用 uv。
+切换后应重连长期运行的 MCP 客户端。定时任务和 API 复用原有运行库与数据目录。
+日常配置取自该目录中仅所有者可读写的 `runtime.env`，开发检出的 `.env` 不会自动同步过去。
+维护开发环境时应指定隔离的测试配置与测试数据库。
+
+以下命令只读已保存的复盘摘要。按自然月回看时使用当月最后一天和实际天数，范围为 1–92 天。
+
+```bash
+"$HOME/Library/Application Support/TradingPartner/run" activity --through 2026-10-31 --days 31
+```
+
+既有盘后同步和带有 Obsidian 导出的周任务分别绑定 `post-market-sync` 和 `weekly-export`。
+这两项沿用原写入与模型授权，验收时只运行只读入口。保留任务的解释器直接指向封存版本，
+后续换版须一并检查该路径。重新安装旧式 Console 或调度器可能重写启动配置，换版前先核对实际入口。
+
+切换只影响随后启动的进程。启动后按上文核对 API、Web、静态文件、迁移头和只读入口。
+需要回退时停止对应进程，运行
+`python3 "$LAUNCHER" "$STORE" rollback --expect "$DIGEST"`，重新启动并重复验证。
+回退会重新验证上一版。数据库迁移不兼容时须另按备份恢复流程处置。
+
+### 复核候选归档
+
+使用可信回执复核候选文件可运行 `python scripts/verify_release_candidate.py <候选包目录>`；
+工具对照源码、wheel 模块和迁移、Web 构建编号及静态清单。安装验收可给
+`scripts/smoke_isolated_wheel.py --wheel <路径>` 指定同一 wheel。要在干净目录启动配套 Web 和 API，运行
+`python scripts/smoke_release_candidate.py <候选包目录> --staging <已挂载的外盘暂存目录>`。
+它安装 wheel 的 Console 依赖与锁定的 Web 依赖，用合成笔记验证保存、刷新和精确回读，结束后清理测试环境。已有依赖缓存及 Playwright Chromium 时可加 `--offline`。
 
 ```bash
 # 预览默认运行库的保留结果（不创建备份、不删除文件）

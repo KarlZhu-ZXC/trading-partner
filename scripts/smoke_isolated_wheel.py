@@ -187,7 +187,10 @@ def _run(cmd: list[str], *, cwd: Path | None = None, env: dict[str, str] | None 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Use cached uv packages only")
+    parser.add_argument("--wheel", type=Path, help="Verify this prebuilt Trading Partner wheel")
     args = parser.parse_args()
+    if args.wheel and (not args.wheel.is_file() or not args.wheel.match("trading_partner-*.whl")):
+        parser.error("--wheel must point to an existing Trading Partner wheel")
     if args.offline and not shutil.which("uv"):
         parser.error("--offline requires uv; no network fallback is attempted")
     work = Path(tempfile.mkdtemp(prefix="tp-wheel-smoke-"))
@@ -199,7 +202,9 @@ def main() -> int:
         dist_dir.mkdir()
 
         # Prefer uv when available (project standard); fall back to pip+build.
-        if shutil.which("uv"):
+        if args.wheel is not None:
+            wheel = args.wheel.resolve()
+        elif shutil.which("uv"):
             _run(
                 ["uv", "build", "--wheel", "--out-dir", str(dist_dir)]
                 + (["--offline"] if args.offline else []),
@@ -211,10 +216,8 @@ def main() -> int:
                 cwd=PROJECT_ROOT,
             )
 
-        wheels = sorted(dist_dir.glob("trading_partner-*.whl"))
-        if not wheels:
-            raise SystemExit(f"no wheel produced under {dist_dir}")
-        wheel = wheels[-1]
+        if args.wheel is None:
+            (wheel,) = dist_dir.glob("trading_partner-*.whl")
         print(f"wheel={wheel}", flush=True)
 
         venv.create(venv_dir, with_pip=not args.offline, clear=True)

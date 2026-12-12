@@ -34,6 +34,7 @@ from infrastructure.persistence.orm import (
     AccountTransactionRow,
     TransactionDecisionLinkRow,
 )
+from infrastructure.persistence.read_snapshot import sqlite_read_generation
 
 
 def _matching_accounts(
@@ -55,6 +56,14 @@ class SqlAlchemyAccountTransactionRepository:
         # Cache only validated decoding of an entire raw row. Each read still
         # selects current durable rows, so additions and changed bytes stay visible.
         self._decode_coverage = lru_cache(maxsize=1024)(self._hydrate_coverage)
+
+    def activity_generation(self) -> tuple[object, int, int] | None:
+        with self._engine.connect() as connection:
+            version = sqlite_read_generation(connection)
+            if version is None:
+                return None
+            identity = connection.info.setdefault("activity_generation_identity", object())
+            return (identity, *version)
 
     def get_many(
         self, keys: tuple[tuple[VendorId, str, str], ...]

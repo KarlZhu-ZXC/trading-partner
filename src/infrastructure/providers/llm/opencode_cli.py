@@ -7,9 +7,7 @@ import json
 import logging
 import os
 import re
-import signal
 import tempfile
-from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -29,6 +27,7 @@ from domain.common.errors import (
     TradingPartnerError,
 )
 from infrastructure.config.opencode import OpenCodeModelProfile, is_free_cli_model
+from infrastructure.providers.llm.note_cli_process import run_note_cli
 from infrastructure.providers.llm.note_output_compat import normalize_note_ordinals
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,7 +40,6 @@ _PROXY_ENV_KEYS = (
     "all_proxy",
 )
 _TOOL = "submit_note_interpretation"
-_OUTPUT_LIMIT = 2_000_000
 _ENV_KEYS = frozenset(
     {
         "PATH",
@@ -207,74 +205,10 @@ class OpenCodeCliNoteProvider:
         env: dict[str, str],
         timeout: float,
     ) -> bytes:
-        try:
-            process = await asyncio.create_subprocess_exec(
-                self._executable,
-                *args,
-                cwd=root,
-                env=env,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-            )
-        except OSError as error:
-            raise ProviderNotConfigured("OpenCode CLI cannot be started") from error
-
-        async def read(stream: asyncio.StreamReader | None) -> bytes:
-            assert stream is not None
-            chunks = bytearray()
-            while chunk := await stream.read(65536):
-                chunks.extend(chunk)
-                if len(chunks) > _OUTPUT_LIMIT:
-                    raise ProviderUnavailableError(
-                        "OpenCode CLI output exceeded its limit",
-                        details={"stage": "process", "failure_kind": "output_limit"},
-                        retryable=False,
-                    )
-            return bytes(chunks)
-
-        async def exchange() -> bytes:
-            assert process.stdin is not None
-            process.stdin.write(payload)
-            try:
-                await process.stdin.drain()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            finally:
-                process.stdin.close()
-            stdout, _ = await asyncio.gather(*readers)
-            await process.wait()
-            if process.returncode:
-                if stdout and args[0] == "run":
-                    self._response(stdout)  # Recover only closed, typed error metadata.
-                raise ProviderUnavailableError(
-                    "OpenCode CLI process failed",
-                    details={
-                        "stage": "process",
-                        "failure_kind": "exit_code",
-                        "exit_code": process.returncode,
-                    },
-                )
-            return stdout
-
-        readers = [
-            asyncio.create_task(read(process.stdout)),
-            asyncio.create_task(read(process.stderr)),
-        ]
-        try:
-            return await asyncio.wait_for(exchange(), timeout)
-        except TimeoutError as error:
-            raise ProviderTimeoutError("OpenCode CLI timed out") from error
-        finally:
-            # Kill the group even after parent exit: no helper may retain a
-            # private temporary directory or outlive cancellation.
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-            for reader in readers:
-                reader.cancel()
-            await asyncio.gather(*readers, return_exceptions=True)
+        return await run_note_cli(
+            self._executable, args, payload, root, env, timeout,
+            on_failure=self._response if args[0] == "run" else None,
+        )
 
     def _response(self, output: bytes) -> ModelResponse:
         texts: list[str] = []

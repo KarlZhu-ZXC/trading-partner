@@ -64,7 +64,7 @@ async function setup(page: Page, mode: "ok" | "delayed" | "failure" = "ok") {
 
 async function open(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await page.getByText("分析与仓位", { exact: true }).click();
   await page.getByText("与其他标的比较价格表现", { exact: true }).click();
 }
@@ -105,9 +105,9 @@ test("comparison is explicit, shares one complete window and carries source basi
   const closes = page.getByRole("region", { name: "逐日收盘价" });
   await expect(closes.getByRole("row")).toHaveCount(22);
   await expect(closes.getByRole("row").last()).toContainText("2026-10-09T20:00:00.000Z");
-  await page.getByText("My Conclusion", { exact: true }).first().click();
+  await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("My Conclusion");
+  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("我的结论");
   await expect(conclusion).toHaveValue(new RegExp(revision));
   expect(await conclusion.inputValue()).toContain("synthetic-relative-v1");
   expect(await conclusion.inputValue()).toContain("笔记版本收录时点");
@@ -117,12 +117,12 @@ test("comparison is explicit, shares one complete window and carries source basi
     return route.abort("failed");
   });
   await page.route("**/api/console/api/note-desk/*/conclusion-receipt?**", route => route.fulfill({ json: { data: { note_revision_id: revision, status: "RECORDED", journal_id: "journal_synthetic_relative" } } }));
-  await page.getByRole("button", { name: "Save My Conclusion", exact: true }).click();
-  await expect(page.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await page.getByRole("button", { name: "保存我的结论", exact: true }).click();
+  await expect(page.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   // A search draft is not part of the saved analytical summary and still needs its own guard.
   await page.getByLabel("比较对象代码或名称").fill("Synthetic unselected search");
   page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("button", { name: /^Close Note ·/ }).click();
+  await page.getByRole("button", { name: "返回列表", exact: true }).click();
   await expect(page.getByLabel("比较对象代码或名称")).toHaveValue("Synthetic unselected search");
   await page.getByLabel("比较对象代码或名称").fill("");
   const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
@@ -142,9 +142,9 @@ test("changing the window rejects a late result and missing sessions remain unav
   state.release();
   await expect(summary).toContainText("标的减比较对象：未知 / 不可用");
   await expect(summary).not.toContainText("10.000000 个百分点");
-  await page.getByText("My Conclusion", { exact: true }).first().click();
+  await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("My Conclusion");
+  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("我的结论");
   await expect(conclusion).toHaveValue(/未前移窗口/);
 });
 
@@ -153,7 +153,7 @@ test("transport failure preserves selection and removing the optional comparison
   await page.getByRole("button", { name: "读取相对价格表现", exact: true }).click();
   await expect(page.locator("[data-note-relative-strength]").getByRole("status")).toContainText("选择仍保留");
   await expect(page.getByLabel("价格比较对象")).toHaveValue(benchmark);
-  await page.getByText("My Conclusion", { exact: true }).first().click();
+  await page.getByText("我的结论", { exact: true }).first().click();
   await expect(page.getByRole("button", { name: "附到我的结论", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "移除此项比较", exact: true }).click();
   await expect(page.getByRole("button", { name: "附到我的结论", exact: true })).toBeEnabled();

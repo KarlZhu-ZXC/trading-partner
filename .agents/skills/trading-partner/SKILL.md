@@ -48,6 +48,12 @@ or missing authorization; continue independent reads while waiting.
   unknown submit outcome. The installed SGOV scheduler exception grants no MCP orders.
 - Distinguish fact, derivation, interpretation, plan, submitted order and fill.
   Never expose credentials or raw Provider payloads. Never automate Moomoo's UI.
+- For recent actions or trading behavior start with `portfolio_get/activity_review`.
+  No note, Subject or formal Decision is required. Use `through` (New York date)
+  and `days` for the requested window. Keep cash management, fills and operations
+  distinct. Prior owner keywords are context only. Use verified net samples only.
+  Continue notes, transactions and activity review lists with `cursor=next_cursor`
+  until the required rows are read. Restart on changed evidence. Count totals once.
 - Daily note-led work starts with `view_get/notes`, not a health/Subject sweep.
   Do not ask the owner to maintain every archive or record daily NO_ACTION merely
   to clear a queue. No new note/important change/user-chosen deadline can mean no work.

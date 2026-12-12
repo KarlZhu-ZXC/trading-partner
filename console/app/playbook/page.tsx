@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { Candidate } from "../components/activity-memory";
 import { PlaybookVersionDetails } from "../components/playbook-version-details";
 import { ConsoleShell } from "../components/console-shell";
 import { ActionGroup, Badge, Button, Card, Disclosure, Empty, ErrorNote, FormActions, FormField, Input, Paginator, Select, Textarea } from "../components/ui";
@@ -10,7 +11,7 @@ import { useJournalDraftGuard } from "../lib/journal-draft-guard";
 import type { PlaybookHistory, PlaybookVersion } from "../lib/playbook";
 
 const RECOVERY_KEY = "trading-partner-playbook-recovery";
-type Draft = { title: string; applicability: string; rules: string; instruments: string;
+type Draft = { accountOnly?: boolean; title: string; applicability: string; rules: string; instruments: string;
   status: "ACTIVE" | "RETIRED"; parent: string | null; authorization: string; confirmed: boolean };
 type SaveRequest = { title: string; applicability: string; rules: string[]; instrument_ids: string[];
   status: string; supersedes_version_id: string | null; authorization_note: string; confirmed: true; idempotency_key: string };
@@ -39,6 +40,32 @@ export default function PlaybookPage() {
       if (value && /^console-playbook-[0-9a-f-]{36}$/.test(value)) setRequestId(value);
     } catch { /* The in-memory request remains available while this page is open. */ }
   }, []);
+
+  const [activity, setActivity] = useState<{ key: string; days: string } | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const key = params.get("activity"), days = params.get("days");
+    if (key && /^journal_[a-zA-Z0-9_-]{1,110}$/.test(key) && days && /^(1|7|30|90)$/.test(days)) setActivity({ key, days });
+  }, []);
+  async function loadLessons() {
+    if (!activity || busy || draft || requestId) return;
+    setBusy(true); setError(null);
+    try {
+      const result = await getJson("/api/activity-review?view=candidates&days=" + activity.days) as { playbook_candidates: Candidate[] };
+      const seed = result.playbook_candidates.find(c => c.versions[0] === activity.key);
+      if (!seed || new Set(seed.versions).size < 2 || seed.versions.length > 12) throw new Error();
+      const rules = await Promise.all(seed.versions.map(async id => {
+        const item = await getJson("/api/activity-review/reasons/" + encodeURIComponent(id)) as Record<string, string>;
+        if (item.version_id !== id || item.lesson !== "ADOPTED" || !item.sentence || item.applicability !== seed.scope) throw new Error();
+        return item.sentence;
+      }));
+      setDraft({ ...emptyDraft(), accountOnly: seed.scope === "ACCOUNT", title: seed.instrument_id + " · " + seed.purpose,
+        applicability: seed.scope === "ACCOUNT" ? "" : "同标的各账户 · " + seed.currency + " · " + seed.action,
+        rules: [...new Set(rules)].join("\n"), instruments: seed.instrument_id });
+      setActivity(null);
+    } catch { setError("经验版本已变动或不可读取，请回到成交复盘重新核对。"); }
+    finally { setBusy(false); }
+  }
 
   function verifyReceipt(version: PlaybookVersion) {
     const expected = pending.current;
@@ -127,21 +154,24 @@ export default function PlaybookPage() {
   const asOf = historicalTime(data?.as_of);
   const exact = history.dataRoute === historyPath && data?.offset === offset
     && asOf !== null && (!cutoff || asOf === historicalTime(cutoff)) && Array.isArray(data.items);
-  const items = Array.isArray(data?.items) ? data.items : [];
+  const retained = (history.loading || Boolean(history.error)) && asOf !== null &&
+    (!cutoff || asOf === historicalTime(cutoff));
+  const items = (exact || retained) && Array.isArray(data?.items) ? data.items : [];
   return <ConsoleShell active="playbook"><div className="stack">
     <Card kicker="PERSONAL METHOD" title="Playbook" action={<ActionGroup>
       <Button disabled={busy} onClick={refreshHistory}>Refresh Playbook</Button>
-      <Button variant="primary" disabled={Boolean(draft) || Boolean(requestId)} onClick={() => { setDraft(emptyDraft()); setSaved(null); }}>New Playbook</Button>
+      <Button variant="primary" disabled={busy || Boolean(draft) || Boolean(requestId)} onClick={() => { setDraft(emptyDraft()); setSaved(null); }}>New Playbook</Button>
     </ActionGroup>}>
+      {activity && <Button disabled={busy || Boolean(draft || requestId)} onClick={() => void loadLessons()}>读取已采用的经验并建立草稿</Button>}
       <p>Save reusable rules with their applicability. Revisions retain the original version. Choose and review an exact version when recording a Decision.</p>
       {history.loading && <p role="status">Reading saved Playbook versions…</p>}
       {history.error && <ErrorNote>Saved versions could not be read. Any previous snapshot remains available.</ErrorNote>}
-      {history.data?.data.unavailable_count ? <p>Some saved entries could not be decoded in this read.</p> : null}
+      {exact && data.unavailable_count ? <p>Some saved entries could not be decoded in this read.</p> : null}
       {!history.loading && !history.error && !exact && <ErrorNote>Playbook coverage could not be verified.</ErrorNote>}
       {!history.loading && !history.error && exact && items.length === 0 && <Empty>No saved Playbook versions in this page.</Empty>}
       {items.map(version => <Disclosure key={version.version_id} title={version.title} meta={<Badge value={version.snapshot.status} />}>
         <PlaybookVersionDetails version={version} />
-        <Button disabled={!exact || history.loading || Boolean(history.error) || Boolean(draft) || Boolean(requestId)} onClick={() => revise(version)}>Revise This Version</Button>
+        <Button disabled={busy || !exact || history.loading || Boolean(history.error) || Boolean(draft) || Boolean(requestId)} onClick={() => revise(version)}>Revise This Version</Button>
       </Disclosure>)}
       {offset > 0 && !history.loading && !exact && <Button onClick={history.refresh}>Retry Playbook Page</Button>}
       <Paginator offset={offset} step={100} hasMore={exact && !history.loading && !history.error && data.has_more}
@@ -162,6 +192,7 @@ export default function PlaybookPage() {
       {recovered && <><PlaybookVersionDetails version={recovered} /><Button onClick={() => finish(recovered)}>Use Recovered Playbook Receipt</Button></>}
     </Card>}
     {draft && <Card kicker="OWNER REVIEW" title={draft.parent ? "Revise Playbook" : "New Playbook"}>
+      {draft.accountOnly && <p>这些经验只适用于原账户。保存前请在 Applicability 写明账户范围。</p>}
       {draft.parent && <p>Original version {draft.parent}</p>}
       <FormField label="Playbook Name" required><Input required disabled={busy || Boolean(requestId)} maxLength={200} value={draft.title} onChange={event => setDraft({ ...draft, confirmed: false, title: event.target.value })} /></FormField>
       <FormField label="Applicability" required><Textarea required disabled={busy || Boolean(requestId)} maxLength={2000} value={draft.applicability} onChange={event => setDraft({ ...draft, confirmed: false, applicability: event.target.value })} /></FormField>

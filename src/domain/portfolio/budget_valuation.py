@@ -8,23 +8,15 @@ from domain.common.enums import AssetType, Market, VendorId
 from domain.common.errors import DataContractError
 from domain.instruments.models import Instrument
 from domain.portfolio.enums import AccountPositionSide
+from domain.portfolio.models import UNVERIFIED_FUNDS_CURRENCY as UNVERIFIED_FUNDS_CURRENCY
 from domain.portfolio.models import AccountSnapshot
 from domain.portfolio.position_preview import positions_complete
 
 ZERO = Decimal(0)
-UNVERIFIED_FUNDS_CURRENCY = "MOOMOO_FUNDS_REPORT_CURRENCY_UNVERIFIED"
 
 
 def budget_book_cash(snapshot: AccountSnapshot) -> Decimal | None:
-    if UNVERIFIED_FUNDS_CURRENCY not in snapshot.warning_codes:
-        return snapshot.cash
-    if snapshot.funds_details is None:
-        return None
-    return next(
-        (row.cash for row in snapshot.funds_details.native_cash
-         if row.currency == snapshot.base_currency.upper()),
-        None,
-    )
+    return snapshot.native_book_cash
 
 
 def require_positive_decimal(value: Decimal) -> None:
@@ -89,10 +81,10 @@ def revalued_nav(
     if (
         not positions_complete(snapshot)
         or any(not positions_complete(snapshot, b.instrument) for b in valuations.values())
-        or (snapshot.degraded and not snapshot.warning_codes)
     ):
         blockers.append("POSITION_COVERAGE_UNKNOWN")
-    if snapshot.net_assets is None or UNVERIFIED_FUNDS_CURRENCY in snapshot.warning_codes:
+    nav = snapshot.native_net_assets
+    if nav is None:
         blockers.append("NET_ASSETS_UNAVAILABLE")
     if any(p.market_value is None for p in snapshot.positions):
         blockers.append("POSITION_MARKET_VALUE_UNAVAILABLE")
@@ -108,9 +100,8 @@ def revalued_nav(
         blockers.append("ACCOUNT_SNAPSHOT_IN_FUTURE")
     if blockers:
         return None, blockers
-    assert snapshot.net_assets is not None
+    assert nav is not None
     holdings = {p.instrument_id: p for p in snapshot.positions}
-    nav = snapshot.net_assets
     for key, valuation in valuations.items():
         position = holdings.get(key)
         if position is not None:

@@ -26,7 +26,11 @@ PLIST_PATH = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trading-partner-maintenance backup-retention")
-    parser.add_argument("command", choices=("preview", "run", "install", "status", "uninstall"))
+    parser.add_argument(
+        "command", choices=("preview", "run", "install", "status", "uninstall",
+                            "pin-web-build", "activate-web-build"),
+    )
+    parser.add_argument("build_name", nargs="?", help="Existing Console build name.")
     parser.add_argument("--runtime-root", type=Path)
     parser.add_argument("--source-root", type=Path)
     parser.add_argument("--backup-root", type=Path)
@@ -91,11 +95,30 @@ def _launchctl(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if (args.command in {"pin-web-build", "activate-web-build"}) != (args.build_name is not None):
+        parser.error("A build name is required only for pin-web-build or activate-web-build")
     try:
         retention = _retention(args)
     except (OSError, ValueError, TradingPartnerError):
         raise SystemExit("BACKUP_RETENTION_CONFIG_INVALID") from None
+    if args.command in {"pin-web-build", "activate-web-build"}:
+        try:
+            if args.command == "pin-web-build":
+                retention.pin_web_build(args.build_name)
+                status = "WEB_BUILD_PINNED"
+            else:
+                retention.activate_web_build(args.build_name)
+                status = "WEB_BUILD_ACTIVATED"
+        except BlockingIOError:
+            raise SystemExit("BACKUP_RETENTION_BUSY") from None
+        except (OSError, TradingPartnerError):
+            failure = ("WEB_BUILD_PIN_FAILED" if args.command == "pin-web-build"
+                       else "WEB_BUILD_ACTIVATION_FAILED")
+            raise SystemExit(failure) from None
+        print(json.dumps({"status": status, "build_name": args.build_name}))
+        return
     receipt_path = retention.runtime_root / "data/state/backup-retention/last-run.json"
     domain = f"gui/{os.getuid()}"
     if args.command == "install":

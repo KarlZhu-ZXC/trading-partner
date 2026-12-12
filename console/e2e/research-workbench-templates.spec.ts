@@ -110,7 +110,7 @@ async function mockResearch(page: Page, { sourceFailure = false } = {}) {
 test("evidence comparison keeps exact targets, lanes, provenance, and unavailable historical refs", async ({ page }) => {
   const writes = await mockResearch(page);
   await page.goto(`/research#subject-${SUBJECT_ID}`);
-  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const workbench = page.getByRole("region", { name: "Evidence Comparison" });
   await expect(workbench).toBeVisible();
   await expect(workbench.getByText("Supports", { exact: true })).toBeVisible();
@@ -136,7 +136,7 @@ test("evidence comparison keeps exact targets, lanes, provenance, and unavailabl
 test("question templates require an explicit replacement and do not write a Candidate", async ({ page }) => {
   const writes = await mockResearch(page);
   await page.goto(`/research#subject-${SUBJECT_ID}`);
-  await page.getByRole("tab", { name: "Thesis", exact: true }).click();
+  await page.getByRole("tab", { name: "研究判断", exact: true }).click();
   const panel = page.locator("#research-section-questions");
   await panel.getByRole("button", { name: "Add Research Question", exact: true }).click();
   await panel.getByRole("textbox", { name: "Question", exact: true }).fill("Custom draft I wrote first.");
@@ -153,7 +153,7 @@ test("question templates require an explicit replacement and do not write a Cand
   await panel.getByLabel("Rule for Resolving the Event").fill("Use the regulator's filing timestamp");
   await panel.getByRole("button", { name: "Replace Draft Question, Evidence Requirements and Deadline" }).click();
   await expect(panel.getByRole("textbox", { name: "Question", exact: true })).toHaveValue(/Prior probability: 60%/);
-  await expect(panel.getByRole("button", { name: "Propose Candidate", exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "提交提议", exact: true })).toBeVisible();
   expect(writes).toEqual([]);
 });
 
@@ -161,7 +161,7 @@ test("mobile evidence workbench keeps long references contained when source read
   await page.setViewportSize({ width: 390, height: 844 });
   await mockResearch(page, { sourceFailure: true });
   await page.goto(`/research#subject-${SUBJECT_ID}`);
-  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   await expect(page.getByRole("alert").first()).toContainText("Evidence links could not be read");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

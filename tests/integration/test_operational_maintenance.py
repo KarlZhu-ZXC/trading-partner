@@ -20,11 +20,10 @@ from infrastructure.persistence.sqlite_backup import SQLiteBackupService
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _migrate(database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DATABASE_URL", database_url)
+def _migrate(database_url: str) -> None:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.attributes["database_url"] = database_url
     command.upgrade(config, "heads")
 
 
@@ -34,11 +33,11 @@ class _Clock:
 
 
 def test_status_backup_and_expired_cache_prune(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     database = tmp_path / "source.db"
     url = f"sqlite:///{database}"
-    _migrate(url, monkeypatch)
+    _migrate(url)
     engine = create_engine_from_url(url)
     with engine.begin() as connection:
         connection.execute(
@@ -106,28 +105,53 @@ def test_status_backup_and_expired_cache_prune(
 
 
 def test_backup_restore_round_trip_isolated_destination(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     source = tmp_path / "source-isolated.db"
     source_url = f"sqlite:///{source}"
-    _migrate(source_url, monkeypatch)
+    _migrate(source_url)
     backup = tmp_path / "backup.db"
     restored = tmp_path / "restored.db"
 
-    backup_receipt = SQLiteBackupService().backup(source_url, backup)
+    # Restore a committed WAL row and verify the exact quantities through the reader.
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from domain.common.enums import VendorId
+    from domain.portfolio.enums import AccountTransactionKind, AccountTransactionSide
+    from domain.portfolio.models import AccountTransaction
+    from infrastructure.persistence.account_transaction_repository import (
+        SqlAlchemyAccountTransactionRepository,
+    )
+
+    engine = create_engine_from_url(source_url)
+    row = AccountTransaction(
+        provider_transaction_id="restore-fixture", account_ref="synthetic",
+        provider=VendorId.SCHWAB,
+        instrument_id="equity:US:ABC", kind=AccountTransactionKind.TRADE,
+        side=AccountTransactionSide.BUY, quantity=Decimal("0.125"), price=None, fees=None,
+        currency="USD", occurred_at=_Clock().now() - timedelta(microseconds=1),
+    )
+    try:
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one() == "wal"
+        SqlAlchemyAccountTransactionRepository(engine).append_many((row,))
+        backup_receipt = SQLiteBackupService().backup(source_url, backup)
+    finally:
+        engine.dispose()
     restored_receipt = SQLiteBackupService().restore(backup, restored)
 
     assert backup != restored
     assert backup_receipt.alembic_revision == restored_receipt.alembic_revision
     assert backup_receipt.schema_versions == restored_receipt.schema_versions
-    assert backup_receipt.alembic_revision == "0077_transaction_order_source"
+    assert backup_receipt.alembic_revision == "0078_monitor_event_counts"
     assert restored.is_file()
     assert backup.stat().st_mode & 0o777 == restored.stat().st_mode & 0o777 == 0o600
 
     restored_engine = create_engine_from_url(f"sqlite:///{restored}")
     try:
-        with restored_engine.connect() as connection:
-            assert connection.execute(text("SELECT 1")).scalar_one() == 1
+        ledger = SqlAlchemyAccountTransactionRepository(restored_engine)
+        assert ledger.get_many((row.transaction_key,)) == (row,)
     finally:
         restored_engine.dispose()
 
@@ -137,7 +161,7 @@ def test_concurrent_restore_publishes_once_and_rejects_broken_targets(
 ) -> None:
     source = tmp_path / "source.db"
     url = f"sqlite:///{source}"
-    _migrate(url, monkeypatch)
+    _migrate(url)
     service = SQLiteBackupService()
     backup = tmp_path / "backup #1?.db"
     service.backup(url, backup)

@@ -15,7 +15,8 @@
 /test-results/
 
 # next.js
-/.next/
+# A build directory or a symlink to a local release
+/.next
 /.vinext/
 /.wrangler/
 /out/

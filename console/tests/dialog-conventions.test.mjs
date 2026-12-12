@@ -10,6 +10,11 @@ const OWNED_CONSOLE_FILES = [
   "app/monitors/page.tsx",
   "app/operations/page.tsx",
   "app/research/page.tsx",
+  "app/research/subject-detail.tsx",
+  "app/research/subject-editor.tsx",
+  "app/research/thesis-editor.tsx",
+  "app/research/subject-candidates.tsx",
+  "app/decision-workbench/review-cards.tsx",
   "app/research/research-continuity.tsx",
 ];
 

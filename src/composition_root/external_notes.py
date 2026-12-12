@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
+from typing import Literal
 
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
 from application.ports.agent_model_provider import AgentModelProvider
@@ -13,6 +15,7 @@ from application.ports.external_note_review_repository import ExternalNoteReview
 from application.ports.id_generator import IdGenerator
 from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.monitor_repository import MonitorRepository
+from application.ports.watchlist_hub_unit_of_work import WatchlistHubUnitOfWork
 from application.services._research_support import UowFactory
 from application.services.external_note_interpretation_service import (
     ExternalNoteInterpretationService,
@@ -24,11 +27,14 @@ from application.services.external_note_review_service import ExternalNoteReview
 from application.services.external_note_sync_service import ExternalNoteSyncService
 from application.services.view_review_service import ViewReviewService
 from domain.common.enums import VendorId
+from domain.watchlist.enums import WatchlistSource
+from infrastructure.config.agy import AgyNoteConfig
 from infrastructure.config.settings import AppSettings
 from infrastructure.persistence.observation_capture_store import (
     OwnerOnlyObservationCaptureStore,
 )
-from infrastructure.providers.llm import OpenCodeGoModelProvider
+from infrastructure.providers.llm import OpenAICompatibleModelProvider, OpenCodeGoModelProvider
+from infrastructure.providers.llm.agy_cli import AgyCliNoteProvider
 from infrastructure.providers.llm.opencode_cli import OpenCodeCliNoteProvider
 from infrastructure.providers.llm.routed import (
     LLMResilienceController,
@@ -53,6 +59,11 @@ class ExternalNotesBundle:
     review_provider: AgentModelProvider | None
 
 
+def _moomoo_watchlist_codes(factory: Callable[[], WatchlistHubUnitOfWork]) -> tuple[str, ...]:
+    with factory() as watchlist:
+        return watchlist.memberships.active_provider_codes(source=WatchlistSource.MOOMOO)
+
+
 def build_external_note_services(
     *,
     settings: AppSettings,
@@ -65,16 +76,37 @@ def build_external_note_services(
     id_generator: IdGenerator,
     resilience: LLMResilienceController,
     instruments: Callable[[], InstrumentUnitOfWork],
+    watchlist_uow_factory: Callable[[], WatchlistHubUnitOfWork] | None = None,
 ) -> ExternalNotesBundle:
     config = settings.resolved_external_note_analysis_config
     review_config = settings.resolved_external_note_review_config
     provider: AgentModelProvider | None = None
     review_provider: AgentModelProvider | None = None
     interpretation: ExternalNoteInterpretationService | None = None
-    if config is not None:
+    if isinstance(config, AgyNoteConfig):
+        provider = RoutedAgentModelProvider(
+            AgyCliNoteProvider(config), vendor=VendorId.AGY, resilience=resilience,
+        )
+        interpretation = ExternalNoteInterpretationService(
+            provider,
+            provider_name=VendorId.AGY.value,
+            model=config.model,
+            reasoning_effort=config.reasoning_effort,
+            clock=clock,
+            id_generator=id_generator,
+            timeout_seconds=config.timeout_seconds,
+            replay_failed_tool_call=False,
+        )
+    elif config is not None:
+        analysis_vendor = VendorId(settings.external_note_analysis_provider)
+        default_effort: Literal["high", "max"]
         fallback: ExternalNoteInterpretationService | None = None
         first_cli_model = settings.external_note_cli_fallback_model
-        if settings.external_note_cli_fallback_enabled and first_cli_model is not None:
+        if (
+            analysis_vendor is VendorId.OPENCODE_GO
+            and settings.external_note_cli_fallback_enabled
+            and first_cli_model is not None
+        ):
             cli_models = [first_cli_model]
             secondary_model = settings.external_note_cli_secondary_fallback_model
             if secondary_model is not None and secondary_model not in cli_models:
@@ -96,27 +128,37 @@ def build_external_note_services(
                     timeout_seconds=config.timeout_seconds,
                     fallback=fallback,
                 )
-        provider = RoutedAgentModelProvider(
-            OpenCodeGoModelProvider(
+        if analysis_vendor is VendorId.DEEPSEEK:
+            default_effort = "high"
+            analysis_adapter: AgentModelProvider = OpenAICompatibleModelProvider(
+                config, proxy_url=settings.provider_proxy_url,
+            )
+        else:
+            default_effort = "max"
+            analysis_adapter = OpenCodeGoModelProvider(
                 config,
                 model_profiles=settings.opencode_model_profiles,
                 proxy_url=settings.provider_proxy_url,
-            ),
-            vendor=VendorId.OPENCODE_GO,
+            )
+        provider = RoutedAgentModelProvider(
+            analysis_adapter,
+            vendor=analysis_vendor,
             resilience=resilience,
         )
         interpretation = ExternalNoteInterpretationService(
             provider,
-            provider_name="opencode_go",
+            provider_name=analysis_vendor.value,
             model=config.model,
             reasoning_effort=(
-                (settings.external_note_analysis_reasoning_effort or "max")
+                (settings.external_note_analysis_reasoning_effort or default_effort)
                 if config.reasoning_mode != "none"
                 else "provider_default"
             ),
             clock=clock,
             id_generator=id_generator,
             timeout_seconds=config.timeout_seconds,
+            max_output_tokens=config.max_output_tokens,
+            replay_failed_tool_call=analysis_vendor is not VendorId.DEEPSEEK,
             fallback=fallback,
         )
     if review_config is not None:
@@ -188,13 +230,22 @@ def build_external_note_services(
     return ExternalNotesBundle(
         service=ExternalNoteSyncService(
             (
-                MoomooNotesCacheProvider.default(clock, remote_client=remote_client),
+                MoomooNotesCacheProvider.default(
+                    clock,
+                    remote_client=remote_client,
+                    discovery_seeds=partial(repository.discovery_seeds, "MOOMOO_NOTE"),
+                    watchlist_codes=(
+                        partial(_moomoo_watchlist_codes, watchlist_uow_factory)
+                        if watchlist_uow_factory is not None else None
+                    ),
+                ),
                 LocalObservationInboxProvider(inbox_dir, clock),
             ),
             repository,
             clock,
             id_generator,
             interpretation,
+            analysis_concurrency=2 if isinstance(config, AgyNoteConfig) else 3,
             instruments=instruments,
             capture_store=OwnerOnlyObservationCaptureStore(inbox_dir),
             process_lock=ProcessFileLock(

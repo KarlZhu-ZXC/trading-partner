@@ -385,6 +385,16 @@ async def test_playbook_versions_reuse_journal_and_pin_cross_subject_decisions(h
     ))
     assert revised.snapshot.method_code == original.snapshot.method_code
     assert revised.supersedes_version_id == original.version_id
+    next_decision = decisions.append(**_playbook_decision(
+        first_subject, clock, revised, idempotency_key="synthetic-revised-playbook-decision",
+        rationale="Applied the revised rule after reviewing contrary evidence.",
+    ))
+    assert next_decision.ok and next_decision.data.strategy_version == revised.version_id
+    with factory() as uow:
+        assert uow.decisions.get(result.data.decision_id).strategy_version == original.version_id
+        pinned_revised = uow.decisions.get(next_decision.data.decision_id)
+        assert journal.playbook_version(pinned_revised.strategy_version, clock.now()) == revised
+        assert pinned_revised.rationale == next_decision.data.rationale
     assert journal.playbook_version(original.version_id, NOW) == original
     app = FastAPI()
     app.state.container = SimpleNamespace(services=SimpleNamespace(journal=journal))
@@ -425,7 +435,7 @@ async def test_playbook_versions_reuse_journal_and_pin_cross_subject_decisions(h
         journal.save_playbook(_playbook_request(2, title="A conflicting request"))
     with Session(engine) as session:
         assert len(session.scalars(select(JournalEntryRow)).all()) == 2
-        assert len(session.scalars(select(DecisionRecordRow)).all()) == 2
+        assert len(session.scalars(select(DecisionRecordRow)).all()) == 3
 
 
 def test_playbook_full_page_requires_another_version_visible_at_its_cutoff(harness):

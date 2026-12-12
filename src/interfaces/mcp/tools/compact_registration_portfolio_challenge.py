@@ -27,7 +27,7 @@ def _register_portfolio_get(
         name="portfolio_get",
         description=(
             "Read durable account positions or transactions, portfolio exposure, "
-            "activity coverage, performance attribution, deterministic Trade Cycles, "
+            "activity review, coverage, performance attribution, deterministic Trade Cycles, "
             "Trade Retro history, or calculation-only portfolio views."
         ),
         variants=(
@@ -116,6 +116,11 @@ def _register_portfolio_get(
                 "fill_cycle_review",
                 portfolio.portfolio_get_fill_cycle_review,
                 _all_fields(portfolio.portfolio_get_fill_cycle_review),
+            ),
+            _spec(
+                "activity_review",
+                portfolio.portfolio_get_activity_review,
+                _all_fields(portfolio.portfolio_get_activity_review),
             ),
         ),
         policy=READ_DURABLE,

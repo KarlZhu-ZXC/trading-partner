@@ -131,6 +131,16 @@
     }
   },
   "schema_exceptions": {
+    "view_get:notes": {
+      "reason": "v20 adds an optional cursor for intact, scope-bound durable pages.",
+      "legacy_contract_sha256": "7e28be432bd068fa0fa357512e5d9654b279e23fce70dba66f57dd14b1b1ca3a",
+      "current_contract_sha256": "910126d9a8486be0d3722c6aca4750c6538107236d87420e2f64e70e2b344407"
+    },
+    "account_get:transactions": {
+      "reason": "v20 adds an optional cursor for intact, scope-bound durable pages.",
+      "legacy_contract_sha256": "5da41f9352fd410fda8ab0242cb2bd2a263d52b5778b06a16ac77755f0a17a7b",
+      "current_contract_sha256": "ec4f46ab93bc70b31c8ab5ad5f7d55407465fee06bde2e2a8526701886910997"
+    },
     "portfolio_analyze:trade_cycle_override_preview": {
       "reason": "portfolio_get reserves operation for its discriminator; the legacy adapter operation is exposed as override_operation.",
       "legacy_contract_sha256": "a2b2e2dfd1c816f1bb072783dc05fbaed679f4f991dd9a1ed3275df61d688e74",
@@ -882,7 +892,7 @@
       "account_get",
       "transactions",
       "portfolio_get",
-      "5da41f9352fd410fda8ab0242cb2bd2a263d52b5778b06a16ac77755f0a17a7b",
+      "ec4f46ab93bc70b31c8ab5ad5f7d55407465fee06bde2e2a8526701886910997",
       [
         "READ_DURABLE",
         false,
@@ -1446,7 +1456,7 @@
       "view_get",
       "notes",
       "view_get",
-      "7e28be432bd068fa0fa357512e5d9654b279e23fce70dba66f57dd14b1b1ca3a",
+      "910126d9a8486be0d3722c6aca4750c6538107236d87420e2f64e70e2b344407",
       [
         "READ_DURABLE",
         false,

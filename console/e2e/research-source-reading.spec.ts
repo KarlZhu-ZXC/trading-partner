@@ -31,13 +31,13 @@ async function setup(page: Page, options: { failFirst?: boolean; delayed?: boole
     return json({});
   });
   await page.goto(`/research#subject-${SUBJECT}`);
-  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const panel = page.locator("#research-section-evidence-impact");
   await panel.getByRole("button", { name: "Link Evidence to Thesis" }).click();
   const draft = panel.getByRole("region", { name: "Create Evidence Impact" });
   await draft.getByLabel("Thesis Revision and Assumption").selectOption({ index: 1 });
   await draft.getByLabel("Evidence Source").selectOption({ index: 1 });
-  await draft.getByLabel("Rationale").fill("My unsaved synthetic rationale");
+  await draft.getByLabel("判断依据").fill("My unsaved synthetic rationale");
   return { panel, draft, reads, writes, release: () => release?.() };
 }
 
@@ -55,7 +55,7 @@ test("source reading is explicit, exactly paged and leaves association drafts un
   expect(api.reads[2].searchParams.get("block_index")).toBe("1");
   expect(api.reads[2].searchParams.get("text_offset")).toBe("0");
   expect(api.reads.every((url) => url.searchParams.get("source_id") === OBSERVATION.source_id && url.searchParams.get("as_of") === AT)).toBe(true);
-  await expect(api.draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic rationale");
+  await expect(api.draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic rationale");
   const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
   expect(storage).not.toContain(PRIVATE_PASSAGE);
   expect(storage).not.toContain("My unsaved synthetic rationale");
@@ -70,7 +70,7 @@ test("read failures retain draft and saved link; retry only repeats the read", a
   await api.draft.getByRole("button", { name: "Read Source", exact: true }).click();
   await expect(api.draft.getByRole("alert")).toContainText("Your draft and saved links are retained");
   await expect(api.panel.getByText("Saved synthetic association retained", { exact: true }).first()).toBeVisible();
-  await expect(api.draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic rationale");
+  await expect(api.draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic rationale");
   await api.draft.getByRole("button", { name: "Retry Source Read" }).click();
   await expect(api.draft.getByText(PRIVATE_PASSAGE, { exact: true })).toBeVisible();
   expect(api.reads[0].toString()).toBe(api.reads[1].toString());
@@ -85,7 +85,7 @@ test("changing selected source hides and rejects a late private response", async
   api.release();
   await expect(api.draft.getByRole("button", { name: "Read Source", exact: true })).toBeVisible();
   await expect(api.draft.getByText(PRIVATE_PASSAGE, { exact: true })).toHaveCount(0);
-  await expect(api.draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic rationale");
+  await expect(api.draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic rationale");
   expect(api.reads).toHaveLength(1);
   expect(api.writes).toEqual([]);
 });

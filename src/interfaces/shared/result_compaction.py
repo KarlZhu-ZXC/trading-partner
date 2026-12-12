@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from pydantic_core import to_json
 
 from interfaces.shared.behavior_evidence import behavior_metric_totals, update_behavior_page
+from interfaces.shared.durable_page import fit_record_page, update_durable_page
 from interfaces.shared.fill_cycle_page import fit_fill_cycle_page
 
 CANONICAL_RESULT_MAX_BYTES = 15 * 1024
@@ -99,10 +100,16 @@ def safe_request_id(value: Any) -> str | None:
     return None
 
 
-def _safe_string(value: str, *, max_chars: int = 1024) -> str:
+class _IncompleteRecord(Exception):
+    """An indivisible row would be clipped by the generic projection."""
+
+
+def _safe_string(value: str, *, max_chars: int = 1024, whole: bool = False) -> str:
     sanitized = _URL.sub("[REDACTED_URL]", value)
     if len(sanitized) <= max_chars:
         return sanitized
+    if whole:
+        raise _IncompleteRecord
     return f"{sanitized[:max_chars]}…[TRUNCATED {len(sanitized) - max_chars} chars]"
 
 
@@ -166,8 +173,10 @@ def _safe_error_value(value: object, *, depth: int) -> object:
     return code if code is not None else "[REDACTED]"
 
 
-def safe_projection(value: Any, *, depth: int = 0) -> Any:
+def safe_projection(value: Any, *, depth: int = 0, whole: bool = False) -> Any:
     if depth >= 8:
+        if whole:
+            raise _IncompleteRecord
         return {"_truncated": True, "reason": "MAX_DEPTH"}
     if isinstance(value, Mapping):
         projected: dict[str, Any] = {}
@@ -178,22 +187,24 @@ def safe_projection(value: Any, *, depth: int = 0) -> Any:
             elif _sensitive_key(key):
                 projected[key] = "[REDACTED]"
             else:
-                projected[key] = safe_projection(value[raw_key], depth=depth + 1)
+                projected[key] = safe_projection(value[raw_key], depth=depth + 1, whole=whole)
         return projected
     if isinstance(value, (list, tuple, set, frozenset)):
         values = list(value)
         if isinstance(value, (set, frozenset)):
             values.sort(key=lambda item: json.dumps(item, default=_json_default, sort_keys=True))
         limited = values[:128]
-        result = [safe_projection(item, depth=depth + 1) for item in limited]
+        if whole and len(values) > len(limited):
+            raise _IncompleteRecord
+        result = [safe_projection(item, depth=depth + 1, whole=whole) for item in limited]
         if len(values) > len(limited):
             result.append({"_truncated": True, "omitted_items": len(values) - len(limited)})
         return result
     if isinstance(value, str):
-        return _safe_string(value)
+        return _safe_string(value, whole=whole)
     if value is None or isinstance(value, (bool, int, float)):
         return value
-    return safe_projection(_json_default(value), depth=depth + 1)
+    return safe_projection(_json_default(value), depth=depth + 1, whole=whole)
 
 
 def encode_result(value: Any) -> bytes:
@@ -457,14 +468,50 @@ def _fits(envelope: object, max_bytes: int, *, mcp_text: bool) -> bool:
     )
 
 
-def _bounded_fill_cycle_result(
-    value: Mapping[str, Any], max_bytes: int, *, mcp_text: bool
-) -> dict[str, Any]:
-    projected = safe_projection(value)
-    return fit_fill_cycle_page(
-        projected, intact=projected.get("data") == value.get("data"),
-        fits=lambda envelope: _fits(envelope, max_bytes, mcp_text=mcp_text),
-    )
+_PAGE_KEYS = {
+    ("portfolio_get", "transactions"): "transactions",
+    ("view_get", "notes"): "items",
+    ("portfolio_get", "activity_review"): "actions",
+}
+
+
+def _bounded_page(
+    value: Any, capability: str | None, operation: str | None, max_bytes: int, *, mcp_text: bool,
+) -> dict[str, Any] | None:
+    """Keep the same evidence and continuation rules on both transports."""
+    if not isinstance(value, Mapping) or value.get("ok") is not True:
+        return None
+
+    def fits(candidate: dict[str, Any]) -> bool:
+        return _fits(candidate, max_bytes, mcp_text=mcp_text)
+
+    data = value.get("data")
+    if (capability, operation) == ("portfolio_get", "fill_cycle_review"):
+        projected = safe_projection(value)
+        return fit_fill_cycle_page(projected, intact=projected.get("data") == data, fits=fits)
+    if not isinstance(value, dict) or not isinstance(data, dict):
+        return None
+    if (capability, operation) == ("portfolio_get", "behavior_summary"):
+        return _bounded_behavior_result(value, max_bytes, mcp_text=mcp_text)
+    key = _PAGE_KEYS.get((capability or "", operation or ""))
+    if not key or not data.get("page_version"):
+        return None
+    # Keep ordinary redaction. If a nested field would be clipped, deliver only
+    # the complete rows before it and resume at that exact record.
+    envelope: dict[str, Any] = safe_projection({**value, "data": {**data, key: []}})
+    page = envelope["data"]
+    for record in data[key][:128]:
+        try:
+            page[key].append(safe_projection(record, depth=3, whole=True))
+        except _IncompleteRecord:
+            break
+    if page[key] or not data[key]:
+        page["has_more"] = data["has_more"] or len(page[key]) < len(data[key])
+        update_durable_page(page, key)
+        if fit_record_page(envelope, key, lambda p: update_durable_page(p, key), fits):
+            return envelope
+    error = {"ok": False, "data": None, "errors": [{"code": "PAGE_RECORD_TOO_LARGE"}]}
+    return error if fits(error) else {"_truncated": True}
 
 
 def _bounded_behavior_result(
@@ -476,12 +523,11 @@ def _bounded_behavior_result(
     if "evidence_version" in raw_data:
         projected = cast(dict[str, Any], safe_projection(value))
         data = projected["data"]
-        if data == raw_data:
-            while len(data["evidence"]) > 1:
-                data["evidence"].pop()
-                update_behavior_page(data)
-                if _fits(projected, max_bytes, mcp_text=mcp_text):
-                    return projected
+        if data == raw_data and fit_record_page(
+            projected, "evidence", update_behavior_page,
+            lambda candidate: _fits(candidate, max_bytes, mcp_text=mcp_text),
+        ):
+            return projected
     else:
         data = {
             key: raw_data[key] for key in ("cohort", "algorithm_version", "return_basis",
@@ -527,18 +573,9 @@ def compact_tool_result(
 
     if max_bytes < MIN_RESULT_MAX_BYTES:
         raise ValueError(f"max_bytes must be at least {MIN_RESULT_MAX_BYTES}")
-    if (
-        (capability, operation) == ("portfolio_get", "fill_cycle_review")
-        and isinstance(value, Mapping)
-        and value.get("ok") is True
-    ):
-        return _bounded_fill_cycle_result(value, max_bytes, mcp_text=False)
-    if (
-        (capability, operation) == ("portfolio_get", "behavior_summary")
-        and isinstance(value, dict) and value.get("ok") is True
-        and isinstance(value.get("data"), dict)
-    ):
-        return _bounded_behavior_result(value, max_bytes, mcp_text=False)
+    page = _bounded_page(value, capability, operation, max_bytes, mcp_text=False)
+    if page is not None:
+        return page
     projected = safe_projection(value)
     if capability == "view_get" and operation == "note" and isinstance(value, Mapping):
         raw_data = value.get("data")
@@ -713,18 +750,9 @@ def compact_mcp_result(
     """Compact a Registry or FastMCP tool result without touching image bytes."""
 
     operation = operation_from_arguments(arguments)
-    if (
-        (capability, operation) == ("portfolio_get", "fill_cycle_review")
-        and isinstance(value, Mapping)
-        and value.get("ok") is True
-    ):
-        return _bounded_fill_cycle_result(value, max_bytes, mcp_text=True)
-    if (
-        (capability, operation) == ("portfolio_get", "behavior_summary")
-        and isinstance(value, dict) and value.get("ok") is True
-        and isinstance(value.get("data"), dict)
-    ):
-        return _bounded_behavior_result(value, max_bytes, mcp_text=True)
+    page = _bounded_page(value, capability, operation, max_bytes, mcp_text=True)
+    if page is not None:
+        return page
     if not is_content_block_list(value):
         encoded_value = encode_result(value)
         if len(encoded_value) <= max_bytes:

@@ -22,6 +22,7 @@ from infrastructure.persistence.repositories._mapping import (
     dt_opt_from_db,
     dt_opt_to_db,
     dt_to_db,
+    ordered_times_to_db,
 )
 from infrastructure.persistence.repositories._research_memory_validation import (
     require_evidence_supersedes,
@@ -59,6 +60,11 @@ def _to_domain(row: ResearchEvidenceRow) -> Evidence:
 
 
 def _to_row(evidence: Evidence) -> ResearchEvidenceRow:
+    start, end = evidence.effective_from, evidence.effective_to
+    effective_from, effective_to = (
+        ordered_times_to_db(start, end) if start is not None and end is not None
+        else (dt_opt_to_db(start), dt_opt_to_db(end))
+    )
     return ResearchEvidenceRow(
         evidence_id=evidence.evidence_id,
         evidence_type=evidence.evidence_type.value,
@@ -73,8 +79,8 @@ def _to_row(evidence: Evidence) -> ResearchEvidenceRow:
         source_url=evidence.source_url,
         published_at=dt_opt_to_db(evidence.published_at),
         observed_at=dt_to_db(evidence.observed_at),
-        effective_from=dt_opt_to_db(evidence.effective_from),
-        effective_to=dt_opt_to_db(evidence.effective_to),
+        effective_from=effective_from,
+        effective_to=effective_to,
         instrument_ids_json=evidence.instrument_ids,
         topic_tags_json=evidence.topic_tags,
         quality=evidence.quality.value,

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from application.dto.risk import (
     RiskCheckInput,
     RiskCheckResultDTO,
@@ -15,13 +13,12 @@ from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.services._router_envelope_support import (
+    ToolResponses,
     account_snapshot_sources,
-    exception_envelope,
 )
 from application.services.risk_engine_service import RiskEngineService
 from application.services.risk_policy_service import RiskPolicyService
 from domain.common.enums import Freshness, SourceRole
-from domain.common.ids import EntityIdPrefix
 
 _WARNING_MESSAGES = {
     "RISK_POLICY_DEFAULT_UNCONFIRMED": (
@@ -51,12 +48,10 @@ class RiskToolCoordinator:
         self._engine = engine
         self._policies = policies
         self._clock = clock
-        self._ids = id_generator
-        self._redactor = secret_redactor
+        self._responses = ToolResponses(clock, id_generator, secret_redactor)
 
     def get_policy(self) -> ToolEnvelope[RiskPolicyDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        now = self._clock.now()
+        request_id, now = self._responses.begin()
         try:
             policy = self._policies.get_current()
             warnings = self._policy_warnings(policy.is_system_default)
@@ -78,13 +73,12 @@ class RiskToolCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, now, exc)
+            return self._responses.failure(request_id, now, exc)
 
     def update_policy(
         self, request: RiskPolicyUpdateInput
     ) -> ToolEnvelope[RiskPolicyDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        now = self._clock.now()
+        request_id, now = self._responses.begin()
         try:
             policy = self._policies.update(request)
             return ToolEnvelope.success(
@@ -103,13 +97,12 @@ class RiskToolCoordinator:
                 data=RiskPolicyDTO.from_domain(policy),
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, now, exc)
+            return self._responses.failure(request_id, now, exc)
 
     async def check(
         self, request: RiskCheckInput
     ) -> ToolEnvelope[RiskCheckResultDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = request.as_of or self._clock.now()
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             result, snapshots = await self._engine.check(
                 request,
@@ -137,7 +130,7 @@ class RiskToolCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     @staticmethod
     def _policy_warnings(is_system_default: bool) -> tuple[WarningInfo, ...]:
@@ -145,14 +138,3 @@ class RiskToolCoordinator:
             return ()
         code = "RISK_POLICY_DEFAULT_UNCONFIRMED"
         return (WarningInfo(code=code, message=_WARNING_MESSAGES[code], details={}),)
-
-    def _failure[T](
-        self, request_id: str, as_of: datetime, exc: BaseException
-    ) -> ToolEnvelope[T]:
-        return exception_envelope(
-            request_id=request_id,
-            as_of=as_of,
-            exc=exc,
-            clock=self._clock,
-            redactor=self._redactor,
-        )

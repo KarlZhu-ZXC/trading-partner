@@ -810,3 +810,35 @@ async def test_schwab_is_wired_through_existing_tools_without_inventory_growth(
 
     assert envelope.ok is False
     assert envelope.errors[0].code == "PROVIDER_NOT_CONFIGURED"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_preserves_explicit_zero_and_flags_unusable_quantities(
+    id_generator, fixed_clock,
+):
+    from domain.portfolio.position_preview import positions_complete
+
+    class Ambiguous(_Client):
+        def accounts_with_positions(self):
+            rows = super().accounts_with_positions()
+            first, second = rows[0]["securitiesAccount"]["positions"]
+            first.update(averageLongPrice=0, averagePrice=42)
+            second.update(shortQuantity="bad")
+            return rows
+
+        def orders(self, *args):
+            return [{
+                "orderId": 123, "status": "WORKING", "quantity": 0, "filledQuantity": 0,
+                "orderType": "LIMIT", "orderStrategyType": "SINGLE", "price": "20",
+                "orderLegCollection": [{
+                    "quantity": 12, "instruction": "BUY",
+                    "instrument": {"assetType": "EQUITY", "symbol": "NVDA"},
+                }],
+            }]
+
+    adapter = _adapter(id_generator, fixed_clock, Ambiguous())
+    book, = (await adapter.get_account_snapshots(as_of=_NOW)).value
+    assert book.positions[0].average_cost == 0 and not book.open_orders
+    assert "SCHWAB_INVALID_OPEN_ORDER_QUANTITY" in book.warning_codes
+    assert "SCHWAB_POSITION_QUANTITY_UNAVAILABLE" in book.warning_codes
+    assert not positions_complete(book)

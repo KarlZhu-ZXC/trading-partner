@@ -14,18 +14,20 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, localcontext
+from itertools import pairwise
 
 from application.services.account_cash_flow_coverage import (
     UNCLASSIFIED_CASH_WARNING,
+    activity_amounts,
     has_unverified_external_flow,
     is_cash_transfer,
+    sum_ledger_amounts,
     transfer_subtotal,
 )
 from domain.common.enums import VendorId
 from domain.performance.enums import PerformanceComputationStatus, PerformanceStatus
 from domain.performance.models import CyclePerformance, DailyEquityPoint, PerformanceSeries
 from domain.portfolio.enums import (
-    AccountTransactionKind,
     TradeCycleQuality,
     TradeCycleStatus,
 )
@@ -107,7 +109,7 @@ class PerformanceCalculator:
     portfolio use case.  ``calculate_series`` always requires one group.
     """
 
-    algorithm_version = "performance_returns_v3"
+    algorithm_version = "performance_returns_v4"
 
     def calculate(
         self,
@@ -444,48 +446,11 @@ class PerformanceCalculator:
     ]:
         """Calculate income/fee ratios without treating missing facts as zero."""
 
-        warnings: set[str] = set()
-        dividend_rows = tuple(
-            item for item in activities if item.kind is AccountTransactionKind.DIVIDEND
-        )
-        interest_rows = tuple(
-            item for item in activities if item.kind is AccountTransactionKind.INTEREST
-        )
-        dividend_amount: Decimal | None = (
-            sum((item.cash_amount or Decimal(0) for item in dividend_rows), Decimal(0))
-            if all(item.cash_amount is not None for item in dividend_rows)
-            else None
-        )
-        interest_amount: Decimal | None = (
-            sum((item.cash_amount or Decimal(0) for item in interest_rows), Decimal(0))
-            if all(item.cash_amount is not None for item in interest_rows)
-            else None
-        )
-        if dividend_amount is None:
-            warnings.add("DIVIDEND_ACTIVITY_AMOUNT_UNAVAILABLE")
-        if interest_amount is None:
-            warnings.add("INTEREST_ACTIVITY_AMOUNT_UNAVAILABLE")
-
-        known_fee_values: list[Decimal] = []
-        fees_complete = True
-        for item in activities:
-            if item.kind is AccountTransactionKind.TRADE:
-                if item.fees is None:
-                    fees_complete = False
-                    continue
-                known_fee_values.append(item.fees)
-            elif item.kind is AccountTransactionKind.FEE:
-                if item.cash_amount is not None:
-                    known_fee_values.append(abs(item.cash_amount))
-                elif item.fees is not None:
-                    known_fee_values.append(item.fees)
-                else:
-                    fees_complete = False
-        known_fees: Decimal | None = (
-            sum(known_fee_values, Decimal(0)) if fees_complete else None
-        )
-        if known_fees is None:
-            warnings.add("FEE_ACTIVITY_AMOUNT_UNAVAILABLE")
+        amounts = activity_amounts(activities)
+        warnings = set(amounts.warnings)
+        dividend_amount = amounts.dividends
+        interest_amount = amounts.interest
+        known_fees = amounts.known_fees if amounts.fees_complete else None
 
         capital_base = points[0].equity_value if points else None
         source_coverage_complete = all(
@@ -597,7 +562,8 @@ class PerformanceCalculator:
     ) -> tuple[DailyEquityPoint, ...]:
         result: list[DailyEquityPoint] = []
         previous_at: datetime | None = None
-        for index, snapshot in enumerate(snapshots):
+        next_flow = 0
+        for snapshot in snapshots:
             point_warnings = set(snapshot.warning_codes)
             if snapshot.valuation_uses_fetch_time:
                 point_warnings.add("ACCOUNT_AS_OF_FETCH_TIME")
@@ -616,12 +582,12 @@ class PerformanceCalculator:
             ambiguous = (
                 first_uncertain < len(uncertain_times) and uncertain_times[first_uncertain] <= at
             )
-            point_flows = tuple(
-                flow
-                for flow in flows
-                if index > 0
-                and snapshots[index - 1].account_as_of < flow.occurred_at <= snapshot.account_as_of
-            )
+            # Both inputs are in time order. Discard transfers through the
+            # opening valuation, then consume (previous_at, at] exactly once.
+            first_flow = next_flow
+            while next_flow < len(flows) and flows[next_flow].occurred_at <= at:
+                next_flow += 1
+            point_flows = flows[first_flow:next_flow] if previous_at is not None else ()
             flow_total = None if ambiguous else transfer_subtotal(point_flows, currency)
             if ambiguous:
                 point_warnings.add(UNCLASSIFIED_CASH_WARNING)
@@ -793,7 +759,9 @@ class PerformanceCalculator:
                 PerformanceComputationStatus.NOT_COMPUTABLE,
                 tuple(sorted(warnings)),
             )
-        if points[-1].valuation_at <= points[0].valuation_at:
+        opening = points[0].valuation_at.astimezone(UTC)
+        closing = points[-1].valuation_at.astimezone(UTC)
+        if closing <= opening:
             warnings.add("XIRR_TIME_WINDOW_INVALID")
             return _XirrOutcome(
                 None,
@@ -801,7 +769,7 @@ class PerformanceCalculator:
                 tuple(sorted(warnings)),
             )
         if any(
-            flow.occurred_at <= points[0].valuation_at or flow.occurred_at > points[-1].valuation_at
+            not opening < flow.occurred_at.astimezone(UTC) <= closing
             for flow in flows
         ):
             warnings.add("XIRR_CASH_FLOW_BOUNDARY_MISSING")
@@ -810,10 +778,13 @@ class PerformanceCalculator:
                 PerformanceComputationStatus.NOT_COMPUTABLE,
                 tuple(sorted(warnings)),
             )
-        cashflows = [(0.0, -first)]
+        by_instant: dict[datetime, list[Decimal]] = defaultdict(list)
+        by_instant[opening].append(first.copy_negate())
+        by_instant[closing].append(last)
         for flow in flows:
+            at = flow.occurred_at.astimezone(UTC)
             if (
-                flow.occurred_at == points[-1].valuation_at
+                at == closing
                 and "ACCOUNT_AS_OF_FETCH_TIME" in points[-1].warning_codes
             ):
                 return _XirrOutcome(
@@ -827,17 +798,13 @@ class PerformanceCalculator:
                     PerformanceComputationStatus.UNAVAILABLE,
                     ("EXTERNAL_FLOW_VALUE_UNAVAILABLE",),
                 )
-            years = (flow.occurred_at - points[0].valuation_at).total_seconds() / _SECONDS_PER_YEAR
-            cashflows.append((years, -flow.cash_amount))
-        duration = (points[-1].valuation_at - points[0].valuation_at).total_seconds()
-        cashflows.append((duration / _SECONDS_PER_YEAR, last))
-        # Aggregate same-time values. This is exact for a broker ledger and
-        # makes root detection independent of input row order.
-        by_year: dict[float, Decimal] = defaultdict(Decimal)
-        for year, amount in cashflows:
-            by_year[year] += amount
-        cashflows = sorted(by_year.items())
-        signs = {amount > 0 for _, amount in cashflows if amount != 0}
+            by_instant[at].append(flow.cash_amount.copy_negate())
+        cashflows = tuple(
+            ((at - opening).total_seconds() / _SECONDS_PER_YEAR, net)
+            for at, amounts in sorted(by_instant.items())
+            if (net := sum_ledger_amounts(amounts))
+        )
+        signs = {amount > 0 for _, amount in cashflows}
         if len(signs) < 2:
             warnings.add("XIRR_NO_SIGN_CHANGE")
             return _XirrOutcome(
@@ -845,7 +812,11 @@ class PerformanceCalculator:
                 PerformanceComputationStatus.NOT_COMPUTABLE,
                 tuple(sorted(warnings)),
             )
-        roots = cls._find_xirr_roots(tuple(cashflows))
+        roots = cls._find_xirr_roots(cashflows)
+        if roots is None:
+            return _XirrOutcome(
+                None, PerformanceComputationStatus.NOT_COMPUTABLE, ("XIRR_NON_CONVERGENT",),
+            )
         if not roots:
             warnings.add("XIRR_NO_ROOT")
             return _XirrOutcome(
@@ -861,8 +832,9 @@ class PerformanceCalculator:
                 tuple(sorted(warnings)),
             )
         try:
+            rate = round(roots[0], 12)
             return _XirrOutcome(
-                Decimal(str(round(roots[0], 12))),
+                Decimal(str(roots[0] if rate == -1 else rate)),
                 PerformanceComputationStatus.COMPUTED,
                 tuple(sorted(warnings)),
             )
@@ -875,113 +847,99 @@ class PerformanceCalculator:
             )
 
     @staticmethod
-    def _find_xirr_roots(cashflows: tuple[tuple[float, Decimal], ...]) -> tuple[float, ...]:
-        """Find all useful XIRR roots on ``r > -1`` deterministically.
+    def _find_xirr_roots(
+        cashflows: tuple[tuple[float, Decimal], ...],
+    ) -> tuple[float, ...] | None:
+        """Isolate log-rate roots on monotone intervals of the discounted sum.
 
-        Actual timestamps make this a non-polynomial equation.  A log-rate
-        scan plus bisection is deliberately conservative: it returns no root
-        rather than fabricating one when the numerical surface is not stable.
-        Newton refinement from the scan points also catches an even-multiplicity
-        root that does not cross zero.
+        Discounting to the last timestamp of the first same-sign group preserves
+        roots. Its derivative has one fewer sign change. Its roots therefore
+        partition the parent into monotone intervals, including both tails.
+        Numerically unresolved extrema and excessive depth withhold the rate.
         """
+        scale = max(amount.copy_abs() for _, amount in cashflows)
+        values = tuple((year, float(amount / scale)) for year, amount in cashflows)
+        if any(not amount for _, amount in values) or any(
+            left[0] >= right[0] for left, right in pairwise(values)
+        ):
+            return None
 
-        try:
-            values = tuple((float(year), float(amount)) for year, amount in cashflows)
-        except (OverflowError, ValueError):
-            return ()
+        def isolate(terms: tuple[tuple[float, float], ...]) -> list[float] | None:
+            changes = [i for i in range(1, len(terms))
+                       if (terms[i - 1][1] > 0) != (terms[i][1] > 0)]
+            if not changes:
+                return []
+            if len(changes) > 16:
+                return None
+            turns: list[float] = []
+            if len(changes) > 1:
+                pivot = terms[changes[0] - 1][0]
+                derivative = tuple((year, amount * (pivot - year))
+                                   for year, amount in terms if year != pivot)
+                norm = max(abs(amount) for _, amount in derivative)
+                if not norm or any(not amount for _, amount in derivative):
+                    return None
+                scaled = tuple((year, amount / norm) for year, amount in derivative)
+                if any(not amount for _, amount in scaled):
+                    return None
+                critical = isolate(scaled)
+                if critical is None:
+                    return None
+                turns = critical
 
-        def npv_log_rate(log_rate: float) -> float:
-            total = 0.0
-            for year, amount in values:
-                exponent = -year * log_rate
-                if exponent > 709:
-                    return math.copysign(math.inf, amount) if amount else math.inf
-                if exponent < -745:
+            def residual(x: float) -> tuple[float, float]:
+                anchor = terms[-1][0] if x < 0 else terms[0][0]
+                discounted = [amount * math.exp((anchor - year) * x) for year, amount in terms]
+                return math.fsum(discounted), math.fsum(map(abs, discounted))
+
+            # At infinity only the endpoint term survives after positive rescaling.
+            signs = [terms[-1][1] > 0]
+            for turn in turns:
+                value, magnitude = residual(turn)
+                if abs(value) <= 1e-13 * magnitude:
+                    return None  # Tangency or two indistinguishably close roots.
+                signs.append(value > 0)
+            signs.append(terms[0][1] > 0)
+            roots: list[float] = []
+            for i, (left_sign, right_sign) in enumerate(pairwise(signs)):
+                if left_sign == right_sign:
                     continue
-                total += amount * math.exp(exponent)
-            return total
-
-        def derivative(log_rate: float) -> float:
-            total = 0.0
-            for year, amount in values:
-                exponent = -year * log_rate
-                if exponent > 709:
-                    return math.copysign(math.inf, -year * amount) if amount else math.inf
-                if exponent < -745:
-                    continue
-                total += -year * amount * math.exp(exponent)
-            return total
-
-        # Keep the domain strictly above -1 while spanning rates from almost
-        # -100% through very large annualized returns.
-        grid = [
-            -40.0 + index * 0.25
-            for index in range(321)
-        ]
-        values_on_grid = [npv_log_rate(value) for value in grid]
-        roots: list[float] = []
-
-        def add_root(log_rate: float) -> None:
-            if not math.isfinite(log_rate):
-                return
-            rate = math.expm1(log_rate)
-            if not math.isfinite(rate) or rate <= -1.0:
-                return
-            if not any(
-                abs(rate - existing)
-                <= 1e-8 * max(1.0, abs(rate), abs(existing))
-                for existing in roots
-            ):
-                roots.append(rate)
-
-        for index, value in enumerate(values_on_grid):
-            if math.isfinite(value) and abs(value) <= 1e-9:
-                add_root(grid[index])
-            if index == 0:
-                continue
-            left_value = values_on_grid[index - 1]
-            if not math.isfinite(left_value) or not math.isfinite(value):
-                continue
-            if left_value * value > 0:
-                continue
-            left, right = grid[index - 1], grid[index]
-            left_npv = left_value
-            for _ in range(180):
-                middle = (left + right) / 2.0
-                middle_npv = npv_log_rate(middle)
-                if not math.isfinite(middle_npv):
-                    break
-                if abs(middle_npv) <= 1e-10:
-                    left = right = middle
-                    break
-                if left_npv * middle_npv <= 0:
-                    right = middle
+                lo = turns[i - 1] if i else min(-1.0, turns[0] - 1 if turns else -1.0)
+                hi = turns[i] if i < len(turns) else max(1.0, turns[-1] + 1 if turns else 1.0)
+                for _ in range(64):
+                    value, _ = residual(lo)
+                    if value and (value > 0) == left_sign:
+                        break
+                    lo *= 2
                 else:
-                    left, left_npv = middle, middle_npv
-            add_root((left + right) / 2.0)
+                    return None
+                for _ in range(64):
+                    value, _ = residual(hi)
+                    if value and (value > 0) == right_sign:
+                        break
+                    hi *= 2
+                else:
+                    return None
+                for _ in range(128):
+                    mid = (lo + hi) / 2
+                    value, _ = residual(mid)
+                    if value == 0 or mid in (lo, hi):
+                        break
+                    if (value > 0) == left_sign:
+                        lo = mid
+                    else:
+                        hi = mid
+                roots.append(mid)
+            return roots
 
-        # A tangential root has no sign change. Newton starts at each grid
-        # point and is accepted only after a direct residual check.
-        for starting in grid[::2]:
-            current = starting
-            for _ in range(80):
-                value = npv_log_rate(current)
-                slope = derivative(current)
-                if not math.isfinite(value) or not math.isfinite(slope) or slope == 0:
-                    break
-                step = value / slope
-                if abs(step) > 4:
-                    step = math.copysign(4, step)
-                candidate = current - step
-                if candidate < -40 or candidate > 40:
-                    break
-                current = candidate
-                if abs(value) <= 1e-9:
-                    break
-            if math.isfinite(current) and abs(npv_log_rate(current)) <= 1e-7:
-                add_root(current)
-        roots.sort()
-        return tuple(roots)
+        logs = isolate(values)
+        if logs is None:
+            return None
+        try:
+            rates = tuple(math.expm1(value) for value in logs)
+        except OverflowError:
+            return None
+        return None if len(rates) == 1 and rates[0] <= -1 else rates
 
     @staticmethod
     def _drawdown(

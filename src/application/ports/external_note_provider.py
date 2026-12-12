@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -23,6 +24,7 @@ class ExternalNoteScanResult:
     snapshots: tuple[ExternalNoteSourceSnapshot, ...]
     cache_files_scanned: int
     warning_codes: tuple[str, ...] = ()
+    commit_progress: Callable[[], str | None] | None = None
 
 
 class ExternalNoteProvider(Protocol):

@@ -15,7 +15,7 @@ from application.dto.attention import (
     AttentionNextReadDTO,
     AttentionQueryInput,
 )
-from application.dto.catalyst_agenda import AgendaItemDTO
+from application.dto.catalyst_agenda import AGENDA_EVENT_OUTCOME_UNVERIFIED, AgendaItemDTO
 from application.dto.data_quality import DataQualityIssueDTO, MonitorQualityDTO
 from application.dto.judgment_scorecard import JudgmentScorecardRunDTO
 from application.dto.research import CandidateRevisionDTO
@@ -284,7 +284,9 @@ def project_agenda_overdue_fields(
     window_end: datetime | None = None,
     recorded_at: datetime | None = None,
 ) -> AttentionItemDTO | None:
-    if "AGENDA_OUTCOME_UNVERIFIED" not in limitation_codes:
+    if not {AGENDA_EVENT_OUTCOME_UNVERIFIED, "AGENDA_OUTCOME_UNVERIFIED"}.intersection(
+        limitation_codes
+    ):
         return None
     return _live_item(
         key=f"agenda-overdue-{agenda_item_id}",

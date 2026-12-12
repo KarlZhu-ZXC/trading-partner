@@ -9,46 +9,59 @@ from decimal import Decimal
 
 from application.services.account_cash_flow_coverage import (
     CASH_COVERAGE_WARNING,
+    RETURN_CASH_EVIDENCE_KINDS,
     UNCLASSIFIED_CASH_WARNING,
+    activity_amounts,
+    complete_sum,
+    coverage_by_account,
+    coverage_spans,
+    covering_span,
     has_unverified_external_flow,
     is_cash_transfer,
+    sum_ledger_amounts,
     transfer_subtotal,
 )
 from domain.attribution.enums import AttributionStatus, CostBasisMethod, LotDirection
-from domain.attribution.lot_matching import consume_lots
+from domain.attribution.lot_matching import (
+    LotMatch,
+    OpenLot,
+    basis_events,
+    checkpoint_lot,
+    consume_lots,
+)
 from domain.attribution.models import (
     AccountPerformance,
     InstrumentPerformance,
+    PerformanceAttribution,
     PositionBasisCheckpoint,
 )
 from domain.common.enums import VendorId
 from domain.portfolio.enums import (
+    AccountActivityCoverageStatus,
     AccountPositionSide,
     AccountTransactionKind,
     AccountTransactionSide,
 )
-from domain.portfolio.models import AccountPosition, AccountSnapshot, AccountTransaction
+from domain.portfolio.models import (
+    AccountActivityCoverageReceipt,
+    AccountPosition,
+    AccountSnapshot,
+    AccountTransaction,
+)
+from domain.portfolio.position_preview import positions_complete, reported_positions_complete
 
-
-@dataclass(slots=True)
-class _Lot:
-    direction: LotDirection
-    quantity: Decimal
-    price: Decimal
-    fee_per_unit: Decimal | None
+type _Account = tuple[VendorId, str]
 
 
 @dataclass(slots=True)
 class _InstrumentAccumulator:
     realized_gross: Decimal = Decimal(0)
     realized_net: Decimal = Decimal(0)
-    realized_net_complete: bool = True
+    carries_opening_lots: bool = False
+    prices_complete: bool = True
+    matched_fees_complete: bool = True
     matched_quantity: Decimal = Decimal(0)
-    known_fees: Decimal = Decimal(0)
-    fees_complete: bool = True
-    dividend_income: Decimal = Decimal(0)
-    dividend_income_complete: bool = True
-    activity_ids: list[str] = field(default_factory=list)
+    activities: list[AccountTransaction] = field(default_factory=list)
     basis_checkpoint_ids: list[str] = field(default_factory=list)
     warning_codes: set[str] = field(default_factory=set)
 
@@ -60,6 +73,76 @@ class PerformanceAttributionCalculator:
         self, checkpoints: tuple[PositionBasisCheckpoint, ...] = ()
     ) -> None:
         self._checkpoints = checkpoints
+
+    def calculate(
+        self, *, transactions: tuple[AccountTransaction, ...],
+        snapshots: tuple[AccountSnapshot, ...],
+        coverage: tuple[AccountActivityCoverageReceipt, ...],
+        start: datetime, end: datetime, observed_by: datetime, method: CostBasisMethod,
+    ) -> PerformanceAttribution:
+        """Combine scoped history and the latest eligible snapshot per account environment."""
+        ledger: dict[_Account, list[AccountTransaction]] = defaultdict(list)
+        for row in transactions:
+            if row.occurred_at <= min(end, observed_by):
+                ledger[row.provider, row.account_ref].append(row)
+        valuations: dict[_Account, list[AccountSnapshot]] = defaultdict(list)
+        for sample in snapshots:
+            if sample.account_as_of <= end and sample.fetched_at <= observed_by:
+                valuations[sample.provider, sample.account_ref].append(sample)
+        cash_coverage = coverage_by_account(coverage, observed_by)
+        receipts: dict[_Account, AccountActivityCoverageReceipt] = {}
+        for receipt in coverage:
+            if (
+                receipt.fetched_at <= observed_by
+                and receipt.effective_start <= start
+                and receipt.effective_end >= end
+            ):
+                key = receipt.provider, receipt.account_ref
+                if key not in receipts or receipt.fetched_at > receipts[key].fetched_at:
+                    receipts[key] = receipt
+
+        accounts = []
+        warnings: set[str] = set()
+        for key in sorted(ledger.keys() | valuations.keys()):
+            rows = tuple(ledger[key])
+            candidates = valuations[key]
+            snapshot = candidates[0] if len(candidates) == 1 else None
+            gaps: set[str] = set()
+            if len(candidates) > 1:
+                # Activity keys do not identify an account environment.
+                gaps.add("ATTRIBUTION_ACCOUNT_ENVIRONMENT_AMBIGUOUS")
+            if snapshot is None:
+                gaps.add("VALUATION_SNAPSHOT_UNAVAILABLE")
+            covering = receipts.get(key)
+            if covering is None:
+                gaps.add("ATTRIBUTION_COVERAGE_UNAVAILABLE")
+            elif covering.status is AccountActivityCoverageStatus.INCOMPLETE:
+                gaps.add("ATTRIBUTION_COVERAGE_INCOMPLETE")
+                gaps.update(covering.gap_codes)
+            spans = coverage_spans(cash_coverage[key], RETURN_CASH_EVIDENCE_KINDS)
+            if covering_span(spans, start, end) is None:
+                gaps.add(CASH_COVERAGE_WARNING)
+            warnings.update(gaps)
+            currencies = {item.currency for item in rows}
+            if snapshot is not None:
+                currencies.add(snapshot.base_currency)
+                currencies.update(item.currency for item in snapshot.positions)
+            for currency in sorted(currencies):
+                account = self.calculate_account(
+                    provider=key[0], account_ref=key[1], currency=currency,
+                    transactions=rows, snapshot=snapshot, start=start, end=end,
+                    method=method, opening_history_verified=False,
+                    coverage_warning_codes=tuple(sorted(gaps)),
+                )
+                accounts.append(account)
+                warnings.update(account.warning_codes)
+        if not accounts:
+            warnings.add("ATTRIBUTION_INPUTS_UNAVAILABLE")
+        return PerformanceAttribution(
+            start=start, end=end, cost_basis_method=method, accounts=tuple(accounts),
+            status=AttributionStatus.INCOMPLETE if warnings else AttributionStatus.COMPLETE,
+            warning_codes=tuple(sorted(warnings)),
+        )
 
     def calculate_account(
         self,
@@ -75,6 +158,12 @@ class PerformanceAttributionCalculator:
         opening_history_verified: bool,
         coverage_warning_codes: tuple[str, ...] = (),
     ) -> AccountPerformance:
+        if snapshot and (
+            snapshot.provider is not provider or snapshot.account_ref != account_ref
+            or snapshot.account_as_of > end
+        ):
+            snapshot = None
+            coverage_warning_codes += ("VALUATION_SNAPSHOT_UNAVAILABLE",)
         account_activity = tuple(
             item
             for item in transactions
@@ -133,7 +222,7 @@ class PerformanceAttributionCalculator:
         coverage_warning_codes: tuple[str, ...],
         checkpoints: tuple[PositionBasisCheckpoint, ...],
     ) -> AccountPerformance:
-        lots: dict[str, deque[_Lot]] = defaultdict(deque)
+        lots: dict[str, deque[OpenLot[Decimal | None]]] = defaultdict(deque)
         accumulators: dict[str, _InstrumentAccumulator] = defaultdict(
             _InstrumentAccumulator
         )
@@ -155,52 +244,24 @@ class PerformanceAttributionCalculator:
             for item in transactions
         ):
             account_warnings.add("CORPORATE_ACTION_LOT_EFFECT_UNSUPPORTED")
-        replacement_checkpoints = {
-            (item.instrument_id, item.replaces_activity_id): item
-            for item in checkpoints
-            if item.replaces_activity_id is not None
-        }
-        events: list[
-            tuple[datetime, int, str, AccountTransaction | PositionBasisCheckpoint]
-        ] = [
-            (item.occurred_at, 0, item.provider_transaction_id, item)
-            for item in transactions
-            if item.instrument_id is None
-            or (replacement := replacement_checkpoints.get(
-                (item.instrument_id, item.provider_transaction_id)
-            )) is None
-            or not replacement.replaces_position_import(item)
-        ]
-        events.extend(
-            (item.effective_at, 1, item.checkpoint_id, item) for item in checkpoints
-        )
-        events.sort(key=lambda item: (item[0], item[1], item[2]))
-        for _, _, _, event in events:
+        window = []
+        for event in basis_events(transactions, checkpoints):
             if isinstance(event, PositionBasisCheckpoint):
-                queue = lots[event.instrument_id]
-                queue.clear()
-                queue.append(
-                    _Lot(
-                        direction=LotDirection.LONG,
-                        quantity=event.quantity,
-                        price=event.total_cost_basis / event.quantity,
-                        fee_per_unit=Decimal(0),
-                    )
-                )
+                seed = checkpoint_lot(event)
+                lots[event.instrument_id] = deque([
+                    OpenLot(seed.quantity, seed.price, seed.fee_per_unit),
+                ])
                 accumulators[event.instrument_id].basis_checkpoint_ids.append(
                     event.checkpoint_id
                 )
                 continue
             activity = event
             in_window = start <= activity.occurred_at <= end
+            if in_window:
+                window.append(activity)
             if activity.kind is AccountTransactionKind.DIVIDEND:
                 if activity.instrument_id is not None and in_window:
-                    accumulator = accumulators[activity.instrument_id]
-                    accumulator.activity_ids.append(activity.provider_transaction_id)
-                    if activity.cash_amount is None:
-                        accumulator.dividend_income_complete = False
-                    else:
-                        accumulator.dividend_income += activity.cash_amount
+                    accumulators[activity.instrument_id].activities.append(activity)
                 continue
             if activity.kind is not AccountTransactionKind.TRADE:
                 continue
@@ -209,14 +270,9 @@ class PerformanceAttributionCalculator:
                 continue
             accumulator = accumulators[activity.instrument_id]
             if in_window:
-                accumulator.activity_ids.append(activity.provider_transaction_id)
-                if activity.fees is None:
-                    accumulator.fees_complete = False
-                else:
-                    accumulator.known_fees += activity.fees
+                accumulator.activities.append(activity)
             if activity.price is None:
                 accumulator.warning_codes.add("TRADE_PRICE_UNAVAILABLE")
-                continue
             fee_per_unit = (
                 activity.fees / activity.quantity if activity.fees is not None else None
             )
@@ -233,24 +289,31 @@ class PerformanceAttributionCalculator:
             queue = lots[activity.instrument_id]
             matches, remaining = consume_lots(queue, activity.quantity, opposing)
             for match in matches:
+                if not in_window:
+                    continue
+                accumulator.matched_quantity += match.quantity
                 gross, net = match.pnl(activity.price, fee_per_unit)
-                assert gross is not None  # Both opening and closing prices were checked above.
-                if in_window:
+                if match.opening.fee_per_unit is None or fee_per_unit is None:
+                    accumulator.matched_fees_complete = False
+                if gross is None:
+                    accumulator.prices_complete = False
+                    accumulator.warning_codes.add("TRADE_PRICE_UNAVAILABLE")
+                else:
                     accumulator.realized_gross += gross
-                    accumulator.matched_quantity += match.quantity
-                    if net is None:
-                        accumulator.realized_net_complete = False
-                    else:
-                        accumulator.realized_net += net
+                if net is not None:
+                    accumulator.realized_net += net
             if remaining > 0:
                 queue.append(
-                    _Lot(
+                    OpenLot(
                         direction=incoming_direction,
                         quantity=remaining,
                         price=activity.price,
                         fee_per_unit=fee_per_unit,
                     )
                 )
+
+            if not in_window:
+                accumulator.carries_opening_lots = bool(queue)
 
         snapshot_positions = self._snapshot_positions(snapshot, currency)
         instruments: list[InstrumentPerformance] = []
@@ -260,18 +323,15 @@ class PerformanceAttributionCalculator:
             accumulator = accumulators[instrument_id]
             position = snapshot_positions.get(instrument_id)
             warnings = set(accumulator.warning_codes)
-            ending_quantity = sum(
-                (
-                    lot.quantity
-                    if lot.direction is LotDirection.LONG
-                    else -lot.quantity
-                    for lot in queue
-                ),
-                Decimal(0),
-            )
-            open_cost_basis = sum(
-                (lot.quantity * lot.price for lot in queue), Decimal(0)
-            )
+            ending_quantity = sum_ledger_amounts([
+                lot.quantity if lot.direction is LotDirection.LONG else lot.quantity.copy_negate()
+                for lot in queue
+            ])
+            open_cost_basis = complete_sum([
+                lot.quantity * lot.price if lot.price is not None else None for lot in queue
+            ])
+            if open_cost_basis is None:
+                warnings.add("OPEN_COST_BASIS_UNAVAILABLE")
             expected_quantity = self._signed_snapshot_quantity(position)
             if position is not None and expected_quantity != ending_quantity:
                 warnings.add("ENDING_POSITION_MISMATCH")
@@ -281,50 +341,41 @@ class PerformanceAttributionCalculator:
             unrealized: Decimal | None
             if ending_quantity == 0:
                 unrealized = Decimal(0)
-            elif valuation_price is None:
+            elif valuation_price is None or open_cost_basis is None:
                 unrealized = None
-                warnings.add("TIMESTAMPED_VALUATION_UNAVAILABLE")
+                if valuation_price is None:
+                    warnings.add("TIMESTAMPED_VALUATION_UNAVAILABLE")
             else:
-                unrealized = sum(
-                    (
-                        (valuation_price - lot.price) * lot.quantity
-                        if lot.direction is LotDirection.LONG
-                        else (lot.price - valuation_price) * lot.quantity
-                        for lot in queue
-                    ),
-                    Decimal(0),
-                )
-            realized_net = (
-                accumulator.realized_net
-                if accumulator.realized_net_complete and accumulator.fees_complete
-                else None
-            )
-            if realized_net is None:
+                # Take the difference before scaling, as with an actual FIFO close.
+                unrealized = complete_sum([
+                    LotMatch(lot, lot.quantity).pnl(valuation_price, None)[0] for lot in queue
+                ])
+            amounts = activity_amounts(accumulator.activities)
+            warnings.update(amounts.warnings)
+            fees_known = accumulator.matched_fees_complete and amounts.fees_complete
+            if not fees_known:
                 warnings.add("TRANSACTION_FEES_UNAVAILABLE")
-            dividend_income = (
-                accumulator.dividend_income
-                if accumulator.dividend_income_complete
-                else None
+            realized_net = (
+                accumulator.realized_net if fees_known and accumulator.prices_complete else None
             )
-            if dividend_income is None:
-                warnings.add("DIVIDEND_ACTIVITY_AMOUNT_UNAVAILABLE")
-            net_trading_pnl = (
-                realized_net + unrealized
-                if realized_net is not None and unrealized is not None
-                else None
-            )
-            total_pnl = (
-                net_trading_pnl + dividend_income
-                if net_trading_pnl is not None and dividend_income is not None
-                else None
-            )
+            if (
+                realized_net is not None and not queue
+                and not accumulator.carries_opening_lots and not accumulator.basis_checkpoint_ids
+            ):
+                # A complete round trip realizes every fee, including per-unit remainders.
+                realized_net = accumulator.realized_gross - amounts.known_fees
+            dividend_income = amounts.dividends
+            net_trading_pnl = complete_sum([realized_net, unrealized])
+            total_pnl = complete_sum([net_trading_pnl, dividend_income])
             instruments.append(
                 InstrumentPerformance(
                     instrument_id=instrument_id,
                     currency=currency,
                     ending_quantity=ending_quantity,
                     open_cost_basis=open_cost_basis,
-                    realized_pnl_before_fees=accumulator.realized_gross,
+                    realized_pnl_before_fees=(
+                        accumulator.realized_gross if accumulator.prices_complete else None
+                    ),
                     realized_pnl_after_fees=realized_net,
                     unrealized_pnl_before_fees=unrealized,
                     broker_reported_unrealized_pnl=(
@@ -336,10 +387,12 @@ class PerformanceAttributionCalculator:
                     dividend_income=dividend_income,
                     net_trading_pnl=net_trading_pnl,
                     total_pnl=total_pnl,
-                    known_fees=accumulator.known_fees,
-                    fees_complete=accumulator.fees_complete,
+                    known_fees=amounts.known_fees,
+                    fees_complete=amounts.fees_complete,
                     matched_quantity=accumulator.matched_quantity,
-                    activity_ids=tuple(dict.fromkeys(accumulator.activity_ids)),
+                    activity_ids=tuple(dict.fromkeys(
+                        row.provider_transaction_id for row in accumulator.activities
+                    )),
                     basis_checkpoint_ids=tuple(
                         dict.fromkeys(accumulator.basis_checkpoint_ids)
                     ),
@@ -353,11 +406,9 @@ class PerformanceAttributionCalculator:
             provider=provider,
             currency=currency,
             method=CostBasisMethod.FIFO,
-            transactions=transactions,
+            window=tuple(window),
             snapshot=snapshot,
             instruments=tuple(instruments),
-            start=start,
-            end=end,
             warning_codes=account_warnings,
         )
 
@@ -380,51 +431,41 @@ class PerformanceAttributionCalculator:
             warnings.add("VALUATION_SNAPSHOT_UNAVAILABLE")
         instruments: list[InstrumentPerformance] = []
         activities_by_instrument: dict[str, list[AccountTransaction]] = defaultdict(list)
-        for activity in transactions:
-            if (
-                start <= activity.occurred_at <= end
-                and activity.instrument_id is not None
-            ):
+        window = tuple(item for item in transactions if start <= item.occurred_at <= end)
+        for activity in window:
+            if activity.instrument_id is not None:
                 activities_by_instrument[activity.instrument_id].append(activity)
         for instrument_id in sorted(set(positions) | set(activities_by_instrument)):
             position = positions.get(instrument_id)
             activities = activities_by_instrument[instrument_id]
-            fees_complete = all(item.fees is not None for item in activities)
-            known_fees = sum(
-                (item.fees or Decimal(0) for item in activities), Decimal(0)
-            )
-            instrument_warnings: set[str] = {"BROKER_REPORTED_REALIZED_PERIOD_UNVERIFIED"}
+            amounts = activity_amounts(activities)
+            instrument_warnings = {"BROKER_REPORTED_REALIZED_PERIOD_UNVERIFIED", *amounts.warnings}
             if position is None:
                 instrument_warnings.add("VALUATION_SNAPSHOT_POSITION_UNAVAILABLE")
-            if not fees_complete:
+            if not amounts.fees_complete:
                 instrument_warnings.add("TRANSACTION_FEES_UNAVAILABLE")
-            ending_quantity = self._signed_snapshot_quantity(position)
-            dividend_income = sum(
-                (
-                    item.cash_amount or Decimal(0)
-                    for item in activities
-                    if item.kind is AccountTransactionKind.DIVIDEND
-                ),
-                Decimal(0),
+            flat = (
+                position is None and snapshot is not None and snapshot.base_currency == currency
+                and positions_complete(snapshot)
+                and reported_positions_complete(snapshot, instrument_id)
+                and all(p.instrument_id != instrument_id for p in snapshot.positions)
             )
+            ending_quantity = self._signed_snapshot_quantity(position) if position or flat else None
+            basis = Decimal(0) if flat else None
+            if position is not None and position.average_cost is not None:
+                basis = position.average_cost * position.quantity
+            if basis is None:
+                instrument_warnings.add("OPEN_COST_BASIS_UNAVAILABLE")
             broker_trading_pnl = (
-                (position.realized_pnl or Decimal(0))
-                + (position.unrealized_pnl or Decimal(0))
-                if position is not None
-                and position.realized_pnl is not None
-                and position.unrealized_pnl is not None
-                else None
+                complete_sum([position.realized_pnl, position.unrealized_pnl])
+                if position is not None else None
             )
             instruments.append(
                 InstrumentPerformance(
                     instrument_id=instrument_id,
                     currency=currency,
                     ending_quantity=ending_quantity,
-                    open_cost_basis=(
-                        (position.average_cost or Decimal(0)) * position.quantity
-                        if position is not None
-                        else Decimal(0)
-                    ),
+                    open_cost_basis=basis,
                     realized_pnl_before_fees=None,
                     realized_pnl_after_fees=None,
                     unrealized_pnl_before_fees=None,
@@ -434,15 +475,11 @@ class PerformanceAttributionCalculator:
                     broker_reported_realized_pnl=(
                         position.realized_pnl if position is not None else None
                     ),
-                    dividend_income=dividend_income,
+                    dividend_income=amounts.dividends,
                     net_trading_pnl=broker_trading_pnl,
-                    total_pnl=(
-                        broker_trading_pnl + dividend_income
-                        if broker_trading_pnl is not None
-                        else None
-                    ),
-                    known_fees=known_fees,
-                    fees_complete=fees_complete,
+                    total_pnl=complete_sum([broker_trading_pnl, amounts.dividends]),
+                    known_fees=amounts.known_fees,
+                    fees_complete=amounts.fees_complete,
                     matched_quantity=Decimal(0),
                     activity_ids=tuple(item.provider_transaction_id for item in activities),
                     basis_checkpoint_ids=(),
@@ -456,11 +493,9 @@ class PerformanceAttributionCalculator:
             provider=provider,
             currency=currency,
             method=CostBasisMethod.BROKER_REPORTED,
-            transactions=transactions,
+            window=window,
             snapshot=snapshot,
             instruments=tuple(instruments),
-            start=start,
-            end=end,
             warning_codes=warnings,
         )
 
@@ -481,7 +516,7 @@ class PerformanceAttributionCalculator:
         if position is None:
             return Decimal(0)
         quantity = position.quantity
-        return -quantity if position.side is AccountPositionSide.SHORT else quantity
+        return quantity.copy_negate() if position.side is AccountPositionSide.SHORT else quantity
 
     @staticmethod
     def _valuation_price(
@@ -489,21 +524,14 @@ class PerformanceAttributionCalculator:
         snapshot: AccountSnapshot | None,
         end: datetime,
     ) -> Decimal | None:
-        if position is None:
+        if position is None or snapshot is None or snapshot.account_as_of > end:
             return None
-        if (
-            position.market_price is not None
-            and position.market_price_at is not None
-            and position.market_price_at <= end
-        ):
+        if position.market_price_at and position.market_price_at > min(end, snapshot.fetched_at):
+            return None
+        if position.market_price is not None and position.market_price_at is not None:
             return position.market_price
-        if (
-            snapshot is not None
-            and snapshot.account_as_of <= end
-            and position.market_value is not None
-            and position.quantity > 0
-        ):
-            return abs(position.market_value) / position.quantity
+        if position.market_value is not None and position.quantity > 0:
+            return position.market_value.copy_abs() / position.quantity
         return None
 
     @staticmethod
@@ -513,35 +541,18 @@ class PerformanceAttributionCalculator:
         provider: VendorId,
         currency: str,
         method: CostBasisMethod,
-        transactions: tuple[AccountTransaction, ...],
+        window: tuple[AccountTransaction, ...],
         snapshot: AccountSnapshot | None,
         instruments: tuple[InstrumentPerformance, ...],
-        start: datetime,
-        end: datetime,
         warning_codes: set[str],
     ) -> AccountPerformance:
-        window = tuple(item for item in transactions if start <= item.occurred_at <= end)
         if any(
             item.kind is AccountTransactionKind.DIVIDEND and item.instrument_id is None
             for item in window
         ):
             warning_codes.add("DIVIDEND_INSTRUMENT_UNAVAILABLE")
-        dividends = sum(
-            (
-                item.cash_amount or Decimal(0)
-                for item in window
-                if item.kind is AccountTransactionKind.DIVIDEND
-            ),
-            Decimal(0),
-        )
-        interest = sum(
-            (
-                item.cash_amount or Decimal(0)
-                for item in window
-                if item.kind is AccountTransactionKind.INTEREST
-            ),
-            Decimal(0),
-        )
+        amounts = activity_amounts(window)
+        warning_codes.update(amounts.warnings)
         external_cash = None
         if not warning_codes.intersection({CASH_COVERAGE_WARNING, UNCLASSIFIED_CASH_WARNING}):
             external_cash = transfer_subtotal(
@@ -549,64 +560,12 @@ class PerformanceAttributionCalculator:
             )
             if external_cash is None:
                 warning_codes.add("EXTERNAL_FLOW_VALUE_UNAVAILABLE")
-        fee_activities = sum(
-            (
-                abs(item.cash_amount or Decimal(0))
-                for item in window
-                if item.kind is AccountTransactionKind.FEE
-            ),
-            Decimal(0),
-        )
-        known_fees = sum((item.known_fees for item in instruments), Decimal(0)) + fee_activities
-        fees_complete = all(item.fees_complete for item in instruments)
-        realized_before = (
-            sum(
-                (
-                    item.realized_pnl_before_fees
-                    for item in instruments
-                    if item.realized_pnl_before_fees is not None
-                ),
-                Decimal(0),
-            )
-            if method is CostBasisMethod.FIFO
-            else None
-        )
-        realized_after = (
-            sum(
-                (item.realized_pnl_after_fees or Decimal(0) for item in instruments),
-                Decimal(0),
-            )
-            if method is CostBasisMethod.FIFO
-            and all(item.realized_pnl_after_fees is not None for item in instruments)
-            else None
-        )
-        unrealized = (
-            sum(
-                (item.unrealized_pnl_before_fees or Decimal(0) for item in instruments),
-                Decimal(0),
-            )
-            if method is CostBasisMethod.FIFO
-            and all(item.unrealized_pnl_before_fees is not None for item in instruments)
-            else None
-        )
-        broker_unrealized = (
-            sum(
-                (item.broker_reported_unrealized_pnl or Decimal(0) for item in instruments),
-                Decimal(0),
-            )
-            if instruments
-            and all(item.broker_reported_unrealized_pnl is not None for item in instruments)
-            else None
-        )
-        broker_realized = (
-            sum(
-                (item.broker_reported_realized_pnl or Decimal(0) for item in instruments),
-                Decimal(0),
-            )
-            if instruments
-            and all(item.broker_reported_realized_pnl is not None for item in instruments)
-            else None
-        )
+        fifo = method is CostBasisMethod.FIFO
+        realized_before = complete_sum([i.realized_pnl_before_fees for i in instruments])
+        realized_after = complete_sum([i.realized_pnl_after_fees for i in instruments])
+        unrealized = complete_sum([i.unrealized_pnl_before_fees for i in instruments])
+        broker_unrealized = complete_sum([i.broker_reported_unrealized_pnl for i in instruments])
+        broker_realized = complete_sum([i.broker_reported_realized_pnl for i in instruments])
         return AccountPerformance(
             account_ref=account_ref,
             provider=provider,
@@ -614,15 +573,15 @@ class PerformanceAttributionCalculator:
             cost_basis_method=method,
             snapshot_id=snapshot.snapshot_id if snapshot is not None else None,
             snapshot_as_of=snapshot.account_as_of if snapshot is not None else None,
-            realized_pnl_before_fees=realized_before,
-            realized_pnl_after_fees=realized_after,
-            unrealized_pnl_before_fees=unrealized,
-            broker_reported_unrealized_pnl=broker_unrealized,
-            broker_reported_realized_pnl=broker_realized,
-            dividends=dividends,
-            interest=interest,
-            known_fees=known_fees,
-            fees_complete=fees_complete,
+            realized_pnl_before_fees=realized_before if fifo else None,
+            realized_pnl_after_fees=realized_after if fifo else None,
+            unrealized_pnl_before_fees=unrealized if fifo else None,
+            broker_reported_unrealized_pnl=broker_unrealized if instruments else None,
+            broker_reported_realized_pnl=broker_realized if instruments else None,
+            dividends=amounts.dividends,
+            interest=amounts.interest,
+            known_fees=amounts.known_fees,
+            fees_complete=amounts.fees_complete,
             net_external_cash_flow=external_cash,
             instruments=instruments,
             status=(

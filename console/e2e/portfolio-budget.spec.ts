@@ -66,8 +66,8 @@ test("explicit local setup, combined funding error, retry and tab draft retentio
   await page.getByRole("button", { name: "测算合并预算", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "暂未取得有效预算结果" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "拟买股数 2", exact: true })).toHaveValue("20");
-  await page.getByRole("tab", { name: "Holdings", exact: true }).click();
-  await page.getByRole("tab", { name: "Budget", exact: true }).click();
+  await page.getByRole("tab", { name: "持仓", exact: true }).click();
+  await page.getByRole("tab", { name: "预算", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "假设价 1", exact: true })).toHaveValue("120");
   await page.getByRole("button", { name: "测算合并预算", exact: true }).click();
   await expect(page.getByRole("heading", { name: "合计超出账面现金", exact: true })).toBeVisible();

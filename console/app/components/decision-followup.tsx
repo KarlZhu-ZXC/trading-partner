@@ -14,8 +14,15 @@ export function DecisionFollowup({ decision, revisions }: { decision: ProcessDec
   const route = `/api/research/${encodeURIComponent(decision.subject_id)}/decisions/${encodeURIComponent(decision.decision_id)}/replay/followup`;
   const read = useApi<{ data: ProcessRow }>(route, { enabled: opened });
   const data = read.data?.data;
-  const targets = new Set(revisions.flatMap(rev => Array.isArray(rev.assumptions)
-    ? rev.assumptions.map(a => JSON.stringify([rev.revision_id, a.assumption_id])) : []));
+  const targets = new Map<string, string>();
+  for (const rev of revisions) {
+    if (!Array.isArray(rev.assumptions)) continue;
+    for (const item of rev.assumptions) {
+      if (rev.revision_id && item.assumption_id) targets.set(
+        JSON.stringify([rev.revision_id, item.assumption_id]), text(item.statement),
+      );
+    }
+  }
   const valid = data && read.dataRoute === route && data.subject_id === decision.subject_id && data.decision_id === decision.decision_id
     && historicalTime(data.cutoff) === historicalTime(decision.decided_at) && withinCutoff(data.cutoff, data.as_of)
     && ["COMPLETE", "PARTIAL", "UNAVAILABLE", "NOT_APPLICABLE"].includes(String(data.coverage))
@@ -30,11 +37,27 @@ export function DecisionFollowup({ decision, revisions }: { decision: ProcessDec
         && withinCutoff(seen, at) && withinCutoff(asObject(snap).recorded_at, seen)
         && (asObject(snap).fact_at === null || withinCutoff(asObject(snap).fact_at, seen));
     });
+  const history = new Map<string, string[]>();
+  if (valid) {
+    for (const row of data.changes as ProcessRow[]) {
+      const key = JSON.stringify([row.thesis_revision_id, row.assumption_id]);
+      const stance = row.stance === "supports" ? "支持" : row.stance === "contradicts" ? "反证" : "不确定";
+      const point = row.state === "RETRACTED" ? "撤回关联" : stance;
+      const events = history.get(key) ?? [];
+      events.push(point + (row.source_snapshot ? "" : "（来源待核实）"));
+      history.set(key, events);
+    }
+  }
   return <Disclosure title="Later Evidence for Original Assumptions" variant="compact">
     {!opened ? <Button onClick={() => setOpened(true)}>Read Later Evidence</Button> : read.loading ? <p role="status">Reading later confirmations…</p>
       : !valid || read.error ? <><ErrorNote>Later evidence could not be verified for these assumptions.</ErrorNote><Button onClick={read.refresh}>Retry Later Evidence</Button></>
       : <section aria-label="Later Assumption Changes">
         <p>After {formatDate(data.cutoff)} through {formatDate(data.as_of)} · <Badge value={text(data.coverage)} /></p>
+        {history.size > 0 && <section aria-label="原假设的证据变更">
+          <h4>原假设的证据变更</h4>
+          <p>按确认时间排列本次可见的证据关联。撤回只影响对应的关联，假设本身需单独审阅。</p>
+          {Array.from(history, ([key, events]) => <p key={key}><strong>{targets.get(key)}</strong> · {events.join(" → ")}</p>)}
+        </section>}
         {(data.changes as ProcessRow[]).length === 0 && <Empty>{data.coverage === "COMPLETE" ? "No later confirmation was recorded for these original assumptions in this read." : "No verified later confirmation in the available history."}</Empty>}
         {(data.changes as ProcessRow[]).map(row => {
           const snap = asObject(row.source_snapshot), source = asObject(row.source);

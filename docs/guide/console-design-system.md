@@ -1,9 +1,17 @@
 # Console design system
 
-Console uses a navy workspace with cyan accents and complete light/dark themes.
-The brand mark remains unchanged. Body text is 14px and supporting labels are
-12px; tabular numbers and code use the monospace family. A saved theme wins over
-the default light theme. Reduced-motion preferences suppress decorative animation.
+Console uses the **Private Wealth Studio** visual language: an ivory-parchment light
+workspace (`#FAF8F4` canvas, `#F2EFE7` sand sidebar, `#FFFFFF` elevated cards) paired
+with deep forest green (`#163A32`) as the primary/accent color, and a matching deep-pine
+dark theme (`#0D1311` canvas, `#131C19` cards, `#73BFA6` jade accent). Light theme is the
+primary default; a saved theme wins over the default.
+
+Typography pairs a serif display voice (`--font-display`) for page and card titles with
+a clean UI sans-serif (`--font-ui`, 14px body, 12px supporting labels) and tabular
+monospace (`--font-geist-mono`) for financial figures and identifiers. Panels use soft
+elevation (`--shadow-panel`, 12px radius) and controls use 8px radius with moderate
+information density. Reduced-motion preferences suppress decorative animation.
+The brand mark remains unchanged.
 
 ## Brand mark
 
@@ -60,7 +68,9 @@ confirmation, account filtering and durable reconnect coverage.
 
 ## Isolated, synthetic preview
 
-Build separately so visual work cannot replace the running Console build:
+Use a disposable project copy in the configured external `build-staging/` directory.
+Check that the volume is mounted before creating the copy. Run from that copy's
+root and remove the preview and copy after verification.
 
 ```sh
 cd console
@@ -78,10 +88,11 @@ selected in its banner. In ordinary production, the gallery is not in navigation
 and the preview API returns 404 unless explicitly enabled. Real notes and account
 values must never enter fixtures, screenshots, source code or documentation.
 
-Production uses an ordinary build with preview flags disabled. Build in a separate
-`CONSOLE_BUILD_DIR`, verify that artifact, then promote it to `console/.next` while
-retaining the previous build for rollback. Restart only Console Web for a
-frontend-only release; the data API and scheduled jobs do not need a restart.
+Keep preview flags disabled in production. A development build in `console/.next`
+only affects the source checkout. For daily use, follow the
+[pinned release procedure](../operations/local-console-and-maintenance.md#将服务和定时任务绑定到同一版本)
+to verify and activate the matching API and Web build, restart the affected services
+and check their runtime identity. Keep the previous release available for rollback.
 
 ### Journal query and recovery semantics
 
@@ -106,7 +117,7 @@ view never resubmits the refresh. Historical note text and current confirmed con
 are explicitly distinguished.
 
 The Notes reader keeps the Codex handoff and saved discussions in a collapsed
-Optional Discussion section. Owner-change visibility does not depend on discussion
+「相关讨论」 section. Owner-change visibility does not depend on discussion
 receipts. Note Context and Trades and Holdings work independently. FULL notes can
 open their exact revision in Journal for explicit independent review; an unavailable
 revision never substitutes a newer note, and reading requires no Research Subject.
@@ -127,17 +138,54 @@ remain distinct from numeric zero and from a literal string value named `null`.
 
 Specialist pages share the Research workspace composition; Overview retains its dashboard composition. Agent conversations use the shared Rail, and `/chat` redirects to `/?agent=open`.
 
-Desktop navigation starts as a compact icon rail. Notes, Journal, Research and
-Portfolio are the primary destinations; specialist tools remain directly available
-below them. Each icon has an accessible name, hover title and current-page state.
-Expanding labels applies to the current view. Narrow screens use a closed drawer;
-returning to desktop restores the compact rail. Theme choice persists independently.
-Opening the narrow navigation drawer moves keyboard focus into it, keeps background
-content inactive, and restores focus when it closes. A visible close action and
-Escape both dismiss it.
+Desktop navigation starts expanded with clear three-tier semantic grouping and persists
+the owner's collapse preference in `localStorage` (`trading-partner-sidebar-collapsed`):
 
-Journal places its section tabs before the current section's filters. Notes use a
-horizontal source selector and a full-width detail. The on-demand comparison places
+- **L1 · Core Workspace** (`Console Navigation`): Notes, Journal, Research, and Portfolio.
+- **L2 · Specialist Tools** (`Advanced Navigation`): grouped into **Analysis & Signals**
+  (Charts, Monitors, Catalyst Agenda) and **Discipline** (Playbook, Trade Retro, Scorecards).
+- **L3 · System** (`System Navigation`): System and Capabilities, grounded at the bottom of
+  the sidebar above the workspace status footer.
+
+Each item has an accessible name, hover title, and current-page state. Narrow screens
+(`<= 1100px`) always start with a closed drawer without overwriting the desktop collapse
+preference; returning to desktop restores the stored desktop state. Theme choice persists
+independently. Opening the narrow navigation drawer moves keyboard focus into it, keeps
+background content inactive, and restores focus when it closes. A visible close action
+and Escape both dismiss it.
+
+The Notes inbox defaults to a list with an optional grid. Above 870px of available
+workspace width, opening a note shows a sticky directory and the reading pane.
+Use the separator with a pointer or arrow keys to adjust its width. When the reader
+itself spans at least 916px, related account and process information can sit beside
+the text. At narrower widths the reader takes the place of the list. Returning
+restores the originating entry and its filter. Focus mode hides supporting panes
+without unmounting the editor.
+
+The top bar measures its own height. Keep jump targets and keyboard focus below
+that inset when opening a note, switching fills, and entering a workspace. The
+global command field takes focus on search. Instrument jumps focus the heading.
+Keep modal keyboard handling independent of these shortcuts.
+
+「显示与动效」 controls density and reduced motion. The stored preference can
+reduce motion further, and the OS setting always wins when it requests less
+motion. Short transitions communicate tab selection, entry and disclosure.
+Navigation and saving must not wait for an animation. Test desktop, a narrow
+reader, keyboard-only navigation, cancelled draft exits, and both themes with
+synthetic fixtures. Use `reading-room.spec.ts` for focus and reading checks and
+`surface-layout.spec.ts` for cross-route layout checks.
+
+Journal keeps its section tabs in a horizontal strip above the filters. A selected
+tab stays in view on narrow screens, including when opened from a direct link.
+The shared multi-select ignores composition keystrokes, scrolls the active option
+into view and opens above its input if there is more usable room there.
+
+Long confirmation forms keep the header and actions outside the scrollable body.
+On short landscape screens the entire panel can scroll. Only the top modal handles
+Tab and Escape. If opening the modal disables the trigger, retain that element
+before opening so focus can be restored after the trigger is enabled again.
+
+Journal notes use a horizontal source selector and a full-width detail. The on-demand comparison places
 exact source passages, interpretation drafts and current Thesis revisions side by
 side; narrower screens stack these with explicit labels. Saved trades and holdings
 follow with distinct provider/account identity, native currency and source times.
@@ -264,7 +312,6 @@ replay their original bars and basis without provider access. The capability wor
 remains session-only. Preserve unsaved-change prompts and prevent edits while a
 replacement snapshot is loading; failed reads leave the existing canvas available.
 Keep the Matplotlib PNG path for Agent/MCP artifacts and portable export.
-
 
 Review workflow interaction regressions exercise populated forms at 390px in both
 themes, keyboard entry and focus order, control bounds and pointer hit visibility

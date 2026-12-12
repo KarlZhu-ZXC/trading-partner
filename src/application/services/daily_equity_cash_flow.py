@@ -1,8 +1,10 @@
 """Reconcile per-valuation cash flows without changing archived NAV projections."""
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime
 from itertools import groupby
+from operator import attrgetter
 
 from application.dto.daily_equity import DailyEquitySnapshotDTO
 from application.ports.account_transaction_repository import AccountTransactionRepository
@@ -118,21 +120,22 @@ def reconcile_daily_flows(
             transfers[tx.provider, tx.account_ref].append(tx)
         elif has_unverified_external_flow(tx):
             uncertain[tx.provider, tx.account_ref].append(tx.occurred_at)
+    for account_transfers in transfers.values():
+        account_transfers.sort(key=attrgetter("occurred_at", "provider_transaction_id"))
+    for times in uncertain.values():
+        times.sort()
+    occurred_at = attrgetter("occurred_at")
     for origin, prior, row in intervals:
         scope = (origin.provider, row.account_ref)
-        between = tuple(
-            sorted(
-                (
-                    tx
-                    for tx in transfers[scope]
-                    if prior.valuation_at < tx.occurred_at <= row.valuation_at
-                ),
-                key=lambda tx: (tx.occurred_at, tx.provider_transaction_id),
-            )
-        )
+        account_transfers = transfers[scope]
+        first = bisect_right(account_transfers, prior.valuation_at, key=occurred_at)
+        stop = bisect_right(account_transfers, row.valuation_at, lo=first, key=occurred_at)
+        between = account_transfers[first:stop]
         span = covering_span(coverage.get(scope, ()), prior.valuation_at, row.valuation_at)
         references = span.references(prior.valuation_at, row.valuation_at) if span else ()
-        ambiguous = any(prior.valuation_at <= at <= row.valuation_at for at in uncertain[scope])
+        times = uncertain[scope]
+        index = bisect_left(times, prior.valuation_at)
+        ambiguous = index < len(times) and times[index] <= row.valuation_at
         total = transfer_subtotal(between, row.currency) if references and not ambiguous else None
         basis = (
             "VERIFIED_TRANSFER_LEDGER"

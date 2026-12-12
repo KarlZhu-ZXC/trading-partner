@@ -619,12 +619,6 @@ class DecisionReplayService:
             seen.add(ref)
             refs.append(ref)
 
-        for evidence_id in decision.evidence_ids:
-            try:
-                add(ResearchSourceRef("EVIDENCE", evidence_id), evidence_id)
-            except Exception:  # noqa: BLE001 - malformed historical ID is opaque
-                add_warning("SOURCE_REFERENCE_INVALID")
-                add_excluded(evidence_id, "SOURCE_REFERENCE_INVALID")
         if decision.external_note_revision_id is not None:
             try:
                 add(
@@ -634,6 +628,12 @@ class DecisionReplayService:
             except Exception:  # noqa: BLE001
                 add_warning("SOURCE_REFERENCE_INVALID")
                 add_excluded(decision.external_note_revision_id, "SOURCE_REFERENCE_INVALID")
+        for evidence_id in decision.evidence_ids:
+            try:
+                add(ResearchSourceRef("EVIDENCE", evidence_id), evidence_id)
+            except Exception:  # noqa: BLE001 - malformed historical ID is opaque
+                add_warning("SOURCE_REFERENCE_INVALID")
+                add_excluded(evidence_id, "SOURCE_REFERENCE_INVALID")
         for impact in impacts:
             add(impact.source, impact.source.source_id)
         return refs

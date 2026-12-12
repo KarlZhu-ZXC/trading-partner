@@ -15,9 +15,9 @@ from application.ports.catalyst_agenda_scope_reader import (
 )
 from domain.catalyst_agenda.enums import AgendaScopeReason
 from domain.common.enums import ResearchSubjectStatus, ResearchSubjectType
+from infrastructure.persistence.account_snapshot_repository import latest_account_snapshot_ids
 from infrastructure.persistence.orm import (
     AccountPositionRow,
-    AccountSnapshotRow,
     InstrumentRow,
     ResearchSubjectRow,
     WatchlistGroupRow,
@@ -32,20 +32,11 @@ class SqlAlchemyCatalystAgendaScopeReader(CatalystAgendaScopeReader):
     def read_current(self) -> AgendaScopeSnapshot:
         reasons: dict[tuple[str | None, str | None], set[AgendaScopeReason]] = defaultdict(set)
         with Session(self._engine) as session:
-            snapshot_rows = session.scalars(
-                select(AccountSnapshotRow).order_by(
-                    AccountSnapshotRow.account_ref,
-                    AccountSnapshotRow.account_as_of.desc(),
-                    AccountSnapshotRow.snapshot_id.desc(),
-                )
-            ).all()
-            latest_snapshot_ids: dict[str, str] = {}
-            for row in snapshot_rows:
-                latest_snapshot_ids.setdefault(row.account_ref, row.snapshot_id)
+            latest_snapshot_ids = latest_account_snapshot_ids(session)
             if latest_snapshot_ids:
                 for portfolio_instrument_id in session.scalars(
                     select(AccountPositionRow.instrument_id)
-                    .where(AccountPositionRow.snapshot_id.in_(tuple(latest_snapshot_ids.values())))
+                    .where(AccountPositionRow.snapshot_id.in_(latest_snapshot_ids))
                     .distinct()
                 ):
                     reasons[(portfolio_instrument_id, None)].add(

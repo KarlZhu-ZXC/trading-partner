@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -27,6 +27,26 @@ class NoteHistoryMetadata:
     source_timestamp: datetime | None
     related_provider_codes: tuple[str, ...] = ()
     current_instrument_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class NoteProcessingFailure:
+    note_revision_id: str
+    instrument_id: str | None
+    failed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class NoteDiscoverySeed:
+    external_id: str
+    title: str
+    summary: str
+    source_timestamp: datetime | None
+    related_stock_ids: tuple[str, ...]
+    visibility: str
+    coverage: NoteCoverage
+    related_codes: tuple[str, ...]
+    primary_instrument_id: str | None
 
 
 class ExternalNoteRepository(Protocol):
@@ -72,7 +92,23 @@ class ExternalNoteRepository(Protocol):
         self, note_revision_ids: tuple[str, ...]
     ) -> dict[str, ExternalNoteInterpretation]: ...
 
+    def latest_processing_failures(
+        self, *, limit: int, as_of: datetime,
+    ) -> tuple[tuple[NoteProcessingFailure, ...], bool]:
+        """Visible failures of latest FULL revisions and whether the identity scan hit its limit."""
+        ...
+
     def append_sync_receipt(self, value: ExternalNoteSyncReceipt) -> None: ...
+
+    def discovery_seeds(self, source: str) -> tuple[NoteDiscoverySeed, ...]:
+        """Read latest list metadata without loading editor text or interpretations."""
+        ...
+
+    def activity_revisions(
+        self, instrument_ids: tuple[str, ...], *, observed_through: datetime,
+    ) -> tuple[tuple[str | None, ExternalNoteRevision], ...]:
+        """Moomoo candidates with current identity binding, subject to exact revision resolution."""
+        ...
 
     def list_revisions_for_instrument(
         self,
@@ -88,15 +124,29 @@ class ExternalNoteRepository(Protocol):
         self, limit: int = 100
     ) -> tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...]: ...
 
+    def latest_for_identities(
+        self, limit: int,
+    ) -> tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision | None], ...]:
+        """Include empty identities so bounded readers can disclose the full scan count."""
+        ...
+
     def browse_latest(
         self, *, limit: int, offset: int, query: str, observed_through: datetime,
-    ) -> tuple[tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...], bool]:
+        snapshot: str | None = None,
+    ) -> tuple[tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...], bool, str]:
         """Page all saved Moomoo identities by latest revision time, without a 500-note cap."""
         ...
 
     def history_metadata(
         self, *, note_id: str, instrument_id: str | None,
         observed_through: datetime, limit: int,
-    ) -> tuple[tuple[NoteHistoryMetadata, ...], bool]: ...
+        include: Callable[[NoteHistoryMetadata], bool] | None = None,
+    ) -> tuple[tuple[NoteHistoryMetadata, ...], bool]:
+        """Apply revision scope before counting the bound and its overflow row."""
+        ...
+
+    def visible_revision_ids(
+        self, note_id: str, *, observed_through: datetime, limit: int,
+    ) -> tuple[str, ...]: ...
 
     def list_revisions(self, note_id: str, limit: int = 50) -> tuple[ExternalNoteRevision, ...]: ...

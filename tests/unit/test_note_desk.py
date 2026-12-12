@@ -70,12 +70,13 @@ def setup():
     )
     notes.revision_by_id.return_value = r
     notes.get.return_value = identity
-    notes.list_latest.return_value = ((identity, r),)
+    notes.latest_for_identities.return_value = ((identity, r),)
     notes.previous_revision.return_value = None
     notes.previous_revisions.side_effect = lambda versions: {
         note_id: notes.previous_revision.return_value for note_id in versions
     }
-    notes.list_revisions.return_value = (r,)
+    notes.visible_revision_ids.return_value = (r.note_revision_id,)
+    notes.revision_metadata.return_value = r
     uow.__enter__.return_value = uow
     uow.journal.list_related.return_value = ()
     return notes, uow, NoteDeskService(notes, lambda: uow, FixedClock(NOW), DefaultSecretRedactor())
@@ -112,8 +113,11 @@ def test_summary_only_and_bounded_histories_never_claim_complete_content():
     assert result["coverage"] == "SUMMARY_ONLY"
     assert service.note(REV)["content"] is None
     assert result["recording_hint"] is None
-    notes.list_latest.return_value *= 500
-    assert service.inbox()["coverage"] == "PARTIAL"
+    identity, _ = notes.latest_for_identities.return_value[0]
+    notes.latest_for_identities.return_value += ((identity, None),) * 499
+    inbox = service.inbox()
+    assert inbox["coverage"] == "PARTIAL" and inbox["has_more"]
+    assert inbox["returned_count"] == 1
 
 
 def test_discussion_is_linked_to_exact_note_without_creating_research_state(migrated_sqlite_url):
@@ -336,14 +340,14 @@ def test_owner_change_detection_ignores_quoted_changes_and_redacts_before_paging
         ),
     )
     notes.previous_revision.return_value = old
-    notes.list_latest.return_value = ((notes.get.return_value, changed_quote),)
+    notes.latest_for_identities.return_value = ((notes.get.return_value, changed_quote),)
     assert service.inbox()["items"][0]["change"] == "USER_TEXT_UNCHANGED"
     changed_owner = replace(
         changed_quote,
         blocks=(AttributedNoteBlock(0, NoteSpeakerKind.USER, "USER", "api_key=fixture"),),
     )
     notes.revision_by_id.return_value = changed_owner
-    notes.list_latest.return_value = ((notes.get.return_value, changed_owner),)
+    notes.latest_for_identities.return_value = ((notes.get.return_value, changed_owner),)
     assert service.inbox()["items"][0]["change"] == "USER_TEXT_CHANGED"
     page = service.note(REV, include_content=True, private_content_authorized=True)
     assert "fixture" not in page["content"]["text"]
@@ -426,6 +430,7 @@ def test_saved_discussion_must_belong_to_same_visible_full_note(mismatch):
         linked = replace(linked, coverage=NoteCoverage.SUMMARY_ONLY, full_body=None, blocks=())
     elif mismatch == "source_time":
         linked = replace(linked, observed_at=NOW + timedelta(days=1))
+    notes.revision_metadata.return_value = linked
     notes.revision_by_id.side_effect = lambda key: revision() if key == REV else linked
     uow.journal.get.return_value = SimpleNamespace(
         related_entity_type="decision" if mismatch == "type" else "external_note_revision",
@@ -451,6 +456,7 @@ def test_saved_discussion_pages_redact_before_slicing_and_keep_original_revision
     notes, uow, service = setup()
     linked_id = "external_note_revision_00000000-0000-7000-8000-000000000098"
     linked = replace(revision(), note_revision_id=linked_id)
+    notes.revision_metadata.return_value = linked
     notes.revision_by_id.side_effect = lambda key: revision() if key == REV else linked
     uow.journal.get.return_value = SimpleNamespace(
         related_entity_type="external_note_revision",
@@ -508,7 +514,7 @@ def test_note_reads_can_skip_history_and_history_reads_can_skip_portfolio():
     service.note(
         REV, include_content=True, private_content_authorized=True, include_discussions=False
     )
-    notes.list_revisions.assert_not_called()
+    notes.visible_revision_ids.assert_not_called()
     uow.journal.list_related.assert_not_called()
     assert context.get.call_count == 2
     assert [call.kwargs for call in context.get.call_args_list] == [
@@ -519,4 +525,4 @@ def test_note_reads_can_skip_history_and_history_reads_can_skip_portfolio():
     assert result["discussion_history"] == []
     assert "portfolio_context" not in result
     context.get.assert_not_called()
-    notes.list_revisions.assert_called_once()
+    notes.visible_revision_ids.assert_called_once()

@@ -37,13 +37,13 @@ export function NoteDecisionConclusion({ revision, journalId, disabled, occupied
     finally { if (alive.current) setBusy(false); }
   }
   return <section aria-label="Saved Conclusion Handoff" className="journal-capture-wide">
-    <p>Your saved conclusion can become the starting point for this Decision. Read it, then choose whether to use it.</p>
-    <Button disabled={disabled || busy} onClick={() => { void read(); }}>{busy ? "Reading Saved Conclusion…" : "Read Conclusion for Decision"}</Button>
+    <p>先读取已保存的结论，再决定是否用作决策理由。</p>
+    <Button disabled={disabled || busy} onClick={() => { void read(); }}>{busy ? "正在读取结论…" : "读取已存结论"}</Button>
     <ErrorNote>{error}</ErrorNote>
     {body !== null && <>
-      <Disclosure title="Saved Conclusion Preview"><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{body}</p></Disclosure>
-      <Button disabled={disabled || occupied || !body.trim()} onClick={() => onUse(`${body}\n\nSource conclusion: ${journalId}\nSource note revision: ${revision}`)}>Use as Decision Reason</Button>
-      {occupied && <p>Your current reason is retained. Clear it explicitly before importing this conclusion.</p>}
+      <Disclosure title="结论预览"><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{body}</p></Disclosure>
+      <Button disabled={disabled || occupied || !body.trim()} onClick={() => onUse(`${body}\n\nSource conclusion: ${journalId}\nSource note revision: ${revision}`)}>用作决策理由</Button>
+      {occupied && <p>已保留现有理由。请先清空再带入结论。</p>}
     </>}
   </section>;
 }

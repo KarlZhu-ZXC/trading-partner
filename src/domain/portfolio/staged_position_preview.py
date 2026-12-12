@@ -91,12 +91,13 @@ def _calculate_staged_position_preview(
         "final_cash": None,
     }
     quantity = account["quantity"]
+    net_assets = snapshot.native_net_assets
     remaining = (
-        snapshot.net_assets - account["market_value"]
-        if snapshot.net_assets is not None and account["market_value"] is not None
+        net_assets - account["market_value"]
+        if net_assets is not None and account["market_value"] is not None
         else None
     )
-    cash = snapshot.cash
+    cash = snapshot.native_book_cash
     sellable = account["sellable_quantity"]
     # A proven empty position has no original shares available to sell. Purchased
     # shares never replenish this budget because settlement is unknown.

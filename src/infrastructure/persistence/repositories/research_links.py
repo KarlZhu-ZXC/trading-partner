@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
+from functools import lru_cache, partial
 from heapq import nlargest
 from itertools import groupby, islice
 from typing import Any
@@ -25,6 +26,10 @@ from domain.research.evidence_impact import (
     ResearchSourceSnapshot,
 )
 from domain.research.source_locator import MONITOR_LOCATOR_FIELDS, ResearchSourceLocator
+from infrastructure.persistence.note_instrument_scope import (
+    note_instrument_candidates,
+    stored_note_instrument,
+)
 from infrastructure.persistence.orm import (
     AssumptionRow,
     CandidateThesisRevisionRow,
@@ -211,52 +216,6 @@ class SqlAlchemyResearchSourceRepository:
         """
         return func.julianday(column) <= func.julianday(as_of_text)
 
-    def _observation(
-        self, subject_id: str, ref: ResearchSourceRef, *, as_of: datetime
-    ) -> ResearchSourceSnapshot | None:
-        if ref.kind != "OBSERVATION":
-            return None
-        subject = self._session.get(ResearchSubjectRow, subject_id)
-        if subject is None or subject.primary_instrument_id is None:
-            return None
-        as_of_text = self._as_of(as_of)
-        stmt = (
-            select(ExternalNoteRevisionRow, ExternalNoteIdentityRow)
-            .join(
-                ExternalNoteIdentityRow,
-                ExternalNoteIdentityRow.note_id == ExternalNoteRevisionRow.note_id,
-            )
-            .where(
-                ExternalNoteRevisionRow.note_revision_id == ref.source_id,
-                ExternalNoteRevisionRow.coverage == "FULL",
-                ExternalNoteIdentityRow.primary_instrument_id == subject.primary_instrument_id,
-                self._at_or_before(ExternalNoteRevisionRow.observed_at, as_of_text),
-                self._at_or_before(ExternalNoteIdentityRow.created_at, as_of_text),
-                or_(
-                    ExternalNoteRevisionRow.source_timestamp.is_(None),
-                    self._at_or_before(ExternalNoteRevisionRow.source_timestamp, as_of_text),
-                ),
-            )
-            .limit(1)
-        )
-        pair = self._session.execute(stmt).first()
-        if pair is None:
-            return None
-        revision, identity = pair
-        observed_at = dt_from_db(revision.observed_at, field_name="observed_at")
-        created_at = dt_from_db(identity.created_at, field_name="created_at")
-        fact_at = dt_opt_from_db(revision.source_timestamp, field_name="source_timestamp")
-        if observed_at > as_of or created_at > as_of or (fact_at is not None and fact_at > as_of):
-            return None
-        return ResearchSourceSnapshot(
-            source=ref,
-            title=revision.title,
-            fact_at=fact_at,
-            recorded_at=observed_at,
-            origin="EXTERNAL_OBSERVATION",
-            warning_codes=("SOURCE_ATTRIBUTION_REQUIRES_REVIEW",),
-        )
-
     def _monitor(
         self, subject_id: str, ref: ResearchSourceRef, *, as_of: datetime
     ) -> ResearchSourceSnapshot | None:
@@ -317,7 +276,10 @@ class SqlAlchemyResearchSourceRepository:
             )
             return matches[0] if matches else None
         if ref.kind == "OBSERVATION":
-            return self._observation(subject_id, ref, as_of=as_of)
+            matches = self._list_observations(
+                subject_id, as_of=as_of, bound=1, revision_id=ref.source_id,
+            )
+            return matches[0] if matches else None
         return self._monitor(subject_id, ref, as_of=as_of)
 
     def read_content(
@@ -702,7 +664,7 @@ class SqlAlchemyResearchSourceRepository:
         return nlargest(bound, eligible(), key=_source_sort_key)
 
     def _list_observations(
-        self, subject_id: str, *, as_of: datetime, bound: int
+        self, subject_id: str, *, as_of: datetime, bound: int, revision_id: str | None = None,
     ) -> list[ResearchSourceSnapshot]:
         subject = self._session.get(ResearchSubjectRow, subject_id)
         if subject is None or subject.primary_instrument_id is None:
@@ -712,16 +674,19 @@ class SqlAlchemyResearchSourceRepository:
             select(ExternalNoteRevisionRow, ExternalNoteIdentityRow).options(
                 load_only(
                     ExternalNoteRevisionRow.observed_at, ExternalNoteRevisionRow.source_timestamp,
-                    ExternalNoteRevisionRow.title,
+                    ExternalNoteRevisionRow.title, ExternalNoteRevisionRow.related_codes,
                 ),
-                load_only(ExternalNoteIdentityRow.created_at),
+                load_only(
+                    ExternalNoteIdentityRow.created_at, ExternalNoteIdentityRow.source,
+                    ExternalNoteIdentityRow.primary_instrument_id,
+                ),
             )
             .join(
                 ExternalNoteIdentityRow,
                 ExternalNoteIdentityRow.note_id == ExternalNoteRevisionRow.note_id,
             )
             .where(
-                ExternalNoteIdentityRow.primary_instrument_id == subject.primary_instrument_id,
+                note_instrument_candidates(subject.primary_instrument_id),
                 ExternalNoteRevisionRow.coverage == "FULL",
                 self._at_or_before(ExternalNoteRevisionRow.observed_at, as_of_text),
                 self._at_or_before(ExternalNoteIdentityRow.created_at, as_of_text),
@@ -731,6 +696,11 @@ class SqlAlchemyResearchSourceRepository:
                 ),
             )
         )
+
+        if revision_id is not None:
+            stmt = stmt.where(ExternalNoteRevisionRow.note_revision_id == revision_id)
+        # Keep repeated historical symbol lookups local to this source read.
+        binding = lru_cache(maxsize=128)(partial(stored_note_instrument, self._session))
 
         def eligible() -> Iterator[ResearchSourceSnapshot]:
             for revision, identity in self._session.execute(stmt.execution_options(yield_per=128)):
@@ -742,6 +712,10 @@ class SqlAlchemyResearchSourceRepository:
                     or created_at > as_of
                     or (fact_at is not None and fact_at > as_of)
                 ):
+                    continue
+                if binding(
+                    identity.source, identity.primary_instrument_id, revision.related_codes,
+                ) != subject.primary_instrument_id:
                     continue
                 ref = ResearchSourceRef("OBSERVATION", revision.note_revision_id)
                 yield ResearchSourceSnapshot(

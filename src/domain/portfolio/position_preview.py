@@ -28,7 +28,7 @@ def position_preview_precision(
         if instrument is not None
         else None
     )
-    values = (snapshot.net_assets, snapshot.cash, *inputs)
+    values = (snapshot.native_net_assets, snapshot.native_book_cash, *inputs)
     if position is not None:
         values += (position.quantity, position.market_value, position.sellable_quantity)
     finite = [value for value in values if value is not None]
@@ -46,15 +46,24 @@ def position_preview_precision(
 
 def positions_complete(snapshot: AccountSnapshot, instrument: Instrument | None = None) -> bool:
     """Only known complete broker adapters establish absence; CSV has no coverage receipt."""
-    if snapshot.provider not in {VendorId.SCHWAB, VendorId.MOOMOO}:
+    return snapshot.provider in {VendorId.SCHWAB, VendorId.MOOMOO} and reported_positions_complete(
+        snapshot, instrument.instrument_id if instrument is not None else None,
+    )
+
+
+def reported_positions_complete(
+    snapshot: AccountSnapshot, instrument_id: str | None = None,
+) -> bool:
+    """Check for gaps in the reported book, including a manually supplied risk-check scope."""
+    if snapshot.degraded and not snapshot.warning_codes:
         return False
     # A broker that labels every asset equity cannot prove an ETF is absent:
     # its same-symbol holding may have an equity identity instead. Never alias it.
     if (
-        instrument is not None
+        instrument_id is not None
         and "ASSET_TYPE_ASSUMED_EQUITY" in snapshot.warning_codes
-        and instrument.asset_type is AssetType.ETF
-        and not any(p.instrument_id == instrument.instrument_id for p in snapshot.positions)
+        and instrument_id.startswith("etf:")
+        and not any(p.instrument_id == instrument_id for p in snapshot.positions)
     ):
         return False
     # Adapter warnings are an evolving contract: unknown degradation may hide a
@@ -64,6 +73,7 @@ def positions_complete(snapshot: AccountSnapshot, instrument: Instrument | None 
         "BROKER_VALUATION_PRICE_DERIVED",
         "SCHWAB_CASH_BALANCE_UNAVAILABLE",
         "SCHWAB_OPEN_ORDERS_UNAVAILABLE",
+        "SCHWAB_OPEN_ORDERS_NOT_INGESTED",
         "SCHWAB_OPEN_ORDER_ID_UNAVAILABLE",
         "SCHWAB_COMPLEX_OPEN_ORDER_NOT_INGESTED",
         "SCHWAB_UNSUPPORTED_OPEN_ORDER_ASSET_TYPE",
@@ -80,6 +90,8 @@ def positions_complete(snapshot: AccountSnapshot, instrument: Instrument | None 
         "MOOMOO_OPEN_ORDERS_UNAVAILABLE",
         "MOOMOO_ZERO_QUANTITY_POSITION_OMITTED",
     }
+    if snapshot.provider is VendorId.MANUAL_CSV:
+        harmless.add("MANUAL_SOURCE")
     return set(snapshot.warning_codes) <= harmless
 
 
@@ -96,8 +108,8 @@ def account_projection(snapshot: AccountSnapshot, instrument: Instrument) -> dic
         "currency": snapshot.base_currency,
         "account_as_of": snapshot.account_as_of,
         "fetched_at": snapshot.fetched_at,
-        "net_assets": snapshot.net_assets,
-        "cash": snapshot.cash,
+        "net_assets": snapshot.native_net_assets,
+        "cash": snapshot.native_book_cash,
         "quantity": position.quantity if position else ZERO if complete else None,
         "market_value": position.market_value if position else ZERO if complete else None,
         "market_price": position.market_price if position else None,
@@ -222,7 +234,8 @@ def _calculate_position_preview(
         blockers.append("SHORT_POSITION_OUT_OF_SCOPE")
     if not positions_complete(snapshot, instrument):
         blockers.append("POSITION_COVERAGE_UNKNOWN")
-    if snapshot.net_assets is None:
+    net_assets = snapshot.native_net_assets
+    if net_assets is None:
         blockers.append("NET_ASSETS_UNAVAILABLE")
     if account["market_value"] is None:
         blockers.append("POSITION_MARKET_VALUE_UNAVAILABLE")
@@ -233,8 +246,8 @@ def _calculate_position_preview(
         return result
     q0: Decimal = account["quantity"]
     v0: Decimal = account["market_value"]
-    assert snapshot.net_assets is not None
-    nav = snapshot.net_assets - v0 + q0 * price
+    assert net_assets is not None
+    nav = net_assets - v0 + q0 * price
     if nav <= ZERO or v0 < ZERO:
         warnings.append("REVALUED_NAV_OR_MARKET_VALUE_INVALID")
         return result
@@ -258,7 +271,8 @@ def _calculate_position_preview(
             "stress_percent": loss / nav * HUNDRED if loss is not None else None,
         }
 
-    result["before"] = column(q0, snapshot.cash)
+    book_cash = snapshot.native_book_cash
+    result["before"] = column(q0, book_cash)
     # An explicit conventional whole-share US simulation. Instrument lot_size alone
     # does not establish action-specific A-share odd-lot / board eligibility.
     unit = Decimal(1) if instrument.market is Market.US else None
@@ -275,11 +289,11 @@ def _calculate_position_preview(
         delta_value=rounded * price,
         status="CALCULATED",
     )
-    cash = snapshot.cash - rounded * price if snapshot.cash is not None else None
+    cash = book_cash - rounded * price if book_cash is not None else None
     result["after"] = column(after_quantity, cash)
     if stress_price is not None:
         result["stress_loss_delta"] = rounded * (price - stress_price)
-    if snapshot.cash is None:
+    if book_cash is None:
         warnings.append("CASH_AND_FUNDING_UNKNOWN")
     elif cash is not None and cash < ZERO:
         warnings.append("EXCEEDS_BOOK_CASH_NO_FINANCING")

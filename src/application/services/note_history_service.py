@@ -4,26 +4,32 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 from application.ports.clock import Clock
-from application.ports.external_note_repository import ExternalNoteRepository
+from application.ports.external_note_repository import ExternalNoteRepository, NoteHistoryMetadata
 from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import UowFactory
 from application.services.note_instrument_scope import note_instrument_id
+from domain.common.enums import JournalEntryType
 from domain.common.errors import DataContractError
 from domain.external_note.enums import NoteCoverage
+from domain.research.memory_models import PERSONAL_CONCLUSION_TAG
+from domain.research.models import JournalEntry
 
-PERSONAL_CONCLUSION_TAG = "personal_conclusion_v1"
 
-
-def entry_kind(entry: Any) -> str:
-    return (
-        "PERSONAL_CONCLUSION"
-        if PERSONAL_CONCLUSION_TAG in entry.topic_tags and entry.authored_by == "user"
-        else "SAVED_DISCUSSION"
-    )
+def entry_kind(entry: JournalEntry) -> str:
+    if (
+        PERSONAL_CONCLUSION_TAG in entry.topic_tags
+        and entry.authored_by == entry.confirmed_by == "user"
+        and entry.subject_id is None
+        and entry.entry_type is JournalEntryType.NOTE
+        and entry.related_entity_type == "external_note_revision"
+    ):
+        return "PERSONAL_CONCLUSION"
+    return "SAVED_DISCUSSION"
 
 
 class NoteHistoryService:
@@ -44,23 +50,29 @@ class NoteHistoryService:
         anchor = self._notes.revision_metadata(revision_id)
         if anchor is None or anchor.observed_at > now:
             raise DataContractError("Note revision is unavailable")
-        instrument_id = note_instrument_id(
-            anchor.current_instrument_id, anchor.related_provider_codes, self._instruments,
-        )
+        @lru_cache(maxsize=256)
+        def binding(current: str | None, codes: tuple[str, ...]) -> str | None:
+            return note_instrument_id(current, codes, self._instruments)
+
+        instrument_id = binding(anchor.current_instrument_id, anchor.related_provider_codes)
+
+        def in_scope(row: NoteHistoryMetadata) -> bool:
+            return row.note_id == anchor.note_id or (
+                instrument_id is not None
+                and binding(row.current_instrument_id, row.related_provider_codes) == instrument_id
+            )
+
         rows, has_older = self._notes.history_metadata(
             note_id=anchor.note_id,
             instrument_id=instrument_id,
             observed_through=now,
             limit=self.REVISION_LIMIT,
+            include=in_scope,
         )
         items = []
         full_revision_ids: list[str] = []
         for row in rows:
-            row_instrument = note_instrument_id(
-                row.current_instrument_id, row.related_provider_codes, self._instruments,
-            )
-            if row.note_id != anchor.note_id and row_instrument != instrument_id:
-                continue
+            row_instrument = binding(row.current_instrument_id, row.related_provider_codes)
             if row.coverage is NoteCoverage.FULL:
                 full_revision_ids.append(row.note_revision_id)
             items.append({
@@ -78,10 +90,10 @@ class NoteHistoryService:
         journals_status = "AVAILABLE"
         try:
             with self._uow() as uow:
-                journals = uow.journal.list_related(
-                    "external_note_revision",
+                journals = uow.journal.note_history_metadata(
                     tuple(full_revision_ids),
                     limit=self.JOURNAL_LIMIT + 1,
+                    recorded_by=now,
                 )
             journals_status = "PARTIAL" if len(journals) > self.JOURNAL_LIMIT else "AVAILABLE"
             for entry in journals[: self.JOURNAL_LIMIT]:
@@ -89,7 +101,8 @@ class NoteHistoryService:
                     continue
                 items.append(
                     {
-                        "kind": entry_kind(entry),
+                        "kind": ("PERSONAL_CONCLUSION" if entry.personal_conclusion
+                                 else "SAVED_DISCUSSION"),
                         "event_id": entry.journal_id,
                         "journal_id": entry.journal_id,
                         "at": entry.created_at,

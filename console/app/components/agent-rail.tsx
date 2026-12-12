@@ -1,5 +1,6 @@
 "use client";
 
+import { useActiveTarget } from "../lib/reading-target";
 import { asRecord } from "../lib/coerce";
 
 import { displayDate } from "../lib/coerce";
@@ -301,6 +302,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   const [turns, setTurns] = useState<Record<string, AgentTurn[]>>({});
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
+  const reading = useActiveTarget();
   const [composer, setComposer] = useState("");
   const [questionPrepared, setQuestionPrepared] = useState<PreparedQuestionResearch | null>(null);
   const reviewedDraftKind = useRef<"process" | "technical" | null>(null);
@@ -1280,6 +1282,11 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   function renderComposer() {
     return (
       <form className={`agent-rail-composer ${researchStyles.composer}`} onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
+        {reading?.instrument && !questionPrepared && !associationPrepared && !editingMessageId &&
+          !composer.trim() && !composerImages.length && !disabledReason && <Button size="sm" wrap
+            disabled={Boolean(selectedStreaming || durableTurnActive || actionBusy !== null || composerComposing)}
+            title="仅在输入框中插入完整证券标识，不会添加笔记、账户或成交内容"
+            onClick={() => insertPastedText(reading.instrument + " ")}>插入标的 · {reading.instrument}（{reading.source}）</Button>}
         {!associationPrepared && <CopilotResearchControls config={researchConfig} disabled={Boolean(associationPrepared || selectedStreaming || durableTurnActive || actionBusy)} onChange={(value) => { if (questionPrepared && value.research_mode === "standard") { setActionError("Clear the prepared question before switching to Chat."); return; } setResearchConfig(value); }} />}
         {associationPrepared && <section aria-label="Association Send Authorization"><p>Selected field and {associationPrepared.context.targets.length} assumptions · expires {displayDate(associationPrepared.expires_at)}. Only the exact read-only material below goes to the selected model; no tools, conversation history or attachments are included.</p><p>Choose a specific provider and model. Changing the selection clears consent.</p><label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={associationConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setAssociationConsent(event.target.checked)} />Allow this exact private material to be sent to {selectedProviderId && selectedProviderId !== "auto" ? selectedProviderId : "the selected provider"} / {selectedModelName || "select a model"}</label>{associationNeedsContributorConsent(selectedModelName) && <label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={contributorConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setContributorConsent(event.target.checked)} />I opt in to Contributor training for this send.</label>}<Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); }}>Clear Prepared Association</Button></section>}
         {questionPrepared && <div role="status"><p>Prepared Question · v{questionPrepared.context.question_version} · cutoff {questionPrepared.context.evidence_cutoff}</p><p>The exact question is read-only here. Send starts Research; it will not answer or close the saved question.</p><Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setQuestionPrepared(null); setComposer(""); }}>Clear Prepared Question</Button></div>}

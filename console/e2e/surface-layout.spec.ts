@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const envelope = (data: Record<string, unknown>) => ({ ok: true, data, errors: [], warnings: [], degraded: false });
-const routes = ["/", "/decision-workbench", "/portfolio", "/research", "/charts", "/monitors", "/agenda", "/retro", "/scorecards", "/operations", "/capabilities", "/lan-login"];
+const routes = ["/", "/instrument", "/decision-workbench", "/portfolio", "/research", "/charts", "/monitors", "/agenda", "/retro", "/scorecards", "/operations", "/capabilities", "/lan-login"];
 
 for (const theme of ["light", "dark"]) test(`all Console surfaces fit supported widths in ${theme} theme`, async ({ page }, testInfo) => {
   test.setTimeout(90_000);
@@ -24,7 +24,15 @@ for (const theme of ["light", "dark"]) test(`all Console surfaces fit supported 
       await expect(page.locator("h1").first()).toBeVisible();
       await expect(page.getByText("Loading local facts…", { exact: true })).toHaveCount(0);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      if (route !== "/lan-login") await expect(page.getByRole("button", { name: `${theme === "light" ? "Light" : "Dark"} Theme`, exact: true })).toHaveAttribute("aria-pressed", "true");
+      if (route !== "/lan-login") {
+        const themeButton = page.getByRole("button", { name: `${theme === "light" ? "Light" : "Dark"} Theme`, exact: true });
+        const appearance = page.getByRole("button", { name: "显示与动效" });
+        if (!await themeButton.isVisible()) {
+          await appearance.click();
+          await expect(themeButton).toHaveAttribute("aria-pressed", "true");
+          await appearance.click();
+        } else await expect(themeButton).toHaveAttribute("aria-pressed", "true");
+      }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (width > 1100 && route !== "/lan-login") {
         const openCopilot = page.getByRole("button", { name: "Open Copilot Panel", exact: true });
@@ -36,6 +44,8 @@ for (const theme of ["light", "dark"]) test(`all Console surfaces fit supported 
         expect((await handle.boundingBox())!.width).toBeLessThanOrEqual(16);
       }
       if (width === 1440 && route === "/portfolio") {
+        await expect(page.locator(".nav-label").first()).toBeVisible();
+        await page.getByRole("button", { name: "Close navigation panel", exact: true }).click();
         await expect(page.locator(".nav-label").first()).toBeHidden();
         await expect.poll(() => page.locator(".sidebar").evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(80);
         await page.getByRole("button", { name: "Open navigation panel", exact: true }).click();
@@ -46,7 +56,6 @@ for (const theme of ["light", "dark"]) test(`all Console surfaces fit supported 
         await expect.poll(async () => Number(await resize.getAttribute("aria-valuenow"))).toBeGreaterThan(originalWidth);
         await resize.press("ArrowRight");
         await expect.poll(async () => Number(await resize.getAttribute("aria-valuenow"))).toBe(originalWidth);
-        await page.getByRole("button", { name: "Close navigation panel", exact: true }).click();
       }
       if (width === 1440 && ["/portfolio", "/monitors", "/operations"].includes(route)) {
         await page.screenshot({ path: testInfo.outputPath(`${theme}-${width}-${route.slice(1)}.png`) });

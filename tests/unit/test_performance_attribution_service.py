@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import create_engine
+from portfolio_budget_fixtures import snapshot
+from sqlalchemy import create_engine, event
 
 from application.dto.account_transactions import TradeCycleQueryInput
 from application.dto.performance import PerformanceSeriesQueryInput
@@ -235,6 +236,7 @@ def test_durable_trade_cycle_projection_reuses_transactions_and_coverage(
     fixed_clock: object,
     secret_redactor: object,
 ) -> None:
+    fixed_clock.set(NOW)  # type: ignore[attr-defined]
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     activities = SqlAlchemyAccountTransactionRepository(engine)
@@ -305,6 +307,7 @@ def test_cycle_coverage_requires_each_provider_for_the_same_account_reference(
     fixed_clock: object,
     secret_redactor: object,
 ) -> None:
+    fixed_clock.set(NOW)  # type: ignore[attr-defined]
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     activities = SqlAlchemyAccountTransactionRepository(engine)
@@ -337,8 +340,28 @@ def test_cycle_coverage_requires_each_provider_for_the_same_account_reference(
     assert partial.data.coverage_status is AccountActivityCoverageStatus.INCOMPLETE
     assert "TRADE_CYCLE_COVERAGE_INCOMPLETE" in partial.data.warning_codes
 
+    moomoo = replace(receipt, provider=VendorId.MOOMOO)
+    midpoint = START + (NOW - START) / 2
+    after_gap = midpoint + timedelta(microseconds=1)
+    activities.append_coverage((
+        replace(moomoo, receipt_id="wrong_account", account_ref="elsewhere"),
+        replace(moomoo, receipt_id="dividends_only",
+                supported_kinds=(AccountTransactionKind.DIVIDEND,)),
+        replace(moomoo, receipt_id="unknown_unclassified",
+                supported_kinds=(AccountTransactionKind.TRADE,),
+                unavailable_kinds=(AccountTransactionKind.OTHER,)),
+        replace(moomoo, receipt_id="incomplete", status=AccountActivityCoverageStatus.INCOMPLETE,
+                gap_codes=("SYNTHETIC_GAP",)),
+        replace(moomoo, receipt_id="future_receipt", fetched_at=NOW + timedelta(seconds=1)),
+        replace(moomoo, receipt_id="retrieved_at_midpoint", fetched_at=midpoint),
+        replace(moomoo, receipt_id="later_segment", effective_start=after_gap),
+    ))
+    gap = coordinator.get_trade_cycles(request)
+    assert gap.ok and gap.data is not None
+    assert gap.data.coverage_status is AccountActivityCoverageStatus.INCOMPLETE
+
     activities.append_coverage((replace(
-        receipt, receipt_id="synthetic_moomoo_coverage", provider=VendorId.MOOMOO,
+        moomoo, receipt_id="bridge", effective_start=midpoint, effective_end=after_gap,
     ),))
     complete = coordinator.get_trade_cycles(request)
     assert complete.ok and complete.data is not None
@@ -490,4 +513,96 @@ def test_durable_performance_series_uses_net_assets_and_external_flows(
     assert series.input_activity_ids == ("in_period_sell", "deposit_1")
     (cycle,) = series.cycle_performance
     assert cycle.activity_ids == ("before_period_buy", "in_period_sell")
+    assert "TRADE_CYCLE_COVERAGE_INCOMPLETE" in {w.code for w in envelope.warnings}
+
+    activities.append_coverage((replace(
+        historical_receipt, receipt_id="pre_period", requested_start=START - timedelta(days=1),
+        effective_start=START - timedelta(days=1), effective_end=START,
+    ),))
+    complete = coordinator.get_performance_series(
+        PerformanceSeriesQueryInput(start=START, end=NOW, account_refs=("account_1",))
+    )
+    assert complete.ok and complete.data is not None
+    assert "TRADE_CYCLE_COVERAGE_INCOMPLETE" not in {w.code for w in complete.warnings}
+    cycles = coordinator.get_trade_cycles(
+        TradeCycleQueryInput(account_refs=("account_1",), start=START, end=NOW)
+    )
+    assert cycles.ok and cycles.data is not None
+    assert cycles.data.coverage_status is AccountActivityCoverageStatus.COMPLETE
+    all_accounts = PerformanceSeriesQueryInput(start=START, end=NOW)
+    with_ledger_only_account = coordinator.get_performance_series(all_accounts)
+    assert with_ledger_only_account.ok
+    assert "TRADE_CYCLE_COVERAGE_INCOMPLETE" in {w.code for w in with_ledger_only_account.warnings}
+    activities.append_coverage((replace(
+        historical_receipt, receipt_id="ledger_only_coverage", account_ref="unselected_account",
+    ),))
+    all_covered = coordinator.get_performance_series(all_accounts)
+    assert all_covered.ok
+    assert "TRADE_CYCLE_COVERAGE_INCOMPLETE" not in {w.code for w in all_covered.warnings}
     engine.dispose()
+
+
+def test_attribution_batches_scoped_valuations_and_keeps_two_cutoffs(
+    id_generator, secret_redactor,
+) -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    ledger = SqlAlchemyAccountTransactionRepository(engine)
+    snapshots = SqlAlchemyAccountSnapshotRepository(engine)
+    reader = AccountTransactionCoordinator(
+        {}, ledger, snapshots, SimpleNamespace(now=lambda: NOW), id_generator, secret_redactor,
+    )
+    end = NOW - timedelta(days=1)
+    tick = timedelta(microseconds=1)
+    east = timezone(timedelta(hours=8))
+    try:
+        for index in range(6):
+            seed = snapshot(
+                snapshot_id=f"old-{index}", account_ref=f"acct-{index}", positions=(),
+                account_as_of=(end - tick).astimezone(east), fetched_at=end,
+            )
+            snapshots.append_account(seed)
+            for name, at, fetched in (
+                ("corrected", end, NOW),
+                ("future-fact", end + tick, NOW),
+                ("future-observation", end, NOW + tick),
+            ):
+                snapshots.append_account(replace(
+                    seed, snapshot_id=f"{name}-{index}", account_as_of=at, fetched_at=fetched,
+                    cash=Decimal(len(name)),
+                ))
+        snapshots.append_account(replace(seed, snapshot_id="other", provider=VendorId.MOOMOO))
+        selects = []
+        event.listen(
+            engine, "before_cursor_execute",
+            lambda conn, cursor, sql, params, ctx, many: selects.append(1)
+            if sql.lstrip().upper().startswith("SELECT") else None,
+        )
+        query = PerformanceAttributionInput(start=START, end=end, providers=(VendorId.SCHWAB,))
+        single = reader.get_performance_attribution(
+            query.model_copy(update={"account_refs": ("acct-0",)})
+        ).data
+        assert single is not None and len(single.accounts) == 1
+        count = len(selects)
+        selects.clear()
+        all_accounts = reader.get_performance_attribution(query).data
+        assert all_accounts is not None and len(all_accounts.accounts) == 6
+        assert len(selects) == count
+        assert [a.snapshot_id for a in all_accounts.accounts] == [
+            f"corrected-{i}" for i in range(6)
+        ]
+        assert single.accounts[0] == all_accounts.accounts[0]
+
+        # A reused account reference cannot join a manual book to real transactions.
+        snapshots.append_account(replace(
+            seed, snapshot_id="manual", environment=AccountEnvironment.MANUAL,
+        ))
+        trade = _trade("sale", AccountTransactionSide.BUY, "1", "10", START)
+        ledger.append_many((replace(trade, account_ref=seed.account_ref),))
+        ambiguous = reader.get_performance_attribution(query).data
+        assert ambiguous is not None
+        assert ambiguous.accounts[-1].snapshot_id is None
+        assert ambiguous.accounts[-1].instruments[0].activity_ids == ("sale",)
+        assert "ATTRIBUTION_ACCOUNT_ENVIRONMENT_AMBIGUOUS" in ambiguous.warning_codes
+    finally:
+        engine.dispose()

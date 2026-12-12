@@ -18,7 +18,6 @@ from application.dto.account_transactions import (
     TradeCycleQueryInput,
 )
 from application.dto.behavior import BehaviorSummaryDTO, BehaviorSummaryQueryInput
-from application.dto.error_mapper import to_error_info, to_error_info_from_exception
 from application.dto.investment_process import FillCycleReviewDTO, ProcessActivityAnchor
 from application.dto.performance import (
     PerformanceSeriesCollectionDTO,
@@ -45,9 +44,10 @@ from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.ports.secret_redactor import SecretRedactor
 from application.ports.trade_cycle_override_repository import TradeCycleOverrideRepository
+from application.services._router_envelope_support import ToolResponses
 from application.services.account_cash_flow_coverage import (
     CASH_COVERAGE_WARNING,
-    RETURN_CASH_EVIDENCE_KINDS,
+    CYCLE_ACTIVITY_KINDS,
     RETURN_CASH_SCAN_KINDS,
     UNCLASSIFIED_CASH_WARNING,
     coverage_by_account,
@@ -55,7 +55,7 @@ from application.services.account_cash_flow_coverage import (
     covering_span,
 )
 from application.services.account_service import resolve_saved_accounts
-from application.services.fill_cycle_review import read_fill_cycle
+from application.services.fill_cycle_review import read_fill_cycle, verified_behavior_cycles
 from application.services.performance_attribution_calculator import (
     PerformanceAttributionCalculator,
 )
@@ -67,17 +67,16 @@ from application.services.performance_series_evidence import (
 )
 from application.services.trade_cycle_calculator import TradeCycleCalculator
 from domain.attribution.enums import AttributionStatus
-from domain.attribution.models import PerformanceAttribution, PositionBasisCheckpoint
+from domain.attribution.models import PositionBasisCheckpoint
 from domain.behavior.calculator import BehaviorSummaryCalculator
 from domain.common.enums import Freshness, SourceRole, VendorId
-from domain.common.errors import DataContractError, TradingPartnerError
+from domain.common.errors import DataContractError
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
 from domain.performance.daily_equity import DailyEquitySnapshot
 from domain.portfolio.combined_budget import require_distinct_real_accounts
 from domain.portfolio.enums import (
     AccountActivityCoverageStatus,
-    AccountTransactionKind,
     ActivityAnnotationStatus,
     TradeCycleClassification,
     TradeCycleQuality,
@@ -136,6 +135,14 @@ _ATTRIBUTION_WARNING_MESSAGES = {
     CASH_COVERAGE_WARNING: "Saved activity does not cover the full cash flow window.",
     UNCLASSIFIED_CASH_WARNING: "A saved cash or securities movement could not be classified.",
     "EXTERNAL_FLOW_VALUE_UNAVAILABLE": "A cash transfer is missing its recorded amount.",
+    "TRADE_PRICE_UNAVAILABLE": "Fill quantity retained. Price-dependent results may be missing.",
+    "OPEN_COST_BASIS_UNAVAILABLE": "The remaining position cost could not be verified.",
+    "DIVIDEND_ACTIVITY_AMOUNT_UNAVAILABLE": "A recorded dividend is missing its amount.",
+    "INTEREST_ACTIVITY_AMOUNT_UNAVAILABLE": "A recorded interest payment is missing its amount.",
+    "FEE_ACTIVITY_AMOUNT_UNAVAILABLE": "Known fees exclude charges with no recorded amount.",
+    "ATTRIBUTION_ACCOUNT_ENVIRONMENT_AMBIGUOUS": (
+        "Multiple environments share this broker account reference. Valuation withheld."
+    ),
     "ATTRIBUTION_INPUTS_UNAVAILABLE": (
         "No durable account activities or account snapshots matched the request."
     ),
@@ -204,6 +211,7 @@ _PERFORMANCE_SERIES_WARNING_MESSAGES = {
     "EXTERNAL_FLOW_CLASSIFICATION_UNVERIFIED": "A cash activity may be external to the account.",
     "TWR_CASH_FLOW_BOUNDARY_MISSING": "An external cash flow lacks an exact valuation boundary.",
     "XIRR_MULTIPLE_ROOTS": "MWR/XIRR has multiple roots and is not reported.",
+    "XIRR_NON_CONVERGENT": "A reliable annualized MWR/XIRR could not be resolved numerically.",
     "XIRR_NO_SIGN_CHANGE": "MWR/XIRR cannot be computed without a cash-flow sign change.",
 }
 
@@ -214,6 +222,27 @@ class _ReturnSeriesSources:
     snapshots: tuple[AccountSnapshot, ...]
     daily: tuple[DailyEquitySnapshot, ...] | None
     receipts: tuple[AccountActivityCoverageReceipt, ...]
+
+
+def _cycle_coverage_starts(
+    transactions: tuple[AccountTransaction, ...], start: datetime | None,
+) -> dict[tuple[VendorId, str], datetime]:
+    starts: dict[tuple[VendorId, str], datetime] = {}
+    for item in transactions:
+        key = (item.provider, item.account_ref)
+        starts[key] = min(starts.get(key, start or item.occurred_at), item.occurred_at)
+    return starts
+
+
+def _cycle_coverage_complete(
+    receipts: tuple[AccountActivityCoverageReceipt, ...],
+    starts: dict[tuple[VendorId, str], datetime], end: datetime, read_at: datetime,
+) -> bool:
+    eligible = coverage_by_account(receipts, read_at)
+    return bool(starts) and all(
+        covering_span(coverage_spans(eligible[key], CYCLE_ACTIVITY_KINDS), start, end) is not None
+        for key, start in starts.items()
+    )
 
 
 class AccountTransactionCoordinator:
@@ -236,7 +265,7 @@ class AccountTransactionCoordinator:
         self._snapshots = snapshots
         self._clock = clock
         self._ids = id_generator
-        self._redactor = secret_redactor
+        self._responses = ToolResponses(clock, id_generator, secret_redactor)
         self._research_uow_factory = research_uow_factory
         self._activity_annotations = activity_annotations
         self._trade_cycle_overrides = trade_cycle_overrides
@@ -359,8 +388,7 @@ class AccountTransactionCoordinator:
         *,
         transactions: tuple[AccountTransaction, ...] | None = None,
     ) -> ToolEnvelope[BehaviorSummaryDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        now = self._clock.now()
+        request_id, now = self._responses.begin()
         as_of = min(request.end, now) if request.end else now
         try:
             if transactions is None:
@@ -372,18 +400,7 @@ class AccountTransactionCoordinator:
                     end=as_of,
                     limit=None,
                 )
-            projection = self._trade_cycles.calculate(
-                transactions=transactions,
-                as_of=as_of,
-                coverage_status=AccountActivityCoverageStatus.INCOMPLETE,
-                limit=None,
-                coverage_warning_codes=("TRADE_CYCLE_COVERAGE_INCOMPLETE",),
-            )
-            annotations = (
-                self._cycle_annotations(projection, request, as_of=as_of)
-                if self._activity_annotations is not None else None
-            )
-            projection = self._classify_cycles(projection, latest=annotations)
+            effective, annotations = self._observed_history(transactions, request, as_of)
             decisions: tuple[DecisionRecord, ...] | None = None
             if self._research_uow_factory is not None:
                 try:
@@ -399,9 +416,11 @@ class AccountTransactionCoordinator:
                             )
                 except Exception:  # noqa: BLE001 - independent saved Cycle facts remain usable
                     decisions = None
-            effective = self._effective_cycles(projection, as_of=as_of)
             summary = self._behavior.calculate(
-                cycles=effective.effective_projection.cycles,
+                cycles=verified_behavior_cycles(
+                    self._repository, effective, transactions, as_of=as_of,
+                    instrument_filtered=bool(request.instrument_ids),
+                ),
                 decisions=decisions,
                 subject_ids=request.selected_subject_ids,
                 account_scope=bool(request.providers or request.account_refs),
@@ -437,18 +456,7 @@ class AccountTransactionCoordinator:
                 else (),
             )
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            return ToolEnvelope.failure(
-                request_id=request_id,
-                market=None,
-                as_of=now,
-                fetched_at=now,
-                errors=(error,),
-            )
+            return self._responses.failure(request_id, now, exc, fetched_at=now)
 
     async def reconcile_schwab_internal_cash(
         self, *, start: datetime, end: datetime, apply: bool = False,
@@ -480,8 +488,7 @@ class AccountTransactionCoordinator:
     async def get_transactions(
         self, request: AccountGetTransactionsInput
     ) -> ToolEnvelope[AccountTransactionsDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = request.end or self._clock.now()
+        request_id, as_of = self._responses.begin(request.end)
         try:
             selected = request.providers or tuple(self._providers)
             unavailable: list[VendorId] = []
@@ -612,18 +619,7 @@ class AccountTransactionCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            return ToolEnvelope.failure(
-                request_id=request_id,
-                market=None,
-                as_of=as_of,
-                fetched_at=self._clock.now(),
-                errors=(error,),
-            )
+            return self._responses.failure(request_id, as_of, exc)
 
     def list_durable_transactions(
         self, request: AccountGetTransactionsInput, *, complete_history: bool = False
@@ -684,8 +680,7 @@ class AccountTransactionCoordinator:
         self, request: AccountGetTransactionsInput, *, complete_history: bool,
         account_refs: tuple[str, ...] = (), instrument_ids: tuple[str, ...] = (),
     ) -> tuple[ToolEnvelope[AccountTransactionsDTO], tuple[AccountTransaction, ...] | None]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = request.end or self._clock.now()
+        request_id, as_of = self._responses.begin(request.end)
         try:
             values = self._repository.list(
                 providers=request.providers,
@@ -709,26 +704,14 @@ class AccountTransactionCoordinator:
             )
             return result, values
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            result = ToolEnvelope[AccountTransactionsDTO].failure(
-                request_id=request_id,
-                market=None,
-                as_of=as_of,
-                fetched_at=self._clock.now(),
-                errors=(error,),
-            )
+            result = self._responses.failure(request_id, as_of, exc)
             return result, None
 
     def get_coverage(
         self, request: AccountGetActivityCoverageInput
     ) -> ToolEnvelope[AccountActivityCoverageDTO]:
         """Read durable activity/snapshot coverage without contacting a broker."""
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        now = self._clock.now()
+        request_id, now = self._responses.begin()
         try:
             receipts = self._repository.list_coverage(
                 providers=request.providers,
@@ -776,137 +759,30 @@ class AccountTransactionCoordinator:
                 warnings=(warning,) if warning else (),
             )
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            return ToolEnvelope.failure(
-                request_id=request_id,
-                market=None,
-                as_of=now,
-                fetched_at=now,
-                errors=(error,),
-            )
+            return self._responses.failure(request_id, now, exc, fetched_at=now)
 
     def get_performance_attribution(
         self, request: PerformanceAttributionInput
     ) -> ToolEnvelope[PerformanceAttributionDTO]:
         """Calculate native-currency attribution from durable activities/snapshots."""
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        now = self._clock.now()
+        request_id, now = self._responses.begin()
         try:
             transactions = self._repository.list(
-                providers=request.providers,
-                start=None,
-                end=request.end,
-                limit=None,
+                providers=request.providers, account_refs=request.account_refs,
+                start=None, end=min(request.end, now), limit=None,
             )
             coverage = self._repository.list_coverage(
-                providers=request.providers,
-                account_refs=request.account_refs,
-                start=request.start,
-                end=request.end,
-                limit=None,
+                providers=request.providers, account_refs=request.account_refs,
+                start=request.start, end=request.end, limit=None,
             )
-            cash_coverage = coverage_by_account(coverage, now)
-            latest_snapshots = tuple(
-                item
-                for item in self._snapshots.latest_accounts()
-                if (not request.providers or item.provider in request.providers)
-                and (not request.account_refs or item.account_ref in request.account_refs)
+            latest = self._snapshots.latest_accounts(
+                providers=request.providers, account_refs=request.account_refs,
+                as_of=request.end, visible_through=now,
             )
-            account_keys = {
-                (item.provider, item.account_ref) for item in transactions
-            } | {(item.provider, item.account_ref) for item in latest_snapshots}
-            if request.account_refs:
-                account_keys = {
-                    item for item in account_keys if item[1] in request.account_refs
-                }
-            accounts = []
-            all_warnings: set[str] = set()
-            epoch = datetime.min.replace(tzinfo=UTC)
-            for provider, account_ref in sorted(
-                account_keys, key=lambda item: (item[0].value, item[1])
-            ):
-                history = self._snapshots.list_account_history(
-                    account_ref=account_ref,
-                    start=epoch,
-                    end=request.end,
-                )
-                snapshot = next(
-                    (
-                        item
-                        for item in reversed(history)
-                        if item.provider is provider
-                    ),
-                    None,
-                )
-                account_transactions = tuple(
-                    item
-                    for item in transactions
-                    if item.provider is provider and item.account_ref == account_ref
-                )
-                receipts = tuple(
-                    item
-                    for item in coverage
-                    if item.provider is provider and item.account_ref == account_ref
-                )
-                covering = next(
-                    (
-                        item
-                        for item in receipts
-                        if item.effective_start <= request.start
-                        and item.effective_end >= request.end
-                    ),
-                    None,
-                )
-                coverage_warnings: set[str] = set()
-                if covering is None:
-                    coverage_warnings.add("ATTRIBUTION_COVERAGE_UNAVAILABLE")
-                elif covering.status is AccountActivityCoverageStatus.INCOMPLETE:
-                    coverage_warnings.add("ATTRIBUTION_COVERAGE_INCOMPLETE")
-                    coverage_warnings.update(covering.gap_codes)
-                cash_spans = coverage_spans(
-                    cash_coverage[provider, account_ref], RETURN_CASH_EVIDENCE_KINDS,
-                )
-                if covering_span(cash_spans, request.start, request.end) is None:
-                    coverage_warnings.add(CASH_COVERAGE_WARNING)
-                if snapshot is None:
-                    coverage_warnings.add("VALUATION_SNAPSHOT_UNAVAILABLE")
-                currencies = {item.currency for item in account_transactions}
-                if snapshot is not None:
-                    currencies.add(snapshot.base_currency)
-                    currencies.update(item.currency for item in snapshot.positions)
-                for currency in sorted(currencies):
-                    account_result = self._attribution.calculate_account(
-                        account_ref=account_ref,
-                        provider=provider,
-                        currency=currency,
-                        transactions=account_transactions,
-                        snapshot=snapshot,
-                        start=request.start,
-                        end=request.end,
-                        method=request.cost_basis_method,
-                        opening_history_verified=False,
-                        coverage_warning_codes=tuple(sorted(coverage_warnings)),
-                    )
-                    accounts.append(account_result)
-                    all_warnings.update(account_result.warning_codes)
-            if not accounts:
-                all_warnings.add("ATTRIBUTION_INPUTS_UNAVAILABLE")
-            status = (
-                AttributionStatus.INCOMPLETE
-                if all_warnings
-                else AttributionStatus.COMPLETE
-            )
-            attribution = PerformanceAttribution(
-                start=request.start,
-                end=request.end,
-                cost_basis_method=request.cost_basis_method,
-                accounts=tuple(accounts),
-                status=status,
-                warning_codes=tuple(sorted(all_warnings)),
+            attribution = self._attribution.calculate(
+                transactions=transactions, snapshots=latest, coverage=coverage,
+                start=request.start, end=request.end, observed_by=now,
+                method=request.cost_basis_method,
             )
             warnings = tuple(
                 WarningInfo(
@@ -926,22 +802,11 @@ class AccountTransactionCoordinator:
                 freshness=Freshness.UNKNOWN,
                 sources=(),
                 data=PerformanceAttributionDTO.from_domain(attribution),
-                degraded=status is AttributionStatus.INCOMPLETE,
+                degraded=attribution.status is AttributionStatus.INCOMPLETE,
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            return ToolEnvelope.failure(
-                request_id=request_id,
-                market=None,
-                as_of=request.end,
-                fetched_at=now,
-                errors=(error,),
-            )
+            return self._responses.failure(request_id, request.end, exc, fetched_at=now)
 
     def review_fill_cycle(self, anchor: ProcessActivityAnchor) -> FillCycleReviewDTO:
         now = self._clock.now()
@@ -970,27 +835,14 @@ class AccountTransactionCoordinator:
                 end=request.end,
                 limit=None,
             )
-        earliest_by_account: dict[tuple[VendorId, str], datetime] = {}
-        for item in transactions:
-            key = (item.provider, item.account_ref)
-            boundary = min(request.start, item.occurred_at) if request.start else item.occurred_at
-            earliest_by_account[key] = min(earliest_by_account.get(key, boundary), boundary)
+        now = self._clock.now()
+        read_at = min(revision_cutoff, now) if revision_cutoff is not None else now
+        earliest_by_account = _cycle_coverage_starts(transactions, request.start)
         coverage = self._repository.list_coverage(
             account_keys=tuple(sorted(earliest_by_account)),
-            limit=500,
-        )
-        covered = set()
-        for receipt in coverage:
-            key = (receipt.provider, receipt.account_ref)
-            earliest = earliest_by_account.get(key)
-            if (
-                earliest is not None
-                and receipt.status is AccountActivityCoverageStatus.COMPLETE
-                and receipt.effective_start <= earliest
-                and receipt.effective_end >= as_of
-            ):
-                covered.add(key)
-        coverage_complete = bool(earliest_by_account) and earliest_by_account.keys() <= covered
+            start=min(earliest_by_account.values()), end=as_of, limit=None,
+        ) if earliest_by_account else ()
+        coverage_complete = _cycle_coverage_complete(coverage, earliest_by_account, as_of, read_at)
         coverage_status = (
             AccountActivityCoverageStatus.COMPLETE
             if coverage_complete
@@ -1005,12 +857,38 @@ class AccountTransactionCoordinator:
             limit=None if complete_history else request.limit,
             coverage_warning_codes=coverage_warnings,
         )
-        now = self._clock.now()
-        read_at = min(revision_cutoff, now) if revision_cutoff is not None else now
         latest = self._cycle_annotations(projection, request, as_of=read_at)
         return self._effective_cycles(
             self._classify_cycles(projection, latest=latest), as_of=read_at
         )
+
+    def activity_cycles(
+        self, transactions: tuple[AccountTransaction, ...], end: datetime,
+    ) -> TradeCycleOverrideProjection:
+        """Reconstruct all lots through the review cutoff, including older openings."""
+        projection, _ = self._observed_history(transactions, TradeCycleQueryInput(end=end), end)
+        return projection
+
+    def _observed_history(
+        self, transactions: tuple[AccountTransaction, ...],
+        request: BehaviorSummaryQueryInput | TradeCycleQueryInput, cutoff: datetime,
+    ) -> tuple[TradeCycleOverrideProjection, tuple[ActivityAnnotation, ...] | None]:
+        """Rebuild lots, classifications and manual changes at one cutoff.
+
+        Both readers verify receipts per cycle separately. A coverage gap must
+        not erase observed trades. Missing annotations differ from an empty history.
+        """
+        projection = self._trade_cycles.calculate(
+            transactions=transactions, as_of=cutoff, limit=None, incremental=True,
+            coverage_status=AccountActivityCoverageStatus.INCOMPLETE,
+            coverage_warning_codes=("TRADE_CYCLE_COVERAGE_INCOMPLETE",),
+        )
+        annotations = (
+            self._cycle_annotations(projection, request, as_of=cutoff)
+            if self._activity_annotations is not None else None
+        )
+        classified = self._classify_cycles(projection, latest=annotations)
+        return self._effective_cycles(classified, as_of=cutoff), annotations
 
     def get_trade_cycles(
         self, request: TradeCycleQueryInput, *, complete_history: bool = False
@@ -1026,8 +904,7 @@ class AccountTransactionCoordinator:
         transactions: tuple[AccountTransaction, ...] | None = None,
         revision_cutoff: datetime | None = None,
     ) -> ToolEnvelope[TradeCycleProjectionDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = request.end or self._clock.now()
+        request_id, as_of = self._responses.begin(request.end)
         try:
             override_projection = self._read_effective_cycles(
                 request, as_of=as_of, complete_history=complete_history, transactions=transactions,
@@ -1072,18 +949,7 @@ class AccountTransactionCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            return ToolEnvelope.failure(
-                request_id=request_id,
-                market=None,
-                as_of=as_of,
-                fetched_at=self._clock.now(),
-                errors=(error,),
-            )
+            return self._responses.failure(request_id, as_of, exc)
 
     def project_trade_cycles_for_override(
         self, request: TradeCycleQueryInput
@@ -1176,7 +1042,10 @@ class AccountTransactionCoordinator:
             result["reference_currency"] = target
         return CombinedReturnBasis(result, basis.valuations)
 
-    def _return_series_sources(self, request: PerformanceSeriesQueryInput) -> _ReturnSeriesSources:
+    def _return_series_sources(
+        self, request: PerformanceSeriesQueryInput, *,
+        cycle_starts: dict[tuple[VendorId, str], datetime] | None = None,
+    ) -> _ReturnSeriesSources:
         latest = tuple(
             item
             for item in self._snapshots.latest_accounts()
@@ -1203,19 +1072,19 @@ class AccountTransactionCoordinator:
                 include_superseded=True,
             )
         )
+        receipt_keys = tuple(sorted(set(account_keys).union(cycle_starts or ())))
         receipts = (
             self._repository.list_coverage(
-                providers=request.providers,
-                account_refs=account_refs,
+                account_keys=receipt_keys,
                 limit=None,
-                start=request.start,
+                start=min(cycle_starts.values()) if cycle_starts else request.start,
                 end=request.end,
             )
-            if account_refs
+            if receipt_keys
             else ()
         )
         return _ReturnSeriesSources(
-            identities=account_keys,
+            identities=receipt_keys,
             snapshots=snapshots,
             daily=daily,
             receipts=receipts,
@@ -1250,7 +1119,6 @@ class AccountTransactionCoordinator:
 
         request_id = self._ids.new(EntityIdPrefix.REQ)
         try:
-            sources = self._return_series_sources(request)
             cycle_transactions = self._repository.list(
                 providers=request.providers,
                 account_refs=request.account_refs,
@@ -1258,23 +1126,16 @@ class AccountTransactionCoordinator:
                 end=request.end,
                 limit=None,
             )
+            cycle_starts = _cycle_coverage_starts(cycle_transactions, request.start)
+            sources = self._return_series_sources(request, cycle_starts=cycle_starts)
             transactions = tuple(
                 item for item in cycle_transactions if item.occurred_at >= request.start
             )
             now = self._clock.now()
-            coverage_complete = bool(sources.identities) and all(
-                any(
-                    r.provider is provider
-                    and r.account_ref == ref
-                    and r.status is AccountActivityCoverageStatus.COMPLETE
-                    and not r.gap_codes
-                    and AccountTransactionKind.TRADE in r.supported_kinds
-                    and r.effective_start <= request.start
-                    and r.effective_end >= request.end
-                    and r.fetched_at <= now
-                    for r in sources.receipts
-                )
-                for provider, ref in sources.identities
+            coverage_complete = _cycle_coverage_complete(
+                sources.receipts,
+                {key: cycle_starts.get(key, request.start) for key in sources.identities},
+                request.end, now,
             )
             cycle_projection = self._trade_cycles.calculate(
                 transactions=cycle_transactions,
@@ -1329,15 +1190,4 @@ class AccountTransactionCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            error = (
-                to_error_info(exc, self._redactor)
-                if isinstance(exc, TradingPartnerError)
-                else to_error_info_from_exception(exc, self._redactor)
-            )
-            return ToolEnvelope.failure(
-                request_id=request_id,
-                market=None,
-                as_of=request.end,
-                fetched_at=self._clock.now(),
-                errors=(error,),
-            )
+            return self._responses.failure(request_id, request.end, exc)

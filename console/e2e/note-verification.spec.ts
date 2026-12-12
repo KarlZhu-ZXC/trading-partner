@@ -78,8 +78,8 @@ async function open(page: Page) {
 test("a pinned revision has exactly one comparison through both the Notes handoff and a direct reload", async ({ page }) => {
   const api = await mock(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
-  await page.getByRole("link", { name: "Review This Note in Journal", exact: true }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+  await page.getByRole("link", { name: "在日志中复盘", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`note_revision_id=${REVISION}#notes`));
   for (const reload of [false, true]) {
     if (reload) await page.reload();
@@ -114,7 +114,7 @@ test("one comparison keeps cited note, Thesis and paged broker facts together wi
   await expect(accounts.getByRole("article").nth(0)).toContainText("SCHWAB · Shared Reference");
   await expect(accounts.getByRole("article").nth(1)).toContainText("FUTU · Shared Reference");
   await expect(accounts.getByRole("article").nth(1)).toContainText("HKD");
-  await accounts.getByRole("button", { name: "More Trades and Holdings" }).click();
+  await accounts.getByRole("button", { name: "更多持仓与流水" }).click();
   await expect(accounts).toContainText("101.50");
   await expect(accounts).not.toContainText("FUTU · Shared Reference");
   expect(api.writes).toEqual([]);
@@ -141,7 +141,7 @@ test("explicit Subject selection ignores a late response from the previously sel
     await open(page);
     await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
     expect(api.reads.some(path => path.startsWith("/api/research?"))).toBe(false);
-    const selector = page.getByLabel("Research Subject for This Note", { exact: true });
+    const selector = page.getByLabel("本篇笔记的研究档案", { exact: true });
     await selector.selectOption(SUBJECT);
     await expect.poll(() => api.reads.some(path => path.includes(`subject_id=${SUBJECT}`) && path.startsWith("/api/research?"))).toBe(true);
     await selector.selectOption(OTHER);
@@ -161,15 +161,15 @@ test("a failed account page preserves verified facts and retries the same cursor
   await expect(comparison).toContainText("Current judgment could not be verified");
   await expect(comparison).not.toContainText("Tactical momentum only.");
   const accounts = comparison.getByRole("region", { name: "Saved Trades and Holdings" });
-  await accounts.getByRole("button", { name: "More Trades and Holdings" }).click();
-  await expect(accounts).toContainText("Showing the last verified account page.");
+  await accounts.getByRole("button", { name: "更多持仓与流水" }).click();
+  await expect(accounts).toContainText("保留上一次已核实的记录。");
   await expect(accounts.getByRole("article")).toHaveCount(2);
   await expect(accounts).not.toContainText("101.50");
   await expect(comparison.getByRole("article", { name: "Viewpoint 1" })).toContainText("Bought on improving margins.");
   api.recover();
   await comparison.getByRole("button", { name: "Reload Current Thesis" }).click();
   await expect(comparison).toContainText("Wait for sustained margin improvement.");
-  await accounts.getByRole("button", { name: "Retry Account Page" }).click();
+  await accounts.getByRole("button", { name: "重新读取账户记录" }).click();
   await expect(accounts).toContainText("101.50");
   expect(api.reads.filter(path => path.startsWith(`/api/note-desk/${REVISION}?`))
     .map(path => new URL(path, "http://localhost").searchParams.get("context_cursor")))
@@ -182,7 +182,7 @@ test("account facts from a different note revision never enter the comparison", 
   await open(page);
   await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
   const accounts = page.getByRole("region", { name: "Saved Trades and Holdings" });
-  await expect(accounts.getByRole("button", { name: "Retry Account Page" })).toBeVisible();
+  await expect(accounts.getByRole("button", { name: "重新读取账户记录" })).toBeVisible();
   await expect(accounts.getByRole("article")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Current Thesis Comparison" })).toContainText("Wait for sustained margin improvement.");
   expect(api.writes).toEqual([]);

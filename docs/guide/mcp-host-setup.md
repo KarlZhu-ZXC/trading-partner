@@ -10,7 +10,7 @@ Install the tagged core package with [uv](https://docs.astral.sh/uv/concepts/too
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.10.1"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.11.0"
 trading-partner-init --json
 ```
 
@@ -158,6 +158,15 @@ uv tool uninstall trading-partner
 Back up or remove the `runtime_home` printed by `trading-partner-init --json`
 separately. Never delete it as part of an automated tool upgrade.
 
+## Codex project entry
+
+The repository's [Codex configuration](../../.codex/config.toml) delegates to
+[`scripts/project_mcp.py`](../../scripts/project_mcp.py). On a Mac with the
+[daily runtime](../operations/local-console-and-maintenance.md#将服务和定时任务绑定到同一版本),
+new MCP sessions use the selected release. If a selection exists but the
+launcher is missing, repair the installation. A checkout without a local
+selection or launcher uses the source command below.
+
 ## Source-checkout alternative
 
 Contributors and users of the optional local Console can keep the repository-based
@@ -179,5 +188,6 @@ workflow. The command must use an absolute checkout path:
 }
 ```
 
-The source process reads only the project-root `.env`. Editing code or `.env` does
-not update an already running MCP process; reload or restart the host once.
+The direct source command uses the checkout configuration. Verify its database
+before initializing a new development environment. Restart the host after changing
+code or configuration.

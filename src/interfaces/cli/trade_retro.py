@@ -105,6 +105,15 @@ async def run(argv: list[str] | None = None) -> int:
         if command == "run":
             item.add_argument("--no-llm", action="store_true")
             item.add_argument("--export-obsidian", action="store_true")
+    activity = subparsers.add_parser(
+        "activity", help="Read saved trading actions without a broker refresh or model call.",
+    )
+    activity.add_argument("--through", type=date.fromisoformat, help="Inclusive New York date")
+    activity.add_argument("--days", type=int, default=7)
+    activity.add_argument(
+        "--summary", action="store_true",
+        help="Only emit counts, comparisons, source limitations and reading prompts.",
+    )
     history = subparsers.add_parser("history")
     history.add_argument("--run-id")
     history.add_argument("--limit", type=int, default=20)
@@ -133,6 +142,18 @@ async def run(argv: list[str] | None = None) -> int:
 
     async with application_container() as container:
             envelope: ToolEnvelope[Any]
+            if args.command == "activity":
+                try:
+                    review = container.services.activity_review.read(
+                        through=args.through, days=args.days,
+                    )
+                except Exception:
+                    print(json.dumps({"ok": False, "error": "ACTIVITY_REVIEW_UNAVAILABLE"}))
+                    return 1
+                if args.summary:
+                    review = container.services.activity_review.summary(review)
+                print(json.dumps({"ok": True, "data": review}, ensure_ascii=False, default=str))
+                return 0
             if args.command == "history":
                 envelope = container.services.trade_retro.history(
                     TradeRetroHistoryInput(run_id=args.run_id, limit=args.limit)
@@ -157,6 +178,11 @@ async def run(argv: list[str] | None = None) -> int:
                 rerun_key = args.idempotency_key.strip() if args.idempotency_key else None
                 if args.idempotency_key is not None and not rerun_key:
                     parser.error("--idempotency-key must not be blank")
+                prior_start = review_start - timedelta(days=7)
+                prior_end = review_end - timedelta(days=7)
+                prior_status = container.services.trade_retro.scheduled_run_status(
+                    _week_key("retro-run", prior_start), prior_start, prior_end,
+                )
                 run_key = rerun_key or _week_key("retro-run", review_start)
                 run_envelope = await container.services.trade_retro.run(
                     start=review_start,
@@ -234,6 +260,10 @@ async def run(argv: list[str] | None = None) -> int:
                     json.dumps(
                         {
                             "ok": ok,
+                            "previous_scheduled_run": {
+                                **_week_window_payload(prior_start, prior_end),
+                                "status": prior_status,
+                            },
                             "schedule": {
                                 "review": _week_window_payload(review_start, review_end),
                                 "next_snapshot": _week_window_payload(

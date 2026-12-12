@@ -103,7 +103,7 @@ export function PriorReviewActions({ subject, instrument, target = "decision", d
   }, [subject, instrument, attempt]);
   if (!subject || !instrument) return null;
   return <section aria-label="Prior Review Actions" className="journal-capture-wide">
-    <Button disabled={locked || busy} onClick={() => setAttempt(value => value + 1)}>{busy ? "Reading Prior Reviews…" : attempt ? "Reload Prior Review Actions" : "Find Prior Review Actions"}</Button>
+    <Button disabled={locked || busy} onClick={() => setAttempt(value => value + 1)}>{busy ? "正在读取以往复查…" : attempt ? "重新读取复查行动" : "查找以往复查行动"}</Button>
     {failed && <ErrorNote>Prior review actions could not be verified. {result
       ? "The previous read is available for review. Reload before adding another action."
       : "You can continue editing."}</ErrorNote>}

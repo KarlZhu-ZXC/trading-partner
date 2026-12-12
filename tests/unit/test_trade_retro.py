@@ -74,6 +74,10 @@ class _CliRetroService:
     def __init__(self) -> None:
         self.calls: list[tuple[str, Any]] = []
 
+    def scheduled_run_status(self, key: str, start: datetime, end: datetime) -> str:
+        assert key.startswith("retro-run-") and (end - start).days == 5
+        return "MISSING"
+
     def history(self, request: TradeRetroHistoryInput) -> _CliEnvelope:
         self.calls.append(("history", request))
         return _CliEnvelope()
@@ -196,6 +200,8 @@ async def test_trade_retro_weekly_runs_exports_and_prepares_next_window(
     assert [name for name, _ in service.calls] == ["run", "export", "prepare"]
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
+    assert payload["previous_scheduled_run"]["status"] == "MISSING"
+    assert payload["previous_scheduled_run"]["week_label"] == "2026-W31"
     assert payload["export"]["ok"] is True
     assert payload["behavior_review"]["status"] == "COMPLETE"
     assert payload["schedule"] == {

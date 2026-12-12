@@ -42,7 +42,7 @@ export function ReferenceAccountReturns({ series, window, percent }: {
     return left < right ? -1 : left > right ? 1 : 0;
   }) : [];
   const rates = new Map(result?.rates.map(r => [r.version, r]));
-  const ratio = (n: string | null) => n === null ? "无法计算" : `${percent(n)}%`;
+  const ratio = (n: string | null) => n === null ? "无法计算" : percent(n);
   return <Disclosure title="按历史参考汇率复盘" variant="compact">
     <FormField label="收益显示币种" required><Select required value={target} onChange={e => {
       active.current?.abort(); setTarget(e.target.value); setResult(null); setError(false); setLoading(false); setOffset(0);

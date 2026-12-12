@@ -1,5 +1,4 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-
 const CONVERSATION_ID = "agent_conversation_e2e";
 const TURN_ID = "agent_turn_e2e";
 
@@ -679,4 +678,24 @@ test("Research malformed field remains original prose", async ({ page }) => {
   await page.getByRole("button", { name: "Send Message", exact: true }).click();
   await expect(page.getByText("原文〔result/last: 100 · unknown=USD〕保留。", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: /Research Evidence/ })).toHaveCount(0);
+});
+test("the rail offers only the visible instrument and never inserts it or starts a turn by itself", async ({ page }) => {
+  await mockConsoleApi(page);
+  const sent: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().includes("/agent/")) sent.push(request.url());
+  });
+  await page.route("**/api/console/api/workspace/read", route => route.fulfill({ json: { data: {
+    instrument_id: "equity:US:SYN", holdings: [], unavailable: [], as_of: "2026-11-04T10:00:00Z",
+    groups: { note: { items: [{ kind: "note", ref: "revision_1", title: "Synthetic private title", instrument_id: "equity:US:SYN", status: "FULL", at: "2026-11-01T10:00:00Z" }], offset: 0, next: null } },
+  } } }));
+  await page.goto("/instrument?instrument_id=equity%3AUS%3ASYN&agent=open");
+  await expect(page.getByText("Synthetic private title")).toBeVisible();
+  const editor = page.getByLabel("Message Copilot");
+  await expect(editor).toHaveValue("");
+  const insert = page.getByRole("button", { name: /插入标的 · equity:US:SYN/ });
+  await insert.click();
+  await expect(editor).toHaveValue("equity:US:SYN ");
+  await expect(insert).toHaveCount(0);
+  expect(sent).toEqual([]);
 });

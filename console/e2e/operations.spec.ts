@@ -1,5 +1,28 @@
 import { expect, test } from "@playwright/test";
 
+test("health summary distinguishes missing scheduler reads from successful recovery", async ({ page }) => {
+  const writes: string[] = [];
+  await page.route("**/api/console/**", route => {
+    if (route.request().method() !== "GET") writes.push(route.request().method());
+    return route.fulfill({ json: new URL(route.request().url()).pathname.endsWith("/operations") ? {
+      runtime_identity: { python_source_changed_since_start: true, schema_compatible: false },
+      health: { ok: true, data: { data_quality: { account_snapshots: [{ age_seconds: 7200 }],
+        issues: [{ code: "STALE_FACTS", scope: "monitor", automatic_recovery_expected: true }] } } },
+      unavailable: ["monitor_read"], notifications: { configured: true, dead_letter: 2 },
+    } : {} });
+  });
+  await page.goto("/operations");
+  await expect(page.getByText(/启动后源码已变动/)).toBeVisible();
+  await expect(page.getByText("迁移版本不匹配")).toBeVisible();
+  await expect(page.getByText("最旧快照 120 分钟前")).toBeVisible();
+  await expect(page.getByText(/投递失败待处理 2 条/)).toBeVisible();
+  await expect(page.getByText("Monitor status unavailable.")).toBeVisible();
+  await expect(page.getByText("READY", { exact: true })).toHaveCount(0);
+  await page.getByText("查看异常和恢复依据").click();
+  await expect(page.getByText(/预计自动恢复，仍需后续回执/)).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test("Operations refreshes current Schwab health independently of the last successful flow", async ({ page }) => {
   let requiresReauthorization = true;
   const writes: string[] = [];

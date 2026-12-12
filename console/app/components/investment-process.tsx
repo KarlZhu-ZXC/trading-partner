@@ -273,21 +273,33 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
   );
   const [window, setWindow] = useState<ReplayWindow>("followup");
   const [sourceRevision, setSourceRevision] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0);
+  const [selectedPage, setSelectedPage] = useState<{ detail: ProcessDetail; decisionId: string; offset: number } | null>(null);
   const decision = detail.decisions.find(row => row.decision_id === chosen) ?? null;
   const decisionId = decision?.decision_id ?? "";
   const selectionUnavailable = Boolean(chosen && !decision);
   const needsChoice = !decision && (detail.decisions.length > 0 || selectionUnavailable);
   const activities = needsChoice ? [] : processActivityRows(detail, decisionId);
+  const anchorKey = processAnchorKey(detail.anchor);
+  const anchorIndex = detail.anchor.kind === "activity"
+    ? activities.findIndex(row => processAnchorKey(row.identity) === anchorKey) : 0;
+  const offset = selectedPage?.detail === detail && selectedPage.decisionId === decisionId
+    ? selectedPage.offset : Math.floor(Math.max(0, anchorIndex) / 6) * 6;
   const cutoffOnly = Boolean(decision && window === "cutoff");
   const sourceNote = detail.note;
   const note = !cutoffOnly || (sourceNote && withinCutoff(sourceNote.observed_at, decision?.decided_at)
     && (sourceNote.source_timestamp == null || withinCutoff(sourceNote.source_timestamp, decision?.decided_at))) ? sourceNote : null;
-  const observed = historicalTime(note?.observed_at), decided = historicalTime(decision?.decided_at);
+  const observed = historicalTime(sourceNote?.observed_at), decided = historicalTime(decision?.decided_at);
+  const sourceTime = historicalTime(sourceNote?.source_timestamp);
+  const timingReason = !sourceNote || decided === null ? null
+    : observed === null ? "The system observation time could not be verified."
+    : observed > decided ? "The system first observed this note version after the Decision time."
+    : sourceNote.source_timestamp == null ? "Source time was not recorded. Eligibility uses the system observation time."
+    : sourceTime === null ? "The original source time could not be verified."
+    : sourceTime > decided ? "The original source time is later than the Decision time."
+    : null;
   const sourceOpen = Boolean(note && sourceRevision === note.note_revision_id);
   const reviews = detail.reviews.filter(row => Boolean(decisionId) && listOf<string>(row, "decision_ids").includes(decisionId));
   const incomplete = Object.values(detail.coverage).some(value => ["PARTIAL", "UNAVAILABLE"].includes(value));
-  useEffect(() => { setOffset(0); }, [decisionId, detail]);
   return <>
     <p className={styles.meta}>{cutoffOnly ? `Records available by ${formatDate(decision?.decided_at)}` : <>Read {formatDate(detail.generated_at)} · {incomplete ? "Some sources are incomplete or unavailable" : "Saved relationships loaded"}</>}</p>
     {decision && <FormField label="Replay Period"><Select value={window} onChange={event => { setSourceRevision(null); setWindow(event.target.value as ReplayWindow); }}>
@@ -298,7 +310,7 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
       {note ? <>
         <strong>{text(note.title)}</strong>
         <p>Version {text(note.version)} · Observed {formatDate(note.observed_at)} · Source {formatDate(note.source_timestamp)} · <Badge value={text(note.coverage)} /></p>
-        {observed !== null && decided !== null && observed > decided && <p>The system first observed this note version after the Decision time.</p>}
+        {decision && <small>Decision {decision.decided_at} · Observed {text(note.observed_at)} · Source {text(note.source_timestamp, "Unavailable")}</small>}
         <small>{text(note.note_revision_id)}</small>
         <ActionGroup className={styles.actions}>
           <Button wrap aria-expanded={sourceOpen} onClick={() => setSourceRevision(sourceOpen ? null : text(note.note_revision_id))}>
@@ -312,6 +324,7 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
           key={`conclusions-${text(note.note_revision_id)}-${cutoffOnly ? decision?.decision_id : "followup"}`}
           revision={text(note.note_revision_id)} cutoff={cutoffOnly ? decision ?? null : null} />}
       </> : <Empty>{cutoffOnly ? "No linked note version could be verified by this cutoff." : detail.coverage.note === "UNAVAILABLE" ? "The exact linked note is unavailable. Other saved records remain visible." : "No exact source-note link is recorded for this activity."}</Empty>}
+      {timingReason && <p>{timingReason}</p>}
     </section>
     {(detail.decisions.length > 1 || (needsChoice && detail.decisions.length > 0)) && <FormField label="Saved Decision" required><Select required value={decisionId} onChange={event => { setChosen(event.target.value); setWindow("followup"); setSourceRevision(null); }}>
       <option value="">Choose one recorded Decision</option>
@@ -339,6 +352,7 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
           ? <BrokerExecutionTime anchor={row.identity} fill={tx} marketConfigured={row.market_quote_configured === true} />
           : null;
         return <article className={styles.activity} key={processAnchorKey(row.identity)}>
+          {detail.anchor.kind === "activity" && processAnchorKey(row.identity) === anchorKey && <strong>Selected Fill</strong>}
           <DescriptionList columns={2} items={[
             { label: "Account / Provider", value: `${accountLabel(row.identity)} · ${row.identity.provider}` },
             { label: "Exact Activity", value: row.identity.provider_transaction_id },
@@ -379,7 +393,7 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
           {tx && !cutoffOnly && <FillCycleReview fill={tx} />}
         </article>;
       })}
-      {activities.length > 6 && <Paginator offset={offset} step={6} hasMore={offset + 6 < activities.length} onOffsetChange={setOffset} summary={<span>{offset + 1}–{Math.min(offset + 6, activities.length)} of {activities.length} linked activities</span>} />}
+      {activities.length > 6 && <Paginator offset={offset} step={6} hasMore={offset + 6 < activities.length} onOffsetChange={offset => setSelectedPage({ detail, decisionId, offset })} summary={<span>{offset + 1}–{Math.min(offset + 6, activities.length)} of {activities.length} linked activities</span>} />}
     </section>
     <section aria-label="Related Period Reviews" data-reading-section="reviews" className={styles.section}>
       <h3>Period Reviews &amp; Follow-Up</h3>

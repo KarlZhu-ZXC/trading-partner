@@ -14,6 +14,7 @@ from test_cycle_excursions import ENTRY, NOW, bar, session_opens, trade
 from test_trade_cycle_overrides import _revision
 
 from application.dto.account_transactions import CycleExcursionQuery
+from application.dto.behavior import BehaviorSummaryQueryInput
 from application.dto.investment_process import ProcessActivityAnchor
 from application.ports.market_session_calendar import MarketSession
 from application.services.account_transaction_coordinator import AccountTransactionCoordinator
@@ -109,6 +110,28 @@ def anchor(fill=BUY):
         account_ref=fill.account_ref,
         provider_transaction_id=fill.provider_transaction_id,
     )
+
+
+@pytest.mark.parametrize("continuous", [True, False])
+def test_behavior_net_eligibility_matches_exact_review_without_losing_activity(continuous):
+    receipts = [receipt("early", ENTRY, ADD.occurred_at)]
+    if continuous:
+        receipts.append(receipt("late", ADD.occurred_at, SELL.occurred_at))
+    svc, engine = setup((BUY, ADD, SELL), tuple(receipts))
+    try:
+        reviewed = svc.review_fill_cycle(anchor())
+        for instruments in ((), (BUY.instrument_id,)):
+            query = BehaviorSummaryQueryInput(instrument_ids=instruments)
+            summary = svc.get_behavior_summary(query)
+            assert summary.ok and summary.data is not None
+            assert summary.data.closed_active_trade_cycles.numerator == 1
+            assert summary.data.win_rate.denominator == int(continuous)
+            assert (reviewed.net_realized_pnl is not None) == continuous
+            if not continuous:
+                reasons = summary.data.win_rate.exclusion_reasons
+                assert "CYCLE_FEE_RECEIPT_COVERAGE_MISSING" in reasons
+    finally:
+        engine.dispose()
 
 
 def test_original_member_fee_adjusted_return_and_two_contiguous_source_receipts():

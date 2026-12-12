@@ -5,7 +5,7 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -123,13 +123,17 @@ def _cache(
     )
 
 
-def _remote_editor_html(body: str = "远程完整正文") -> bytes:
+def _remote_editor_html(
+    body: str = "远程完整正文", *, feed_id: str = "117156244357125",
+    timestamp: int | None = None,
+) -> bytes:
     state = {
         "editor": {
             "params": {
-                "fid": "117156244357125",
+                "fid": feed_id,
                 "feedData": {
                     "feed_title": "AFRM",
+                    "timestamp": timestamp,
                     "all_related_stock_infos": [{"stock_id": "79894981859506"}],
                     "module_items": [
                         {"rich_text": {"content": f"<p>{body}</p>"}},
@@ -146,7 +150,7 @@ def _remote_editor_html(body: str = "远程完整正文") -> bytes:
     ).encode()
 
 
-def _remote_list_payload(summary: str = "远程摘要") -> dict[str, object]:
+def _remote_list_payload(summary: str = "远程完整正文") -> dict[str, object]:
     return {
         "code": 0,
         "message": "success",
@@ -398,7 +402,7 @@ def test_moomoo_notes_remote_enriches_full_body_with_randomized_bounded_delays(
 
     result = provider.scan()
 
-    assert result.warning_codes == ()
+    assert result.warning_codes == ("MOOMOO_NOTES_ACCOUNT_INVENTORY_UNVERIFIED",)
     assert len(requests) == 2
     assert requests[0].url.path.endswith("/note/list")
     assert requests[1].url.path.endswith("/community/sns-editor")
@@ -454,6 +458,76 @@ def test_moomoo_notes_remote_recovers_list_when_only_cached_stock_key_survives(
     assert result.snapshots[0].coverage is NoteCoverage.FULL
 
 
+@pytest.mark.parametrize("multiple_profiles", [False, True])
+def test_moomoo_notes_scan_watchlists_and_note_cache_together(
+    tmp_path: Path, fixed_clock, multiple_profiles: bool,
+) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "browse_0").write_bytes(
+        b"/community/v2/api/note/list?stockId=101"
+        b'{"code":0,"data":{"feed":[]}}'
+    )
+    stock_db = tmp_path / "stock.db"
+    _stock_database(stock_db)
+    with closing(sqlite3.connect(stock_db)) as db:
+        db.executemany(
+            "INSERT INTO t_stock VALUES (?, ?, ?, ?)",
+            ((103, "SAME", "US", 3), (104, "SAME", "SEHK", 3), (105, "SAME", "SEHK", 3)),
+        )
+        db.commit()
+    users = tmp_path / "Users"
+    profiles = [(0, 106), (10, 102)]
+    if multiple_profiles:
+        profiles.append((20, 107))
+    for profile, stock_id in profiles:
+        directory = users / str(profile)
+        directory.mkdir(parents=True)
+        with closing(sqlite3.connect(directory / "WatchlistGroup.db")) as db:
+            db.execute("CREATE TABLE t_watchlist_group (stock_id INTEGER)")
+            db.execute("INSERT INTO t_watchlist_group VALUES (?)", (stock_id,))
+            db.commit()
+    cookie = tmp_path / "cookie"
+    write_owner_only_cookie_file(cookie, "session=synthetic")
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/note/list"):
+            stock_id = request.url.params["stockId"]
+            requests.append(stock_id)
+            payload = (
+                _remote_list_payload() if stock_id == "79894981859506"
+                else {"code": 0, "data": {"feed": []}}
+            )
+            return httpx.Response(200, json=payload)
+        return httpx.Response(200, content=_remote_editor_html())
+
+    provider = MoomooNotesCacheProvider(
+        cache_data_dir=cache,
+        stock_database_path=stock_db,
+        clock=fixed_clock,
+        user_data_dir=users,
+        watchlist_codes=lambda: ("US.AFRM", "US.SAME", "HK.SAME"),
+        remote_client=MoomooNotesRemoteClient(
+            cookie_file=cookie,
+            delay_min_seconds=0,
+            delay_max_seconds=0,
+            timeout_seconds=1,
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    result = provider.scan()
+
+    expected = {"101", "103", "79894981859506"}
+    if not multiple_profiles:
+        expected.add("102")
+    assert len(requests) == len(expected) and set(requests) == expected
+    assert len(result.snapshots) == 1 and result.snapshots[0].coverage is NoteCoverage.FULL
+    assert "MOOMOO_NOTES_WATCHLIST_CODES_UNMAPPED" in result.warning_codes
+    assert ("MOOMOO_NOTES_LOCAL_WATCHLIST_UNAVAILABLE" in result.warning_codes) == multiple_profiles
+
+
 def test_moomoo_notes_remote_missing_cookie_falls_back_without_a_request(
     tmp_path: Path, fixed_clock
 ) -> None:
@@ -485,7 +559,7 @@ def test_moomoo_notes_remote_missing_cookie_falls_back_without_a_request(
 
     assert called is False
     assert result.snapshots[0].coverage is NoteCoverage.SUMMARY_ONLY
-    assert result.warning_codes == ("MOOMOO_NOTES_REMOTE_COOKIE_UNAVAILABLE",)
+    assert "MOOMOO_NOTES_REMOTE_COOKIE_UNAVAILABLE" in result.warning_codes
 
 
 def test_moomoo_notes_remote_auth_failure_keeps_cached_summary(tmp_path: Path, fixed_clock) -> None:
@@ -514,7 +588,7 @@ def test_moomoo_notes_remote_auth_failure_keeps_cached_summary(tmp_path: Path, f
     ).scan()
 
     assert result.snapshots[0].coverage is NoteCoverage.SUMMARY_ONLY
-    assert result.warning_codes == ("MOOMOO_NOTES_REMOTE_AUTH_REQUIRED",)
+    assert "MOOMOO_NOTES_REMOTE_AUTH_REQUIRED" in result.warning_codes
 
 
 def test_moomoo_note_cookie_file_requires_owner_only_mode(tmp_path: Path) -> None:
@@ -1284,8 +1358,9 @@ async def test_observation_sync_aggregates_provider_neutral_sources(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("newer_source", [False, True])
 async def test_note_sync_does_not_create_a_revision_when_full_cache_is_evicted(
-    migrated_sqlite_url, fixed_clock, id_generator, tmp_path: Path
+    migrated_sqlite_url, fixed_clock, id_generator, tmp_path: Path, newer_source: bool,
 ) -> None:
     engine = create_engine(migrated_sqlite_url)
     repository = SqlAlchemyExternalNoteRepository(engine)
@@ -1306,20 +1381,31 @@ async def test_note_sync_does_not_create_a_revision_when_full_cache_is_evicted(
     )
     fixed_clock.set(NOW)
     first = await service.sync(analyze=False)
+    saved = service.inbox()[0].revision
     (cache / "editor_0").unlink()
+    if newer_source:
+        assert saved.source_timestamp is not None
+        latest_timestamp = int(saved.source_timestamp.timestamp()) + 1
+        list_file = cache / "note-list_0"
+        list_file.write_text(list_file.read_text().replace("1787662506", str(latest_timestamp)))
 
     second = await service.sync(analyze=False)
 
     assert first.revisions_created == 1
-    assert second.revisions_created == 0
-    assert second.unchanged_count == 1
-    assert service.inbox()[0].revision.coverage is NoteCoverage.FULL
+    assert second.revisions_created == int(newer_source)
+    assert second.unchanged_count == int(not newer_source)
+    assert service.inbox()[0].revision.coverage is (
+        NoteCoverage.SUMMARY_ONLY if newer_source else NoteCoverage.FULL
+    )
+    original = service.read_revision(saved.note_revision_id)
+    assert original is not None and original.revision.coverage is NoteCoverage.FULL
     engine.dispose()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("newer_source", [False, True])
 async def test_inbox_recovers_prior_full_revision_from_a_legacy_false_downgrade(
-    migrated_sqlite_url, fixed_clock, id_generator, tmp_path: Path
+    migrated_sqlite_url, fixed_clock, id_generator, tmp_path: Path, newer_source: bool,
 ) -> None:
     engine = create_engine(migrated_sqlite_url)
     repository = SqlAlchemyExternalNoteRepository(engine)
@@ -1341,22 +1427,25 @@ async def test_inbox_recovers_prior_full_revision_from_a_legacy_false_downgrade(
     fixed_clock.set(NOW)
     await service.sync(analyze=False)
     full = service.inbox()[0].revision
+    assert full.source_timestamp is not None
+    legacy_id = "external_note_revision_legacy_downgrade"
     repository.append_revision(
         replace(
             full,
-            note_revision_id="external_note_revision_legacy_downgrade",
+            note_revision_id=legacy_id,
             version=2,
             content_sha256="c" * 64,
             source_revision_key="source:legacy-downgrade",
             full_body=None,
             coverage=NoteCoverage.SUMMARY_ONLY,
+            source_timestamp=full.source_timestamp + timedelta(seconds=int(newer_source)),
         )
     )
 
     effective = service.inbox()[0].revision
 
-    assert effective.note_revision_id == full.note_revision_id
-    assert effective.coverage is NoteCoverage.FULL
+    assert effective.note_revision_id == (legacy_id if newer_source else full.note_revision_id)
+    assert effective.coverage is (NoteCoverage.SUMMARY_ONLY if newer_source else NoteCoverage.FULL)
     engine.dispose()
 
 
@@ -1743,20 +1832,23 @@ def test_remote_refresh_pages_existing_cache_and_retains_success_before_auth_fai
         "117156244357125", "Synthetic", "Older text", None, None, ("79894981859506",), "SELF", 1
     )
     calls = []
+    details = []
 
     def handler(request):
         calls.append(request)
         if request.url.path.endswith("/note/list"):
-            payload = _remote_list_payload("New cached original text")
+            payload = _remote_list_payload()
             if not request.url.params["moreMark"]:
                 payload["data"].update(hasMore=True, moreMark="next", sequence="2")
             else:
                 payload["data"]["feed"][0]["feedId"] = "second"
                 payload["data"]["hasMore"] = False
             return httpx.Response(200, json=payload)
-        if request.url.params["feed_id"] == "second":
+        feed_id = request.url.params["feed_id"]
+        details.append(feed_id)
+        if len(details) == 2:
             return httpx.Response(302, headers={"location": "https://passport.moomoo.com/"})
-        return httpx.Response(200, content=_remote_editor_html())
+        return httpx.Response(200, content=_remote_editor_html(feed_id=feed_id))
 
     remote = MoomooNotesRemoteClient(
         cookie_file=cookie,
@@ -1768,9 +1860,9 @@ def test_remote_refresh_pages_existing_cache_and_retains_success_before_auth_fai
     listed, full, warnings = remote.fetch(
         listed={seed.external_id: seed}, full={}, candidate_stock_ids=set(seed.related_stock_ids)
     )
-    assert listed[seed.external_id].summary == "New cached original text"
+    assert listed[seed.external_id].summary == "远程完整正文"
     assert "second" in listed
-    assert full[seed.external_id].full_body == "远程完整正文\n\n宝总：等待确认"
+    assert full[details[0]].full_body == "远程完整正文\n\n宝总：等待确认"
     assert "MOOMOO_NOTES_REMOTE_AUTH_REQUIRED" in warnings
     assert [r.url.params.get("moreMark") for r in calls[:2]] == ["", "next"]
     assert all(r.url.host == "www.moomoo.com" for r in calls)
@@ -1799,6 +1891,35 @@ def test_remote_follows_only_same_origin_non_auth_redirects(tmp_path):
     assert [r.url.path for r in calls] == ["/start", "/canonical"]
 
 
+def test_remote_connection_permission_error_stops_scan_and_preserves_cache(tmp_path):
+    from infrastructure.providers.moomoo_notes import _CachedNote
+
+    cookie = tmp_path / "cookie"
+    write_owner_only_cookie_file(cookie, "session=synthetic")
+    saved = _CachedNote("existing", "Synthetic", "Saved", "Saved", None, ("1",), "SELF", 1)
+    attempts: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        raise httpx.ConnectError("synthetic blocked request") from PermissionError("synthetic")
+
+    client = MoomooNotesRemoteClient(
+        cookie_file=cookie,
+        delay_min_seconds=0,
+        delay_max_seconds=0,
+        timeout_seconds=1,
+        transport=httpx.MockTransport(handler),
+    )
+    listed, full, warnings = client.fetch(
+        listed={}, full={saved.external_id: saved}, candidate_stock_ids={"1", "2", "3"},
+    )
+
+    assert len(attempts) == 1
+    assert listed == {} and full == {saved.external_id: saved}
+    assert warnings == ("MOOMOO_NOTES_REMOTE_CONNECTION_BLOCKED",)
+    assert not cookie.with_name("cookie.progress.json").exists()
+
+
 def test_remote_connection_failure_retries_and_does_not_skip_cached_note_details(tmp_path):
     from infrastructure.providers.moomoo_notes import _CachedNote
 
@@ -1806,8 +1927,8 @@ def test_remote_connection_failure_retries_and_does_not_skip_cached_note_details
     write_owner_only_cookie_file(cookie, "session=synthetic")
     seed = _CachedNote(
         "117156244357125",
-        "Synthetic",
-        "Cached original",
+        "AFRM",
+        "远程完整正文",
         None,
         None,
         ("79894981859506",),
@@ -1836,3 +1957,113 @@ def test_remote_connection_failure_retries_and_does_not_skip_cached_note_details
     assert list_attempts == 2
     assert full[seed.external_id].full_body == "远程完整正文\n\n宝总：等待确认"
     assert warnings == ("MOOMOO_NOTES_REMOTE_LIST_UNAVAILABLE",)
+
+
+@pytest.mark.parametrize(
+    ("body", "timestamp"),
+    [("Older unrelated text", None), ("远程完整正文", 1787662505)],
+)
+def test_remote_editor_cannot_promote_a_mismatched_list_version(
+    tmp_path: Path, fixed_clock, body: str, timestamp: int | None,
+) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    stock_db = tmp_path / "stock.db"
+    _stock_database(stock_db)
+    _cache(cache, include_editor=False)
+    cookie = tmp_path / "cookie"
+    write_owner_only_cookie_file(cookie, "session=synthetic")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/note/list"):
+            return httpx.Response(200, json=_remote_list_payload())
+        return httpx.Response(200, content=_remote_editor_html(body, timestamp=timestamp))
+
+    provider = MoomooNotesCacheProvider(
+        cache_data_dir=cache,
+        stock_database_path=stock_db,
+        clock=fixed_clock,
+        remote_client=MoomooNotesRemoteClient(
+            cookie_file=cookie,
+            delay_min_seconds=0,
+            delay_max_seconds=0,
+            timeout_seconds=1,
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    result = provider.scan()
+
+    assert result.snapshots[0].coverage is NoteCoverage.SUMMARY_ONLY
+    assert result.snapshots[0].full_body is None
+    assert "MOOMOO_NOTES_REMOTE_EDITOR_VERSION_UNVERIFIED" in result.warning_codes
+
+
+@pytest.mark.asyncio
+async def test_sync_resumes_remote_pages_and_saved_gaps_after_restart(
+    migrated_sqlite_url, fixed_clock, id_generator, tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    stock_db = tmp_path / "stock.db"
+    _stock_database(stock_db)
+    _cache(cache, include_editor=False)
+    cookie = tmp_path / "cookie"
+    write_owner_only_cookie_file(cookie, "session=synthetic")
+    engine = create_engine(migrated_sqlite_url)
+    repository = SqlAlchemyExternalNoteRepository(engine)
+    list_cursors = []
+    details = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/note/list"):
+            cursor = request.url.params["moreMark"]
+            list_cursors.append(cursor)
+            payload = _remote_list_payload()
+            if cursor:
+                payload["data"]["feed"][0]["feedId"] = "second"
+            else:
+                payload["data"].update(hasMore=True, moreMark="second-page", sequence="2")
+            return httpx.Response(200, json=payload)
+        feed_id = request.url.params["feed_id"]
+        details.append(feed_id)
+        if len(details) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, content=_remote_editor_html(feed_id=feed_id))
+
+    async def sync():
+        provider = MoomooNotesCacheProvider(
+            cache_data_dir=cache,
+            stock_database_path=stock_db,
+            clock=fixed_clock,
+            discovery_seeds=lambda: repository.discovery_seeds("MOOMOO_NOTE"),
+            remote_client=MoomooNotesRemoteClient(
+                cookie_file=cookie,
+                delay_min_seconds=0,
+                delay_max_seconds=0,
+                timeout_seconds=1,
+                max_notes=1,
+                transport=httpx.MockTransport(handler),
+            ),
+        )
+        return await ExternalNoteSyncService(
+            provider, repository, fixed_clock, id_generator,
+        ).sync()
+
+    fixed_clock.set(NOW)
+    first = await sync()
+    (cache / "note-list_0").unlink()
+    cache.rmdir()
+    stock_db.unlink()
+    await sync()
+    last = await sync()
+
+    assert list_cursors[:2] == ["", "second-page"]
+    assert details[:2] == ["117156244357125", "second"]
+    assert set(details) == {"117156244357125", "second"}
+    assert "MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED" in first.warning_codes
+    assert "MOOMOO_NOTES_ACCOUNT_INVENTORY_UNVERIFIED" in last.warning_codes
+    saved = {seed.external_id: seed for seed in repository.discovery_seeds("MOOMOO_NOTE")}
+    assert len(saved) == 2 and all(seed.coverage is NoteCoverage.FULL for seed in saved.values())
+    assert saved["117156244357125"].related_codes == ("US.AFRM",)
+    engine.dispose()

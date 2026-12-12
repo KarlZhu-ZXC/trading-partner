@@ -7,17 +7,15 @@ GET-only; live writes use a separate closed adapter with no generic request esca
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
-from fractions import Fraction
+from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Protocol
 
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
 from application.ports.clock import Clock
@@ -44,7 +42,7 @@ from domain.common.errors import (
 )
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
-from domain.common.values import build_instrument_id, parse_instrument_id
+from domain.common.values import parse_instrument_id
 from domain.execution.models import (
     BrokerExecutionAccountState,
     BrokerExecutionTime,
@@ -55,16 +53,10 @@ from domain.execution.models import (
 )
 from domain.portfolio.enums import (
     AccountEnvironment,
-    AccountOpenOrderSide,
-    AccountOpenOrderStatus,
-    AccountPositionSide,
     AccountTransactionKind,
-    AccountTransactionSide,
 )
 from domain.portfolio.models import (
-    SCHWAB_BANK_SWEEP_MAPPING_VERSION,
     SCHWAB_SUBACCOUNT_TRANSFER_MAPPING_VERSION,
-    SCHWAB_TRADE_FEE_MAPPING_VERSION,
     AccountActivityBatch,
     AccountOpenOrder,
     AccountPosition,
@@ -72,6 +64,29 @@ from domain.portfolio.models import (
     AccountTransaction,
     ProviderAccountActivityCoverage,
 )
+from infrastructure.providers.account.schwab_cash import (
+    _SUBACCOUNT_TRANSFER_DIRECTIONS,
+    _cash_transaction,
+    _dividend_instrument_from_description,
+    _paired_subaccount_transfers,
+    _verified_cash_journal,
+)
+from infrastructure.providers.account.schwab_fields import (
+    _aware_datetime,
+    _decimal,
+    _instrument_id,
+    _mapping,
+    _order_ref,
+    _sequence,
+    _stable_ref,
+    _text,
+)
+from infrastructure.providers.account.schwab_positions import (
+    _ACTIVE_ORDER_STATUSES,
+    _open_orders,
+    _position,
+)
+from infrastructure.providers.account.schwab_trades import _transaction, _transaction_windows
 from infrastructure.system.clock import SystemClock
 
 _BASE_URL = "https://api.schwabapi.com"
@@ -82,36 +97,6 @@ _READ_AUTH_FAILURES = {
 _MAX_BROKER_QUOTE_CLOCK_SKEW = timedelta(seconds=5)
 _EXECUTION_TIMESTAMP = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}:?\d{2})"
-)
-_DESCRIPTION_SYMBOL_TOKEN = re.compile(r"(?<![A-Z0-9.])[A-Z][A-Z0-9.]{1,9}(?![A-Z0-9.])")
-_BANK_SWEEP_DIRECTIONS = {
-    "BANK SWEEP FR BROKERAGE": 1,
-    "BANK SWEEP TO BROKERAGE": -1,
-    "BROKERAGE SWEEP FR BANK": 1,
-    "BROKERAGE SWEEP TO BANK": -1,
-}
-_SUBACCOUNT_TRANSFER_DIRECTIONS = {
-    ("CASH", "TRF FDS FRM TYPE 2"): 1,
-    ("CASH", "TRF FDS TO TYPE 2"): -1,
-    ("MARGIN", "TRF FDS FRM TYPE 1"): 1,
-    ("MARGIN", "TRF FDS TO TYPE 1"): -1,
-}
-
-_ACTIVE_ORDER_STATUSES = frozenset(
-    {
-        "ACCEPTED",
-        "AWAITING_CONDITION",
-        "AWAITING_MANUAL_REVIEW",
-        "AWAITING_PARENT_ORDER",
-        "AWAITING_STOP_CONDITION",
-        "AWAITING_UR_OUT",
-        "NEW",
-        "PENDING_ACTIVATION",
-        "PENDING_CANCEL",
-        "PENDING_REPLACE",
-        "QUEUED",
-        "WORKING",
-    }
 )
 
 
@@ -700,80 +685,6 @@ class SchwabOrderExecutionAdapter:
         return total_notional / total_quantity if total_quantity > 0 else None
 
 
-def _mapping(value: object, field: str) -> Mapping[str, object]:
-    if not isinstance(value, Mapping):
-        raise DataContractError(f"Schwab {field} must be an object")
-    return cast(Mapping[str, object], value)
-
-
-def _sequence(value: object, field: str) -> Sequence[object]:
-    if not isinstance(value, list | tuple):
-        raise DataContractError(f"Schwab {field} must be an array")
-    return value
-
-
-def _text(value: object) -> str | None:
-    return value.strip() if isinstance(value, str) and value.strip() else None
-
-
-def _order_ref(value: object) -> str | None:
-    ref = str(value).strip() if type(value) in (int, str) else ""
-    valid = 0 < len(ref) <= 256 and ref.isascii() and ref.isdigit() and ref.lstrip("0")
-    return ref if valid else None
-
-
-def _decimal(value: object) -> Decimal | None:
-    if value is None or value == "":
-        return None
-    try:
-        parsed = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
-    return parsed if parsed.is_finite() else None
-
-
-def _aware_datetime(value: object, field: str) -> datetime:
-    if not isinstance(value, str) or not value.strip():
-        raise DataContractError(f"Schwab {field} is missing")
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        raise DataContractError(f"Schwab {field} is invalid") from None
-    require_aware_datetime(parsed, field_name=field)
-    return parsed
-
-
-def _stable_ref(namespace: str, raw: str, *, prefix: str = "") -> str:
-    digest = hashlib.sha256(f"schwab:{namespace}:{raw}".encode()).hexdigest()[:32]
-    return f"{prefix}{digest}"
-
-
-def _instrument_id(instrument: Mapping[str, object]) -> str | None:
-    symbol = _text(instrument.get("symbol"))
-    asset_type = (_text(instrument.get("assetType")) or "").upper()
-    instrument_type = (_text(instrument.get("type")) or "").upper()
-    if symbol is None:
-        return None
-    if asset_type in {"EQUITY", "ETF"} or (
-        asset_type == "COLLECTIVE_INVESTMENT" and instrument_type == "EXCHANGE_TRADED_FUND"
-    ):
-        kind = (
-            AssetType.ETF
-            if asset_type == "ETF" or instrument_type == "EXCHANGE_TRADED_FUND"
-            else AssetType.EQUITY
-        )
-    elif asset_type == "OPTION":
-        kind = AssetType.OPTION
-    else:
-        return None
-    canonical_symbol = (
-        symbol.replace(" ", "").upper()
-        if kind is AssetType.OPTION
-        else symbol.upper()
-    )
-    return build_instrument_id(kind, Market.US, canonical_symbol)
-
-
 class SchwabAccountAdapter:
     """Normalize selected Schwab REAL accounts without exposing raw identifiers."""
 
@@ -981,12 +892,22 @@ class SchwabAccountAdapter:
                 symbol = _text(instrument.get("symbol"))
                 if symbol is not None:
                     instrument_ids_by_symbol[symbol.upper()] = instrument_id
-                long_quantity = _decimal(position.get("longQuantity")) or Decimal(0)
-                short_quantity = _decimal(position.get("shortQuantity")) or Decimal(0)
-                if long_quantity > 0:
-                    positions.append(self._position(position, instrument_id, long_quantity, False))
-                if short_quantity > 0:
-                    positions.append(self._position(position, instrument_id, short_quantity, True))
+                long_quantity = _decimal(position.get("longQuantity"))
+                short_quantity = _decimal(position.get("shortQuantity"))
+                if (
+                    long_quantity is None and short_quantity is None
+                    or any(
+                        position.get(field) is not None and (value is None or value < 0)
+                        for field, value in (
+                            ("longQuantity", long_quantity), ("shortQuantity", short_quantity),
+                        )
+                    )
+                ):
+                    warnings.add("SCHWAB_POSITION_QUANTITY_UNAVAILABLE")
+                if long_quantity is not None and long_quantity > 0:
+                    positions.append(_position(position, instrument_id, long_quantity, False))
+                if short_quantity is not None and short_quantity > 0:
+                    positions.append(_position(position, instrument_id, short_quantity, True))
             if any(item.market_value is not None for item in positions):
                 warnings.add("BROKER_VALUATION_PRICE_DERIVED")
                 all_warnings.add("BROKER_VALUATION_PRICE_DERIVED")
@@ -1002,7 +923,7 @@ class SchwabAccountAdapter:
                     client.orders(account_hash, fetched_at - timedelta(days=60), fetched_at),
                     "orders",
                 )
-                open_orders = self._open_orders(
+                open_orders = _open_orders(
                     order_rows,
                     instrument_ids_by_symbol=instrument_ids_by_symbol,
                     warnings=warnings,
@@ -1038,114 +959,6 @@ class SchwabAccountAdapter:
             tuple(snapshots), self._meta(fetched_at, tuple(sorted(all_warnings)))
         )
 
-    @staticmethod
-    def _open_orders(
-        rows: Sequence[object],
-        *,
-        instrument_ids_by_symbol: Mapping[str, str],
-        warnings: set[str],
-    ) -> tuple[AccountOpenOrder, ...]:
-        values: list[AccountOpenOrder] = []
-        for raw in rows:
-            row = _mapping(raw, "order")
-            upstream_status = (_text(row.get("status")) or "").upper()
-            if upstream_status not in _ACTIVE_ORDER_STATUSES:
-                continue
-            raw_order_id = row.get("orderId")
-            provider_order_id = (
-                str(raw_order_id)
-                if isinstance(raw_order_id, int | str) and str(raw_order_id).strip()
-                else None
-            )
-            if provider_order_id is None:
-                warnings.add("SCHWAB_OPEN_ORDER_ID_UNAVAILABLE")
-                continue
-            legs = _sequence(row.get("orderLegCollection") or [], "order legs")
-            if len(legs) != 1:
-                warnings.add("SCHWAB_COMPLEX_OPEN_ORDER_NOT_INGESTED")
-                continue
-            leg = _mapping(legs[0], "order leg")
-            instrument = _mapping(leg.get("instrument"), "order instrument")
-            symbol = _text(instrument.get("symbol"))
-            instrument_id = (
-                instrument_ids_by_symbol.get(symbol.upper()) if symbol is not None else None
-            ) or _instrument_id(instrument)
-            if instrument_id is None:
-                warnings.add("SCHWAB_UNSUPPORTED_OPEN_ORDER_ASSET_TYPE")
-                continue
-            instruction = (_text(leg.get("instruction")) or "").upper()
-            if instruction.startswith("BUY"):
-                side = AccountOpenOrderSide.BUY
-            elif instruction.startswith("SELL"):
-                side = AccountOpenOrderSide.SELL
-            else:
-                warnings.add("SCHWAB_UNSUPPORTED_OPEN_ORDER_INSTRUCTION")
-                continue
-            quantity = _decimal(row.get("quantity") or leg.get("quantity"))
-            reported_filled = _decimal(row.get("filledQuantity"))
-            filled_quantity = reported_filled if reported_filled is not None else Decimal(0)
-            if quantity is None or quantity <= 0 or filled_quantity > quantity:
-                warnings.add("SCHWAB_INVALID_OPEN_ORDER_QUANTITY")
-                continue
-            submitted_at = None
-            entered_time = row.get("enteredTime")
-            if entered_time is not None:
-                try:
-                    submitted_at = _aware_datetime(entered_time, "order enteredTime")
-                except DataContractError:
-                    warnings.add("SCHWAB_OPEN_ORDER_TIME_UNAVAILABLE")
-            price = _decimal(row.get("price"))
-            values.append(
-                AccountOpenOrder(
-                    provider_order_id=provider_order_id,
-                    instrument_id=instrument_id,
-                    side=side,
-                    status=(
-                        AccountOpenOrderStatus.PARTIAL
-                        if filled_quantity > 0
-                        else AccountOpenOrderStatus.PENDING
-                    ),
-                    quantity=quantity,
-                    filled_quantity=filled_quantity,
-                    limit_price=price,
-                    submitted_at=submitted_at,
-                    filled_quantity_reported=reported_filled is not None,
-                    single_limit_verified=(
-                        row.get("orderType") == "LIMIT" and row.get("orderStrategyType") == "SINGLE"
-                        and not row.get("childOrderStrategies") and instruction == "BUY"
-                        and price is not None and price > 0
-                    ),
-                )
-            )
-        return tuple(values)
-
-    @staticmethod
-    def _position(
-        row: Mapping[str, object], instrument_id: str, quantity: Decimal, short: bool
-    ) -> AccountPosition:
-        average = _decimal(
-            row.get("averageShortPrice" if short else "averageLongPrice") or row.get("averagePrice")
-        )
-        market_value = _decimal(row.get("marketValue"))
-        if short and market_value is not None and market_value > 0:
-            market_value = -market_value
-        return AccountPosition(
-            instrument_id=instrument_id,
-            side=AccountPositionSide.SHORT if short else AccountPositionSide.LONG,
-            quantity=quantity,
-            sellable_quantity=None,
-            average_cost=average,
-            diluted_cost=None,
-            market_price=None,
-            market_price_at=None,
-            market_value=market_value,
-            unrealized_pnl=_decimal(
-                row.get("shortOpenProfitLoss" if short else "longOpenProfitLoss")
-            ),
-            realized_pnl=None,
-            currency="USD",
-        )
-
     def _read_transactions(
         self,
         start: datetime,
@@ -1157,7 +970,7 @@ class SchwabAccountAdapter:
         warnings: set[str] = set()
         if defaulted_window:
             warnings.add("SCHWAB_TRANSACTION_WINDOW_DEFAULTED")
-        windows = self._transaction_windows(start, end)
+        windows = _transaction_windows(start, end)
         if len(windows) > 1:
             warnings.add("SCHWAB_TRANSACTION_WINDOW_PAGED")
         values: list[AccountTransaction] = []
@@ -1206,7 +1019,7 @@ class SchwabAccountAdapter:
             for transaction, occurred_at in raw_transactions:
                 raw_kind = (_text(transaction.get("type")) or "").upper()
                 description = (_text(transaction.get("description")) or "").upper()
-                dividend_instrument_id = self._dividend_instrument_from_description(
+                dividend_instrument_id = _dividend_instrument_from_description(
                     raw_kind=raw_kind,
                     description=description,
                     candidates=instrument_candidates,
@@ -1225,7 +1038,7 @@ class SchwabAccountAdapter:
                     if instrument_id is None:
                         asset_type = (_text(instrument.get("assetType")) or "").upper()
                         if asset_type == "CURRENCY":
-                            normalized = self._cash_transaction(
+                            normalized = _cash_transaction(
                                 account_hash,
                                 transaction,
                                 item,
@@ -1243,13 +1056,13 @@ class SchwabAccountAdapter:
                                     direction
                                     and normalized.cash_amount is not None
                                     and normalized.cash_amount * direction > 0
-                                    and self._verified_cash_journal(transaction, item)
+                                    and _verified_cash_journal(transaction, item)
                                 ):
                                     subaccount_candidates.append((normalized, subaccount))
                         else:
                             account_warnings.add("SCHWAB_TRANSACTION_ITEM_OMITTED")
                         continue
-                    normalized, side_inferred = self._transaction(
+                    normalized, side_inferred = _transaction(
                         account_hash,
                         transaction,
                         item,
@@ -1274,7 +1087,7 @@ class SchwabAccountAdapter:
                             "symbol": "CURRENCY_USD",
                         },
                     }
-                    cash = self._cash_transaction(
+                    cash = _cash_transaction(
                         account_hash,
                         transaction,
                         synthetic_cash_item,
@@ -1284,7 +1097,7 @@ class SchwabAccountAdapter:
                     )
                     if cash is not None:
                         values.append(cash)
-            internal_ids = self._paired_subaccount_transfers(subaccount_candidates)
+            internal_ids = _paired_subaccount_transfers(subaccount_candidates)
             for i in range(account_activity_start, len(values)):
                 if values[i].provider_transaction_id in internal_ids:
                     values[i] = replace(
@@ -1360,337 +1173,6 @@ class SchwabAccountAdapter:
         except Exception:  # noqa: BLE001 - optional identity enrichment only
             warnings.add("SCHWAB_DIVIDEND_POSITION_CANDIDATES_UNAVAILABLE")
             return {}
-
-    @staticmethod
-    def _dividend_instrument_from_description(
-        *,
-        raw_kind: str,
-        description: str,
-        candidates: Mapping[str, set[str]],
-        warnings: set[str],
-    ) -> str | None:
-        if raw_kind != "DIVIDEND_OR_INTEREST" or "DIVIDEND" not in description:
-            return None
-        matched = {
-            instrument_id
-            for symbol in _DESCRIPTION_SYMBOL_TOKEN.findall(description)
-            for instrument_id in candidates.get(symbol, set())
-        }
-        if len(matched) == 1:
-            return next(iter(matched))
-        warnings.add(
-            "SCHWAB_DIVIDEND_INSTRUMENT_AMBIGUOUS"
-            if matched
-            else "SCHWAB_DIVIDEND_INSTRUMENT_UNAVAILABLE"
-        )
-        return None
-
-    @staticmethod
-    def _transaction_windows(
-        start: datetime, end: datetime
-    ) -> tuple[tuple[datetime, datetime], ...]:
-        windows: list[tuple[datetime, datetime]] = []
-        cursor = start
-        while cursor <= end:
-            window_end = min(cursor + timedelta(days=60), end)
-            windows.append((cursor, window_end))
-            if window_end == end:
-                break
-            cursor = window_end + timedelta(microseconds=1)
-        return tuple(windows)
-
-    @staticmethod
-    def _verified_cash_journal(
-        transaction: Mapping[str, object], item: Mapping[str, object]
-    ) -> bool:
-        instrument = _mapping(item.get("instrument"), "transaction instrument")
-        amount = _decimal(item.get("amount"))
-        return (
-            transaction.get("type") == "JOURNAL"
-            and transaction.get("status") == "VALID"
-            and transaction.get("transferItems") == [item]
-            and instrument.get("assetType") == "CURRENCY"
-            and instrument.get("symbol") == "CURRENCY_USD"
-            and amount is not None
-            and amount == _decimal(transaction.get("netAmount"))
-        )
-
-    @staticmethod
-    def _paired_subaccount_transfers(
-        candidates: list[tuple[AccountTransaction, str]],
-    ) -> set[str]:
-        groups: dict[tuple[str, datetime, Decimal], list[tuple[str, str, Decimal]]] = (
-            defaultdict(list)
-        )
-        for activity, subaccount in candidates:
-            amount = activity.cash_amount
-            assert amount is not None
-            groups[activity.account_ref, activity.occurred_at, amount.copy_abs()].append(
-                (activity.provider_transaction_id, subaccount, amount)
-            )
-        ids: set[str] = set()
-        for entries in groups.values():
-            if len(entries) != 2:
-                continue
-            left_id, left_subaccount, left_amount = entries[0]
-            right_id, right_subaccount, right_amount = entries[1]
-            if (
-                left_subaccount != right_subaccount
-                and left_id != right_id
-                and left_amount == right_amount.copy_negate()
-            ):
-                ids.update((left_id, right_id))
-        return ids
-
-    @staticmethod
-    def _cash_transaction(
-        account_hash: str,
-        transaction: Mapping[str, object],
-        item: Mapping[str, object],
-        index: int,
-        occurred_at: datetime,
-        *,
-        instrument_id: str | None = None,
-    ) -> AccountTransaction | None:
-        raw_id_value = transaction.get("activityId")
-        raw_id = str(raw_id_value) if isinstance(raw_id_value, int) else _text(raw_id_value)
-        if raw_id is None:
-            raise DataContractError("Schwab transaction id is missing")
-        raw_kind = (_text(transaction.get("type")) or "UNKNOWN").upper()
-        # A trade's currency transfer item is a settlement leg of the same broker
-        # activity, not an external cash flow. The security leg carries netAmount
-        # when Schwab supplies it, so do not double-book the currency item.
-        if raw_kind == "TRADE":
-            return None
-        description = (_text(transaction.get("description")) or "").upper()
-        if raw_kind == "DIVIDEND_OR_INTEREST":
-            kind = (
-                AccountTransactionKind.DIVIDEND
-                if "DIVIDEND" in description
-                else AccountTransactionKind.INTEREST
-            )
-        elif raw_kind in {
-            "ACH_RECEIPT",
-            "ACH_DISBURSEMENT",
-            "ELECTRONIC_FUND",
-            "WIRE_IN",
-            "WIRE_OUT",
-            "JOURNAL",
-        }:
-            kind = AccountTransactionKind.TRANSFER
-        elif "FEE" in raw_kind or "FEE" in description or "COMMISSION" in description:
-            kind = AccountTransactionKind.FEE
-        elif raw_kind in {"RECEIVE_AND_DELIVER", "CORPORATE_ACTION"}:
-            kind = AccountTransactionKind.CORPORATE_ACTION
-        else:
-            kind = AccountTransactionKind.OTHER
-        amount = _decimal(item.get("amount"))
-        if amount is None:
-            amount = _decimal(transaction.get("netAmount"))
-        if amount is None:
-            return None
-        instrument = _mapping(item.get("instrument"), "transaction instrument")
-        symbol = _text(instrument.get("symbol")) or ""
-        currency = symbol.removeprefix("CURRENCY_").upper() or "USD"
-        fees = SchwabAccountAdapter._fees(transaction)
-        mapping_version = (
-            "schwab_activity_v2" if instrument_id is not None else "schwab_activity_v1"
-        )
-        direction = _BANK_SWEEP_DIRECTIONS.get(description, 0)
-        if (
-            direction and amount * direction > 0
-            and transaction.get("subAccount") == "CASH"
-            and SchwabAccountAdapter._verified_cash_journal(transaction, item)
-        ):
-            kind = AccountTransactionKind.OTHER
-            mapping_version = SCHWAB_BANK_SWEEP_MAPPING_VERSION
-        return AccountTransaction(
-            provider_transaction_id=_stable_ref(
-                "transaction", f"{account_hash}:{raw_id}:{index}:cash:{currency}"
-            ),
-            account_ref=_stable_ref("account", account_hash, prefix="schwab_"),
-            provider=VendorId.SCHWAB,
-            instrument_id=instrument_id,
-            kind=kind,
-            side=None,
-            quantity=None,
-            price=None,
-            fees=fees,
-            currency=currency,
-            occurred_at=occurred_at,
-            cash_amount=amount,
-            source_type=raw_kind,
-            mapping_version=mapping_version,
-        )
-
-    @staticmethod
-    def _transaction(
-        account_hash: str,
-        transaction: Mapping[str, object],
-        item: Mapping[str, object],
-        index: int,
-        instrument_id: str,
-        occurred_at: datetime,
-    ) -> tuple[AccountTransaction | None, bool]:
-        raw_id_value = transaction.get("activityId")
-        raw_id = str(raw_id_value) if isinstance(raw_id_value, int) else _text(raw_id_value)
-        if raw_id is None:
-            raise DataContractError("Schwab transaction id is missing")
-        raw_kind = (_text(transaction.get("type")) or "").upper()
-        amount = _decimal(item.get("amount")) or Decimal(0)
-        if raw_kind == "TRADE":
-            if amount == 0:
-                return None, False
-            kind = AccountTransactionKind.TRADE
-            instruction = (_text(item.get("instruction")) or "").upper()
-            if instruction in {
-                "BUY",
-                "BUY_TO_COVER",
-                "BUY_TO_OPEN",
-                "BUY_TO_CLOSE",
-            }:
-                side = AccountTransactionSide.BUY
-                side_inferred = False
-            elif instruction in {
-                "SELL",
-                "SELL_SHORT",
-                "SELL_TO_OPEN",
-                "SELL_TO_CLOSE",
-            }:
-                side = AccountTransactionSide.SELL
-                side_inferred = False
-            elif not instruction:
-                # Transaction history can omit instruction while keeping the
-                # transferred security quantity signed. Positive moves the
-                # security into the account; negative moves it out.
-                side = AccountTransactionSide.BUY if amount > 0 else AccountTransactionSide.SELL
-                side_inferred = True
-            else:
-                return None, False
-        elif raw_kind == "DIVIDEND_OR_INTEREST":
-            description = (_text(transaction.get("description")) or "").upper()
-            kind = (
-                AccountTransactionKind.DIVIDEND
-                if "DIVIDEND" in description
-                else AccountTransactionKind.INTEREST
-            )
-            side = None
-            side_inferred = False
-        elif raw_kind in {
-            "ACH_RECEIPT",
-            "ACH_DISBURSEMENT",
-            "ELECTRONIC_FUND",
-            "WIRE_IN",
-            "WIRE_OUT",
-        }:
-            kind, side = AccountTransactionKind.TRANSFER, None
-            side_inferred = False
-        elif raw_kind in {"RECEIVE_AND_DELIVER", "CORPORATE_ACTION"}:
-            kind, side = AccountTransactionKind.CORPORATE_ACTION, None
-            side_inferred = False
-        elif "FEE" in raw_kind or "FEE" in (_text(transaction.get("description")) or "").upper():
-            kind, side = AccountTransactionKind.FEE, None
-            side_inferred = False
-        else:
-            kind, side = AccountTransactionKind.OTHER, None
-            side_inferred = False
-        price = _decimal(item.get("price"))
-        if kind is AccountTransactionKind.TRADE:
-            fees = SchwabAccountAdapter._trade_fees(transaction, item, instrument_id, side)
-            mapping_version = SCHWAB_TRADE_FEE_MAPPING_VERSION
-        else:
-            fees = SchwabAccountAdapter._fees(transaction) if index == 0 else Decimal(0)
-            mapping_version = "schwab_activity_v1"
-        raw_order = transaction.get("orderId")
-        order_id = _order_ref(raw_order)
-        return (
-            AccountTransaction(
-                provider_transaction_id=_stable_ref(
-                    "transaction", f"{account_hash}:{raw_id}:{index}:{instrument_id}"
-                ),
-                account_ref=_stable_ref("account", account_hash, prefix="schwab_"),
-                provider=VendorId.SCHWAB,
-                instrument_id=instrument_id,
-                kind=kind,
-                side=side,
-                quantity=abs(amount),
-                price=price,
-                fees=fees,
-                currency="USD",
-                occurred_at=occurred_at,
-                cash_amount=_decimal(transaction.get("netAmount")) if index == 0 else None,
-                source_type=raw_kind or "UNKNOWN",
-                mapping_version=mapping_version,
-                provider_order_id=order_id if kind is AccountTransactionKind.TRADE else None,
-            ),
-            side_inferred,
-        )
-
-    @staticmethod
-    def _trade_fees(
-        transaction: Mapping[str, object], item: Mapping[str, object], instrument_id: str,
-        side: AccountTransactionSide | None,
-    ) -> Decimal | None:
-        if side is None or not instrument_id.startswith(("equity:US:", "etf:US:")):
-            return None
-        items = _sequence(transaction.get("transferItems"), "transfer items")
-        if sum(raw == item for raw in items) != 1:
-            return None
-        stated = transaction.get("fees")
-        stated_total = None
-        if stated is not None:
-            if not isinstance(stated, Mapping) or not stated:
-                return None
-            components = [_decimal(value) for value in stated.values()]
-            if any(value is None for value in components):
-                return None
-            stated_total = sum(
-                (value.copy_abs() for value in components if value is not None), Decimal(0),
-            )
-        cash_components = []
-        for raw in items:
-            if raw == item:
-                continue
-            leg = _mapping(raw, "transfer item")
-            instrument = _mapping(leg.get("instrument"), "transaction instrument")
-            if (
-                instrument.get("assetType") != "CURRENCY"
-                or instrument.get("symbol") != "CURRENCY_USD"
-                or leg.get("feeType") not in {"COMMISSION", "SEC_FEE", "TAF_FEE"}
-            ):
-                return None
-            amount, cost = _decimal(leg.get("amount")), _decimal(leg.get("cost"))
-            if (leg.get("amount") is not None and amount is None) or (
-                leg.get("cost") is not None and cost is None
-            ):
-                return None
-            debit = cost if cost is not None else amount
-            if debit is None or debit > 0 or amount not in (None, Decimal(0), debit):
-                return None
-            cash_components.append(debit.copy_negate())
-        total = sum(cash_components, Decimal(0)) if cash_components else stated_total
-        if total is None or (stated_total is not None and stated_total != total):
-            return None
-        net = _decimal(transaction.get("netAmount"))
-        if net is None:
-            return total if transaction.get("netAmount") is None and not cash_components else None
-        price, quantity = _decimal(item.get("price")), _decimal(item.get("amount"))
-        if price is None or price <= 0 or quantity is None or not quantity:
-            return None
-        gross = Fraction(quantity.copy_abs()) * Fraction(price)
-        signed = -gross if side is AccountTransactionSide.BUY else gross
-        return total if signed - Fraction(total) == Fraction(net) else None
-
-    @staticmethod
-    def _fees(transaction: Mapping[str, object]) -> Decimal:
-        fees = Decimal(0)
-        raw_fees = transaction.get("fees")
-        if isinstance(raw_fees, Mapping):
-            for value in raw_fees.values():
-                parsed = _decimal(value)
-                if parsed is not None:
-                    fees += abs(parsed)
-        return fees
 
     @staticmethod
     def _meta(fetched_at: datetime, warnings: tuple[str, ...]) -> ProviderResultMeta:

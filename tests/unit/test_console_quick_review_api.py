@@ -20,7 +20,9 @@ async def test_quick_review_read_and_confirmation_boundary(monkeypatch):
             }
         ),
     )
-    monkeypatch.setattr(api, "_container", lambda r: NS(services=NS(quick_review=service)))
+    monkeypatch.setattr(
+        api.app.state, "container", NS(services=NS(quick_review=service)), raising=False,
+    )
     monkeypatch.setattr(api.app.state, "console_session_token", "test-only", raising=False)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1:8765"

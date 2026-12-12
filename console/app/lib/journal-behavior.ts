@@ -1,5 +1,6 @@
 /** Presentation of durable Journal metrics; never a source of investment facts. */
-import { asObject as asDict, textTrimmed } from "./coerce";
+import { asObject as asDict, textTrimmed } from "./coerce.ts";
+import { decimalText, formatMoney, nativeCurrency } from "./financial-format.ts";
 
 type Dict = Record<string, unknown>;
 
@@ -43,8 +44,9 @@ type BehaviorMetricPresentation = {
 };
 
 function metricNumber(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const parsed = Number(value);
+  const decimal = decimalText(value);
+  if (decimal === null) return null;
+  const parsed = Number(decimal);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
@@ -68,19 +70,14 @@ export function exclusionLabel(code: string): string {
   return known[code] ?? metricLabel(code);
 }
 
-function metricCurrency(metric: Dict): string {
-  const currencies = Array.isArray(metric.native_currencies) ? metric.native_currencies as string[] : [];
-  return currencies.length === 1 ? currencies[0] : "USD";
+function metricCurrency(metric: Dict): string | null {
+  const currencies = metric.native_currencies;
+  if (!Array.isArray(currencies) || currencies.length !== 1) return null;
+  return nativeCurrency(currencies[0]);
 }
 
 function metricMoney(value: unknown, metric: Dict): string {
-  const parsed = metricNumber(value);
-  if (parsed == null) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: metricCurrency(metric),
-    maximumFractionDigits: 2,
-  }).format(parsed);
+  return formatMoney(value, metricCurrency(metric));
 }
 
 function metricPercent(value: unknown): string {
@@ -143,10 +140,19 @@ export function payoffPresentation(summary: Dict, basis: "amount" | "return"): B
   const wireValue = metricNumber(payoff.value);
   const winCount = metricSampleLabel(avgWin, "win");
   const lossCount = metricSampleLabel(avgLoss, "loss");
+  const absoluteLoss = decimalText(avgLoss.value)?.replace(/^-/, "");
   const formula = isReturn
     ? `Return %: ${metricPercent(avgWin.value)} avg win return (${winCount}) ÷ ${metricPercent(loss || null)} abs avg loss return (${lossCount})`
-    : `Amount: ${metricMoney(avgWin.value, avgWin)} avg win (${winCount}) ÷ ${metricMoney(loss || null, avgLoss)} abs avg loss (${lossCount})`;
+    : `Amount: ${metricMoney(avgWin.value, avgWin)} avg win (${winCount}) ÷ ${metricMoney(absoluteLoss, avgLoss)} abs avg loss (${lossCount})`;
   const status = combinedMetricStatus(payoff, avgWin, avgLoss);
+  if (!isReturn && status === "AVAILABLE") {
+    const currency = metricCurrency(avgWin);
+    const declared = payoff.native_currencies;
+    const conflicting = Array.isArray(declared) && declared.length > 0 && metricCurrency(payoff) !== currency;
+    if (!currency || metricCurrency(avgLoss) !== currency || conflicting) {
+      return { result: "—", formula, status: "UNAVAILABLE" };
+    }
+  }
   if (status !== "AVAILABLE" || win == null || loss <= 0 || wireValue == null) {
     return { result: "—", formula, status };
   }
@@ -183,11 +189,14 @@ export function secondaryMetricPresentation(name: string, metric: Dict): Behavio
       status,
     };
   }
-  if (BEHAVIOR_MONEY_METRICS.has(name)) return {
-    result: status === "AVAILABLE" ? metricMoney(metric.value, metric) : "—",
-    formula: `${metricMoney(metric.numerator, metric)} total ÷ ${metricInteger(metric.denominator)} Cycles`,
-    status,
-  };
+  if (BEHAVIOR_MONEY_METRICS.has(name)) {
+    const result = metricMoney(metric.value, metric);
+    return {
+      result,
+      formula: `${metricMoney(metric.numerator, metric)} total ÷ ${metricInteger(metric.denominator)} Cycles`,
+      status: result === "—" ? "UNAVAILABLE" : status,
+    };
+  }
   if (BEHAVIOR_DURATION_METRICS.has(name)) return {
     result: status === "AVAILABLE" ? metricDuration(metric.value) : "—",
     formula: name === "median_holding_duration"

@@ -9,6 +9,8 @@ from domain.portfolio.models import AccountActivityCoverageReceipt, AccountTrans
 
 
 class AccountTransactionRepository(Protocol):
+    def activity_generation(self) -> tuple[object, int, int] | None: ...
+
     def get_many(
         self, keys: tuple[tuple[VendorId, str, str], ...]
     ) -> tuple[AccountTransaction, ...]: ...

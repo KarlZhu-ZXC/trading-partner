@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
 from application.dto.watchlist_hub import (
     WatchlistAddInput,
@@ -22,6 +23,9 @@ from domain.watchlist.enums import (
     WatchlistSource,
 )
 from infrastructure.persistence.database import create_engine_from_url
+from infrastructure.persistence.repositories.watchlist_membership import (
+    SqlAlchemyWatchlistMembershipRepository,
+)
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.persistence.watchlist_hub_unit_of_work import (
     SqlAlchemyWatchlistHubUnitOfWork,
@@ -346,6 +350,13 @@ async def test_watchlist_hub_full_sync_is_read_only_and_preserves_removed_histor
     assert provider.add_calls == 0
     assert provider.remove_calls == 0
 
+    with Session(engine) as session:
+        memberships = SqlAlchemyWatchlistMembershipRepository(session)
+        assert memberships.active_provider_codes(source=WatchlistSource.MOOMOO) == (
+            "FX.XAUUSD", "US.NVDA",
+        )
+        assert memberships.active_provider_codes(source=WatchlistSource.MANUAL_CSV) == ()
+
     default_items = await service.get_items(WatchlistGetItemsInput(limit=1))
     assert default_items.ok is True and default_items.data is not None
     assert default_items.data.group.name == "All"
@@ -358,6 +369,9 @@ async def test_watchlist_hub_full_sync_is_read_only_and_preserves_removed_histor
     del provider.memberships["All"]
     second = await service.sync_all()
     assert second.ok is True
+    with Session(engine) as session:
+        memberships = SqlAlchemyWatchlistMembershipRepository(session)
+        assert memberships.active_provider_codes(source=WatchlistSource.MOOMOO) == ("US.NVDA",)
     with engine.connect() as connection:
         assert (
             connection.execute(

@@ -1,6 +1,7 @@
 """Exact receipt windows and signed external transfers shared by native account reads."""
 
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -19,6 +20,10 @@ from domain.portfolio.models import AccountActivityCoverageReceipt, AccountTrans
 
 RETURN_CASH_EVIDENCE_KINDS = (AccountTransactionKind.TRANSFER, AccountTransactionKind.OTHER)
 RETURN_CASH_SCAN_KINDS = (*RETURN_CASH_EVIDENCE_KINDS, AccountTransactionKind.CORPORATE_ACTION)
+CYCLE_ACTIVITY_KINDS = frozenset((
+    AccountTransactionKind.TRADE, AccountTransactionKind.TRANSFER,
+    AccountTransactionKind.CORPORATE_ACTION, AccountTransactionKind.OTHER,
+))
 UNCLASSIFIED_CASH_WARNING = "EXTERNAL_FLOW_CLASSIFICATION_UNVERIFIED"
 CASH_COVERAGE_WARNING = "EXTERNAL_FLOW_COVERAGE_INCOMPLETE"
 
@@ -50,10 +55,13 @@ class CurrencyAmount(Protocol):
     def cash_amount(self) -> Decimal | None: ...
 
 
+type AccountCoverage = dict[tuple[VendorId, str], list[AccountActivityCoverageReceipt]]
+
+
 def coverage_by_account(
     receipts: tuple[AccountActivityCoverageReceipt, ...], now: datetime
-) -> dict[tuple[VendorId, str], list[AccountActivityCoverageReceipt]]:
-    by_account: dict[tuple[VendorId, str], list[AccountActivityCoverageReceipt]] = defaultdict(list)
+) -> AccountCoverage:
+    by_account: AccountCoverage = defaultdict(list)
     for r in receipts:
         if (
             r.status is AccountActivityCoverageStatus.COMPLETE
@@ -79,6 +87,48 @@ def sum_ledger_amounts(amounts: Sequence[Decimal]) -> Decimal:
         integer_digits = max(1, max(v.adjusted() + 1 for v in amounts))
         context.prec = max(context.prec, places + integer_digits + len(str(len(amounts))) + 1)
         return sum(amounts, Decimal(0))
+
+
+def complete_sum(values: Sequence[Decimal | None]) -> Decimal | None:
+    """An empty set sums to zero. A missing amount leaves the total unknown."""
+    known = [value for value in values if value is not None]
+    return sum_ledger_amounts(known) if len(known) == len(values) else None
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityAmounts:
+    dividends: Decimal | None
+    interest: Decimal | None
+    known_fees: Decimal
+    fees_complete: bool
+    warnings: tuple[str, ...]
+
+
+def activity_amounts(rows: Sequence[AccountTransaction]) -> ActivityAmounts:
+    """Aggregate one currency and window. A separate charge may report both fields."""
+    dividends, interest, fees = [], [], []
+    for row in rows:
+        if row.kind is AccountTransactionKind.DIVIDEND:
+            dividends.append(row.cash_amount)
+        elif row.kind is AccountTransactionKind.INTEREST:
+            interest.append(row.cash_amount)
+        elif row.kind is AccountTransactionKind.TRADE:
+            fees.append(row.fees)
+        elif row.kind is AccountTransactionKind.FEE:
+            fees.append(row.cash_amount.copy_abs() if row.cash_amount is not None else row.fees)
+    dividend_total, interest_total = complete_sum(dividends), complete_sum(interest)
+    known = [fee for fee in fees if fee is not None]
+    warnings = []
+    if dividend_total is None:
+        warnings.append("DIVIDEND_ACTIVITY_AMOUNT_UNAVAILABLE")
+    if interest_total is None:
+        warnings.append("INTEREST_ACTIVITY_AMOUNT_UNAVAILABLE")
+    if len(known) != len(fees):
+        warnings.append("FEE_ACTIVITY_AMOUNT_UNAVAILABLE")
+    return ActivityAmounts(
+        dividend_total, interest_total, sum_ledger_amounts(known), len(known) == len(fees),
+        tuple(warnings),
+    )
 
 
 @dataclass
@@ -136,7 +186,9 @@ def coverage_spans(
 def covering_span(
     spans: Sequence[CoverageSpan], start: datetime, end: datetime,
 ) -> CoverageSpan | None:
-    return next((span for span in spans if span.start <= start and end <= span.end), None)
+    """Search the ordered, non-overlapping intervals returned by coverage_spans."""
+    index = bisect_right(spans, start, key=lambda span: span.start) - 1
+    return spans[index] if index >= 0 and end <= spans[index].end else None
 
 
 def first_coverage_gap(
@@ -204,7 +256,7 @@ def read_account_coverage_records(
 
 def select_account_coverage(
     records: list[AccountActivityCoverageReceipt], *,
-    start: datetime, end: datetime, required: set[AccountTransactionKind],
+    start: datetime, end: datetime, required: Collection[AccountTransactionKind],
 ) -> tuple[tuple[AccountActivityCoverageReceipt, ...], dict[str, datetime] | None]:
     spans = coverage_spans([
         row for row in records

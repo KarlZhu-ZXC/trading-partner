@@ -401,6 +401,8 @@ def _fingerprint() -> dict[str, str]:
         "src/application/services/research_links_query_service.py",
         "src/interfaces/console/research_links_api.py",
         "src/infrastructure/persistence/repositories/research_links.py",
+        "src/infrastructure/persistence/note_instrument_scope.py",
+        "src/domain/external_note/instrument_scope.py",
         "src/domain/research/evidence_impact.py",
         "uv.lock",
     ):

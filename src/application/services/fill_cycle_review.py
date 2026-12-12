@@ -1,7 +1,12 @@
 """Review the reconstructed trading cycle containing an exact immutable fill."""
 
-from collections.abc import Callable
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import datetime
+from itertools import chain
+from operator import attrgetter
 
 from application.dto.account_transactions import AccountTransactionDTO, TradeCycleQueryInput
 from application.dto.investment_process import (
@@ -12,13 +17,18 @@ from application.dto.investment_process import (
 )
 from application.ports.account_transaction_repository import AccountTransactionRepository
 from application.services.account_cash_flow_coverage import (
+    CYCLE_ACTIVITY_KINDS,
+    AccountCoverage,
+    coverage_by_account,
+    coverage_spans,
+    covering_span,
     describe_coverage_gap,
     read_account_coverage_records,
     select_account_coverage,
     sum_ledger_amounts,
 )
 from application.services.performance_calculator import PerformanceCalculator
-from domain.common.enums import AssetType
+from domain.common.enums import AssetType, VendorId
 from domain.common.errors import DataContractError
 from domain.common.values import parse_instrument_id
 from domain.portfolio.enums import AccountTransactionKind as Kind
@@ -26,21 +36,11 @@ from domain.portfolio.enums import TradeCycleQuality, TradeCycleStatus
 from domain.portfolio.models import AccountTransaction, TradeCycle
 from domain.portfolio.trade_cycle_overrides import TradeCycleOverrideProjection
 
-_REQUIRED = {Kind.TRADE, Kind.TRANSFER, Kind.CORPORATE_ACTION, Kind.OTHER}
-
 
 def _verify_window(
-    ledger: AccountTransactionRepository, source: AccountTransaction, cycle: TradeCycle
+    events: Iterable[AccountTransaction], source: AccountTransaction, cycle: TradeCycle
 ) -> tuple[set[str], AccountTransaction | None]:
     """Check the complete recorded interval, including events without a security identity."""
-    assert cycle.opened_at is not None and cycle.closed_at is not None
-    events = ledger.list(
-        providers=(source.provider,),
-        account_refs=(source.account_ref,),
-        start=cycle.opened_at,
-        end=cycle.closed_at,
-        limit=None,
-    )
     warnings: set[str] = set()
     trade_ids = set()
     first_unresolved = None
@@ -60,6 +60,98 @@ def _verify_window(
     if trade_ids != set(cycle.activity_ids):
         warnings.add("CYCLE_LEDGER_MEMBERSHIP_UNVERIFIED")
     return warnings, first_unresolved
+
+
+def _path_issues(
+    cycle: TradeCycle, fills: tuple[AccountTransaction, ...],
+    recompute: set[str],
+) -> set[str]:
+    issues: set[str] = set()
+    if cycle.cycle_id in recompute:
+        issues.add("CYCLE_MANUAL_CHANGE_REQUIRES_RECOMPUTE")
+    if len({r.occurred_at for r in fills}) != len(fills):
+        issues.add("CYCLE_SAME_TIME_ORDER_UNKNOWN")
+    if not cycle.instrument_id or parse_instrument_id(cycle.instrument_id)[0] not in {
+        AssetType.EQUITY, AssetType.ETF,
+    }:
+        issues.add("CYCLE_CONTRACT_BASIS_UNVERIFIED")
+    if cycle.quality is not TradeCycleQuality.COMPLETE and set(cycle.warning_codes) != {
+        "TRANSACTION_FEES_UNAVAILABLE"
+    }:
+        issues.add("CYCLE_QUALITY_INCOMPLETE")
+    return issues
+
+
+def verified_behavior_cycles(
+    ledger: AccountTransactionRepository, projection: TradeCycleOverrideProjection,
+    rows: tuple[AccountTransaction, ...], *, as_of: datetime, instrument_filtered: bool,
+    coverage: AccountCoverage | None = None,
+) -> tuple[TradeCycle, ...]:
+    """Use the same receipt, order and membership gates as individual fill reviews in bulk."""
+    cycles = projection.effective_projection.cycles
+    check = [
+        c for c in cycles if c.status is TradeCycleStatus.CLOSED and c.net_realized_pnl is not None
+    ]
+    if not check:
+        return cycles
+    keys = tuple(sorted({(c.provider, c.account_ref) for c in check}))
+    try:
+        if coverage is None:
+            receipts = ledger.list_coverage(account_keys=keys, limit=None, end=as_of)
+            coverage = coverage_by_account(receipts, as_of)
+        spans = {
+            key: coverage_spans(coverage.get(key, []), CYCLE_ACTIVITY_KINDS | {Kind.FEE})
+            for key in keys
+        }
+        # An instrument-filtered ledger omits account-wide fees and security movements.
+        if instrument_filtered and any(spans.values()):
+            rows = ledger.list(
+                providers=(), account_keys=keys, start=None, end=as_of, limit=None,
+            )
+    except Exception:  # A source failure must not turn an estimate into verified income.
+        spans = {}
+    # Overlapping positions share an account, not a membership scan. Keep unassigned
+    # cash and security movements in their own stream, applicable to every instrument.
+    recompute = projection.recompute_cycle_ids
+    events: dict[tuple[VendorId, str, str | None], list[AccountTransaction]] = defaultdict(list)
+    if any(spans.values()):
+        for row in rows:
+            events[row.provider, row.account_ref, row.instrument_id].append(row)
+        for group in events.values():
+            group.sort(key=attrgetter("occurred_at", "provider_transaction_id"))
+
+    def window_for(
+        key: tuple[VendorId, str, str | None], start: datetime, end: datetime
+    ) -> list[AccountTransaction]:
+        group = events[key]
+        at = attrgetter("occurred_at")
+        return group[bisect_left(group, start, key=at):bisect_right(group, end, key=at)]
+
+    def failure(c: TradeCycle) -> str | None:
+        key = (c.provider, c.account_ref)
+        if not c.opened_at or not c.closed_at or c.opened_at >= c.closed_at:
+            return "CYCLE_BOUNDARIES_UNVERIFIED"
+        if not covering_span(spans.get(key, ()), c.opened_at, c.closed_at):
+            return "CYCLE_FEE_RECEIPT_COVERAGE_MISSING"
+        window = window_for((*key, c.instrument_id), c.opened_at, c.closed_at)
+        fills = tuple(
+            row for row in window if row.kind is Kind.TRADE and row.currency == c.currency
+        )
+        if (not fills or fills[0].occurred_at != c.opened_at or fills[-1].occurred_at != c.closed_at
+                or tuple(row.provider_transaction_id for row in fills) != c.activity_ids):
+            return "CYCLE_LEDGER_MEMBERSHIP_UNVERIFIED"
+        if any(row.fees is None for row in fills):
+            return "TRANSACTION_FEES_UNAVAILABLE"
+        unassigned = window_for((*key, None), c.opened_at, c.closed_at)
+        issues, _ = _verify_window(chain(window, unassigned), fills[0], c)
+        issues.update(_path_issues(c, fills, recompute))
+        return min(issues, default=None)
+
+    excluded = {c.cycle_id: reason for c in check if (reason := failure(c))}
+    return tuple(
+        replace(c, net_realized_pnl=None, warning_codes=(*c.warning_codes, excluded[c.cycle_id]))
+        if c.cycle_id in excluded else c for c in cycles
+    )
 
 
 def read_fill_cycle(
@@ -134,11 +226,6 @@ def read_fill_cycle(
         issues.add("CYCLE_STILL_OPEN")
     elif cycle.status is not TradeCycleStatus.CLOSED:
         issues.add("CYCLE_UNRESOLVED_POSITION")
-    if any(
-        i.recompute_required and cycle.cycle_id in (*i.source_cycle_ids, *i.result_cycle_ids)
-        for i in projection.impacts
-    ):
-        issues.add("CYCLE_MANUAL_CHANGE_REQUIRES_RECOMPUTE")
     if cycle.status is TradeCycleStatus.CLOSED:
         if not fills or not (
             cycle.opened_at == fills[0].occurred_at
@@ -154,31 +241,31 @@ def read_fill_cycle(
             )
             coverage, fee_gap = select_account_coverage(
                 records, start=cycle.opened_at, end=cycle.closed_at,
-                required=_REQUIRED | {Kind.FEE},
+                required=CYCLE_ACTIVITY_KINDS | {Kind.FEE},
             )
             if not coverage:
                 fee_issues.add("CYCLE_FEE_RECEIPT_COVERAGE_MISSING")
                 coverage, gap = select_account_coverage(
-                    records, start=cycle.opened_at, end=cycle.closed_at, required=_REQUIRED,
+                    records, start=cycle.opened_at, end=cycle.closed_at,
+                    required=CYCLE_ACTIVITY_KINDS,
                 )
             receipts = tuple(FillCycleReceiptDTO.model_validate(row) for row in coverage)
             if not receipts:
                 issues.add("CYCLE_RECEIPT_COVERAGE_MISSING")
             if gap:
-                diagnosis = describe_coverage_gap(records, gap, _REQUIRED)
+                diagnosis = describe_coverage_gap(records, gap, CYCLE_ACTIVITY_KINDS)
             elif fee_gap and receipts:
-                diagnosis = describe_coverage_gap(records, fee_gap, _REQUIRED | {Kind.FEE})
-            window_issues, first_unresolved = _verify_window(ledger, source, cycle)
+                diagnosis = describe_coverage_gap(
+                    records, fee_gap, CYCLE_ACTIVITY_KINDS | {Kind.FEE},
+                )
+            events = ledger.list(
+                providers=(source.provider,), account_refs=(source.account_ref,),
+                start=cycle.opened_at, end=cycle.closed_at, limit=None,
+            )
+            window_issues, first_unresolved = _verify_window(events, source, cycle)
             fee_issues.update(window_issues & {"CYCLE_SEPARATE_FEE_UNALLOCATED"})
             issues.update(window_issues - fee_issues)
-    if len({r.occurred_at for r in fills}) != len(fills):
-        issues.add("CYCLE_SAME_TIME_ORDER_UNKNOWN")
-    if parse_instrument_id(source.instrument_id)[0] not in {AssetType.EQUITY, AssetType.ETF}:
-        issues.add("CYCLE_CONTRACT_BASIS_UNVERIFIED")
-    if cycle.quality is not TradeCycleQuality.COMPLETE and set(cycle.warning_codes) != {
-        "TRANSACTION_FEES_UNAVAILABLE"
-    }:
-        issues.add("CYCLE_QUALITY_INCOMPLETE")
+    issues.update(_path_issues(cycle, fills, projection.recompute_cycle_ids))
     path_verified = not issues
     if not all_fees:
         fee_issues.add("TRANSACTION_FEES_UNAVAILABLE")

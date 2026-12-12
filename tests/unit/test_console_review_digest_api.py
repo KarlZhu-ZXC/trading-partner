@@ -18,7 +18,9 @@ async def test_digest_and_recovery_routes_only_read_and_disable_caching(monkeypa
         weekly_review=NS(get=weekly),
         quick_review=NS(submission_status=status, submit=submit),
     )
-    monkeypatch.setattr(api, "_container", lambda r: NS(services=services))
+    monkeypatch.setattr(
+        api.app.state, "container", NS(services=services), raising=False,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1:8765"
     ) as client:

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from heapq import nlargest
+from itertools import groupby, islice
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from application.ports.journal_repository import NoteJournalMetadata, TaggedNoteMetadata
 from domain.common.enums import JournalEntryType
 from domain.common.errors import InvalidResearchLink, ResearchMemoryNotFound
+from domain.research.memory_models import PERSONAL_CONCLUSION_TAG
 from domain.research.models import JournalEntry
 from infrastructure.persistence.orm import JournalEntryRow
 from infrastructure.persistence.repositories import append_only as _append_only  # noqa: F401
@@ -150,6 +154,29 @@ class SqlAlchemyJournalRepository:
             return None
         return _to_domain(row)
 
+    def note_history_metadata(
+        self, revision_ids: tuple[str, ...], *, recorded_by: datetime, limit: int,
+    ) -> tuple[NoteJournalMetadata, ...]:
+        if not revision_ids:
+            return ()
+        row = JournalEntryRow
+        personal = and_(*_global_note_scope(PERSONAL_CONCLUSION_TAG),
+                        row.authored_by == "user", row.confirmed_by == "user")
+        stmt = select(row.journal_id, row.created_at, row.related_entity_id, row.title,
+                      row.confirmed_by, row.supersedes_journal_id, personal).where(
+            row.related_entity_type == "external_note_revision",
+            row.related_entity_id.in_(revision_ids),
+        )
+        items = (
+            NoteJournalMetadata(key, dt_from_db(at, field_name="created_at"), revision,
+                                title, confirmer, previous, is_personal)
+            for key, at, revision, title, confirmer, previous, is_personal
+            in self._session.execute(stmt.execution_options(yield_per=256))
+            if revision is not None
+        )
+        return tuple(nlargest(limit, (item for item in items if item.created_at <= recorded_by),
+                              key=lambda item: (item.created_at, item.journal_id)))
+
     def list_related(
         self,
         entity_type: str,
@@ -159,6 +186,7 @@ class SqlAlchemyJournalRepository:
         recorded_by: datetime | None = None,
         tag: str | None = None,
         authored_by: str | None = None,
+        personal_conclusion: bool | None = None,
     ) -> tuple[JournalEntry, ...]:
         if not entity_ids:
             return ()
@@ -171,6 +199,14 @@ class SqlAlchemyJournalRepository:
             scope.append(select(tags.c.value).where(tags.c.value == tag).exists())
         if authored_by is not None:
             scope.append(JournalEntryRow.authored_by == authored_by)
+        if personal_conclusion is not None:
+            conclusion = and_(
+                JournalEntryRow.related_entity_type == "external_note_revision",
+                *_global_note_scope(PERSONAL_CONCLUSION_TAG),
+                JournalEntryRow.authored_by == "user",
+                JournalEntryRow.confirmed_by == "user",
+            )
+            scope.append(conclusion if personal_conclusion else ~conclusion)
         if recorded_by is not None:
             return self._recorded_page(tuple(scope), recorded_by, limit=limit, offset=0)
         stmt = (
@@ -207,6 +243,21 @@ class SqlAlchemyJournalRepository:
             .offset(offset).limit(limit)
         )
         return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+
+    def tagged_note_metadata(
+        self, tag: str, *, recorded_by: datetime,
+    ) -> tuple[TaggedNoteMetadata, ...]:
+        note = JournalEntryRow
+        query = select(
+            note.journal_id, note.subject_id, note.created_at,
+            note.authored_by, note.confirmed_by, note.topic_tags_json,
+        ).where(*_global_note_scope(tag))
+        rows = self._session.execute(query.execution_options(yield_per=256))
+        return tuple(
+            TaggedNoteMetadata(key, subject, at, author, confirmer, tags)
+            for key, subject, raw_at, author, confirmer, tags in rows
+            if (at := dt_from_db(raw_at, field_name="journal.created_at")) <= recorded_by
+        )
 
     def latest_tagged_notes_by_scope(
         self, tag: str, scope_tags: tuple[str, ...], *, recorded_by: datetime,
@@ -284,9 +335,11 @@ class SqlAlchemyJournalRepository:
             and (recorded_from is None or recorded_from <= item[0])
             and (before is None or item < before)
         ))[offset:]
-        if not page:
+        return self._entries_by_id([journal_id for _, journal_id in page])
+
+    def _entries_by_id(self, ids: list[str]) -> tuple[JournalEntry, ...]:
+        if not ids:
             return ()
-        ids = [journal_id for _, journal_id in page]
         rows = self._session.scalars(
             select(JournalEntryRow).where(JournalEntryRow.journal_id.in_(ids))
         )
@@ -302,14 +355,26 @@ class SqlAlchemyJournalRepository:
         offset: int,
     ) -> tuple[JournalEntry, ...]:
         require_journal_page_bounds(limit=limit, offset=offset)
-        stmt = select(JournalEntryRow)
+        row = JournalEntryRow
+        bucket = func.julianday(row.created_at)
+        stmt = select(row.journal_id, row.created_at, bucket)
         if subject_id is not None:
-            stmt = stmt.where(JournalEntryRow.subject_id == subject_id)
+            stmt = stmt.where(row.subject_id == subject_id)
         if as_of is not None:
-            stmt = stmt.where(JournalEntryRow.created_at <= dt_to_db(as_of))
-        stmt = stmt.order_by(
-            JournalEntryRow.created_at.desc(),
-            JournalEntryRow.journal_id.asc(),
-        )
-        stmt = stmt.offset(offset).limit(limit)
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+            stmt = stmt.where(bucket <= func.julianday(dt_to_db(as_of)))
+        stmt = stmt.order_by(bucket.desc(), row.journal_id.asc())
+
+        def visible_ids() -> Iterator[str]:
+            # A SQLite millisecond bucket can include both sides of the cutoff.
+            # Keep ascending ID order for true ties and load only this page's bodies.
+            rows = self._session.execute(stmt.execution_options(yield_per=128))
+            for _, tied in groupby(rows, key=lambda entry: entry[2]):
+                instants = (
+                    (dt_from_db(saved, field_name="journal.created_at"), entry_id)
+                    for entry_id, saved, _ in tied
+                )
+                for at, entry_id in sorted(instants, key=lambda item: item[0], reverse=True):
+                    if as_of is None or at <= as_of:
+                        yield entry_id
+
+        return self._entries_by_id(list(islice(visible_ids(), offset, offset + limit)))

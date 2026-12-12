@@ -14,19 +14,27 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import stat
 import time
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, is_dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import httpx
 
-from application.ports.agent_model_provider import ModelReasoningEffort
+from application.ports.agent_model_provider import (
+    AgentModelProvider,
+    ModelReasoningEffort,
+    ModelRequest,
+    ModelResponse,
+)
 from application.services.external_note_interpretation_service import (
     ExternalNoteInterpretationService,
 )
@@ -35,6 +43,7 @@ from domain.common.errors import TradingPartnerError
 from domain.external_note.attribution import attributed_blocks
 from domain.external_note.enums import NoteCoverage
 from domain.external_note.models import ExternalNoteRevision
+from infrastructure.config.agy import AgyNoteConfig
 from infrastructure.config.opencode import is_free_cli_model
 from infrastructure.providers.llm.note_evaluation_protocol import (
     EvaluationProtocolProvider,
@@ -47,6 +56,9 @@ from infrastructure.providers.llm.opencode_go import (
 )
 from infrastructure.system.clock import SystemClock
 from infrastructure.system.id_generator import Uuid7IdGenerator
+
+type JsonObject = dict[str, Any]
+type Effort = ModelReasoningEffort | Literal["provider_default"]
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS = ROOT / "tests/fixtures/note-interpretation-cases.v1.json"
@@ -70,10 +82,10 @@ TRANSPORT_ERRORS = {
 }
 
 
-def safe_failure_details(error: TradingPartnerError) -> dict:
+def safe_failure_details(error: TradingPartnerError) -> JsonObject:
     """Closed diagnostics only: never copy arbitrary error text or details."""
     details = error.details
-    result = {"retryable": error.retryable is True}
+    result: JsonObject = {"retryable": error.retryable is True}
     status = details.get("status_code")
     if type(status) is int and 100 <= status <= 599:
         result["http_status"] = status
@@ -96,7 +108,7 @@ def safe_failure_details(error: TradingPartnerError) -> dict:
     return result
 
 
-def retryable_result(record: dict) -> bool:
+def retryable_result(record: JsonObject) -> bool:
     if record.get("error_code") not in {
         "PROVIDER_TIMEOUT_ERROR",
         "PROVIDER_UNAVAILABLE_ERROR",
@@ -114,7 +126,8 @@ def digest(value: object) -> str:
             sort_keys=True,
             ensure_ascii=False,
             separators=(",", ":"),
-            default=lambda v: asdict(v) if is_dataclass(v) else str(v),
+            default=lambda v: asdict(v) if is_dataclass(v) and not isinstance(v, type)
+            else str(v),
         ).encode()
     ).hexdigest()
 
@@ -127,7 +140,7 @@ def private_path(path: Path, *, directory: bool = False) -> None:
         raise ValueError("Unexpected private path type")
 
 
-def load_corpus(path: Path, *, authorized: bool = False) -> dict:
+def load_corpus(path: Path, *, authorized: bool = False) -> JsonObject:
     path = path.resolve()
     external = not path.is_relative_to(ROOT)
     if external and not authorized:
@@ -136,6 +149,8 @@ def load_corpus(path: Path, *, authorized: bool = False) -> dict:
         private_path(path)
         private_path(path.parent, directory=True)
     data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("Invalid corpus format")
     if data.get("version") != 1 or data.get("classification") not in {"synthetic", "private"}:
         raise ValueError("Unsupported corpus schema")
     if data["classification"] == "private" and (not external or not authorized):
@@ -169,7 +184,7 @@ def variant(
     return model, cast("ModelReasoningEffort | Literal['provider_default']", effort)
 
 
-def mechanical_checks(payload: dict, case: dict) -> dict:
+def mechanical_checks(payload: JsonObject, case: JsonObject) -> JsonObject:
     """Only declared exact action contracts; never a semantic correctness score."""
     actual = {s["scenario"]: s["action"] for s in payload.get("user_scenarios", [])}
     expected = case.get("expected_actions", {})
@@ -208,7 +223,7 @@ def code_fingerprint() -> str:
     )
 
 
-def prepare_run(path: Path, manifest: dict) -> None:
+def prepare_run(path: Path, manifest: JsonObject) -> None:
     path = path.resolve()
     if path.is_relative_to(ROOT):
         raise ValueError("Evaluation output must be outside the repository")
@@ -222,16 +237,102 @@ def prepare_run(path: Path, manifest: dict) -> None:
         write_json(target, manifest)
 
 
-def summarize(path: Path) -> dict:
+def _rate_date(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _comparison(
+    selected: list[JsonObject], success: JsonObject, reviews: JsonObject,
+    pricing: JsonObject | None,
+) -> JsonObject:
+    """Use only reported usage. Retries and repairs contribute to the same job."""
+    elapsed: dict[str, float] = {}
+    invalid = set()
+    observed = 0
+    input_tokens = output_tokens = 0
+    complete = bool(selected)
+    for row in selected:
+        job = row["job_id"]
+        seconds = row.get("seconds")
+        if (
+            isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+            and math.isfinite(seconds) and seconds >= 0
+        ):
+            elapsed[job] = elapsed.get(job, 0.0) + seconds
+        else:
+            invalid.add(job)
+        usage = row.get("usage")
+        if (
+            not isinstance(usage, list) or not usage
+            or type(row.get("provider_calls")) is not int or len(usage) != row["provider_calls"]
+        ):
+            complete = False
+            continue
+        for call in usage:
+            if not isinstance(call, dict) or not all(
+                type(call.get(key)) is int and 0 <= call[key] <= 10**12
+                for key in ("input_tokens", "output_tokens")
+            ):
+                complete = False
+                continue
+            observed += 1
+            input_tokens += call["input_tokens"]
+            output_tokens += call["output_tokens"]
+
+    times = sorted(value for job, value in elapsed.items() if job not in invalid)
+    cost = None
+    if complete and isinstance(pricing, dict):
+        rates = [pricing.get(key) for key in ("input_per_million", "output_per_million")]
+        unit = pricing.get("currency")
+        at = pricing.get("as_of")
+        if (
+            isinstance(unit, str) and re.fullmatch("[A-Z]{3}", unit)
+            and _rate_date(at)
+            and all(isinstance(r, str) and re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,12})?", r)
+                    for r in rates)
+        ):
+            with localcontext(prec=64):
+                estimate = (
+                    input_tokens * Decimal(str(rates[0])) + output_tokens * Decimal(str(rates[1]))
+                ) / Decimal(1_000_000)
+            cost = {"amount": str(estimate), "currency": unit, "rate_date": at}
+    judgments = [reviews.get(j, {}).get("counterevidence") for j in success]
+    return {
+        "counterevidence": {
+            "pass": judgments.count("PASS"), "fail": judgments.count("FAIL"),
+            "not_applicable": judgments.count("NOT_APPLICABLE"),
+            "pending": sum(v not in ("PASS", "FAIL", "NOT_APPLICABLE") for v in judgments),
+        },
+        "job_seconds_including_retries": {
+            "observed": len(times), "missing": len(invalid),
+            "p50": round(times[math.ceil(len(times) * .5) - 1], 3) if times else None,
+            "p95": round(times[math.ceil(len(times) * .95) - 1], 3) if times else None,
+        },
+        "usage": {
+            "complete": complete, "observed_calls": observed,
+            "observed_input_tokens": input_tokens if observed else None,
+            "observed_output_tokens": output_tokens if observed else None,
+        },
+        "estimated_token_cost": cost,
+    }
+
+
+def summarize(path: Path) -> JsonObject:
     rows = [json.loads(f.read_text()) for f in path.glob("result-*.json")]
     manifest = json.loads((path / "manifest.json").read_text())
     review_path = path / "reviews.json"
-    reviews = json.loads(review_path.read_text()).get("results", {}) if review_path.exists() else {}
+    review = json.loads(review_path.read_text()) if review_path.exists() else {}
+    reviews = review.get("results", {})
     planned = len(manifest["cases"]) * manifest["repeats"]
     groups = {}
     for model, effort in manifest["variants"]:
         selected = [r for r in rows if (r["model"], r["effort"]) == (model, effort)]
-        by_job = {}
+        by_job: dict[str, list[JsonObject]] = {}
         for row in sorted(selected, key=lambda r: r["attempt"]):
             by_job.setdefault(row["job_id"], []).append(row)
         completed = {
@@ -239,7 +340,7 @@ def summarize(path: Path) -> dict:
             for j, rs in by_job.items()
         }
         success = {j: r for j, r in completed.items() if r is not None}
-        failure_codes = {}
+        failure_codes: dict[str, int] = {}
         for row in selected:
             if row["status"] != "SUCCEEDED":
                 code = row.get("error_code") or "UNKNOWN"
@@ -250,6 +351,9 @@ def summarize(path: Path) -> dict:
         )
         unreviewed = sum(reviews.get(j, {}).get("verdict") not in {"PASS", "FAIL"} for j in success)
         groups[model + ":" + effort] = {
+            "comparison": _comparison(
+                selected, success, reviews, review.get("pricing", {}).get(model + ":" + effort),
+            ),
             "planned_jobs": planned,
             "calls": len(selected),
             "completed_jobs": len(success),
@@ -278,7 +382,7 @@ def summarize(path: Path) -> dict:
     }
 
 
-def error_ledger(path: Path) -> dict:
+def error_ledger(path: Path) -> JsonObject:
     """Index every saved failure and repaired error without copying model payloads."""
     events = []
     rows = [json.loads(f.read_text()) for f in sorted(path.glob("result-*.json"))]
@@ -349,7 +453,7 @@ def error_ledger(path: Path) -> dict:
 
 
 @contextmanager
-def run_lock(path: Path):
+def run_lock(path: Path) -> Iterator[None]:
     path = path.resolve()
     if path.is_relative_to(ROOT):
         raise ValueError("Evaluation output must be outside the repository")
@@ -363,24 +467,38 @@ def run_lock(path: Path):
         os.close(fd)
 
 
+def rescore(path: Path) -> None:
+    """Refresh only the aggregate scorecard, without settings, provider or corpus access."""
+    root = path.resolve(strict=True)
+    with run_lock(root):
+        for file in (root / "manifest.json", root / "reviews.json", *root.glob("result-*.json")):
+            if file.is_symlink() or not file.is_file():
+                raise ValueError("Expected a regular local result file")
+            private_path(file)
+        write_json(root / "summary.json", summarize(root))
+
+
 class ObservedProvider:
-    def __init__(self, provider):
+    def __init__(self, provider: AgentModelProvider) -> None:
         self.provider = provider
         self.calls = 0
-        self.usage = []
-        self.response_models = []
-        self.request_hashes = []
-        self.failures = []
-        self.repair_errors = []
-        self.request_snapshots = []
-        self.response_snapshots = []
+        self.usage: list[JsonObject | None] = []
+        self.response_models: list[str | None] = []
+        self.request_hashes: list[str] = []
+        self.failures: list[JsonObject] = []
+        self.repair_errors: list[JsonObject] = []
+        self.request_snapshots: list[JsonObject] = []
+        self.response_snapshots: list[JsonObject] = []
 
-    async def complete(self, request):
+    async def aclose(self) -> None:
+        await self.provider.aclose()
+
+    async def complete(self, request: ModelRequest) -> ModelResponse:
         self.calls += 1
         self.request_snapshots.append(asdict(request))
         if self.calls > 1 and request.messages:
             message = request.messages[-1]
-            content = message.get("content") if isinstance(message, dict) else message.content
+            content = message.get("content") if isinstance(message, Mapping) else message.content
             if isinstance(content, str) and (match := REPAIR_ERROR.match(content)):
                 self.repair_errors.append(
                     {"provider_call": self.calls - 1, "error_code": match.group(1)}
@@ -405,7 +523,7 @@ class ObservedProvider:
         return response
 
 
-async def evaluate(args) -> None:
+async def evaluate(args: argparse.Namespace) -> None:
     corpus = load_corpus(args.corpus, authorized=args.authorize_private)
     training_authorized = getattr(args, "authorize_contributor_training", False)
     variants = list(
@@ -445,7 +563,7 @@ async def evaluate(args) -> None:
         raise ValueError("Timeout must be 1..300 seconds per attempt")
     if not 0 <= args.max_retries <= 3:
         raise ValueError("Max retries must be 0..3")
-    manifest = {
+    manifest: JsonObject = {
         "version": 1,
         "provider": provider_kind,
         "documented_protocols": documented,
@@ -498,10 +616,16 @@ async def evaluate(args) -> None:
     direct = getattr(args, "direct", False)
     proxy_url = None if direct else settings.provider_proxy_url
     config = None
-    if provider_kind == "opencode_go":
+    if (
+        provider_kind == "opencode_go"
+        and settings.external_note_analysis_provider == "opencode_go"
+        and not settings.external_note_agy_model
+    ):
         config = settings.resolved_external_note_analysis_config
     if config is None and provider_kind != "opencode_cli":
         config = settings.resolved_agent_llm_configs.get(provider_kind)
+    if isinstance(config, AgyNoteConfig):
+        raise ValueError("Incompatible evaluation endpoint")
     if config is None and provider_kind != "opencode_cli":
         raise ValueError("Note provider is not configured")
     manifest["network"] = {
@@ -536,11 +660,12 @@ async def evaluate(args) -> None:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(source.read_bytes())
     if provider_kind == "opencode_cli":
-        supported = {m: ("provider_default",) for m, _ in variants}
+        supported: dict[str, tuple[str, ...]] = {m: ("provider_default",) for m, _ in variants}
     else:
         provider_type = (
             OpenCodeZenModelProvider if provider_kind == "opencode_zen" else OpenCodeGoModelProvider
         )
+        assert config is not None
         directory_provider = provider_type(
             config, model_profiles=model_profiles, proxy_url=proxy_url, trust_env=not direct
         )
@@ -577,8 +702,10 @@ async def evaluate(args) -> None:
                 "status": "PENDING",
                 "criteria": {c["id"]: c["rubric"] for c in cases},
                 "results": {},
+                "pricing": {},
                 "instructions": "Key results by job ID; record supported "
                 "findings, omissions, unsupported claims and source citations. "
+                "Record counterevidence as PASS, FAIL or NOT_APPLICABLE. "
                 "Do not score failures as semantic errors.",
             },
         )
@@ -594,14 +721,16 @@ async def evaluate(args) -> None:
         follow_redirects=False,
     )
 
-    async def run_once(case, model, effort, repeat, *, retry=False):
+    async def run_once(
+        case: JsonObject, model: str, effort: Effort, repeat: int, *, retry: bool = False,
+    ) -> JsonObject | None:
         job_id = digest([case["id"], model, effort, repeat])[:24]
         previous = sorted(args.run_dir.glob(f"result-{job_id}-*.json"))
         if previous and (
             not (args.retry_failed or retry)
             or any(json.loads(f.read_text())["status"] == "SUCCEEDED" for f in previous)
         ):
-            return
+            return None
         if len(previous) >= 1 + args.max_retries:
             return None
         if previous and not retryable_result(json.loads(previous[-1].read_text())):
@@ -610,6 +739,7 @@ async def evaluate(args) -> None:
         async with semaphore:
             if rate_limited.is_set() or model in stopped_models:
                 return None
+            provider: AgentModelProvider
             if provider_kind == "opencode_cli":
                 provider = OpenCodeCliNoteProvider(
                     model=model,
@@ -618,6 +748,8 @@ async def evaluate(args) -> None:
                     timeout_seconds=args.timeout,
                     proxy_url=proxy_url,
                 )
+            elif config is None:
+                raise ValueError("Missing evaluation endpoint")
             elif documented:
                 provider = EvaluationProtocolProvider(
                     provider=provider_kind,
@@ -670,7 +802,7 @@ async def evaluate(args) -> None:
                 blocks=attributed_blocks(body),
             )
             started = time.monotonic()
-            record = {
+            record: JsonObject = {
                 "job_id": job_id,
                 "case": case["id"],
                 "model": model,
@@ -754,7 +886,7 @@ async def evaluate(args) -> None:
 
             return record
 
-    async def run(case, model, effort, repeat):
+    async def run(case: JsonObject, model: str, effort: Effort, repeat: int) -> None:
         for retry in range(args.max_retries + 1):
             record = await run_once(case, model, effort, repeat, retry=retry > 0)
             if record is None or not retryable_result(record):
@@ -789,7 +921,11 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=300)
-    parser.add_argument("--live", action="store_true")
+    run = parser.add_mutually_exclusive_group()
+    run.add_argument("--live", action="store_true")
+    run.add_argument(
+        "--summary-only", action="store_true", help="Re-score an existing run without model calls"
+    )
     parser.add_argument("--authorize-private", action="store_true")
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument("--max-retries", type=int, default=3)
@@ -805,6 +941,11 @@ def main() -> None:
     os.umask(0o077)
     logging.disable(logging.CRITICAL)
     try:
+        if args.summary_only:
+            if not args.run_dir:
+                raise ValueError("--run-dir is required to recalculate a scorecard")
+            rescore(args.run_dir)
+            return
         with run_lock(args.run_dir) if args.live and args.run_dir else nullcontext():
             asyncio.run(evaluate(args))
     except Exception as exc:  # noqa: BLE001 - no raw errors, URLs, credentials or note text

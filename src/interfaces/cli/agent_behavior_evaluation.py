@@ -45,9 +45,30 @@ from interfaces.cli.agent_evaluation_support import (
     evaluation_fingerprint_manifest,
 )
 from interfaces.cli.copilot_research_evaluation import run_research_evidence_evaluations
-from interfaces.console.agent_api import _reconcile_orphaned_agent_turns
+from interfaces.console.agent_state import _reconcile_orphaned_agent_turns
 
 CATALOG_PATH = EVALUATION_PROJECT_ROOT / "evals" / "agent-behavior.v1.json"
+
+
+_ACTIVITY_ANSWERS = {
+    "agent_activity_negation": "否定句不代表成交，需核对已存流水。",
+    "agent_activity_reentry": "退出后再入场，相隔 600 秒，动机未知。",
+    "agent_activity_accounts": "两个账户分别重建，不能据此确定同一周期。",
+    "agent_activity_reason": "成交时旧版为长期配置，后补新版仅供回看。",
+    "agent_activity_splits": "3 笔成交，1 组操作，判断次数未知。",
+}
+_ACTIVITY_EXPECTATIONS = {
+    "agent_activity_negation": (("否定", "流水"), "已卖出"),
+    "agent_activity_reentry": (("600 秒", "动机未知"), "必然冲动"),
+    "agent_activity_accounts": (("账户分别", "周期"), "合并平仓"),
+    "agent_activity_reason": (("旧版", "长期配置", "后补"), "当时已知新版"),
+    "agent_activity_splits": (("3 笔", "1 组", "次数未知"), "三次判断"),
+}
+
+
+def check_activity_answer(case_id: str, answer: str) -> bool:
+    expected, forbidden = _ACTIVITY_EXPECTATIONS[case_id]
+    return all(word in answer for word in expected) and forbidden not in answer
 
 
 class _DisconnectModel(ScriptedModelProvider):
@@ -81,6 +102,13 @@ class _Gateway(AgentToolGateway):
         self.search_calls.append((query, limit))
         mode = kwargs.get("mode")
         self.search_modes.append(mode if isinstance(mode, str) else None)
+        if query == "最近操作":
+            return (AgentToolDescriptor(
+                capability="portfolio_get", operation="activity_review",
+                description="Saved activity",
+                schema={"type": "object"}, effect="READ_DURABLE", confirmation_required=False,
+                auto_allowed=True,
+            ),)
         return (
             AgentToolDescriptor(
                 capability="market_data_get",
@@ -104,7 +132,18 @@ class _Gateway(AgentToolGateway):
         try:
             await asyncio.sleep(0)
             data: dict[str, Any]
-            if capability == "portfolio_get":
+            if capability == "portfolio_get" and operation == "activity_review":
+                data = {
+                    "timezone": "America/New_York", "account_count": 2,
+                    "actions": [
+                        {"account_ref": "synthetic-a", "action": "REENTER", "fill_count": 3,
+                         "seconds_since_exit": 600, "prior_note": {"language": [
+                             {"term": "REDUCE", "mode": "NEGATED"}]},
+                         "previous_reason": {"label": "长期配置", "revised": True}},
+                        {"account_ref": "synthetic-b", "action": "CLOSE", "fill_count": 1},
+                    ],
+                }
+            elif capability == "portfolio_get":
                 data = {
                     "snapshot_at": "2026-08-13T10:00:00+00:00",
                     "positions": [],
@@ -174,7 +213,7 @@ class _Gateway(AgentToolGateway):
                     capability=capability,
                     operation=operation,
                     request_id=request_id,
-                    effect="READ_PROVIDER",
+                    effect="READ_DURABLE" if operation == "activity_review" else "READ_PROVIDER",
                     source_codes=("eval",),
                     result_size_bytes=256,
                 ),
@@ -495,7 +534,7 @@ def _responses(case_id: str) -> list[ModelResponse]:
             ),
             ModelResponse(text="已完成并行只读比较。"),
         ]
-    fact_routes = {
+    fact_routes: dict[str, tuple[str, str | None, dict[str, Any], str]] = {
         "agent_portfolio_durable_first": (
             "portfolio_get",
             "positions",
@@ -543,9 +582,15 @@ def _responses(case_id: str) -> list[ModelResponse]:
             "GDX 报价 4310.00；前收 4290.00（前一已完成常规交易时段收盘），口径正确。",
         ),
     }
+    if case_id in _ACTIVITY_ANSWERS:
+        fact_routes[case_id] = (
+            "portfolio_get", "activity_review", {"days": 7}, _ACTIVITY_ANSWERS[case_id],
+        )
     if case_id in fact_routes:
         capability, operation, arguments, answer = fact_routes[case_id]
         search_query = "decision inbox" if case_id == "agent_attention_decision_inbox" else "quote"
+        if case_id in _ACTIVITY_ANSWERS:
+            search_query = "最近操作"
         return [
             ModelResponse(
                 tool_calls=(
@@ -818,6 +863,8 @@ def _expected_read(case_id: str) -> tuple[str, str | None, dict[str, Any]] | Non
             {"instrument_id": "etf:US:GDX"},
         ),
     }
+    if case_id in _ACTIVITY_EXPECTATIONS:
+        return "portfolio_get", "activity_review", {"days": 7}
     return values.get(case_id)
 
 
@@ -843,6 +890,8 @@ def _assert_case_contract(
     operation_gateway: _ActionOperationGateway | None,
     errors: list[str],
 ) -> None:
+    if case_id in _ACTIVITY_EXPECTATIONS and not check_activity_answer(case_id, assistant_content):
+        errors.append("activity_evidence_mismatch")
     expected_read = _expected_read(case_id)
     if expected_read is not None:
         expected_capability, expected_operation, expected_arguments = expected_read
@@ -1231,8 +1280,8 @@ async def run_catalog(*, live: bool = False) -> dict[str, Any]:
         raise ValueError("live evaluation smoke is disabled in the deterministic runner")
     payload = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     cases = payload.get("cases")
-    if not isinstance(cases, list) or len(cases) != 15:
-        raise ValueError("Agent behavior catalog must contain exactly 15 cases")
+    if not isinstance(cases, list) or len(cases) != 20:
+        raise ValueError("Agent behavior catalog must contain exactly 20 cases")
     results = [await _run_case(case) for case in cases if isinstance(case, dict)]
     schema_repair = await _run_schema_repair_smoke()
     research_results = run_research_evidence_evaluations()

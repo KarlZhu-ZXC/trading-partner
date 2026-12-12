@@ -795,6 +795,12 @@ async def test_combined_return_uses_common_equity_and_does_not_net_unlinked_tran
                 "unlinked-0": (choices[0]["snapshot_id"], "20"),
                 "unlinked-1": (choices[1]["snapshot_id"], "-20"),
             }
+            for row in result["blocking_cash"]:
+                comparison = row["counterpart_search"]
+                assert comparison["candidate_count"] == 1
+                (other,) = comparison["candidates"]
+                assert other["account_snapshot_id"] != row["account_snapshot_id"]
+                assert D(other["cash_amount"]) == -D(row["cash_amount"])
             window = result["window"]
             assert window["period_start"] == days[2].isoformat()
             assert window["valuation_count"] == 2

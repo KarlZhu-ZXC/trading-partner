@@ -121,3 +121,23 @@ def test_positions_mapping_preserves_account_snapshot_context() -> None:
     assert account.positions[1].snapshot_price == Decimal("100.5533")
     assert account.positions[1].snapshot_price_basis == "BROKER_VALUATION_ONLY"
     assert account.positions[1].model_dump(mode="json")["snapshot_price"] == "100.5533"
+
+
+def test_valuation_only_price_rounds_the_exact_quotient_at_the_wire_boundary():
+    from application.dto.portfolio import AccountPositionDTO
+
+    position = AccountPositionDTO(
+        instrument_id="equity:US:SYN", side=AccountPositionSide.LONG, quantity=Decimal(2),
+        currency="USD", sellable_quantity=None, average_cost=None, diluted_cost=None,
+        market_price=None, market_price_at=None, market_value=None, unrealized_pnl=None,
+        realized_pnl=None,
+    )
+    for amount, expected in (
+        ("2.000099999999999999999999999999", "1.0000"),
+        ("-2.0001", "1.0001"),
+        ("2000000000000000000000000000.0001", "1000000000000000000000000000.0001"),
+    ):
+        valued = position.model_copy(update={"market_value": Decimal(amount)})
+        saved = valued.model_dump(mode="json")
+        assert saved["snapshot_price"] == expected
+        assert saved["snapshot_price_basis"] == "BROKER_VALUATION_ONLY"

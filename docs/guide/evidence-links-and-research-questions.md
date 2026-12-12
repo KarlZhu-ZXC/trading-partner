@@ -1,33 +1,21 @@
 # Reviewed evidence links and research questions
 
-## Daily work starts with notes
+## Choose a starting point
 
-Write normally in Moomoo and read saved notes directly in Console. An optional
-Codex discussion can request a note sync when fresh source data is needed, then
-read/discuss the exact notes. The host uses `view_get/notes`
-for metadata and the owner-authorized `view_get/note` for attributed source text.
-This does not require an archive or a successful interpretation model. Named
-speakers remain quoted viewpoints, never silently attributed to the owner.
+[Read a saved Moomoo note](note-decision-workflow.md#使用流程) or
+[review a recorded fill](note-decision-workflow.md#从成交开始复盘) without a
+Research Subject or a discussion. In **Your Notes**, use **Show All Notes on This
+Page** to include unchanged notes and quoted viewpoints. **Sync Moomoo Notes**
+updates notes independently of account refresh or model analysis.
 
-When you say to retain a specific conclusion, Codex can append a note-linked
-Journal entry without a Research Subject. The saved receipt identifies the exact
-note revision and discussion entry. It does not change an existing Thesis, Plan,
-Decision or Observation adoption. Ask for those formal changes explicitly when
-needed; there is no daily obligation to maintain archive states or save NO_ACTION.
+An authorized host can read metadata with `view_get/notes` and attributed source
+text with `view_get/note`. Quoted speakers retain their identity. At your request
+the host can save a conclusion in Journal against the exact revision. A Journal
+entry leaves the Thesis, Plan, Decision and Observation adoption unchanged.
 
-Console starts at Your Notes. Selecting a note card retrieves its saved original
-text. Sync Moomoo Notes only syncs
-notes, without account refresh or model analysis. Exact revisions with a recorded
-discussion, unchanged owner text and quoted-only changes are folded by default;
-Show All Recent Notes keeps them accessible. New revisions remain distinct. Risk
-and operational exceptions are separate, while archive dashboards live under
-Background Workspace Details. Source/read failures never mean an empty or cleared
-inbox. This workflow does not automate Moomoo's UI.
-
-
-These features extend the existing Research Subject, Candidate and Review Queue
-workflows. They do not infer semantic truth, change Thesis conviction or execute
-orders. The first release is user-selected, explicitly reviewed association.
+To connect a source to a specific assumption, select and review the association
+in the research archive. The association records your assessment without changing
+conviction or executing orders.
 
 ## Link evidence to an exact assumption
 
@@ -299,31 +287,22 @@ history are bounded; missing sources do not delete confirmed links. MCP
 `research_get/state` also returns latest bounded `evidence_impacts` plus the expanded
 question metadata. Public MCP entries and operations remain unchanged.
 
-Writes reuse `research_judgment_propose/research_state` and
-`research_judgment_confirm/candidate`. The v14 payload adds `kind="evidence_impact"`
-with `create|revise|retract`, and OpenQuestion adds `update_research|link_decision`
-while retaining its existing actions. No general evidence-ingestion write or new
-broker authority is exposed. Built-in Agent allowlists remain narrower than the
-full Console/MCP registry.
+Use `research_judgment_propose/research_state` for a proposal and
+`research_judgment_confirm/candidate` for the owner's explicit review.
+`kind="evidence_impact"` supports `create`, `revise` and `retract`. Open questions
+support `update_research` and `link_decision` alongside their lifecycle actions.
+The built-in Agent has a narrower allowlist than Console and MCP.
 
 ## Runtime upgrade
 
-`0075_research_source_locators` adds nullable location and reviewed-cutoff fields to
-impact versions. Existing records remain whole-source associations. Upgrade checks
-use disposable databases; applying the migration to the installed runtime requires
-separate operational authorization and a verified backup. Downgrade refuses to
-discard location-bearing impacts or Candidates, including unconfirmed history.
+`0073_research_evidence_links` preserves existing questions, candidates and reviews
+and adds append-only impact versions. `0075_research_source_locators` adds optional
+locations and review cutoffs. Older links still refer to the whole source.
+Downgrade is blocked where it would lose feature data, including pending candidates.
 
-Evidence links were introduced in `0073_research_evidence_links`. That migration preserves
-existing question/candidate/review rows, adds safe defaults, stores append-only
-impact versions and extends closed Candidate/ReviewItem vocabulary. Ordinary reads
-never migrate a database. Enabling this on an existing runtime requires its explicit
-operational upgrade, following the backup and maintenance procedure.
-
-Downgrade is refused before any DDL when new feature data/candidates exist; use a
-verified backup for rollback. Development verification uses disposable databases,
-not the installed owner's notes or accounts.
-
+Reads never migrate the database. Verify changes on a disposable database. An installed
+upgrade requires explicit authorization and a verified backup. Follow the
+[upgrade and rollback procedure](../operations/local-console-and-maintenance.md#本机更新与回退).
 
 ## Scorecard evidence cohorts and Retro follow-up
 
@@ -361,7 +340,6 @@ next review, inspect the linked question's evidence and recorded timing. A later
 answer, a retrospective activity link or a profitable trade does not establish that
 the previous process was followed. NO_ACTION remains a separate reviewed Decision.
 
-
 ### Returning to selected follow-ups
 
 Journal → Reviews → Inspect Coverage and Reload Follow-ups now shows What Needs
@@ -379,7 +357,6 @@ finding never means the issue was fixed. Missing review history or a changed
 Question makes totals partial. Historical deadlines that cannot be reconstructed
 remain unknown, even when a reason for no further work was explicitly recorded.
 
-
 ### When a review save response is lost
 
 Console retains the submitted review unchanged in tab-local session storage and reads the
@@ -390,7 +367,6 @@ idempotent retry of the same payload and key; it cannot submit edited terms. A k
 rejection returns to the draft. This recovery applies to human Retro review records,
 not broker orders, and the retained request is restored across reloads within the same tab, subject to
 the draft limits below.
-
 
 ### Draft continuity and review conflicts
 
@@ -416,7 +392,6 @@ review fields and key. A successful Question Candidate proposal is also distinct
 from a confirmed Question or saved Retro link: returning to Journal preserves the
 unfinished review rather than declaring the whole workflow complete.
 
-
 ### Priorities and historical comparison
 
 What Needs Attention places actionable overdue items first (oldest deadline first),
@@ -427,7 +402,6 @@ findings and the saved human note. Collapse it to continue at the original locat
 a failed read keeps the current draft. Version-conflict comparisons show only
 changed finding fields with readable labels; exact question references remain
 available when titles cannot be resolved.
-
 
 ### 事前概率问题
 

@@ -180,10 +180,11 @@ class MonitorEvaluationService:
             previous = {
                 item.rule_code: item
                 for item in self._repository.get_rule_states(monitor.monitor_id)
+                if item.monitor_version == monitor.version
             }
-            previous_states_by_monitor[monitor.monitor_id] = previous
-            # An outage is a data state, not an alarm reset. Consult immutable
-            # history only when recovering, and never carry a prior version forward.
+            # Recover the last evaluated alarm for outages and for historical
+            # reads whose current state was first observed beyond their cutoff.
+            beyond_cutoff = {code for code, item in previous.items() if item.updated_at > as_of}
             last_evaluated = (
                 {
                     item.rule_code: item
@@ -191,13 +192,17 @@ class MonitorEvaluationService:
                         monitor.monitor_id, monitor.version, as_of
                     )
                 }
-                if any(
-                    item.monitor_version == monitor.version
-                    and item.state is MonitorRuleStateValue.NOT_EVALUATED
+                if beyond_cutoff or any(
+                    item.state is MonitorRuleStateValue.NOT_EVALUATED
                     for item in previous.values()
                 )
                 else {}
             )
+            for code in beyond_cutoff:
+                previous.pop(code)
+                if code in last_evaluated:
+                    previous[code] = last_evaluated[code]
+            previous_states_by_monitor[monitor.monitor_id] = previous
             for rule in monitor.rules:
                 rules_evaluated += 1
                 if rule.rule_type in {
@@ -262,7 +267,6 @@ class MonitorEvaluationService:
                 alarm_prior = (
                     last_evaluated.get(rule.rule_code)
                     if prior is not None
-                    and prior.monitor_version == monitor.version
                     and prior.state is MonitorRuleStateValue.NOT_EVALUATED
                     else prior
                 )
@@ -484,6 +488,10 @@ class MonitorEvaluationService:
             tuple(events),
             tuple(notifications),
             tuple(judgments),
+            expected_states=tuple(
+                state for previous in previous_states_by_monitor.values()
+                for state in previous.values()
+            ),
         )
 
     def _select(

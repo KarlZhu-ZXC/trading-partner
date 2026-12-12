@@ -122,27 +122,27 @@ export function NoteConversation({ revision, coverage }: {
   }
   const history = listOf<Dict>(metadata, "discussion_history").filter(entry => entry.entry_kind !== "PERSONAL_CONCLUSION");
   return <>
-    <p>Optionally discuss this exact note in Codex. Your note can stand on its own; save a discussion conclusion only when you want to retain it.</p>
-    <Button onClick={() => { void copyRequest(); }}>Copy Codex Request</Button>
+    <p>可在 Codex 讨论这版笔记，按需保留讨论结论。</p>
+    <Button onClick={() => { void copyRequest(); }}>复制 Codex 请求</Button>
     {copyState === "copied" && <p role="status">Request copied. Paste it into your Codex conversation when ready. No note text or account values were copied.</p>}
     {copyState === "manual" && <><p role="status">Clipboard unavailable. Select and copy the request below.</p><FormField label="Codex Request"><Textarea readOnly value={prompt} rows={5} /></FormField></>}
-    <Disclosure title="Saved Discussions" onToggle={setHistoryOpen}>
+    <Disclosure title="已存讨论" onToggle={setHistoryOpen}>
       {loading && <p role="status">Loading discussion history…</p>}
       {error || metadata?.discussion_coverage === "UNAVAILABLE"
-        ? <><p>Discussion history is unavailable; this does not mean there are no saved discussions.</p><Button onClick={request.refresh}>Retry Discussion History</Button></>
-        : !loading && metadata && history.length === 0 && <p>No discussion found in the available history.</p>}
+        ? <><p>暂时无法读取讨论历史，保存情况未知。</p><Button onClick={request.refresh}>重新读取讨论历史</Button></>
+        : !loading && metadata && history.length === 0 && <p>可用历史中未找到相关讨论。</p>}
       {history.map(journal => {
         const id = text(journal.journal_id);
         return <article key={id}>
           <strong>{text(journal.title)}</strong>
           <p>{formatDate(journal.created_at)} · {journal.note_revision_id === revision ? "This note revision" : "Another note revision"}</p>
           <Button onClick={() => setSelectedJournal(current => current === id ? null : id)}>
-            {selectedJournal === id ? "Close Saved Discussion" : "Read Saved Discussion"}
+            {selectedJournal === id ? "收起已存讨论" : "阅读已存讨论"}
           </Button>
           {selectedJournal === id && <SavedNoteEntry key={id} revision={revision} journal={journal} />}
         </article>;
       })}
-      {metadata?.discussion_coverage === "PARTIAL" && <p>Discussion history is bounded; older records may be omitted.</p>}
+      {metadata?.discussion_coverage === "PARTIAL" && <p>历史有范围限制，可能缺少更早的讨论。</p>}
     </Disclosure>
   </>;
 }

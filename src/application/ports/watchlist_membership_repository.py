@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
+from domain.watchlist.enums import WatchlistSource
 from domain.watchlist.models import WatchlistMembership
 
 
@@ -27,6 +28,8 @@ class WatchlistMembershipRepository(Protocol):
     ) -> tuple[WatchlistMembership, ...]: ...
 
     def count(self, *, group_id: str, include_inactive: bool = False) -> int: ...
+
+    def active_provider_codes(self, *, source: WatchlistSource) -> tuple[str, ...]: ...
 
     def upsert(self, membership: WatchlistMembership) -> WatchlistMembership: ...
 

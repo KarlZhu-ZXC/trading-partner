@@ -14,10 +14,9 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from domain.common.enums import Market
 from domain.common.errors import DataContractError, InvalidResearchLink
 from domain.common.time import require_aware_datetime
-from domain.external_note.instrument_scope import resolve_moomoo_binding
+from infrastructure.persistence.note_instrument_scope import stored_note_instrument
 from infrastructure.persistence.orm import (
     ExternalNoteIdentityRow,
     ExternalNoteRevisionRow,
@@ -29,7 +28,7 @@ from infrastructure.persistence.orm import (
     ThesisRevisionRow,
     ThesisRow,
 )
-from infrastructure.persistence.repositories._mapping import dt_from_db, dt_to_db
+from infrastructure.persistence.repositories._mapping import dt_from_db
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _IDEM_KEY_MAX = 128
@@ -166,11 +165,9 @@ def require_evidence_ids_linked_and_visible(
     """
     require_aware_datetime(observed_at_not_after, field_name="observed_at_not_after")
     require_aware_datetime(linked_at_not_after, field_name="linked_at_not_after")
-    observed_text = dt_to_db(observed_at_not_after)
-    linked_text = dt_to_db(linked_at_not_after)
     for evidence_id in evidence_ids:
         evidence = require_evidence_exists(session, evidence_id)
-        if evidence.observed_at > observed_text:
+        if dt_from_db(evidence.observed_at, field_name="observed_at") > observed_at_not_after:
             raise InvalidResearchLink(
                 "evidence observed_at is not yet visible at record time",
                 details={
@@ -179,16 +176,11 @@ def require_evidence_ids_linked_and_visible(
                     "evidence_id": evidence_id,
                 },
             )
-        stmt = (
-            select(SubjectEvidenceLinkRow.link_id)
-            .where(
-                SubjectEvidenceLinkRow.subject_id == subject_id,
-                SubjectEvidenceLinkRow.evidence_id == evidence_id,
-                SubjectEvidenceLinkRow.linked_at <= linked_text,
-            )
-            .limit(1)
-        )
-        if session.scalars(stmt).first() is None:
+        linked_at = session.scalar(select(SubjectEvidenceLinkRow.linked_at).where(
+            SubjectEvidenceLinkRow.subject_id == subject_id,
+            SubjectEvidenceLinkRow.evidence_id == evidence_id,
+        ))
+        if linked_at is None or dt_from_db(linked_at, field_name="linked_at") > linked_at_not_after:
             raise InvalidResearchLink(
                 "evidence must be linked to the research subject and visible at record time",
                 details={
@@ -208,7 +200,6 @@ def require_thesis_optional(
     assessed_at: datetime,
 ) -> None:
     require_aware_datetime(assessed_at, field_name="assessed_at")
-    assessed_text = dt_to_db(assessed_at)
     if thesis_id is not None:
         thesis = session.get(ThesisRow, thesis_id)
         if thesis is None:
@@ -253,7 +244,7 @@ def require_thesis_optional(
                     "thesis_revision_id": thesis_revision_id,
                 },
             )
-        if rev.confirmed_at > assessed_text:
+        if dt_from_db(rev.confirmed_at, field_name="confirmed_at") > assessed_at:
             raise InvalidResearchLink(
                 "thesis revision confirmed_at must be <= assessed_at",
                 details={
@@ -272,7 +263,6 @@ def require_thesis_revision_ids_visible(
 ) -> None:
     """Revisions must exist, same subject, and confirmed_at <= visible_at."""
     require_aware_datetime(visible_at, field_name="visible_at")
-    visible_text = dt_to_db(visible_at)
     for revision_id in thesis_revision_ids:
         rev = session.get(ThesisRevisionRow, revision_id)
         if rev is None:
@@ -292,7 +282,7 @@ def require_thesis_revision_ids_visible(
                     "subject_id": subject_id,
                 },
             )
-        if rev.confirmed_at > visible_text:
+        if dt_from_db(rev.confirmed_at, field_name="confirmed_at") > visible_at:
             raise InvalidResearchLink(
                 "thesis revision is not yet visible at record time",
                 details={
@@ -350,14 +340,9 @@ def require_external_note_revision_visible(
                 "subject_id": subject_id,
             },
         )
-    instrument_id = identity.primary_instrument_id
-    if identity.source == "MOOMOO_NOTE":
-        def find_ids(market: Market, symbol: str) -> tuple[str, ...]:
-            return tuple(session.scalars(select(InstrumentRow.instrument_id).where(
-                InstrumentRow.market == market.value, InstrumentRow.symbol == symbol,
-            )))
-
-        instrument_id = resolve_moomoo_binding(instrument_id, revision.related_codes, find_ids)
+    instrument_id = stored_note_instrument(
+        session, identity.source, identity.primary_instrument_id, revision.related_codes,
+    )
     if instrument_id is None or instrument_id != subject.primary_instrument_id or (
         decision_instrument_id is not None and instrument_id != decision_instrument_id
     ):
@@ -369,9 +354,14 @@ def require_external_note_revision_visible(
                 "subject_id": subject_id,
             },
         )
-    if dt_from_db(revision.observed_at, field_name="observed_at") > visible_at:
+    observed_at = dt_from_db(revision.observed_at, field_name="observed_at")
+    source_at = (
+        dt_from_db(revision.source_timestamp, field_name="source_timestamp")
+        if revision.source_timestamp is not None else observed_at
+    )
+    if observed_at > visible_at or source_at > visible_at:
         raise InvalidResearchLink(
-            "external note revision is not yet visible at record time",
+            "external note revision is not yet visible at the Decision time",
             details={
                 "entity_type": "external_note_revision",
                 "external_note_revision_id": external_note_revision_id,
@@ -389,7 +379,6 @@ def require_report_ids_visible(
 ) -> None:
     """Reports must exist, same subject, and created_at <= visible_at."""
     require_aware_datetime(visible_at, field_name="visible_at")
-    visible_text = dt_to_db(visible_at)
     for report_id in report_ids:
         report = session.get(ResearchReportRow, report_id)
         if report is None:
@@ -406,7 +395,7 @@ def require_report_ids_visible(
                     "subject_id": subject_id,
                 },
             )
-        if report.created_at > visible_text:
+        if dt_from_db(report.created_at, field_name="created_at") > visible_at:
             raise InvalidResearchLink(
                 "report is not yet visible at record time",
                 details={"entity_type": "report", "report_id": report_id},

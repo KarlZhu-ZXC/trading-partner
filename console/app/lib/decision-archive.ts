@@ -7,7 +7,7 @@ import type { ProcessActivity, ProcessDecision } from "./investment-process.ts";
 export type ReplayWindow = "cutoff" | "followup";
 export type ArchiveScope = { subject_id: string; decision_id: string; instrument_id: string; window: ReplayWindow; library: "subject" | "instrument"; offset: number; journal_id: string | null; through: string };
 export type DayMarker = { timestamp: string; label: string };
-const timeZones: Record<string, string> = { US: "America/New_York", CN: "Asia/Shanghai", HK: "Asia/Hong_Kong", KR: "Asia/Seoul" };
+const timeZones: Record<string, string> = { US: "America/New_York", A_SHARE: "Asia/Shanghai", CN: "Asia/Shanghai", HK: "Asia/Hong_Kong", KR: "Asia/Seoul" };
 
 export function withinCutoff(at: unknown, cutoff: unknown) {
   const event = historicalTime(at), limit = historicalTime(cutoff);
@@ -39,6 +39,12 @@ export function archiveEvents(scene: InteractiveTechnicalScene, decision: Proces
         price: typeof tx.price === "string" && typeof tx.currency === "string" ? `${tx.price} ${tx.currency}` : null });
     }
   }
+  return locateTradingDays(scene, events, savedCutoff);
+}
+
+export function locateTradingDays<T extends { label: string; time: unknown; instrument: unknown }>(
+  scene: InteractiveTechnicalScene, events: T[], savedCutoff: string | null,
+) {
   const frame = scene.timeframes.find(row => row.interval === scene.bars_interval);
   const zone = timeZones[scene.instrument_id.split(":")[1]];
   const unavailable = scene.bars_interval !== "1d" ? "Weekly bars cannot locate a trading day."
@@ -65,7 +71,7 @@ export function archiveEvents(scene: InteractiveTechnicalScene, decision: Proces
       : !valid ? "Event time unavailable." : !withinCutoff(event.time, savedCutoff ?? scene.as_of) ? "After the saved chart period."
       : !timestamp ? "No unambiguous bar for this trading day." : null);
     if (!gap && timestamp) byBar.set(timestamp, [...(byBar.get(timestamp) ?? []), event.label]);
-    return { ...event, date, gap };
+    return { ...event, date, gap, barAt: gap ? null : timestamp ?? null };
   });
   const markers: DayMarker[] = [...byBar].map(([timestamp, labels]) => ({
     timestamp, label: [...new Set(labels)].map(label => { const count = labels.filter(value => value === label).length; return count > 1 ? `${label} ×${count}` : label; }).join(" · "),

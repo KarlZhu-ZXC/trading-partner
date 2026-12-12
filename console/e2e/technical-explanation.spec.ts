@@ -62,7 +62,7 @@ async function mock(page: Page, options: { disabled?: boolean; statusGate?: Prom
 }
 async function openTechnical(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await page.getByText("分析与仓位", { exact: true }).click();
   await page.getByRole("button", { name: "读取技术摘要", exact: true }).click();
   await page.getByText("让 Copilot 解释技术结果", { exact: true }).click();

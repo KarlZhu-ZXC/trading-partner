@@ -11,26 +11,24 @@ from infrastructure.persistence.sqlite_backup import SQLiteBackupService
 from interfaces.mcp.server import PUBLIC_TOOL_NAMES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_HEAD_REVISIONS = frozenset({"0077_transaction_order_source"})
+_HEAD_REVISIONS = frozenset({"0078_monitor_event_counts"})
 
 
-def _migrate(database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DATABASE_URL", database_url)
+def _migrate(database_url: str) -> None:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.attributes["database_url"] = database_url
     command.upgrade(config, "heads")
 
 
 def test_sqlite_online_backup_restore_preserves_data_and_schema_identity(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = tmp_path / "source.db"
     backup = tmp_path / "backup.db"
     restored = tmp_path / "restored.db"
     url = f"sqlite:///{source}"
-    _migrate(url, monkeypatch)
+    _migrate(url)
     engine = create_engine(url)
     with engine.begin() as connection:
         connection.execute(
@@ -66,5 +64,5 @@ def test_compact_phase1_delivery_audit_passes() -> None:
     receipt = audit_delivery(PROJECT_ROOT, PUBLIC_TOOL_NAMES)
 
     assert receipt.public_tool_count == len(PUBLIC_TOOL_NAMES)
-    assert receipt.migration_head == "0077_transaction_order_source"
+    assert receipt.migration_head == "0078_monitor_event_counts"
     assert receipt.dialogue_count == 89

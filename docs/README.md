@@ -5,11 +5,17 @@ guides, a future-only roadmap, machine-readable contracts, and release history.
 Completed design ledgers and audits are removed after their lasting rules reach the
 current specification, agent instructions, or an operator guide.
 
-## Start here
+## Daily use
+
+- [从成交开始复盘](guide/note-decision-workflow.md#从成交开始复盘) · [从笔记开始](guide/note-decision-workflow.md#使用流程)
+- [个人经验与 Playbook](guide/note-decision-workflow.md#保存并复用-playbook) · [资金与收益](guide/note-decision-workflow.md#核对账户的区间收益)
+- [固定版本与回退](operations/local-console-and-maintenance.md#将服务和定时任务绑定到同一版本) · [备份保留](operations/local-console-and-maintenance.md#备份自动保留)
+
+## Reference
 
 | Document | Use it for |
 |---|---|
-| [../README.md](../README.md) | Product overview, installation, architecture, and common commands |
+| [../README.md](../README.md) | Product tour, safe startup, Console and operational commands |
 | [product.md](product.md) | Current product model, capability boundary, technical scope, and exclusions |
 | [guide/quickstart-zh.md](guide/quickstart-zh.md) | 中文安装、MCP 接入、首次验证与安全边界 |
 | [guide/mcp-host-setup.md](guide/mcp-host-setup.md) | Claude Desktop, Cursor, generic stdio, upgrade, and uninstall recipes |
@@ -17,12 +23,12 @@ current specification, agent instructions, or an operator guide.
 | [guide/evidence-links-and-research-questions.md](guide/evidence-links-and-research-questions.md) | Reviewed source/assumption associations and research question closure |
 | [guide/research-chart-valuation.md](guide/research-chart-valuation.md) | 图表到研究草稿、估值假设版本与判断校准 |
 | [guide/console-design-system.md](guide/console-design-system.md) | Current Console hierarchy, shared controls, density, and interaction standard |
-| [guide/capability-usage-and-audit.md](guide/capability-usage-and-audit.md) | Focused MCP discovery, private aggregate usage evidence and dependency/size audits |
-| [guide/architecture-and-performance.md](guide/architecture-and-performance.md) | Module ownership, review query boundaries and synthetic performance measurement |
+| [guide/capability-usage-and-audit.md](guide/capability-usage-and-audit.md) | Discovery, aggregate usage, audit commands and retirement criteria |
+| [guide/architecture-and-performance.md](guide/architecture-and-performance.md) | Read boundaries, cursor rules, performance measurement and workflow acceptance |
 | [operations/local-console-and-maintenance.md](operations/local-console-and-maintenance.md) | Console, backup, maintenance, scheduler, and operational controls |
 | [operations/note-model-evaluation.md](operations/note-model-evaluation.md) | 笔记模型、推理档比较，固定回归集、人工验收与私有结果管理 |
-| [roadmap/project-evolution.md](roadmap/project-evolution.md) | 项目进化主路线图：投资全流程、个人复盘方法、统计与 AI、阶段依赖及验收 |
-| [guide/note-decision-workflow.md](guide/note-decision-workflow.md) | 笔记分析、仓位方案与预算、结论到正式决策、成交关联及收益复盘 |
+| [roadmap/project-evolution.md](roadmap/project-evolution.md) | 尚待验证的使用问题、验收条件与数据依赖 |
+| [guide/note-decision-workflow.md](guide/note-decision-workflow.md) | 从成交或笔记开始复盘、个人原因、仓位方案与预算、正式决策及收益核对 |
 
 ## User and operator guides
 
@@ -32,11 +38,16 @@ current specification, agent instructions, or an operator guide.
 | [operations/cross-asset-smoke.md](operations/cross-asset-smoke.md) | Current cross-asset free-provider smoke runbook and typed degradation |
 | [contracts/observation-source-v1.schema.json](contracts/observation-source-v1.schema.json) | Closed full-text Local Observation Bridge contract |
 
+CSV import examples for the current manual sources are available for
+[holdings](examples/manual-holdings.v1.csv) and [watchlists](examples/manual-watchlist.v1.csv).
+Keep personal copies outside Git.
+
 ## Release history
 
 | Document | Scope |
 |---|---|
 | [releases/unreleased.md](releases/unreleased.md) | Current unreleased changes |
+| [releases/v0.11.0.md](releases/v0.11.0.md) | Activity review, the redesigned Console, and isolated local releases |
 | [releases/v0.10.1.md](releases/v0.10.1.md) | DeepSeek default, opt-in OpenCode, and project cleanup |
 | [releases/v0.10.0.md](releases/v0.10.0.md) | Note-led decisions, portfolio review, and WTI data |
 | [releases/v0.9.0.md](releases/v0.9.0.md) | Moomoo notes, Codex conversations and background research archives |

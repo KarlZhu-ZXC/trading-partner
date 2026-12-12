@@ -3,7 +3,8 @@
 ## Product intent
 
 Trading Partner is a long-horizon investment judgment companion and the durable
-system of record for the owner's reviewed investment views. Daily work is note-led:
+system of record for the owner's reviewed investment views. Daily reviews can start independently
+from Moomoo notes or durable trading activity.
 Research Subjects are background archives, not a daily state-maintenance checklist.
 Moomoo notes are sufficient for the core workflow; Codex or another agent conversation
 and a saved discussion are optional, never prerequisites. The owner may review notes
@@ -38,7 +39,7 @@ not user-facing terminology. Equity means an actual stock Instrument only.
   product contracts. The single `mcp_vnext_shadow` surface may evolve through an
   explicit compatibility migration; tool count is not a product invariant.
 - Application version is read from `src/application/__init__.py`; the current database
-  migration head is `0077_transaction_order_source`.
+  migration head is `0078_monitor_event_counts`.
 - This file and its linked `.agents/references/` files own agent-facing invariants.
   `docs/product.md` owns the concise current product specification;
   `docs/guide/` and `docs/operations/` own current instructions,

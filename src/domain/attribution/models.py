@@ -86,8 +86,8 @@ class PositionBasisCheckpoint:
 class InstrumentPerformance:
     instrument_id: str
     currency: str
-    ending_quantity: Decimal
-    open_cost_basis: Decimal
+    ending_quantity: Decimal | None
+    open_cost_basis: Decimal | None
     realized_pnl_before_fees: Decimal | None
     realized_pnl_after_fees: Decimal | None
     unrealized_pnl_before_fees: Decimal | None
@@ -123,7 +123,10 @@ class InstrumentPerformance:
             "matched_quantity",
         ):
             _decimal(getattr(self, field), field)
-        if self.open_cost_basis < 0 or self.known_fees < 0 or self.matched_quantity < 0:
+        if (
+            (self.open_cost_basis is not None and self.open_cost_basis < 0)
+            or self.known_fees < 0 or self.matched_quantity < 0
+        ):
             raise DataContractError("performance basis, fees, and matched quantity are nonnegative")
         _codes(self.activity_ids, "activity_ids")
         _codes(self.basis_checkpoint_ids, "basis_checkpoint_ids")
@@ -143,8 +146,8 @@ class AccountPerformance:
     unrealized_pnl_before_fees: Decimal | None
     broker_reported_unrealized_pnl: Decimal | None
     broker_reported_realized_pnl: Decimal | None
-    dividends: Decimal
-    interest: Decimal
+    dividends: Decimal | None
+    interest: Decimal | None
     known_fees: Decimal
     fees_complete: bool
     net_external_cash_flow: Decimal | None

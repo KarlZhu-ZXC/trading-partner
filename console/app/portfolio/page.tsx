@@ -1,5 +1,6 @@
 "use client";
 
+import { sumDecimals } from "../lib/decimal-sums";
 import { Tag } from "../components/ui/controls";
 
 import { useAccountLabel } from "../components/account-aliases";
@@ -8,6 +9,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, DatabaseZap, ReceiptText, RefreshCw } from "lucide-react";
 import { ConsoleShell } from "../components/console-shell";
 import { CombinedTransferFreeReturns } from "./combined-transfer-free-returns";
+import { HoldingAllocation } from "./holding-allocation";
+import { showInstrument } from "../lib/saved-workspace";
+import { PortfolioDiagnostics } from "./portfolio-diagnostics";
 import { CoveredAccountReturns } from "../components/covered-account-returns";
 import { PositionSleeves } from "../components/position-sleeves";
 import { PortfolioBudget } from "../components/portfolio-budget";
@@ -36,6 +40,9 @@ import { ActionGroup, FormActions,
   shortId,
   Table,
 } from "../components/ui";
+import { decimalText, formatRatioPercent } from "../lib/financial-format";
+import { compareDecimals } from "../lib/note-position-preview";
+import { holdingWeight, exposurePositionSummaries, snapshotPrice, snapshotPriceBasis } from "../lib/portfolio-holdings";
 import { listOf, postApi, useApi } from "../lib/api";
 import { useAgentPageContext } from "../lib/agent-page-context";
 import { CYCLE_ACTIVITY_COUNTS_HELP, cycleActivityCounts } from "../lib/trade-cycle-counts";
@@ -55,13 +62,13 @@ type PositionSortKey =
 type PositionSort = { key: PositionSortKey | null; direction: "asc" | "desc" };
 
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "holdings", label: "Holdings" },
-  { id: "activity", label: "Activity" },
-  { id: "performance", label: "Performance" },
-  { id: "risk", label: "Risk" },
-  { id: "sleeves", label: "Sleeves" },
-  { id: "budget", label: "Budget" },
-  { id: "opportunities", label: "Opportunities" },
+  { id: "holdings", label: "持仓" },
+  { id: "activity", label: "流水" },
+  { id: "performance", label: "收益" },
+  { id: "risk", label: "风险" },
+  { id: "sleeves", label: "仓位职责" },
+  { id: "budget", label: "预算" },
+  { id: "opportunities", label: "机会" },
 ];
 const DEFAULT_POSITION_SORT: PositionSort = { key: "market_value", direction: "desc" };
 const NUMERIC_POSITION_KEYS = new Set<PositionSortKey>([
@@ -185,26 +192,6 @@ function warningCodes(value: unknown): string[] {
   return warnings.concat(stringList(source.warning_codes));
 }
 
-function formatRatioPercent(value: unknown): string {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? formatDecimal(numeric * 100) : "—";
-}
-
-function snapshotPrice(position: Dict): number | string | null {
-  const direct = position.snapshot_price ?? position.market_price;
-  if (direct !== null && direct !== undefined && direct !== "") return direct as number | string;
-  const marketValue = Number(position.market_value);
-  const quantity = Number(position.quantity);
-  if (!Number.isFinite(marketValue) || !Number.isFinite(quantity) || quantity <= 0) return null;
-  return Math.abs(marketValue) / quantity;
-}
-
-function snapshotPriceBasis(position: Dict): string | null {
-  if (typeof position.snapshot_price_basis === "string") return position.snapshot_price_basis;
-  if (position.market_price !== null && position.market_price !== undefined) return "BROKER_REPORTED_PRICE";
-  return snapshotPrice(position) === null ? null : "BROKER_VALUATION_ONLY";
-}
-
 function compactInstrumentId(value: unknown): string {
   const instrumentId = text(value).split("/", 1)[0];
   const parts = instrumentId.split(":");
@@ -217,58 +204,6 @@ function exposureKey(item: Dict): string {
     : text(item.key);
 }
 
-type ExposurePositionSummary = {
-  quantity: number;
-  averageCost: number | null;
-  currency: string;
-};
-
-function exposurePositionSummaries(accounts: Dict[]): Map<string, ExposurePositionSummary> {
-  const aggregates = new Map<string, {
-    quantity: number;
-    costValue: number;
-    costQuantity: number;
-    costComplete: boolean;
-    currency: string;
-  }>();
-  for (const account of accounts) {
-    for (const position of listOf<Dict>(account, "positions")) {
-      const instrumentId = text(position.instrument_id, "");
-      const currency = text(position.currency, "").toUpperCase();
-      const rawQuantity = Number(position.quantity);
-      if (!instrumentId || !currency || !Number.isFinite(rawQuantity)) continue;
-      const absoluteQuantity = Math.abs(rawQuantity);
-      const signedQuantity = text(position.side, "long").toLowerCase() === "short"
-        ? -absoluteQuantity
-        : absoluteQuantity;
-      const averageCost = Number(position.average_cost);
-      const key = `${instrumentId}/${currency}`;
-      const aggregate = aggregates.get(key) ?? {
-        quantity: 0,
-        costValue: 0,
-        costQuantity: 0,
-        costComplete: true,
-        currency,
-      };
-      aggregate.quantity += signedQuantity;
-      if (Number.isFinite(averageCost) && absoluteQuantity > 0) {
-        aggregate.costValue += averageCost * absoluteQuantity;
-        aggregate.costQuantity += absoluteQuantity;
-      } else {
-        aggregate.costComplete = false;
-      }
-      aggregates.set(key, aggregate);
-    }
-  }
-  return new Map([...aggregates.entries()].map(([key, aggregate]) => [key, {
-    quantity: aggregate.quantity,
-    averageCost: aggregate.costComplete && aggregate.costQuantity > 0
-      ? aggregate.costValue / aggregate.costQuantity
-      : null,
-    currency: aggregate.currency,
-  }]));
-}
-
 function sortedExposureItems(items: Dict[]): Dict[] {
   const dimensionOrder = new Map([["currency", 0], ["market", 1], ["instrument", 2]]);
   return [...items].sort((left, right) => {
@@ -277,11 +212,14 @@ function sortedExposureItems(items: Dict[]): Dict[] {
     const dimensionDifference = (dimensionOrder.get(leftDimension) ?? 99)
       - (dimensionOrder.get(rightDimension) ?? 99);
     if (dimensionDifference !== 0) return dimensionDifference;
-    const leftWeight = Number(left.weight);
-    const rightWeight = Number(right.weight);
-    const safeLeftWeight = Number.isFinite(leftWeight) ? leftWeight : -1;
-    const safeRightWeight = Number.isFinite(rightWeight) ? rightWeight : -1;
-    if (safeLeftWeight !== safeRightWeight) return safeRightWeight - safeLeftWeight;
+    const leftWeight = decimalText(left.weight);
+    const rightWeight = decimalText(right.weight);
+    if (leftWeight === null && rightWeight !== null) return 1;
+    if (rightWeight === null && leftWeight !== null) return -1;
+    if (leftWeight !== null && rightWeight !== null) {
+      const order = compareDecimals(rightWeight, leftWeight);
+      if (order) return order;
+    }
     return text(left.key, "").localeCompare(text(right.key, ""));
   });
 }
@@ -305,7 +243,7 @@ function sortedPositions(positions: Dict[], sort: PositionSort): Dict[] {
         return leftMissing ? 1 : -1;
       }
       const comparison = NUMERIC_POSITION_KEYS.has(key)
-        ? Number(leftValue) - Number(rightValue)
+        ? compareDecimals(String(leftValue), String(rightValue)) ?? 0
         : String(leftValue).localeCompare(String(rightValue), "zh-CN", { numeric: true, sensitivity: "base" });
       return (sort.direction === "asc" ? comparison : -comparison) || left.index - right.index;
     })
@@ -398,11 +336,11 @@ function AccountPanel({
   const contentId = `${panelId}-content`;
   const qualityCodes = accountQualityCodes(account);
   return <article className={`portfolio-account-card${open ? " open" : " collapsed"}`}>
-    <Button type="button" className="portfolio-account-header" aria-expanded={open} aria-controls={contentId} onClick={() => setOpen((current) => !current)}>
+    <Button type="button" wrap className="portfolio-account-header" aria-expanded={open} aria-controls={contentId} onClick={() => setOpen((current) => !current)}>
       <AccountIdentity account={account} index={index} />
       <span className="portfolio-account-header-actions">
-        <span className="portfolio-account-count">{positionCount} position{positionCount === 1 ? "" : "s"}</span>
-        <Badge value={qualityCodes.length > 0 ? "LIMITED" : "AVAILABLE"} />
+        <span className="portfolio-account-count">{positionCount} 项持仓</span>
+        <Badge tone={qualityCodes.length > 0 ? "warn" : "good"} value={qualityCodes.length > 0 ? "资料有限" : "可用"} />
         <ChevronDown aria-hidden="true" className={open ? "open" : ""} size={18} />
       </span>
     </Button>
@@ -420,25 +358,30 @@ function WarningList({ value }: { value: unknown }) {
   return <div className="portfolio-warning-line"><span>Data Note</span><ul>{[...new Set(codes)].map((code) => { const copy = DATA_NOTE_COPY[code]; return <li key={code}><strong>{copy?.title ?? titleCase(code.replaceAll("_", " ").toLowerCase())}</strong>{copy?.detail && <small>{copy.detail}</small>}</li>; })}</ul></div>;
 }
 
-function PositionCard({ position }: { position: Dict }) {
-  const pnl = Number(position.unrealized_pnl ?? 0);
-  const displayedPrice = snapshotPrice(position);
-  const valuationOnly = snapshotPriceBasis(position) === "BROKER_VALUATION_ONLY";
-  return (
-    <article className="portfolio-position-card">
-      <header><strong>{shortId(position.instrument_id)}</strong><Badge value={text(position.currency, "UNKNOWN")} /></header>
-      <small className="mono">{text(position.instrument_id)}</small>
-      <dl className="portfolio-position-metrics">
-        <div><dt>Snapshot Price</dt><dd>{displayedPrice == null ? "—" : formatDecimal(displayedPrice, 4)}</dd></div>
-        <div><dt>Quantity</dt><dd>{formatDecimal(position.quantity, 4)}</dd></div>
-        <div><dt>Cost</dt><dd>{formatDecimal(position.average_cost, 4)}</dd></div>
-        <div><dt>Market Value (Not NAV)</dt><dd>{formatDecimal(position.market_value)}</dd></div>
-        <div><dt>Unrealized P/L</dt><dd className={pnl > 0 ? "text-green" : pnl < 0 ? "text-red" : ""}>{formatDecimal(position.unrealized_pnl)}</dd></div>
-        <div><dt>Side</dt><dd>{text(position.side).toUpperCase()}</dd></div>
-      </dl>
-      <small className="table-sub">{valuationOnly ? "Broker valuation only · not a tradable quote" : `Price Time: ${formatDate(position.market_price_at)}`}</small>
-    </article>
-  );
+function weightLabel(account: Dict, position: Dict) {
+  const value = holdingWeight(account, position);
+  return value === null ? "未知" : formatDecimal(value) + "%";
+}
+
+function sideLabel(position: Dict) {
+  return position.side === "long" ? "多头" : position.side === "short" ? "空头" : "未知";
+}
+
+function PositionCard({ position, account }: { position: Dict; account: Dict }) {
+  const price = snapshotPrice(position);
+  const id = text(position.instrument_id);
+  return <Disclosure className="holding-summary" title={
+    <span className="holding-pair"><strong>{shortId(id)} · {text(position.currency)}</strong>
+      <span>市值 {formatDecimal(position.market_value)}</span></span>
+  } description={<span className="holding-pair">
+    <span>{sideLabel(position)} {formatDecimal(position.quantity, 4)} · 占比 {weightLabel(account, position)}</span>
+    <span>浮盈亏 {formatDecimal(position.unrealized_pnl)}</span>
+  </span>}>
+    <p>{id}</p>
+    <p>成本 {formatDecimal(position.average_cost, 4)} · 快照价 {price == null ? "—" : formatDecimal(price, 4)}</p>
+    <p>{snapshotPriceBasis(position) === "BROKER_VALUATION_ONLY" ? "仅供估值，非可交易报价" : "价格时间 " + formatDate(position.market_price_at)}</p>
+    {position.instrument_id != null && <Button onClick={() => showInstrument(id)}>查看标的</Button>}
+  </Disclosure>;
 }
 
 function HoldingsTab({
@@ -453,7 +396,7 @@ function HoldingsTab({
   onSort: (tableId: string, column: PositionSortKey) => void;
 }) {
   const [exposureExpanded, setExposureExpanded] = useState(false);
-  const exposureData = data<Dict>(exposure);
+  const exposureData = envelope(exposure).ok === false ? null : data<Dict>(exposure);
   const exposures = sortedExposureItems(listOf<Dict>(exposureData, "exposures"));
   const visibleExposures = exposureExpanded ? exposures : exposures.slice(0, 8);
   const total = exposureData?.total_value;
@@ -461,9 +404,9 @@ function HoldingsTab({
   const exposurePositions = exposurePositionSummaries(accounts);
   return (
     <div className="portfolio-tab-stack">
-      <Card kicker="HOLDINGS · DURABLE SNAPSHOTS" title="Accounts & Holdings">
-        <p className="card-note">Shows only the latest durable account snapshots. Market value is in native currency, not account NAV; viewing this page never connects to a broker.</p>
-        {accounts.length === 0 ? <Empty>No durable account snapshots. Explicitly sync accounts from Activity.</Empty> : <div className="portfolio-account-grid">{accounts.map((account, index) => {
+      <Card kicker="账户快照" title="持仓明细">
+        <p className="card-note">仅展示已存账户快照，未连接券商。市值按原币列示，占比按绝对市值除以本账户净资产计算。</p>
+        {accounts.length === 0 ? <Empty>尚无已存账户快照。需要时可在页面菜单中单独同步账户。</Empty> : <div className="portfolio-account-grid">{accounts.map((account, index) => {
           const positions = listOf<Dict>(account, "positions");
           const openOrders = listOf<Dict>(account, "open_orders");
           const tableId = text(account.snapshot_id, `account-${index}`);
@@ -471,38 +414,45 @@ function HoldingsTab({
           const visible = sortedPositions(positions, sort);
           return <AccountPanel account={account} index={index} panelId={`portfolio-account-${index + 1}`} positionCount={positions.length} defaultOpen={index === 0} key={tableId}>
             <DescriptionList columns={6} items={[
-              { label: "Data Time", value: formatDate(account.account_as_of), detail: String(account.account_as_of) !== String(account.fetched_at) ? `Fetched ${formatDate(account.fetched_at)}` : undefined },
-              { label: "Cash", value: `${formatDecimal(account.cash)} ${text(account.base_currency)}` },
-              { label: "Buying Power", value: `${formatDecimal(account.buying_power)} ${text(account.base_currency)}` },
-              { label: "Net Assets / NAV", value: `${formatDecimal(account.net_assets)} ${text(account.base_currency)}` },
-              { label: "Margin Used", value: `${formatDecimal(account.margin_used)} ${text(account.base_currency)}` },
-              { label: "Open Orders", value: openOrders.length },
+              { label: "估值时间", value: formatDate(account.account_as_of), detail: String(account.account_as_of) !== String(account.fetched_at) ? `Fetched ${formatDate(account.fetched_at)}` : undefined },
+              { label: "现金", value: `${formatDecimal(account.cash)} ${text(account.base_currency)}` },
+              { label: "购买力", value: `${formatDecimal(account.buying_power)} ${text(account.base_currency)}` },
+              { label: "净资产", value: `${formatDecimal(account.net_assets)} ${text(account.base_currency)}` },
+              { label: "已用保证金", value: `${formatDecimal(account.margin_used)} ${text(account.base_currency)}` },
+              { label: "已见挂单", value: openOrders.length },
             ]} />
             <AccountDataQuality account={account} />
-            {positions.length === 0 ? <Empty>This account has no positions.</Empty> : <>
-              <div className="table-wrap portfolio-desktop-table"><Table><thead><tr>
-                <SortableTableHeader label="Instrument" column="instrument_id" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Snapshot Price" column="snapshot_price" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Side" column="side" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Quantity" column="quantity" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Cost" column="average_cost" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Market Value (Not NAV)" column="market_value" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Unrealized P/L" column="unrealized_pnl" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-                <SortableTableHeader label="Currency" column="currency" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
-              </tr></thead><tbody>{visible.map((position) => <tr key={`${tableId}-${text(position.instrument_id)}`}><td><strong>{shortId(position.instrument_id)}</strong><small className="table-sub mono">{text(position.instrument_id)}</small></td><td>{snapshotPrice(position) == null ? <span>—</span> : <><strong>{formatDecimal(snapshotPrice(position), 4)}</strong><small className="table-sub">{snapshotPriceBasis(position) === "BROKER_VALUATION_ONLY" ? "Broker valuation only" : formatDate(position.market_price_at)}</small></>}</td><td>{text(position.side).toUpperCase()}</td><td>{formatDecimal(position.quantity, 4)}</td><td>{formatDecimal(position.average_cost, 4)}</td><td>{formatDecimal(position.market_value)}</td><td className={Number(position.unrealized_pnl ?? 0) > 0 ? "text-green" : Number(position.unrealized_pnl ?? 0) < 0 ? "text-red" : ""}>{formatDecimal(position.unrealized_pnl)}</td><td>{text(position.currency)}</td></tr>)}</tbody></Table></div>
-              <div className="portfolio-mobile-cards">{visible.map((position) => <PositionCard key={`${tableId}-${text(position.instrument_id)}`} position={position} />)}</div>
+            <div className="holding-analysis">
+              <HoldingAllocation account={account} positions={positions} />
+              <PortfolioDiagnostics account={account} />
+            </div>
+            {positions.length === 0 ? <Empty>该快照未列出持仓。</Empty> : <>
+              <div className="table-wrap portfolio-desktop-table holding-table"><Table><thead><tr>
+                <SortableTableHeader label="标的" column="instrument_id" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <SortableTableHeader label="快照价" column="snapshot_price" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <SortableTableHeader label="方向" column="side" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <SortableTableHeader label="数量" column="quantity" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <SortableTableHeader label="平均成本" column="average_cost" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <SortableTableHeader label="市值" column="market_value" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <th scope="col" title="按本币绝对市值占本账户净资产的比例">占净值</th>
+                <SortableTableHeader label="浮动盈亏" column="unrealized_pnl" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+                <SortableTableHeader label="币种" column="currency" activeColumn={sort.key} direction={sort.direction} onSort={(column) => onSort(tableId, column)} />
+              </tr></thead><tbody>{visible.map((position) => <tr key={`${tableId}-${text(position.instrument_id)}`}><td><Button size="sm" className="position-link" wrap onClick={() => showInstrument(text(position.instrument_id))}>{shortId(position.instrument_id)}</Button><small className="table-sub mono">{text(position.instrument_id)}</small></td><td>{snapshotPrice(position) == null ? <span>—</span> : <><strong>{formatDecimal(snapshotPrice(position), 4)}</strong><small className="table-sub">{snapshotPriceBasis(position) === "BROKER_VALUATION_ONLY" ? "仅供估值" : formatDate(position.market_price_at)}</small></>}</td><td>{sideLabel(position)}</td><td>{formatDecimal(position.quantity, 4)}</td><td>{formatDecimal(position.average_cost, 4)}</td><td>{formatDecimal(position.market_value)}</td><td>{weightLabel(account, position)}</td><td className={Number(position.unrealized_pnl ?? 0) > 0 ? "text-green" : Number(position.unrealized_pnl ?? 0) < 0 ? "text-red" : ""}>{formatDecimal(position.unrealized_pnl)}</td><td>{text(position.currency)}</td></tr>)}</tbody></Table></div>
+              <div className="portfolio-mobile-cards">{visible.map((position) => <PositionCard account={account} key={`${tableId}-${text(position.instrument_id)}`} position={position} />)}</div>
             </>}
           </AccountPanel>;
         })}</div>}
       </Card>
-      <Card kicker="EXPOSURE · NATIVE CURRENCY" title="Portfolio Exposure">
-        <div className="portfolio-exposure-summary"><div><span>Portfolio Total Value</span><strong>{total == null ? "—" : formatDecimal(total)}</strong><small>Valuation only; not account NAV</small></div><div><span>Instruments Missing Valuation</span><strong>{missing.length}</strong><small>{missing.length > 0 ? missing.map(compactInstrumentId).join(" · ") : "None"}</small></div><div><span>Status</span><strong><Badge value={exposureData?.degraded ? "DEGRADED" : "DURABLE"} /></strong><small>{formatDate(exposureData?.as_of)}</small></div></div>
-        {exposures.length === 0 ? <Empty>No exposure data by dimension yet.</Empty> : <><div className="portfolio-exposure-grid">{visibleExposures.map((item, index) => {
+      <Card kicker="原币口径" title="组合敞口">
+        {exposureData === null ? <Empty>组合敞口暂不可用。</Empty> : <>
+        <div className="portfolio-exposure-summary"><div><span>持仓估值合计</span><strong>{total == null ? "—" : formatDecimal(total)}</strong><small>仅为估值，不代表账户净资产</small></div><div><span>缺少估值的标的</span><strong>{missing.length}</strong><small>{missing.length > 0 ? missing.map(compactInstrumentId).join(" · ") : "None"}</small></div><div><span>Status</span><strong><Badge value={exposureData?.degraded ? "DEGRADED" : "DURABLE"} /></strong><small>{formatDate(exposureData?.as_of)}</small></div></div>
+        {exposures.length === 0 ? <Empty>当前没有可展示的分类敞口。</Empty> : <><div className="portfolio-exposure-grid">{visibleExposures.map((item, index) => {
           const position = text(item.dimension).toLowerCase() === "instrument"
             ? exposurePositions.get(text(item.key, ""))
             : undefined;
-          return <div key={`${text(item.dimension)}-${text(item.key)}-${index}`}><span>{titleCase(item.dimension)}</span><strong>{exposureKey(item)}</strong><small>{formatDecimal(item.value)} · Weight {formatRatioPercent(item.weight)}%</small>{position && <dl className="portfolio-exposure-position"><div><dt>Quantity</dt><dd>{formatDecimal(position.quantity, 4)}</dd></div><div><dt>Cost</dt><dd>{position.averageCost == null ? "—" : `${formatDecimal(position.averageCost, 4)} ${position.currency}`}</dd></div></dl>}</div>;
+          return <div key={`${text(item.dimension)}-${text(item.key)}-${index}`}><span>{titleCase(item.dimension)}</span><strong>{exposureKey(item)}</strong><small>{formatDecimal(item.value)} · 权重 {formatRatioPercent(item.weight)}</small>{position && <dl className="portfolio-exposure-position"><div><dt>数量</dt><dd>{formatDecimal(position.quantity, 4)}</dd></div><div><dt>成本</dt><dd>{position.averageCost == null ? "—" : `${formatDecimal(position.averageCost, 4)} ${position.currency}`}</dd></div></dl>}</div>;
         })}</div>{exposures.length > 8 ? <ActionGroup className="portfolio-form-actions"><ActionButton onClick={() => setExposureExpanded((value) => !value)}>{exposureExpanded ? "Show Top Exposures" : `Show All ${exposures.length} Exposures`}</ActionButton></ActionGroup> : null}</>}
+        </>}
         <WarningList value={exposure} />
       </Card>
     </div>
@@ -579,7 +529,7 @@ function PerformanceTab({ accountOrder, seriesEnvelope, dailyEquityEnvelope }: {
     <Card kicker="RETURNS · NATIVE CURRENCY" title="Return Series" action={<span>{series.length} accounts</span>}>
       <p className="card-note">The year-to-date figures require valuations at both ends. When only a shorter interval has verified account equity and transfer coverage, its dates and returns appear separately.</p>
       <p className="card-note">Journal Activation: {dailyEquity?.journal_activation_at ? formatDate(dailyEquity.journal_activation_at) : "Unavailable"} · {listOf<Dict>(dailyEquity, "items").length} durable Daily Equity points.</p>
-      {series.length === 0 ? <Empty>No complete account-equity series is available for this period.</Empty> : <div className="performance-results">{series.map((item, index) => <article className="performance-account" key={`${text(item.account_ref)}-${text(item.currency)}-${index}`}><header><div><AccountIdentity account={item} index={index} accountOrder={accountOrder} compact /><span>{text(item.currency)} · {formatDate(item.period_start)} → {formatDate(item.period_end)}</span></div><Badge value={text(item.status, "UNKNOWN")} /></header><div className="account-summary"><article><span>Time-Weighted Return</span><strong>{item.twr == null ? "—" : `${formatRatioPercent(item.twr)}%`}</strong><small>{text(item.twr_status, "UNAVAILABLE")}</small></article><article><span>Money-Weighted Return</span><strong>{item.xirr == null ? "—" : `${formatRatioPercent(item.xirr)}%`}</strong><small>{text(item.xirr_status, "UNAVAILABLE")} · XIRR</small></article><article><span>Maximum Drawdown</span><strong>{item.maximum_drawdown == null ? "—" : `${formatRatioPercent(item.maximum_drawdown)}%`}</strong><small>{text(item.drawdown_status, "UNAVAILABLE")}</small></article><article><span>Income Return</span><strong>{item.income_return == null ? "—" : `${formatRatioPercent(item.income_return)}%`}</strong><small>{text(item.income_return_status, "UNAVAILABLE")}</small></article><article><span>Fee Drag</span><strong>{item.fee_drag == null ? "—" : `${formatRatioPercent(item.fee_drag)}%`}</strong><small>{text(item.fee_drag_status, "UNAVAILABLE")}</small></article><article><span>Equity Points</span><strong>{listOf<Dict>(item, "points").length}</strong><small>{listOf<string>(item, "input_activity_ids").length} account activities</small></article></div><CoveredAccountReturns series={item} percent={formatRatioPercent} />{listOf<Dict>(item, "cycle_performance").length > 0 ? <Disclosure variant="compact" title={<>{listOf<Dict>(item, "cycle_performance").length} Closed Cycle Returns</>}><div className="table-wrap"><Table><thead><tr><th>Cycle</th><th>P/L</th><th>Return on Maximum Deployed</th><th>R-Multiple</th><th>Status</th></tr></thead><tbody>{listOf<Dict>(item, "cycle_performance").map((cycle) => <tr key={text(cycle.cycle_id)}><td>{shortId(cycle.instrument_id)}</td><td>{cyclePnlDisplay(cycle).label} {cyclePnlDisplay(cycle).value}{cyclePnlDisplay(cycle).detail ? <small className="table-sub"> · {cyclePnlDisplay(cycle).detail}</small> : null}</td><td>{cycle.cycle_return == null ? "—" : `${formatRatioPercent(cycle.cycle_return)}%`}</td><td>{text(cycle.r_multiple)}</td><td><Badge value={text(cycle.status, "UNAVAILABLE")} /></td></tr>)}</tbody></Table></div></Disclosure> : null}{stringList(item.warning_codes).length > 0 ? <small className="table-sub">Data Notes: {stringList(item.warning_codes).join(" · ")}</small> : null}</article>)}</div>}
+      {series.length === 0 ? <Empty>No complete account-equity series is available for this period.</Empty> : <div className="performance-results">{series.map((item, index) => <article className="performance-account" key={`${text(item.account_ref)}-${text(item.currency)}-${index}`}><header><div><AccountIdentity account={item} index={index} accountOrder={accountOrder} compact /><span>{text(item.currency)} · {formatDate(item.period_start)} → {formatDate(item.period_end)}</span></div><Badge value={text(item.status, "UNKNOWN")} /></header><div className="account-summary"><article><span>Time-Weighted Return</span><strong>{item.twr == null ? "—" : formatRatioPercent(item.twr)}</strong><small>{text(item.twr_status, "UNAVAILABLE")}</small></article><article><span>Money-Weighted Return</span><strong>{item.xirr == null ? "—" : formatRatioPercent(item.xirr)}</strong><small>{text(item.xirr_status, "UNAVAILABLE")} · XIRR</small></article><article><span>Maximum Drawdown</span><strong>{item.maximum_drawdown == null ? "—" : formatRatioPercent(item.maximum_drawdown)}</strong><small>{text(item.drawdown_status, "UNAVAILABLE")}</small></article><article><span>Income Return</span><strong>{item.income_return == null ? "—" : formatRatioPercent(item.income_return)}</strong><small>{text(item.income_return_status, "UNAVAILABLE")}</small></article><article><span>Fee Drag</span><strong>{item.fee_drag == null ? "—" : formatRatioPercent(item.fee_drag)}</strong><small>{text(item.fee_drag_status, "UNAVAILABLE")}</small></article><article><span>Equity Points</span><strong>{listOf<Dict>(item, "points").length}</strong><small>{listOf<string>(item, "input_activity_ids").length} account activities</small></article></div><CoveredAccountReturns series={item} percent={formatRatioPercent} />{listOf<Dict>(item, "cycle_performance").length > 0 ? <Disclosure variant="compact" title={<>{listOf<Dict>(item, "cycle_performance").length} Closed Cycle Returns</>}><div className="table-wrap"><Table><thead><tr><th>Cycle</th><th>P/L</th><th>Return on Maximum Deployed</th><th>R-Multiple</th><th>Status</th></tr></thead><tbody>{listOf<Dict>(item, "cycle_performance").map((cycle) => <tr key={text(cycle.cycle_id)}><td>{shortId(cycle.instrument_id)}</td><td>{cyclePnlDisplay(cycle).label} {cyclePnlDisplay(cycle).value}{cyclePnlDisplay(cycle).detail ? <small className="table-sub"> · {cyclePnlDisplay(cycle).detail}</small> : null}</td><td>{cycle.cycle_return == null ? "—" : formatRatioPercent(cycle.cycle_return)}</td><td>{text(cycle.r_multiple)}</td><td><Badge value={text(cycle.status, "UNAVAILABLE")} /></td></tr>)}</tbody></Table></div></Disclosure> : null}{stringList(item.warning_codes).length > 0 ? <small className="table-sub">Data Notes: {stringList(item.warning_codes).join(" · ")}</small> : null}</article>)}</div>}
       <WarningList value={seriesEnvelope} />
       <WarningList value={dailyEquityEnvelope} />
     </Card>
@@ -627,11 +577,38 @@ function PolicyForm({ policy, onSaved }: { policy: Dict; onSaved: () => void }) 
   return <Disclosure className="portfolio-policy-editor" variant="panel" title={<>Create Policy Version (expected_version={text(policy.version)})</>}><div className="portfolio-policy-form">{POLICY_FIELDS.map(({ key, label, step }) => <Field label={label} key={key} required><Input required type="number" step={step ?? "0.01"} value={values[key]} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></Field>)}</div><ErrorNote>{error}</ErrorNote><FormActions className="portfolio-form-actions"><ActionButton onClick={() => { void save(); }} busy={busy} primary>Confirm Append</ActionButton><small className="muted">User confirmation, idempotency key, and expected_version are recorded in the audit trail.</small></FormActions></Disclosure>;
 }
 
+const buyOrderGaps: Record<string, string> = {
+  OPEN_ORDER_RECORDS_CONFLICT: "Conflicting records for this order",
+  OPEN_ORDER_AFTER_SNAPSHOT: "Submitted after the account snapshot",
+  OPEN_ORDER_STATUS_UNKNOWN: "Order status unknown",
+  OPEN_ORDER_CURRENCY_UNAVAILABLE: "Currency basis unavailable",
+  OPEN_ORDER_PRICE_UNAVAILABLE: "Limit price unavailable",
+  OPEN_ORDER_FILL_QUANTITY_UNAVAILABLE: "Filled quantity unavailable",
+  OPEN_ORDER_NOTIONAL_BASIS_UNAVAILABLE: "Contract value basis unavailable",
+  OPEN_ORDER_TYPE_UNVERIFIED: "Single limit order unverified",
+};
+
 function RiskChecks({ result }: { result: Dict | null }) {
   const payload = data<Dict>(result);
   const checks = listOf<Dict>(payload, "checks");
+  const orders = listOf<Dict>(payload, "buy_order_valuations");
+  const known = new Map<string, string[]>();
+  for (const order of orders) {
+    if (typeof order.value !== "string" || !/^\d+(?:\.\d+)?$/.test(order.value) || typeof order.currency !== "string") continue;
+    const values = known.get(order.currency) ?? [];
+    values.push(order.value); known.set(order.currency, values);
+  }
   if (!result) return <Empty>Risk check has not run yet.</Empty>;
-  return <div className="risk-result"><header><strong>Risk Check · {text(payload?.overall_status, "UNKNOWN")}</strong><Badge value={payload?.execution_effect === true ? "EXECUTION_EFFECT" : "READ_ONLY"} /></header><div className="table-wrap"><Table><thead><tr><th>Rule</th><th>Status</th><th>Actual</th><th>Limit</th><th>Scope</th><th>Explanation</th></tr></thead><tbody>{checks.map((check, index) => <tr key={`${text(check.rule_code)}-${index}`}><td>{text(check.rule_code)}</td><td><Badge value={text(check.status)} /></td><td>{formatDecimal(check.actual)}</td><td>{formatDecimal(check.limit)}</td><td>{text(check.scope)}</td><td>{text(check.message)}</td></tr>)}</tbody></Table></div>{payload?.hypothetical ? <div className="portfolio-hypothetical"><span>Hypothetical Addition</span><strong>{shortId(asDict(payload.hypothetical).instrument_id)} · {formatDecimal(asDict(payload.hypothetical).quantity, 4)} · {formatDecimal(asDict(payload.hypothetical).assumed_price)} {text(asDict(payload.hypothetical).currency)}</strong></div> : null}{payload?.position_sizing ? <Disclosure variant="code" title="Position Sizing / Constraints"><pre className="portfolio-json">{displayJson(payload.position_sizing)}</pre></Disclosure> : null}<WarningList value={result} /></div>;
+  return <div className="risk-result"><header><strong>Risk Check · {text(payload?.overall_status, "UNKNOWN")}</strong><Badge value={payload?.execution_effect === true ? "EXECUTION_EFFECT" : "READ_ONLY"} /></header><div className="table-wrap"><Table><thead><tr><th>Rule</th><th>Status</th><th>Actual</th><th>Limit</th><th>Scope</th><th>Explanation</th></tr></thead><tbody>{checks.map((check, index) => <tr key={`${text(check.rule_code)}-${index}`}><td>{text(check.rule_code)}</td><td><Badge value={text(check.status)} /></td><td>{formatDecimal(check.actual)}</td><td>{formatDecimal(check.limit)}</td><td>{text(check.scope)}</td><td>{text(check.message)}</td></tr>)}</tbody></Table></div>{orders.length > 0 && <Disclosure title="Pending Buy Order Values">
+    <p>Known order values contribute to prospective exposure. Missing values affect concentration and gross exposure coverage.</p>
+    {[...known].map(([currency, values]) => <p key={currency}>Verified buy subtotal · {sumDecimals(values)} {currency}</p>)}
+    <Table><thead><tr><th>Order / Snapshot</th><th>Instrument</th><th>Remaining</th><th>Limit</th><th>Value</th><th>Coverage</th></tr></thead>
+      <tbody>{orders.map(row => <tr key={JSON.stringify([row.snapshot_id, row.provider_order_id, row.instrument_id])}>
+        <td>{text(row.provider_order_id)} · {text(row.snapshot_id)}</td><td>{text(row.instrument_id)}</td>
+        <td>{text(row.remaining_quantity, "Unknown")}</td><td>{text(row.limit_price, "Unknown")}</td>
+        <td>{row.value == null ? "Unknown" : `${text(row.value)} ${text(row.currency)}`}</td>
+        <td>{listOf<string>(row, "reasons").map(code => buyOrderGaps[code] ?? code).join(" · ") || "Verified"}</td></tr>)}</tbody></Table>
+  </Disclosure>}{payload?.hypothetical ? <div className="portfolio-hypothetical"><span>Hypothetical Addition</span><strong>{shortId(asDict(payload.hypothetical).instrument_id)} · {formatDecimal(asDict(payload.hypothetical).quantity, 4)} · {formatDecimal(asDict(payload.hypothetical).assumed_price)} {text(asDict(payload.hypothetical).currency)}</strong></div> : null}{payload?.position_sizing ? <Disclosure variant="code" title="Position Sizing / Constraints"><pre className="portfolio-json">{displayJson(payload.position_sizing)}</pre></Disclosure> : null}<WarningList value={result} /></div>;
 }
 
 function RiskTab({ policyEnvelope, riskEnvelope, accounts, onRefresh }: { policyEnvelope: Dict | null; riskEnvelope: Dict | null; accounts: Dict[]; onRefresh: () => void }) {

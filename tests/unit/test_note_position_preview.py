@@ -440,6 +440,8 @@ def test_missing_mapping_snapshot_future_and_unknown_absence():
 
 
 def test_unknown_snapshot_degradation_fails_closed_but_known_caveats_keep_coverage():
+    unknown = calculate(snapshot("0", degraded=True))
+    assert unknown["status"] == "UNAVAILABLE" and unknown["account"]["quantity"] is None
     for code in ("NEW_MAPPING_PARTIAL", "UNRECOGNIZED_PROVIDER_WARNING"):
         result = calculate(snapshot(degraded=True, warning_codes=(code,)))
         assert result["status"] == "UNAVAILABLE"

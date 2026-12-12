@@ -272,6 +272,17 @@ class JournalService:
             allow_valuation=False, allow_theme_membership=True,
         )
 
+    def append_activity_reason(
+        self, *, title: str, body: str, tags: tuple[str, ...], parent: str | None, slot: str,
+    ) -> ToolEnvelope[JournalEntryDTO]:
+        return self._append(
+            subject_id=None, entry_type=JournalEntryType.NOTE, title=title, body_markdown=body,
+            authored_by="user", confirmed_by="user", instrument_ids=(), topic_tags=tags,
+            related_entity_type=None, related_entity_id=None, supersedes_journal_id=parent,
+            idempotency_key=slot, allow_chart_version=False, allow_catalyst_impact=False,
+            allow_valuation=False, allow_activity_reason=True,
+        )
+
     def append_retro_action_follow_up(
         self, *, scope: str, status: str, note: str, idempotency_key: str,
     ) -> ToolEnvelope[JournalEntryDTO]:
@@ -306,6 +317,7 @@ class JournalService:
         allow_sleeves: bool = False,
         allow_theme_membership: bool = False,
         allow_retro_action: bool = False,
+        allow_activity_reason: bool = False,
     ) -> ToolEnvelope[JournalEntryDTO]:
         request_id = self._id_generator.new(EntityIdPrefix.REQ)
         try:
@@ -357,6 +369,9 @@ class JournalService:
                 raise InputValidationError(
                     "Theme membership versions require their dedicated confirmation workflow."
                 )
+
+            if "activity_reason_v1" in tags and not allow_activity_reason:
+                raise InputValidationError("Activity reasons require saved-fill confirmation.")
 
             if RETRO_ACTION_FOLLOW_UP_TAG in tags and not allow_retro_action:
                 raise InputValidationError(

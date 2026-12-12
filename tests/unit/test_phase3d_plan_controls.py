@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -18,13 +19,20 @@ from application.services.position_sizing_service import PositionSizingService
 from application.services.risk_engine_service import RiskEngineService
 from conftest import FixedClock, SequentialIdGenerator
 from domain.common.enums import DecisionType, ResearchSubjectStatus, VendorId
+from domain.common.errors import DataContractError
 from domain.portfolio.enums import (
     AccountEnvironment,
     AccountOpenOrderSide,
     AccountOpenOrderStatus,
     AccountPositionSide,
 )
-from domain.portfolio.models import AccountOpenOrder, AccountPosition, AccountSnapshot
+from domain.portfolio.models import (
+    AccountFundsDetails,
+    AccountNativeCash,
+    AccountOpenOrder,
+    AccountPosition,
+    AccountSnapshot,
+)
 from domain.risk.enums import RiskCheckStatus, RiskConfirmer
 from domain.risk.models import RiskPolicy
 from domain.trade_plan.enums import (
@@ -203,14 +211,165 @@ def test_position_sizing_covers_a_share_lots_us_fractional_and_stale_price() -> 
     assert "TRADE_PLAN_REFERENCE_PRICE_STALE" in stale.data_quality_codes
 
 
+@pytest.mark.parametrize(
+    ("cash", "adv", "additional"),
+    [
+        ("1450", None, "100"),
+        ("50000", "14500", "100"),
+        ("0", None, "0"),
+        ("-50", None, "0"),
+    ],
+)
+def test_position_sizing_limits_new_lots_against_cash_and_daily_turnover(
+    cash: str, adv: str | None, additional: str,
+) -> None:
+    plan = _plan("equity:A_SHARE:600519.SH", "CNY", "10", "8")
+    # A prior holding can include an odd lot. Only new shares must come in hundreds.
+    account = replace(_account(plan.instrument_id, "CNY", quantity="125"), cash=Decimal(cash))
+    request = (
+        RiskCheckInput(average_daily_value=Decimal(adv), max_liquidity_participation_percent=10)
+        if adv else RiskCheckInput()
+    )
+    sizing = PositionSizingService(MagicMock()).calculate(
+        plan, _policy(), (account,), request, as_of=NOW,
+    )
+    assert sizing.recommended_max_additional_quantity == Decimal(additional)
+    assert sizing.recommended_min_additional_quantity == Decimal(additional)
+    assert sizing.max_total_quantity == Decimal(125) + Decimal(additional)
+    assert sizing.target_total_quantity == sizing.max_total_quantity
+    assert sizing.estimated_max_loss == sizing.max_total_quantity * Decimal(2)
+
+
+def test_position_sizing_requires_nav_and_cash_for_the_entire_selected_scope() -> None:
+    plan = _plan("equity:US:NVDA", "USD", "10", "8")
+    account = _account(plan.instrument_id, "USD", quantity="10")
+    other = replace(
+        account, snapshot_id="other_snapshot", account_ref="other_account", base_currency="CNY",
+        positions=(),
+    )
+    sizing = PositionSizingService(MagicMock()).calculate(
+        plan, _policy(), (account, other), RiskCheckInput(), as_of=NOW,
+    )
+    assert sizing.current_quantity == Decimal(10)
+    assert "FX_CONVERSION_UNAVAILABLE" in sizing.data_quality_codes
+    assert sizing.max_total_quantity is None
+    assert sizing.recommended_max_additional_quantity is None
+
+
+def test_reference_price_from_first_repeated_hour_is_stale_in_second_hour():
+    zone = ZoneInfo("America/New_York")
+    observed = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=0)
+    decision_time = observed.replace(fold=1)
+    plan = replace(_plan("equity:US:NVDA", "USD", "10", "8"), reference_price_at=observed)
+    account = replace(
+        _account(plan.instrument_id, "USD"), account_as_of=decision_time, fetched_at=decision_time,
+    )
+    sizing = PositionSizingService(MagicMock()).calculate(
+        plan, _policy(), (account,), RiskCheckInput(), as_of=decision_time,
+    )
+    assert sizing.recommended_max_additional_quantity is None
+    assert "TRADE_PLAN_REFERENCE_PRICE_STALE" in sizing.data_quality_codes
+
+
+def test_sizing_preserves_verified_native_cash_without_using_unverified_nav():
+    plan = _plan("equity:US:NVDA", "USD", "10", "8")
+    account = replace(
+        _account(plan.instrument_id, "USD"), provider=VendorId.MOOMOO,
+        warning_codes=("MOOMOO_FUNDS_REPORT_CURRENCY_UNVERIFIED",),
+        funds_details=AccountFundsDetails(
+            None, (AccountNativeCash("USD", Decimal(25), None, None),),
+        ),
+    )
+    sizing = PositionSizingService(MagicMock()).calculate(
+        plan, _policy(), (account,), RiskCheckInput(), as_of=NOW,
+    )
+    cash = next(c for c in sizing.constraints if c.constraint_code == "AVAILABLE_CASH")
+    assert cash.limiting_value == Decimal(25) and cash.max_quantity == Decimal("2.5")
+    assert sizing.recommended_max_additional_quantity is None
+    assert "ACCOUNT_NAV_UNAVAILABLE" in sizing.data_quality_codes
+
+
+def test_sizing_retains_share_count_but_withholds_addition_for_conflicting_currency():
+    plan = _plan("equity:US:NVDA", "USD", "10", "8")
+    account = _account(plan.instrument_id, "USD", quantity="50")
+    position = replace(account.positions[0], currency="HKD")
+    sizing = PositionSizingService(MagicMock()).calculate(
+        plan, _policy(), (replace(account, positions=(position,)),), RiskCheckInput(), as_of=NOW,
+    )
+    assert sizing.current_quantity == Decimal(50)
+    assert sizing.recommended_max_additional_quantity is None
+    assert "POSITION_CURRENCY_MISMATCH" in sizing.data_quality_codes
+
+
+def test_sizing_cannot_assume_an_etf_is_absent_from_assumed_equity_holdings():
+    plan = _plan("etf:US:DEMO", "USD", "10", "8")
+    account = replace(
+        _account("equity:US:DEMO", "USD", quantity="20"), provider=VendorId.MOOMOO,
+        warning_codes=("ASSET_TYPE_ASSUMED_EQUITY",),
+    )
+    result = PositionSizingService(MagicMock()).calculate(
+        plan, _policy(), (account,), RiskCheckInput(), as_of=NOW,
+    )
+    assert result.recommended_max_additional_quantity is None
+    assert "POSITION_COVERAGE_UNKNOWN" in result.data_quality_codes
+
+
+def test_long_only_sizing_rejects_a_short_in_the_plan_instrument() -> None:
+    plan = _plan("equity:US:NVDA", "USD", "10", "8")
+    account = _account(plan.instrument_id, "USD", quantity="25")
+    short = replace(account.positions[0], side=AccountPositionSide.SHORT)
+    service = PositionSizingService(MagicMock())
+    with pytest.raises(DataContractError, match="short holding"):
+        service.calculate(
+            plan, _policy(), (replace(account, positions=(short,)),), RiskCheckInput(), as_of=NOW,
+        )
+    unrelated = replace(short, instrument_id="equity:US:MSFT")
+    sizing = service.calculate(
+        plan, _policy(), (replace(account, positions=(unrelated,)),), RiskCheckInput(), as_of=NOW,
+    )
+    assert sizing.current_quantity == 0
+    assert sizing.recommended_max_additional_quantity == 500
+
+
 @pytest.mark.asyncio
-async def test_missing_average_cost_keeps_drawdown_not_evaluated() -> None:
+async def test_risk_distinguishes_accounts_from_historical_versions_of_one_account() -> None:
+    account = replace(_account("equity:US:NVDA", "USD", quantity="25"), account_ref="a" * 128)
+    other = replace(account, provider=VendorId.SCHWAB, snapshot_id="other_snapshot")
+    request = RiskCheckInput(account_snapshot_ids=(account.snapshot_id, other.snapshot_id))
+    accounts, policies = MagicMock(), MagicMock()
+    accounts.get_snapshots.return_value = (account, other)
+    policies.get_current.return_value = _policy()
+    service = RiskEngineService(accounts, policies)
+    result, _ = await service.check(request, effective_as_of=NOW)
+    assert len({c.scope for c in result.checks if c.rule_code == "ACCOUNT_AGE"}) == 2
+    duplicate = next(c for c in result.checks if c.rule_code == "DUPLICATE_INSTRUMENT_ACCOUNTS")
+    assert duplicate.actual == 2
+
+    accounts.get_snapshots.return_value = (account, replace(other, provider=account.provider))
+    with pytest.raises(DataContractError, match="one snapshot per account"):
+        await service.check(request, effective_as_of=NOW)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("other_cost", "expected"),
+    [(None, RiskCheckStatus.NOT_EVALUATED), (Decimal("10"), RiskCheckStatus.NOT_EVALUATED),
+     (Decimal("20"), RiskCheckStatus.BREACH)],
+)
+async def test_missing_average_cost_withholds_exact_drawdown(other_cost, expected) -> None:
     plan = _plan("equity:US:NVDA", "USD", "10", "8")
     account = _account(plan.instrument_id, "USD", quantity="10", average_cost=None)
 
+    snapshots = (account,)
+    if other_cost is not None:
+        snapshots += (replace(
+            account, snapshot_id="other_snapshot", account_ref="other_account",
+            positions=(replace(account.positions[0], average_cost=other_cost),),
+        ),)
+
     class Accounts:
         def get_snapshots(self, _ids: tuple[str, ...]) -> tuple[AccountSnapshot, ...]:
-            return (account,)
+            return snapshots
 
         async def refresh(self, **_kwargs: object) -> None:
             raise AssertionError("must not refresh")
@@ -228,7 +387,7 @@ async def test_missing_average_cost_keeps_drawdown_not_evaluated() -> None:
 
         def calculate(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
             return PositionSizingService(lambda: None).calculate(  # type: ignore[arg-type,return-value]
-                plan, _policy(), (account,), RiskCheckInput(), as_of=NOW
+                plan, _policy(), snapshots, RiskCheckInput(), as_of=NOW
             )
 
     result, _ = await RiskEngineService(
@@ -237,7 +396,7 @@ async def test_missing_average_cost_keeps_drawdown_not_evaluated() -> None:
     drawdown = next(
         item for item in result.checks if item.rule_code == "DRAWDOWN_FROM_REPORTED_COST"
     )
-    assert drawdown.status is RiskCheckStatus.NOT_EVALUATED
+    assert drawdown.status is expected and drawdown.actual is None
     assert result.execution_effect is False
 
 

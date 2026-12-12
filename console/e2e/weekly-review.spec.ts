@@ -52,7 +52,7 @@ async function setup(page: Page, partial = false) {
 }
 async function openWeekly(page: Page) {
   await page.goto("/");
-  const tab = page.getByRole("tab", { name: "Weekly Review", exact: true });
+  const tab = page.getByRole("tab", { name: "每周回顾", exact: true });
   await expect(tab).toBeVisible();
   await tab.click();
   return page.locator("#weekly-review");
@@ -85,7 +85,7 @@ test("weekly review exposes exact differences and scoped links with only durable
   expect(api.reads).not.toContain(`/api/note-desk/${noteRevision}`);
   await thesis.locator("summary").filter({ hasText: "Read Original Note" }).press("Enter");
   await expect(thesis.getByText("Original note for v2.", { exact: true })).toBeVisible();
-  await thesis.getByRole("button", { name: "Read Confirmed Revision" }).click();
+  await thesis.getByRole("button", { name: "读取已确认版本" }).click();
   await expect(thesis.getByText("Current confirmed statement", { exact: true })).toBeVisible();
   await expect(thesis.getByText("Original basis", { exact: true })).toHaveCount(0);
   await expect(thesis.getByText("Original trigger", { exact: true })).toHaveCount(0);

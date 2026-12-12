@@ -293,3 +293,40 @@ def test_recent_thought_date_outweighs_old_note_edit_timestamp():
     results = r.get(INSTRUMENT)
     assert results[0]["note_id"] == "dated-new"
     assert results[0]["thinking_date"] == "2026-09-15"
+
+
+def test_only_displayed_thoughts_load_analysis_and_comparisons_across_utc_offsets():
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+
+    rows = tuple(
+        revision(
+            note_id=f"n{i}", note_revision_id=f"r{i}",
+            source_timestamp=(NOW - timedelta(microseconds=i)).astimezone(
+                timezone(timedelta(hours=8 if i % 2 else -4))
+            ),
+            blocks=(AttributedNoteBlock(0, NoteSpeakerKind.USER, "USER", "Undated"),),
+        )
+        for i in range(8)
+    )
+    r, analyses = reader(rows)
+    r._zone = ZoneInfo("Asia/Shanghai")
+    comparisons = []
+    r._notes.previous_revision = lambda identity, _: comparisons.append(identity)
+    results = r.get(INSTRUMENT)
+    assert [item["note_id"] for item in results] == [f"n{i}" for i in range(5)]
+    assert analyses == [f"r{i}" for i in range(5)]
+    assert comparisons == [f"n{i}" for i in range(5)]
+    assert all(item["thinking_date"] is None for item in results)
+
+
+def test_future_edit_time_is_disclosed_without_promoting_an_undated_note():
+    undated = (AttributedNoteBlock(0, NoteSpeakerKind.USER, "USER", "Synthetic"),)
+    old = revision(note_id="old", source_timestamp=NOW + timedelta(days=1),
+                   observed_at=NOW - timedelta(days=2), blocks=undated)
+    newer = revision(note_id="new", source_timestamp=None, observed_at=NOW, blocks=undated)
+    r, _ = reader((old, newer))
+    fresh, older = r.get(INSTRUMENT)
+    assert fresh["note_id"] == "new" and older["note_id"] == "old"
+    assert "SOURCE_TIMESTAMP_IN_FUTURE" in older["warnings"]
+    assert older["source_timestamp"] == old.source_timestamp.isoformat()

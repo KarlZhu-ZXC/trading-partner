@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from domain.common.enums import ResearchReportType
@@ -15,6 +15,7 @@ from infrastructure.persistence.repositories import append_only as _append_only 
 from infrastructure.persistence.repositories._mapping import (
     dt_from_db,
     dt_to_db,
+    ordered_times_to_db,
 )
 from infrastructure.persistence.repositories._research_memory_validation import (
     require_evidence_ids_linked_and_visible,
@@ -48,6 +49,7 @@ def _to_domain(row: ResearchReportRow) -> ResearchReport:
 
 
 def _to_row(report: ResearchReport) -> ResearchReportRow:
+    as_of, created_at = ordered_times_to_db(report.as_of, report.created_at)
     return ResearchReportRow(
         report_id=report.report_id,
         subject_id=report.subject_id,
@@ -55,8 +57,8 @@ def _to_row(report: ResearchReport) -> ResearchReportRow:
         title=report.title,
         summary=report.summary,
         content_markdown=report.content_markdown,
-        as_of=dt_to_db(report.as_of),
-        created_at=dt_to_db(report.created_at),
+        as_of=as_of,
+        created_at=created_at,
         created_by=report.created_by,
         research_run_id=report.research_run_id,
         evidence_ids_json=report.evidence_ids,
@@ -138,13 +140,17 @@ class SqlAlchemyResearchReportRepository:
     ) -> tuple[ResearchReport, ...]:
         stmt = select(ResearchReportRow).where(ResearchReportRow.subject_id == subject_id)
         if as_of is not None:
-            as_of_text = dt_to_db(as_of)
+            cutoff = func.julianday(dt_to_db(as_of))
             stmt = stmt.where(
-                ResearchReportRow.created_at <= as_of_text,
-                ResearchReportRow.as_of <= as_of_text,
+                func.julianday(ResearchReportRow.created_at) <= cutoff,
+                func.julianday(ResearchReportRow.as_of) <= cutoff,
             )
-        stmt = stmt.order_by(
-            ResearchReportRow.created_at.desc(),
-            ResearchReportRow.report_id.asc(),
+        rows = self._session.scalars(stmt.order_by(ResearchReportRow.report_id))
+        reports = (
+            _to_domain(row) for row in rows
+            if as_of is None or (
+                dt_from_db(row.created_at, field_name="created_at") <= as_of
+                and dt_from_db(row.as_of, field_name="as_of") <= as_of
+            )
         )
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+        return tuple(sorted(reports, key=lambda r: r.created_at, reverse=True))

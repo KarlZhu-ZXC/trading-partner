@@ -20,7 +20,7 @@ from domain.portfolio.budget_valuation import (
     snapshot_warnings,
 )
 from domain.portfolio.enums import AccountOpenOrderSide, AccountOpenOrderStatus
-from domain.portfolio.models import AccountOpenOrder, AccountSnapshot
+from domain.portfolio.models import AccountOpenOrder, AccountSnapshot, distinct_open_orders
 from domain.portfolio.position_preview import position_preview_precision
 
 ZERO = Decimal(0)
@@ -161,11 +161,7 @@ def _observed_buys(
         return []
     # One provider order can appear twice. Conflicting copies cannot establish
     # its instrument, side, or remaining quantity, even if just one copy matches.
-    by_id: dict[str, AccountOpenOrder] = {}
-    conflicts: set[str] = set()
-    for order in snapshot.open_orders:
-        if by_id.setdefault(order.provider_order_id, order) != order:
-            conflicts.add(order.provider_order_id)
+    orders, conflicts = distinct_open_orders(snapshot.open_orders)
     if any(
         o.provider_order_id in conflicts and o.instrument_id in matching_ids
         for o in snapshot.open_orders
@@ -173,9 +169,8 @@ def _observed_buys(
         warnings.append("MATCHING_OPEN_ORDER_RECORDS_CONFLICT")
     return [
         order
-        for key, order in sorted(by_id.items())
-        if key not in conflicts
-        and order.side is AccountOpenOrderSide.BUY
+        for order in orders
+        if order.side is AccountOpenOrderSide.BUY
         and order.status in {AccountOpenOrderStatus.PENDING, AccountOpenOrderStatus.PARTIAL}
         and order.quantity > order.filled_quantity
         and (order.submitted_at is None or order.submitted_at <= snapshot.fetched_at)

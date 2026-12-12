@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from application.dto.catalyst_agenda import (
+    AGENDA_EVENT_OUTCOME_UNVERIFIED,
     AgendaCancelPayload,
     AgendaCoverageDTO,
     AgendaCoverageStatus,
@@ -62,7 +63,6 @@ from domain.common.errors import (
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
 
-_OUTCOME_UNVERIFIED = "AGENDA_EVENT_OUTCOME_UNVERIFIED"
 _COVERAGE_UNAVAILABLE = "AGENDA_COVERAGE_UNAVAILABLE"
 _DATE_REVERIFY_REQUIRED = "AGENDA_DATE_REVERIFY_REQUIRED"
 _DATE_REVERIFY_AFTER = timedelta(days=7)
@@ -320,7 +320,7 @@ class CatalystAgendaService:
                 item_limitations = tuple(
                     code
                     for code, applies in (
-                        (_OUTCOME_UNVERIFIED, overdue),
+                        (AGENDA_EVENT_OUTCOME_UNVERIFIED, overdue),
                         (_DATE_REVERIFY_REQUIRED, reverify),
                     )
                     if applies
@@ -356,7 +356,7 @@ class CatalystAgendaService:
             coverage = self._coverage(scope_entries, projected)
             limitations: list[str] = []
             if overdue_found:
-                limitations.append(_OUTCOME_UNVERIFIED)
+                limitations.append(AGENDA_EVENT_OUTCOME_UNVERIFIED)
             if any(_DATE_REVERIFY_REQUIRED in item.limitation_codes for item in projected):
                 limitations.append(_DATE_REVERIFY_REQUIRED)
             if any(item.status is AgendaCoverageStatus.UNAVAILABLE for item in coverage):
@@ -370,13 +370,13 @@ class CatalystAgendaService:
                 for item in sorted(projected, key=lambda value: value.version)
             }.values()
             overdue_count = sum(
-                _OUTCOME_UNVERIFIED in item.limitation_codes for item in latest_items
+                AGENDA_EVENT_OUTCOME_UNVERIFIED in item.limitation_codes for item in latest_items
             )
             upcoming_items = tuple(
                 item
                 for item in latest_items
                 if item.status is AgendaItemStatus.UPCOMING
-                and _OUTCOME_UNVERIFIED not in item.limitation_codes
+                and AGENDA_EVENT_OUTCOME_UNVERIFIED not in item.limitation_codes
             )
             seven_day_end = as_of + timedelta(days=7)
             summary = AgendaSummaryDTO(
@@ -738,7 +738,7 @@ class CatalystAgendaService:
                 item.agenda_item_id
                 for item in items
                 if item.status is AgendaItemStatus.UPCOMING
-                and _OUTCOME_UNVERIFIED not in item.limitation_codes
+                and AGENDA_EVENT_OUTCOME_UNVERIFIED not in item.limitation_codes
                 and (
                     (
                         AgendaScopeReason.GLOBAL in entry.reasons
@@ -772,7 +772,7 @@ class CatalystAgendaService:
 
     @staticmethod
     def _warning_message(code: str) -> str:
-        if code == _OUTCOME_UNVERIFIED:
+        if code == AGENDA_EVENT_OUTCOME_UNVERIFIED:
             return "An UPCOMING item passed its window without a linked durable outcome fact."
         if code == _DATE_REVERIFY_REQUIRED:
             return "An UPCOMING item has not had its date verified in more than seven days."

@@ -46,13 +46,13 @@ async function fixture(page: Page, options: { failRead?: boolean; lateCatalog?: 
   return { reads, writes, newerSnapshot: () => { asOf = LATER; }, release: () => release?.() };
 }
 async function openDraft(page: Page) {
-  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const panel = page.locator("#research-section-evidence-impact");
   await panel.getByRole("button", { name: "Link Evidence to Thesis" }).click();
   const draft = panel.getByRole("region", { name: "Create Evidence Impact" });
   await draft.getByLabel("Thesis Revision and Assumption").selectOption({ index: 1 });
   await draft.getByLabel("Evidence Source").selectOption({ index: 1 });
-  await draft.getByLabel("Rationale").fill("My unsaved synthetic interpretation");
+  await draft.getByLabel("判断依据").fill("My unsaved synthetic interpretation");
   return { panel, draft };
 }
 function payload(write: Body) { return ((write.arguments as Body).request as Body).payload as Body; }
@@ -74,7 +74,7 @@ test("reading fields alone keeps whole-source default; explicit selection freeze
   await expect(draft.getByRole("region", { name: "Selected Source Location" })).toContainText("Original observation block 43");
   const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
   expect(storage).not.toContain(SYNTHETIC_TEXT); expect(storage).not.toContain("My unsaved synthetic interpretation"); expect(page.url()).not.toContain(locator(43).fingerprint);
-  await draft.getByRole("button", { name: "Propose Candidate" }).click();
+  await draft.getByRole("button", { name: "提交提议" }).click();
   await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
   expect(api.writes).toHaveLength(1); expect(payload(api.writes[0])).toMatchObject({ action: "create", source: OBS, source_locator: locator(43), source_reviewed_as_of: AT });
   expect(api.writes[0].tool_name).toBe("research_judgment_propose");
@@ -89,29 +89,30 @@ test("read and write failure preserve selected location; changing source clears 
   await expect(selected.getByRole("alert")).toContainText("retained");
   await selected.getByRole("button", { name: "Retry Field Read" }).click();
   await expect(selected.getByText(SYNTHETIC_TEXT, { exact: true })).toBeVisible();
-  await draft.getByRole("button", { name: "Propose Candidate" }).click();
+  await draft.getByRole("button", { name: "提交提议" }).click();
   await expect(panel.getByRole("alert")).toContainText("VERSION_CONFLICT");
-  await expect(draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
+  await expect(draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
   await expect(selected).toContainText("Original observation block 23");
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("option", { name: /Other Synthetic Subject/ }).click();
   await expect(page).toHaveURL(new RegExp(`#subject-${SUBJECT}$`));
-  await expect(draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
-  await page.getByRole("button", { name: "Create Research Subject", exact: true }).click();
+  await expect(draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
+  await page.getByRole("button", { name: "新建研究档案", exact: true }).click();
   const editor = page.locator(".research-editor-card");
-  await editor.getByLabel("Research Subject Type").selectOption("theme");
-  await editor.getByLabel(/^\*?\s*Title$/).fill("Synthetic new theme");
-  await editor.getByLabel(/^\*?\s*Summary$/).fill("Synthetic summary");
+  await editor.getByLabel("档案类型").selectOption("theme");
+  await editor.getByLabel(/^\*?\s*标题$/).fill("Synthetic new theme");
+  await editor.getByLabel(/^\*?\s*摘要$/).fill("Synthetic summary");
   page.once("dialog", (dialog) => dialog.dismiss());
-  await editor.getByRole("button", { name: "Create Research Subject", exact: true }).click();
+  await editor.getByRole("button", { name: "新建研究档案", exact: true }).click();
   expect(api.writes).toHaveLength(1);
   await expect(page).toHaveURL(new RegExp(`#subject-${SUBJECT}$`));
-  await expect(draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
-  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
+  await editor.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "放弃修改" }).click();
   await draft.getByLabel("Evidence Source").selectOption({ index: 2 });
   await expect(draft.getByText("Reference scope: whole source.", { exact: true })).toBeVisible();
   await expect(draft.getByText(SYNTHETIC_TEXT, { exact: true })).toHaveCount(0);
-  await draft.getByRole("button", { name: "Propose Candidate" }).click();
+  await draft.getByRole("button", { name: "提交提议" }).click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(payload(api.writes[1])).not.toHaveProperty("source_locator"); expect(payload(api.writes[1])).not.toHaveProperty("source_reviewed_as_of");
   expect(((api.writes[1].arguments as Body).request as Body).idempotency_key).not.toBe(((api.writes[0].arguments as Body).request as Body).idempotency_key);
@@ -124,7 +125,7 @@ test("saved impact, history and pending Candidate reopen their saved cutoff; rev
   await candidate.getByRole("button", { name: "Read Selected Field" }).click();
   await expect(candidate.getByText(SYNTHETIC_TEXT, { exact: true })).toBeVisible();
   expect(api.reads.at(-1)?.body).toMatchObject({ source: EVIDENCE, source_locator: FIELD, as_of: SAVED_AT });
-  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const panel = page.locator("#research-section-evidence-impact"), saved = panel.locator("article.research-selection-item").last();
   await saved.getByRole("button", { name: "Read Selected Field" }).click();
   await expect(saved.getByText(SYNTHETIC_TEXT, { exact: true })).toBeVisible();
@@ -135,13 +136,13 @@ test("saved impact, history and pending Candidate reopen their saved cutoff; rev
   await expect(history.getByText(SYNTHETIC_TEXT, { exact: true })).toBeVisible();
   expect(api.reads.at(-1)?.body).toMatchObject({ source_locator: locator(2), as_of: HISTORY_AT });
   await saved.getByRole("button", { name: "Revise", exact: true }).click();
-  await panel.getByRole("region", { name: "Revise Evidence Impact" }).getByRole("button", { name: "Propose Candidate" }).click();
+  await panel.getByRole("region", { name: "Revise Evidence Impact" }).getByRole("button", { name: "提交提议" }).click();
   await expect.poll(() => api.writes.length).toBe(1);
   expect(payload(api.writes[0])).toMatchObject({ action: "revise", expected_version: 2, source_locator: locator(7), source_reviewed_as_of: SAVED_AT });
   await saved.getByRole("button", { name: "Retract", exact: true }).click();
   const retract = panel.getByRole("region", { name: "Retract Evidence Impact" });
-  await retract.getByLabel("Rationale").fill("Synthetic retract reason");
-  await retract.getByRole("button", { name: "Propose Candidate" }).click();
+  await retract.getByLabel("判断依据").fill("Synthetic retract reason");
+  await retract.getByRole("button", { name: "提交提议" }).click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(payload(api.writes[1])).toEqual({ kind: "evidence_impact", action: "retract", impact_id: "impact_synthetic", expected_version: 2, rationale: "Synthetic retract reason" });
   expect(api.writes.every((write) => write.tool_name === "research_judgment_propose")).toBe(true);
@@ -153,7 +154,7 @@ test("changing source aborts late catalogs without replacing draft or selecting 
   await expect.poll(() => api.reads.length).toBe(1);
   await draft.getByLabel("Evidence Source").selectOption({ index: 2 }); api.release();
   await expect(draft.getByRole("article", { name: "Original block 23" })).toHaveCount(0);
-  await expect(draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
+  await expect(draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
   await expect(draft.getByText("Reference scope: whole source.", { exact: true })).toBeVisible();
   expect(api.writes).toEqual([]);
 });
@@ -162,7 +163,7 @@ test("changing source aborts late catalogs without replacing draft or selecting 
 test("browser Back and Forward cancellation retain the field draft and Next history state", async ({ page }) => {
   const api = await fixture(page);
   await page.goto("/portfolio");
-  await page.getByRole("link", { name: "Research", exact: true }).click();
+  await page.getByRole("link", { name: "研究档案", exact: true }).click();
   const { draft } = await openDraft(page);
   await draft.getByRole("button", { name: "Inspect Source Fields" }).click();
   await draft.getByRole("article", { name: "Original block 23" }).getByRole("button", { name: "Use This Field" }).click();
@@ -174,11 +175,11 @@ test("browser Back and Forward cancellation retain the field draft and Next hist
   await page.evaluate(() => history.back());
   await expect.poll(() => dialogs).toBe(1);
   await expect(page).toHaveURL(draftUrl);
-  await expect(draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
+  await expect(draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
   await expect(draft.getByRole("region", { name: "Selected Source Location" })).toContainText("Original observation block 23");
   expect(await page.evaluate(() => JSON.stringify(history.state))).toBe(originalState);
   await draft.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("link", { name: "Portfolio", exact: true }).click();
+  await page.getByRole("link", { name: "投资组合", exact: true }).click();
   await expect(page).toHaveURL(/\/portfolio$/);
   await page.evaluate(() => history.back());
   await expect(page).toHaveURL(draftUrl);
@@ -188,7 +189,7 @@ test("browser Back and Forward cancellation retain the field draft and Next hist
   await page.evaluate(() => history.forward());
   await expect.poll(() => dialogs).toBe(2);
   await expect(page).toHaveURL(draftUrl);
-  await expect(next.draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
+  await expect(next.draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
   await expect(next.draft.getByRole("region", { name: "Selected Source Location" })).toContainText("Original observation block 23");
   page.off("dialog", decline);
   page.once("dialog", (dialog) => dialog.accept());
@@ -202,7 +203,7 @@ test("legacy browser history fallback preserves draft and Next state before rout
   await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined, configurable: true }));
   const api = await fixture(page);
   await page.goto("/portfolio");
-  await page.getByRole("link", { name: "Research", exact: true }).click();
+  await page.getByRole("link", { name: "研究档案", exact: true }).click();
   const { draft } = await openDraft(page);
   await draft.getByRole("button", { name: "Inspect Source Fields" }).click();
   await draft.getByRole("article", { name: "Original block 23" }).getByRole("button", { name: "Use This Field" }).click();
@@ -212,7 +213,7 @@ test("legacy browser history fallback preserves draft and Next state before rout
   await page.evaluate(() => history.back());
   await expect.poll(() => dialogs).toBe(1);
   await expect(page).toHaveURL(originalUrl);
-  await expect(draft.getByLabel("Rationale")).toHaveValue("My unsaved synthetic interpretation");
+  await expect(draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic interpretation");
   await expect(draft.getByRole("region", { name: "Selected Source Location" })).toContainText("Original observation block 23");
   expect(await page.evaluate(() => JSON.stringify(history.state))).toBe(originalState);
   page.once("dialog", (dialog) => dialog.accept());

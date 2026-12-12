@@ -31,7 +31,7 @@ async function setup(page: Page, failFirst = false) {
     return route.fulfill({ json: {} });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await page.getByText("分析与仓位", { exact: true }).click();
   await page.getByRole("button", { name: "读取已保存账户", exact: true }).click();
   return { previews, state };

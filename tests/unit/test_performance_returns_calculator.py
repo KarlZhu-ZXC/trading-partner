@@ -210,6 +210,25 @@ def test_transfer_is_excluded_from_twr_but_retained_on_point_and_mwr() -> None:
     assert result.input_activity_ids == ("deposit",)
 
 
+def test_cash_flows_are_assigned_once_across_tied_valuations_and_interval_endpoints() -> None:
+    snapshots = tuple(_snapshot(name, day, "100") for name, day in (
+        ("closing", 4), ("tie_b", 2), ("opening", 0), ("tie_a", 2),
+    ))
+    flows = tuple(_transfer(name, day, "1") for name, day in (
+        ("after_close", 5), ("close", 4), ("at_tie_b", 2), ("at_tie_a", 2),
+        ("between", 1), ("at_open", 0), ("before_open", -1),
+    ))
+    series = PerformanceCalculator().calculate_series(snapshots=snapshots, transactions=flows)
+    assert [(p.source_snapshot_id, p.external_flow_ids, p.net_external_cash_flow_since_previous)
+            for p in series.points] == [
+        ("opening", (), Decimal(0)),
+        ("tie_a", ("between", "at_tie_a", "at_tie_b"), Decimal(3)),
+        ("tie_b", (), Decimal(0)),
+        ("closing", ("close",), Decimal(1)),
+    ]
+    assert "DUPLICATE_VALUATION_TIMESTAMP" in series.points[2].warning_codes
+
+
 def test_missing_cash_flow_boundary_withholds_twr_without_losing_dated_cash_flow() -> None:
     snapshots = (_snapshot("s0", 0, "100"), _snapshot("s1", 10, "220"))
     deposit = _transfer("deposit", 5, "100")
@@ -259,16 +278,44 @@ def test_missing_net_assets_is_not_reconstructed_from_cash_or_positions() -> Non
     assert result.status is PerformanceStatus.INCOMPLETE
 
 
-def test_xirr_multiple_roots_is_not_compressed_to_one_answer() -> None:
-    # Investor cash flows are -100, +230, -132 at t=0, 1, 2 years.
-    # NPV has two roots (10% and 20%).
+@pytest.mark.parametrize("scale", [Decimal("1e-18"), Decimal(1), Decimal("1e25")])
+def test_xirr_is_independent_of_cash_flow_scale(scale: Decimal) -> None:
+    # -100 now, -10 in one year and +132 in two years has one root at 10%.
+    result = PerformanceCalculator().calculate_series(
+        snapshots=(
+            _snapshot("opening", 0, str(100 * scale)),
+            _snapshot("closing", 730, str(132 * scale)),
+        ),
+        transactions=(_transfer("deposit", 365, str(10 * scale)),),
+    )
+    assert result.xirr_status is PerformanceComputationStatus.COMPUTED
+    assert result.xirr == Decimal("0.1")
+
+
+def test_xirr_nets_same_instant_transfers_before_rounding() -> None:
+    result = PerformanceCalculator().calculate_series(
+        snapshots=(_snapshot("opening", 0, "100"), _snapshot("closing", 365, "110")),
+        transactions=(
+            _transfer("a", 365, "1e35"), _transfer("b", 365, "1"), _transfer("c", 365, "-1e35"),
+        ),
+    )
+    assert result.xirr == Decimal("0.09")
+    assert result.twr == result.xirr
+
+
+@pytest.mark.parametrize(
+    ("withdrawal", "deposit"),
+    [("-230", "132"), ("-0.0000003", "0.0000000000000002")],
+)
+def test_xirr_multiple_roots_is_not_compressed_to_one_answer(withdrawal, deposit) -> None:
+    # Gross annual factors are (1.1, 1.2) or (1e-9, 2e-9).
     result = PerformanceCalculator().calculate_series(
         snapshots=(
             _snapshot("s0", 0, "100"),
             _snapshot("s1", 365, "230"),
             _snapshot("s2", 730, "0"),
         ),
-        transactions=(_transfer("withdraw", 365, "-230"), _transfer("deposit", 730, "132")),
+        transactions=(_transfer("withdraw", 365, withdrawal), _transfer("deposit", 730, deposit)),
     )
 
     assert result.xirr is None
@@ -348,7 +395,7 @@ def test_dto_round_trip_keeps_source_coverage_and_algorithm_version() -> None:
 
     assert point.source_snapshot_id == "s0"
     assert wire.input_snapshot_ids == ("s0", "s1")
-    assert wire.algorithm_version == "performance_returns_v3"
+    assert wire.algorithm_version == "performance_returns_v4"
 
 
 def test_income_return_and_fee_drag_use_native_opening_capital_base() -> None:
@@ -919,4 +966,58 @@ def test_daily_history_reconciles_legacy_subtotal_and_separate_native_valuations
     )
     assert recovered.cash_flow_basis == "RECONCILIATION_UNAVAILABLE"
 
+    ledger.append_many((
+        _transfer("z-at-middle", 12, "3"), _transfer("a-at-middle", 12, "-1"),
+        _transfer("at-opening", 0, "99"), _transfer("at-closing", 30, "9"),
+    ))
+    _, middle_day, closing_day = service.history()
+    assert middle_day.external_flow_ids == ("a-at-middle", "z-at-middle")
+    assert middle_day.net_external_cash_flow_since_previous == Decimal("2")
+    assert closing_day.external_flow_ids == ("deposited", "foreign-cash", "at-closing")
+    assert closing_day.net_external_cash_flow_since_previous is None
+
     engine.dispose()
+
+@pytest.mark.parametrize(("amounts", "count"), [
+    (("-1", "1.0000000000000000000000001e25", "-1e25"), 2),  # roots near 0 and 1e25
+    (("-100", "201.001", "-101.003"), 2),  # close roots within one legacy scan interval
+    (("-1", "1", "-1"), 0),
+    (("-1", "1", "-1", "1"), 1),  # (1 - x)(1 + x²) has one real root
+    (("-1", "2", "-1"), None),  # tangency: no numerically proven crossing
+])
+def test_xirr_monotone_intervals_and_unresolved_extrema(amounts, count):
+    roots = PerformanceCalculator._find_xirr_roots(tuple(
+        (float(i), Decimal(value)) for i, value in enumerate(amounts)
+    ))
+    assert (None if roots is None else len(roots)) == count
+
+def test_transfer_comparison_preserves_ambiguous_single_sided_and_fee_differences():
+    from application.services.performance_series_evidence import _transfer_comparisons
+
+    rows = [_transfer("out", 1, "-100"), _transfer("fee-net", 1, "-99"),
+            _transfer("unpaired", 1, "14"),
+            _transfer("in1", 2, "100", account_ref="other"),
+            _transfer("in2", 2, "100", account_ref="other"),
+            _transfer("late", 9, "100", account_ref="other")]
+    hints = _transfer_comparisons(rows, {(VendorId.SCHWAB, "account_1"): "first",
+                                         (VendorId.SCHWAB, "other"): "second"})
+    assert hints["first", "out"]["candidate_count"] == 2
+    assert [r["provider_transaction_id"] for r in hints["first", "out"]["candidates"]] == [
+        "in1", "in2",
+    ]
+    for key in (("first", "unpaired"), ("first", "fee-net"), ("second", "late")):
+        assert hints[key] == {"candidate_count": 0, "candidates": []}
+
+def test_reconcile_native_window_against_an_independent_two_year_equation():
+    result = PerformanceCalculator().calculate_series(
+        snapshots=(_snapshot("open", 0, "100"), _snapshot("mid", 365, "120"),
+                   _snapshot("close", 730, "130")),
+        transactions=(_transfer("a", 365, "10"), _transfer("b", 365, "5"),
+                      _transfer("closing", 730, "4")),
+    )
+    assert [p.external_flow_ids for p in result.points[1:]] == [("a", "b"), ("closing",)]
+    assert [p.net_external_cash_flow_since_previous for p in result.points[1:]] == [15, 4]
+    assert result.twr == (Decimal(120 - 15) / 100) * (Decimal(130 - 4) / 120) - 1
+    # Set terminal value minus closing deposit equal to the compounded investor inputs.
+    expected = ((Decimal(15**2 + 4 * 100 * 126).sqrt() - 15) / 200) - 1
+    assert result.xirr is not None and abs(result.xirr - expected) < Decimal("1e-11")

@@ -152,7 +152,7 @@ _PHASE3_TABLES = {
 }
 
 _HEAD_TARGET = "head"
-_HEAD_REVISIONS = frozenset({"0077_transaction_order_source"})
+_HEAD_REVISIONS = frozenset({"0078_monitor_event_counts"})
 _PHASE1B_REVISION = "0002_phase1b_research_state"
 
 _EXPECTED_SCHEMA_VERSIONS = {

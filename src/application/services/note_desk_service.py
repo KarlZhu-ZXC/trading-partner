@@ -10,18 +10,13 @@ from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import UowFactory
-from application.services.note_history_service import (
-    PERSONAL_CONCLUSION_TAG,
-    NoteHistoryService,
-    entry_kind,
-)
+from application.services.note_history_service import NoteHistoryService, entry_kind
 from application.services.note_instrument_scope import note_instrument_id
 from application.services.note_portfolio_context import NotePortfolioContext
 from application.services.note_position_preview_service import (
     NotePositionSource,
     cited_position_sources,
 )
-from domain.common.enums import JournalEntryType
 from domain.common.errors import DataContractError
 from domain.external_note.enums import NoteCoverage, NoteSpeakerKind
 from domain.external_note.models import ExternalNoteIdentity, ExternalNoteRevision
@@ -112,23 +107,38 @@ class NoteDeskService:
             "requires_status_update": False,
         }
 
-    def inbox(self, *, limit: int = 30, observed_after: datetime | None = None) -> dict[str, Any]:
+    def inbox(
+        self, *, limit: int = 30, observed_after: datetime | None = None,
+        archive_offset: int | None = None,
+    ) -> dict[str, Any]:
         if observed_after is not None and observed_after.utcoffset() is None:
             raise DataContractError("observed_after must include a timezone")
         now = self._clock.now()
-        values = self._notes.list_latest(limit=500)
+        fingerprint = None
+        more = False
+        if archive_offset is None:
+            values = self._notes.latest_for_identities(limit=500)
+        else:
+            values, more, fingerprint = self._notes.browse_latest(
+                limit=limit + int(observed_after is not None), offset=archive_offset,
+                query="", observed_through=now,
+            )
         eligible = [
             (identity, revision)
             for identity, revision in values[:500]
-            if identity.source == "MOOMOO_NOTE"
+            if revision is not None and identity.source == "MOOMOO_NOTE"
             and revision.observed_at <= now
             and (observed_after is None or revision.observed_at > observed_after)
         ]
         eligible.sort(
             key=lambda value: (value[1].observed_at, value[1].note_revision_id), reverse=True
         )
-        # Only visible rows need predecessor/content comparison. Discussion coverage
-        # still uses the entire bounded inbox, preserving its existing disclosure.
+        # An archive page with a lower date bound reads one extra row. The older
+        # rows that follow a filtered result cannot match the same bound.
+        if archive_offset is None:
+            more = len(values) >= 500
+        elif observed_after is not None:
+            more = False
         visible = eligible[:limit]
         try:
             predecessors = self._notes.previous_revisions(
@@ -154,6 +164,8 @@ class NoteDeskService:
                     "external_note_revision",
                     tuple(revision.note_revision_id for _, revision in eligible),
                     limit=501,
+                    recorded_by=now,
+                    personal_conclusion=False,
                 )
             discussion_coverage = "PARTIAL" if len(entries) > 500 else "COMPLETE"
             latest_discussions = {}
@@ -173,18 +185,22 @@ class NoteDeskService:
             "items": items,
             "as_of": now,
             "returned_count": min(len(eligible), limit),
-            "has_more": len(eligible) > limit or len(values) >= 500,
+            "has_more": len(eligible) > limit or more,
+            **({"snapshot": fingerprint} if fingerprint is not None else {}),
             "coverage": "PARTIAL" if len(values) >= 500 else "COMPLETE",
             "basis": "LATEST_SYNCED_REVISIONS",
             "discussion_coverage": discussion_coverage,
             "execution_effect": False,
         }
 
-    def browse(self, *, limit: int = 30, offset: int = 0, query: str = "") -> dict[str, Any]:
+    def browse(
+        self, *, limit: int = 30, offset: int = 0, query: str = "", snapshot: str | None = None,
+    ) -> dict[str, Any]:
         if not 1 <= limit <= 100 or offset < 0 or len(query) > 200:
             raise DataContractError("Invalid note browsing range")
         now = self._clock.now()
-        values, has_more = self._notes.browse_latest(
+        values, has_more, fingerprint = self._notes.browse_latest(
+            snapshot=snapshot,
             limit=limit,
             offset=offset,
             query=query,
@@ -209,6 +225,7 @@ class NoteDeskService:
                 for identity, revision in values
             ],
             "offset": offset,
+            "snapshot": fingerprint,
             "returned_count": len(values),
             "has_more": has_more,
             "as_of": now,
@@ -235,13 +252,8 @@ class NoteDeskService:
         if entry is None:
             return {"status": "NOT_FOUND", "note_revision_id": revision_id}
         if (
-            entry.related_entity_type != "external_note_revision"
+            entry_kind(entry) != "PERSONAL_CONCLUSION"
             or entry.related_entity_id != revision_id
-            or entry.authored_by != "user"
-            or entry.confirmed_by != "user"
-            or entry.subject_id is not None
-            or entry.entry_type is not JournalEntryType.NOTE
-            or PERSONAL_CONCLUSION_TAG not in entry.topic_tags
             or entry.created_at > self._clock.now()
         ):
             raise DataContractError("Conclusion receipt does not match this note")
@@ -277,7 +289,7 @@ class NoteDeskService:
                 )
             entries = uow.journal.list_related(
                 "external_note_revision", (revision_id,), limit=11, recorded_by=cutoff,
-                tag=PERSONAL_CONCLUSION_TAG, authored_by="user",
+                personal_conclusion=True,
             )
             return {
                 **self._conclusion_scope(revision_id, decision_id, cutoff),
@@ -309,7 +321,6 @@ class NoteDeskService:
             entry = uow.journal.get(journal_id)
         if (
             entry.journal_id != journal_id
-            or entry.related_entity_type != "external_note_revision"
             or entry.related_entity_id != revision_id
             or entry_kind(entry) != "PERSONAL_CONCLUSION"
             or entry.created_at > cutoff
@@ -377,11 +388,7 @@ class NoteDeskService:
 
     @staticmethod
     def _conclusion_position_sources(entry: JournalEntry) -> tuple[NotePositionSource, ...]:
-        if (
-            entry.related_entity_id and entry_kind(entry) == "PERSONAL_CONCLUSION"
-            and entry.confirmed_by == "user" and entry.subject_id is None
-            and entry.entry_type is JournalEntryType.NOTE
-        ):
+        if entry.related_entity_id and entry_kind(entry) == "PERSONAL_CONCLUSION":
             return cited_position_sources(entry.body_markdown, entry.related_entity_id)
         return ()
 
@@ -551,7 +558,7 @@ class NoteDeskService:
         if journal_id is not None:
             with self._uow() as uow:
                 journal = uow.journal.get(journal_id)
-            linked = self._notes.revision_by_id(journal.related_entity_id or "")
+            linked = self._notes.revision_metadata(journal.related_entity_id or "")
             if (
                 journal.related_entity_type != "external_note_revision"
                 or linked is None
@@ -567,10 +574,14 @@ class NoteDeskService:
                 )
         if include_discussions:
             try:
-                revisions = self._notes.list_revisions(revision.note_id, limit=51)
-                ids = tuple(r.note_revision_id for r in revisions[:50] if r.observed_at <= now)
+                revisions = self._notes.visible_revision_ids(
+                    revision.note_id, observed_through=now, limit=51,
+                )
+                ids = revisions[:50]
                 with self._uow() as uow:
-                    discussion = uow.journal.list_related("external_note_revision", ids, limit=51)
+                    discussion = uow.journal.list_related(
+                        "external_note_revision", ids, limit=51, recorded_by=now,
+                    )
                 preview = include_content and private_content_authorized and journal_id is None
                 result["discussion_history"] = [
                     self._discussion_summary(j, preview=preview)

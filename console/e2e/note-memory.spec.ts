@@ -67,12 +67,12 @@ async function setup(page: Page, withAccounts = false) {
 }
 
 async function openComposer(page: Page) {
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   return openConclusion(page);
 }
 
 async function openConclusion(page: Page) {
-  await page.getByText("My Conclusion", { exact: true }).first().click();
+  await page.getByText("我的结论", { exact: true }).first().click();
   return page.getByRole("region", { name: "Personal Conclusion" });
 }
 
@@ -80,18 +80,18 @@ test("one sentence and optional reflection tags stay with the original note thro
   const state = await setup(page);
   await page.goto("/");
   const composer = await openComposer(page);
-  await composer.locator("summary").filter({ hasText: "Optional Reflection Prompts" }).click();
+  await composer.locator("summary").filter({ hasText: "复盘提示" }).click();
   await composer.getByLabel("复盘问题").selectOption("reflection_next_change");
   await composer.getByLabel("情境标签").selectOption("review_without_trade");
-  await composer.getByRole("textbox", { name: "My Conclusion" }).fill("等下一份季报验证这个假设。");
+  await composer.getByRole("textbox", { name: "我的结论" }).fill("等下一份季报验证这个假设。");
   expect(state.writes).toEqual([]);
-  await composer.getByRole("button", { name: "Save My Conclusion" }).click();
-  await expect(composer.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await composer.getByRole("button", { name: "保存我的结论" }).click();
+  await expect(composer.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]).toMatchObject({ arguments: { request: { case_id: null, entry_type: "note", authored_by: "user", related_entity_id: revision,
     body_markdown: "等下一份季报验证这个假设。", topic_tags: ["personal_conclusion_v1", "reflection_next_change", "review_without_trade"] } } });
   expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
-  await composer.getByRole("button", { name: "Read Saved Conclusion" }).click();
+  await composer.getByRole("button", { name: "阅读已存结论" }).click();
   await expect(composer.getByRole("region", { name: "Saved Conclusion Text" })).toContainText("下次准备改变什么？ · 没有交易");
 });
 
@@ -100,9 +100,9 @@ test("personal conclusion has an explicit save and recovers a lost response and 
   await page.goto("/");
   const composer = await openComposer(page);
   expect(state.writes).toEqual([]);
-  await composer.getByLabel("My Conclusion").fill("Synthetic personal uncertainty, no formal Decision.");
-  await composer.getByRole("button", { name: "Save My Conclusion", exact: true }).click();
-  await expect(composer.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await composer.getByLabel("我的结论").fill("Synthetic personal uncertainty, no formal Decision.");
+  await composer.getByRole("button", { name: "保存我的结论", exact: true }).click();
+  await expect(composer.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]).toMatchObject({ tool_name: "research_memory_append", confirmation: "research_memory_append", arguments: { request: {
     operation: "journal", case_id: null, authored_by: "user", confirmed_by: "user",
@@ -112,13 +112,13 @@ test("personal conclusion has an explicit save and recovers a lost response and 
   expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
   await page.reload();
   const restored = await openConclusion(page);
-  await expect(restored.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await expect(restored.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   expect(state.writes).toHaveLength(1);
   expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
-  await restored.getByRole("button", { name: "Read Saved Conclusion", exact: true }).click();
+  await restored.getByRole("button", { name: "阅读已存结论", exact: true }).click();
   await expect(restored.getByRole("region", { name: "Saved Conclusion Text" })).toContainText("Synthetic personal uncertainty");
   expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toHaveLength(1);
-  await restored.getByRole("link", { name: "Review Conclusion as Decision", exact: true }).click();
+  await restored.getByRole("link", { name: "从结论进入正式审阅", exact: true }).click();
   await expect(page).toHaveURL(`/decision-workbench?note_revision_id=${revision}&conclusion_id=journal_synthetic#notes`);
   expect(page.url()).not.toContain("Synthetic personal");
   expect(state.writes).toHaveLength(1);
@@ -143,13 +143,13 @@ test("blocked browser storage does not prevent saving and recovering a personal 
   const state = await setup(page);
   await page.goto("/");
   const composer = await openComposer(page);
-  await expect(composer.getByText(/Browser recovery storage is unavailable/)).toBeVisible();
-  await composer.getByRole("textbox", { name: "My Conclusion" }).fill("An unsent response can still have a saved receipt.");
-  await composer.getByRole("button", { name: "Save My Conclusion", exact: true }).click();
-  await expect(composer.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await expect(composer.getByText(/浏览器无法保存恢复信息/)).toBeVisible();
+  await composer.getByRole("textbox", { name: "我的结论" }).fill("An unsent response can still have a saved receipt.");
+  await composer.getByRole("button", { name: "保存我的结论", exact: true }).click();
+  await expect(composer.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   expect(state.writes).toHaveLength(1);
-  await composer.getByRole("button", { name: "Write Another Conclusion" }).click();
-  await expect(composer.getByRole("textbox", { name: "My Conclusion" })).toBeEditable();
+  await composer.getByRole("button", { name: "另写一条结论" }).click();
+  await expect(composer.getByRole("textbox", { name: "我的结论" })).toBeEditable();
   expect(state.writes).toHaveLength(1);
 });
 
@@ -157,22 +157,22 @@ test("unconfirmed personal save locks the draft and retries the same request", a
   const state = await setup(page); state.failNext();
   await page.goto("/");
   const composer = await openComposer(page);
-  await composer.getByLabel("My Conclusion").fill("Keep this exact draft.");
-  await composer.getByRole("button", { name: "Save My Conclusion", exact: true }).click();
-  await expect(composer.getByText(/Save is unconfirmed/)).toBeVisible();
-  await expect(composer.getByLabel("My Conclusion")).toHaveValue("Keep this exact draft.");
-  await expect(composer.getByLabel("My Conclusion")).toBeDisabled();
+  await composer.getByLabel("我的结论").fill("Keep this exact draft.");
+  await composer.getByRole("button", { name: "保存我的结论", exact: true }).click();
+  await expect(composer.getByText(/尚未核实保存结果/)).toBeVisible();
+  await expect(composer.getByLabel("我的结论")).toHaveValue("Keep this exact draft.");
+  await expect(composer.getByLabel("我的结论")).toBeDisabled();
   await page.reload();
   const restored = await openConclusion(page);
   await expect(restored.getByText(/No saved receipt found yet/)).toBeVisible();
   expect(state.writes).toHaveLength(1);
-  await restored.getByLabel("My Conclusion").fill("A different conclusion.");
-  await restored.getByRole("button", { name: "Retry Same Conclusion", exact: true }).click();
+  await restored.getByLabel("我的结论").fill("A different conclusion.");
+  await restored.getByRole("button", { name: "重试原结论", exact: true }).click();
   await expect(restored.getByText(/differs from the original pending conclusion/)).toBeVisible();
   expect(state.writes).toHaveLength(1);
-  await restored.getByLabel("My Conclusion").fill("Keep this exact draft.");
-  await restored.getByRole("button", { name: "Retry Same Conclusion", exact: true }).click();
-  await expect(restored.getByText("Your conclusion is saved for this note version.")).toBeVisible();
+  await restored.getByLabel("我的结论").fill("Keep this exact draft.");
+  await restored.getByRole("button", { name: "重试原结论", exact: true }).click();
+  await expect(restored.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   expect(state.writes).toHaveLength(2);
   expect(state.writes[1]).toEqual(state.writes[0]);
 });
@@ -181,10 +181,10 @@ test("thinking history joins exact notes and records with independently requeste
   await page.setViewportSize({ width: 390, height: 900 });
   const state = await setup(page);
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   expect(state.historyReads).toEqual([]);
-  await page.getByText("Thinking History", { exact: true }).click();
-  const history = page.getByRole("region", { name: "Thinking History" });
+  await page.getByText("思考历史", { exact: true }).click();
+  const history = page.getByRole("region", { name: "思考历史" });
   await expect(history.getByText("Earlier separate note", { exact: true })).toBeVisible();
   const diary = history.getByRole("region", { name: "Note Diary", exact: true });
   await expect(diary.getByRole("listitem")).toHaveCount(3);
@@ -194,10 +194,10 @@ test("thinking history joins exact notes and records with independently requeste
   await expect(history.getByRole("region", { name: "Saved Conclusion Text" })).toContainText("Earlier personal conclusion body");
   expect(state.privateReads.find(url => new URL(url).searchParams.has("journal_id"))).toContain(olderRevision);
   await history.getByRole("button", { name: /^Open Note Version ·/ }).last().click();
-  await expect(history.getByRole("region", { name: "Note Context", exact: true })).toContainText(/Revision 1 · Edited 10\/01,/);
+  await expect(history.getByRole("region", { name: "笔记原文与相关记录", exact: true })).toContainText(/第 1 版 · 编辑时间未知 · 同步 10\/01,/);
   await expect(history.getByText("Exact historical private source", { exact: true })).toBeVisible();
   expect(state.privateReads.at(-1)).toContain(olderRevision);
-  await history.getByRole("button", { name: "Show Transactions in This Period", exact: true }).click();
+  await history.getByRole("button", { name: "查看同期流水", exact: true }).click();
   const trades = history.getByRole("region", { name: "Transactions in This Period" });
   await expect(trades).toContainText("fixture-account");
   await expect(trades).toContainText("Fees Unavailable");
@@ -211,11 +211,11 @@ test("historical account facts stay inside the diary when desktop side panels re
   await page.emulateMedia({ reducedMotion: "reduce" });
   const state = await setup(page, true);
   await page.goto("/");
-  await page.getByRole("button", { name: "Open navigation panel", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Close navigation panel", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open Copilot Panel", exact: true }).click();
   await expect(page.getByRole("separator", { name: "Resize Copilot Panel" })).toBeVisible();
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
-  await page.getByText("Thinking History", { exact: true }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+  await page.getByText("思考历史", { exact: true }).click();
   const diary = page.getByRole("region", { name: "Note Diary", exact: true });
   await diary.getByRole("button", { name: /^Open Note Version ·/ }).first().click();
   const accounts = diary.getByRole("region", { name: "Saved Trades and Holdings", exact: true });
@@ -244,17 +244,17 @@ test("diary pagination clears an open private entry and reload restores the newe
     } } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
-  await page.getByText("Thinking History", { exact: true }).click();
-  const history = page.getByRole("region", { name: "Thinking History", exact: true });
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
+  await page.getByText("思考历史", { exact: true }).click();
+  const history = page.getByRole("region", { name: "思考历史", exact: true });
   await expect(history.getByRole("listitem")).toHaveCount(2);
   expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toEqual([]);
   await history.getByRole("button", { name: /^Read Saved Record ·/ }).click();
   await expect(history.getByRole("region", { name: "Saved Conclusion Text" })).toBeVisible();
-  await history.getByRole("button", { name: "Older Thinking", exact: true }).click();
+  await history.getByRole("button", { name: "更早的思考", exact: true }).click();
   await expect(history.getByRole("button", { name: "Open Note Version · Older synthetic diary page", exact: true })).toBeVisible();
   await expect(history.getByRole("region", { name: "Saved Conclusion Text" })).toHaveCount(0);
-  await history.getByRole("button", { name: "Reload First History Page", exact: true }).click();
+  await history.getByRole("button", { name: "重新读取历史首页", exact: true }).click();
   await expect(history.getByRole("listitem")).toHaveCount(2);
   await expect(history.getByRole("button", { name: "Open Note Version · Older synthetic diary page", exact: true })).toHaveCount(0);
   expect(state.privateReads.filter(url => new URL(url).searchParams.has("journal_id"))).toHaveLength(1);
@@ -264,4 +264,20 @@ test("diary pagination clears an open private entry and reload restores the newe
     await history.scrollIntoViewIfNeeded();
     await testInfo.attach(`diary-${theme.toLowerCase()}`, { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
   }
+});
+
+test("another tab's saved conclusion leaves the current draft and receipt independent", async ({ page, context }) => {
+  const other = await context.newPage();
+  const own = await setup(page), peer = await setup(other);
+  await page.goto("/"); await other.goto("/");
+  const draft = await openComposer(page), writer = await openComposer(other);
+  await draft.getByLabel("我的结论").fill("Keep this independent draft");
+  await writer.getByLabel("我的结论").fill("Synthetic second-tab conclusion");
+  await writer.getByRole("button", { name: "保存我的结论" }).click();
+  await expect(draft).toContainText("另一个标签页已为此版本保存结论");
+  await expect(draft.getByLabel("我的结论")).toHaveValue("Keep this independent draft");
+  expect(own.privateReads.filter(url => url.includes("journal_id="))).toEqual([]);
+  await draft.getByRole("button", { name: "查看另一条结论" }).click();
+  await expect(draft.getByRole("region", { name: "Saved Conclusion Text" })).toBeVisible();
+  expect(own.writes).toHaveLength(0); expect(peer.writes).toHaveLength(1);
 });

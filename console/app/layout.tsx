@@ -27,12 +27,19 @@ const appearanceInitScript = `
   }
 
   try {
+    var density = localStorage.getItem("tp-density");
+    if (density === "compact" || density === "relaxed") document.documentElement.dataset.density = density;
+    if (localStorage.getItem("tp-motion") === "reduced") document.documentElement.dataset.motion = "reduced";
+  } catch (_) {}
+
+  try {
     var overlayViewport = window.matchMedia("(max-width: 1100px)").matches;
     var agentRequested = new URLSearchParams(window.location.search).get("agent") === "open";
-    var sidebarCollapsed = true;
+    var storedSidebarCollapsed = localStorage.getItem("trading-partner-sidebar-collapsed");
+    var sidebarCollapsed = overlayViewport ? true : storedSidebarCollapsed === "true";
     document.documentElement.classList.toggle("sidebar-collapsed", sidebarCollapsed);
   } catch (_) {
-    document.documentElement.classList.add("sidebar-collapsed");
+    document.documentElement.classList.remove("sidebar-collapsed");
   }
 
   try {
@@ -53,7 +60,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html data-theme="light" lang="en" suppressHydrationWarning>
+    <html data-theme="light" lang="zh-CN" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: evidenceImpactHistoryBoundaryScript }} />
         <script dangerouslySetInnerHTML={{ __html: appearanceInitScript }} />

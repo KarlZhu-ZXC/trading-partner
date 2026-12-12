@@ -13,6 +13,7 @@ from application.services._research_support import envelope_success
 from bootstrap import ApplicationContainer
 from domain.common.ids import EntityIdPrefix
 from interfaces.mcp.validation import unexpected_failure as _unexpected_failure
+from interfaces.shared.durable_page import DurableCursor, durable_page, page_offset
 
 
 def build_view_review_adapters(container: ApplicationContainer) -> SimpleNamespace:
@@ -28,12 +29,17 @@ def build_view_review_adapters(container: ApplicationContainer) -> SimpleNamespa
     def notes_inbox(
         limit: Annotated[int, Field(ge=1, le=100)] = 30,
         observed_after: datetime | None = None,
+        cursor: DurableCursor | None = None,
     ) -> dict[str, Any]:
         """Read Moomoo note metadata without model or Subject prerequisites."""
         try:
-            return success(
-                container.services.note_desk.inbox(limit=limit, observed_after=observed_after)
+            data = container.services.note_desk.inbox(
+                limit=limit, observed_after=observed_after, archive_offset=page_offset(cursor),
             )
+            return success(durable_page(
+                data, "items", cursor, limit, scope=("notes", observed_after),
+                archive_snapshot=data.pop("snapshot"),
+            ))
         except Exception as exc:  # noqa: BLE001
             return _unexpected_failure(container, exc)
 

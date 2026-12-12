@@ -47,7 +47,7 @@ async function setup(page: Page) {
 test("Observation refresh survives reload without replaying its write", async ({ page }) => {
   const mock = await setup(page);
   await page.goto("/decision-workbench#notes");
-  await page.getByRole("button", { name: "Refresh Sources", exact: true }).click();
+  await page.getByRole("button", { name: "刷新来源", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Observation Refresh", exact: true })).toBeVisible();
   await expect.poll(() => mock.writes.length).toBe(1);
   const requestId = mock.writes[0].body.request_id;

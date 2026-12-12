@@ -78,8 +78,8 @@ test("explicit independent alternatives, retry, manual reasons, tab retention an
   await page.getByRole("button", { name: "比较同一笔资金", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "暂未取得匹配当前输入" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "我的理由 1", exact: true })).toHaveValue("Synthetic investment reason");
-  await page.getByRole("tab", { name: "Holdings", exact: true }).click();
-  await page.getByRole("tab", { name: "Opportunities", exact: true }).click();
+  await page.getByRole("tab", { name: "持仓", exact: true }).click();
+  await page.getByRole("tab", { name: "机会", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "同一笔拟分配资金", exact: true })).toHaveValue("1250");
   await page.getByRole("button", { name: "比较同一笔资金", exact: true }).click();
   const result = page.getByRole("region", { name: "资金去向比较结果", exact: true });

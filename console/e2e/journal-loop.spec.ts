@@ -329,8 +329,8 @@ test("an interrupted Observation review recovers the same confirmation across re
   await page.setViewportSize({ width: 390, height: 844 });
   const writes = await mockApi(page, true, false, "response-lost");
   await page.goto(`/decision-workbench?subject_id=${SUBJECT}#notes`);
-  await page.getByRole("button", { name: "Review View Change" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Record Decision" }).click();
+  await page.getByRole("button", { name: "审阅观点变化" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认并记录决策" }).click();
   const recovery = page.getByRole("region", { name: "Recovered decision request" });
   await expect(recovery.getByText("Saved record verified · decision_note_review")).toBeVisible();
   await expect(recovery.getByText("The original Observation review version could not be verified.", { exact: false })).toBeVisible();
@@ -354,8 +354,8 @@ test("an interrupted Observation review recovers the same confirmation across re
 test("Observation recovery displays a competing confirmed Decision without another write", async ({ page }) => {
   const writes = await mockApi(page, true, false, "another-review");
   await page.goto(`/decision-workbench?subject_id=${SUBJECT}#notes`);
-  await page.getByRole("button", { name: "Review View Change" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Confirm & Record Decision" }).click();
+  await page.getByRole("button", { name: "审阅观点变化" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认并记录决策" }).click();
   const recovery = page.getByRole("region", { name: "Recovered decision request" });
   await expect(recovery.getByText("This Observation already has a confirmed review.")).toBeVisible();
   await expect(recovery.getByText("Saved record verified · decision_note_review")).toBeVisible();
@@ -459,17 +459,17 @@ test("a Journal deep link keeps its Subject until the owner clears it, even with
   await panel.getByLabel("Review Question").selectOption({ label: "Did I revisit my NO_ACTION decisions?" });
   await panel.getByLabel("Question Metric").selectOption("no_action_count");
   await expect(panel).toContainText("Numerator 1 · Denominator 1");
-  await page.getByRole("tab", { name: "Execution", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Retry Journal Read" })).toBeVisible();
+  await page.getByRole("tab", { name: "成交核对", exact: true }).click();
+  await expect(page.getByRole("button", { name: "重新读取日志" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Review This Fill" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Start Continuous Review" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "开始连续回看" })).toBeDisabled();
   expect(requests.length).toBeGreaterThan(0);
   for (const query of requests) {
     expect(query.get("subject_id")).toBe(SUBJECT);
     expect(query.getAll("subject_ids")).toEqual([SUBJECT]);
   }
   await page.getByRole("button", { name: `Remove ${SUBJECT}`, exact: true }).click();
-  await page.getByRole("tab", { name: "Behavior", exact: true }).click();
+  await page.getByRole("tab", { name: "交易行为", exact: true }).click();
   await panel.getByLabel("Review Question").selectOption({ label: "Did I revisit my NO_ACTION decisions?" });
   await panel.getByLabel("Question Metric").selectOption("no_action_count");
   await expect(panel).toContainText("Numerator 3 · Denominator 3");
@@ -493,8 +493,8 @@ test("a linked Decision editor waits for its original Subject when the catalogue
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Journal Page Actions" }).click();
   recovered = true;
-  await page.getByRole("menuitem", { name: /Refresh/ }).click();
-  await expect(page.getByRole("dialog").getByRole("button", { name: "Save Decision" })).toBeVisible();
+  await page.getByRole("menuitem", { name: /刷新/ }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "保存决策" })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("subject_id")).toBe(SUBJECT);
   expect(new URL(page.url()).searchParams.has("capture")).toBe(false);
   expect(new Set(requests)).toEqual(new Set([SUBJECT]));
@@ -503,9 +503,9 @@ test("a linked Decision editor waits for its original Subject when the catalogue
   await expect(page.getByText(/requested Research Subject is unavailable or archived/)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(requests.at(-1)).toBe(missing);
-  await page.getByRole("button", { name: "Clear Filters", exact: true }).click();
-  await page.getByRole("button", { name: "Record Decision", exact: true }).click();
-  const fresh = page.getByRole("dialog", { name: "Record Decision", exact: true });
+  await page.getByRole("button", { name: "清除筛选", exact: true }).click();
+  await page.getByRole("button", { name: "记录决策", exact: true }).click();
+  const fresh = page.getByRole("dialog", { name: "记录决策", exact: true });
   await expect(fresh).toBeVisible();
   await expect(fresh.getByRole("button", { name: "Review Original Decision", exact: true })).toHaveCount(0);
   await expect(page.getByText(/requested Research Subject is unavailable or archived/)).toHaveCount(0);
@@ -541,34 +541,34 @@ test("Journal filters preserve controls and scope Behavior by account and custom
   await page.goto("/decision-workbench#behavior");
   const winRate = page.getByRole("article").filter({ hasText: "Win Rate" });
   await expect(winRate.getByText("2 ÷ 3 = 66.7%", { exact: true })).toBeVisible();
-  await page.getByRole("combobox", { name: "Account", exact: true }).click();
+  await page.getByRole("combobox", { name: "账户", exact: true }).click();
   holdResponse = true;
   await page.getByRole("option", { name: /Schwab IRA/ }).click();
   await expect.poll(() => releaseResponse !== undefined).toBe(true);
-  await expect(page.getByRole("combobox", { name: "Period", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "时间范围", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove Schwab IRA" })).toBeVisible();
   holdResponse = false;
   releaseResponse?.();
   await expect(winRate.getByText("1 ÷ 3 = 33.3%", { exact: true })).toBeVisible();
-  await page.getByRole("combobox", { name: "Period", exact: true }).selectOption("CUSTOM");
-  const filters = page.getByRole("region", { name: "Journal Filters" });
-  await filters.getByLabel("Start Date").fill("2026-08-01");
-  await filters.getByLabel("End Date").fill("2026-08-31");
+  await page.getByRole("combobox", { name: "时间范围", exact: true }).selectOption("CUSTOM");
+  const filters = page.getByRole("region", { name: "日志筛选" });
+  await filters.getByLabel("开始日期").fill("2026-08-01");
+  await filters.getByLabel("结束日期").fill("2026-08-31");
   await expect(winRate.getByText("1 ÷ 4 = 25.0%", { exact: true })).toBeVisible();
   const applied = queries.at(-1)!;
   expect(applied.getAll("account_refs")).toEqual(["account_1"]);
   expect(Date.parse(applied.get("behavior_start")!)).toBeGreaterThan(0);
   expect(Date.parse(applied.get("behavior_end")!)).toBeGreaterThan(Date.parse(applied.get("behavior_start")!));
   const requestCount = queries.length;
-  await filters.getByLabel("Start Date").fill("2026-10-01");
-  await expect(page.getByRole("alert").filter({ hasText: "Enter both dates." })).toContainText("Start Date must not be after End Date");
+  await filters.getByLabel("开始日期").fill("2026-10-01");
+  await expect(page.getByRole("alert").filter({ hasText: "请填写起止日期" })).toContainText("开始日期不能晚于结束日期");
   expect(queries).toHaveLength(requestCount);
   await expect(winRate.getByText("1 ÷ 4 = 25.0%", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear Filters", exact: true }).click();
+  await page.getByRole("button", { name: "清除筛选", exact: true }).click();
   await expect(winRate.getByText("2 ÷ 3 = 66.7%", { exact: true })).toBeVisible();
   expect(queries.at(-1)!.has("account_refs")).toBe(false);
   expect(queries.at(-1)!.has("behavior_start")).toBe(false);
-  await page.getByRole("tab", { name: /Overview/ }).click();
+  await page.getByRole("tab", { name: /概览/ }).click();
   await expect(page.getByRole("heading", { name: "Results", exact: true })).toHaveCount(0);
 });
 
@@ -647,28 +647,28 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   const writes = await mockApi(page);
   await page.goto(`/decision-workbench?subject_id=${SUBJECT}`);
   await expect(page.getByRole("heading", { name: "Phase 4 Console E2E" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Data Confidence" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "数据完整性" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Results", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Current Confirmed View" })).toBeVisible();
-  await page.getByRole("link", { name: "Open Notes", exact: true }).click();
-  await expect(page.getByRole("tab", { name: /View Inbox/ })).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Overview", exact: true }).click();
-  await page.getByRole("button", { name: "Clear Filters", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "已确认观点" })).toBeVisible();
+  await page.getByRole("link", { name: "查看笔记", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /笔记审阅/ })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "概览", exact: true }).click();
+  await page.getByRole("button", { name: "清除筛选", exact: true }).click();
   const tradedInstruments = page.locator(".journal-instrument-card");
-  await expect(tradedInstruments.getByRole("heading", { name: "Traded Instruments" })).toBeVisible();
+  await expect(tradedInstruments.getByRole("heading", { name: "已交易标的" })).toBeVisible();
   await expect(tradedInstruments.locator("tbody tr")).toHaveCount(2);
-  const tradedInstrumentFilter = tradedInstruments.getByRole("combobox", { name: "Instrument Filter" });
+  const tradedInstrumentFilter = tradedInstruments.getByRole("combobox", { name: "筛选标的" });
   await tradedInstrumentFilter.fill("MSFT");
   await tradedInstruments.getByRole("option", { name: /^MSFT/ }).click();
   await expect(tradedInstruments.locator("tbody tr")).toHaveCount(1);
   await expect(tradedInstruments.locator("tbody tr")).toContainText("MSFT");
-  const lastTradeHeader = tradedInstruments.locator("th").filter({ hasText: "Last Trade" });
+  const lastTradeHeader = tradedInstruments.locator("th").filter({ hasText: "最近成交" });
   await expect(lastTradeHeader).toHaveAttribute("aria-sort", "descending");
   await lastTradeHeader.getByRole("button").click();
   await expect(lastTradeHeader).toHaveAttribute("aria-sort", "ascending");
   await tradedInstruments.getByRole("button", { name: /Remove MSFT/ }).click();
 
-  const instrumentFilter = page.getByRole("combobox", { name: "Instrument", exact: true });
+  const instrumentFilter = page.getByRole("combobox", { name: "标的", exact: true });
   await instrumentFilter.fill("AAPL");
   await page.getByRole("option", { name: /^AAPL/ }).click();
   await expect(page.getByRole("button", { name: "Remove AAPL" })).toBeVisible();
@@ -677,16 +677,16 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   await expect(page.getByRole("button", { name: "Remove AAPL" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove MSFT" })).toBeVisible();
   await instrumentFilter.fill("NOT_A_REAL_INSTRUMENT");
-  await expect(page.getByText("No matching suggestions.")).toBeVisible();
+  await expect(page.getByText("没有匹配项")).toBeVisible();
   await instrumentFilter.press("Escape");
 
-  await page.getByRole("tab", { name: "Behavior" }).click();
-  await page.getByRole("combobox", { name: "Period" }).selectOption("CUSTOM");
-  const filters = page.getByRole("region", { name: "Journal Filters" });
-  await filters.getByLabel("Start Date").fill("2026-08-01");
-  await filters.getByLabel("End Date").fill("2026-08-20");
-  await expect(filters.getByLabel("Start Date")).toHaveValue("2026-08-01");
-  await expect(filters.getByLabel("End Date")).toHaveValue("2026-08-20");
+  await page.getByRole("tab", { name: "交易行为" }).click();
+  await page.getByRole("combobox", { name: "时间范围" }).selectOption("CUSTOM");
+  const filters = page.getByRole("region", { name: "日志筛选" });
+  await filters.getByLabel("开始日期").fill("2026-08-01");
+  await filters.getByLabel("结束日期").fill("2026-08-20");
+  await expect(filters.getByLabel("开始日期")).toHaveValue("2026-08-01");
+  await expect(filters.getByLabel("结束日期")).toHaveValue("2026-08-20");
   await expect(page.getByText("Win Rate", { exact: true })).toHaveCount(1);
   const winRateCard = page.getByRole("article").filter({ hasText: "Win Rate" });
   await expect(winRateCard.getByText("1 ÷ 2 = 50.0%", { exact: true })).toBeVisible();
@@ -700,31 +700,31 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   await expect(page.getByRole("row").filter({ hasText: "Avg Win Return" })).toContainText("20.0%");
   await expect(page.getByRole("row").filter({ hasText: "Avg Loss Return" })).toContainText("-5.0%");
 
-  await page.getByRole("tab", { name: /View Inbox/ }).click();
-  await expect(page.getByRole("heading", { name: "Latest Thinking" })).toBeVisible();
+  await page.getByRole("tab", { name: /笔记审阅/ }).click();
+  await expect(page.getByRole("heading", { name: "笔记与判断" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "AAPL Living Note" })).toBeVisible();
-  await expect(page.getByText("2 SOURCES")).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Account", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Period", exact: true })).toHaveCount(0);
+  await expect(page.getByText("2 个来源")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "账户", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "时间范围", exact: true })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Note Scope", exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Filter Notes", exact: true })).toHaveCount(0);
-  const notesSearch = page.getByRole("textbox", { name: "Search Notes", exact: true });
+  const notesSearch = page.getByRole("textbox", { name: "搜索笔记", exact: true });
   await notesSearch.fill("does not match any synthetic note");
-  await expect(page.getByRole("listbox", { name: "Filtered Notes" })).toHaveCount(0);
+  await expect(page.getByRole("listbox", { name: "筛选后的笔记" })).toHaveCount(0);
   await notesSearch.fill("");
   const attribution = page.locator(".notes-attribution-sections");
   await expect(attribution.getByText("08/28", { exact: true })).toBeVisible();
   await expect(attribution.getByText("USER", { exact: true })).toHaveCount(1);
   await expect(attribution.getByText(/Range-top observation/)).toContainText("Wait for confirmation.");
 
-  await page.getByRole("button", { name: "Review View Change" }).click();
+  await page.getByRole("button", { name: "审阅观点变化" }).click();
   const noteDecisionDialog = page.getByRole("dialog");
-  await expect(noteDecisionDialog.getByLabel("Current Scenario")).toHaveValue("SIDEWAYS");
+  await expect(noteDecisionDialog.getByLabel("当前情景")).toHaveValue("SIDEWAYS");
   await expect(noteDecisionDialog.getByRole("combobox").first()).toHaveValue("no_action");
-  await expect(noteDecisionDialog.getByLabel("Reason")).toHaveValue(/Max review confirms that range-top evidence remains inconclusive\./);
+  await expect(noteDecisionDialog.getByLabel("决策理由")).toHaveValue(/Max review confirms that range-top evidence remains inconclusive\./);
   await expect(noteDecisionDialog.getByText("Wait for a confirmed breakout.")).toBeVisible();
   await expect(noteDecisionDialog.getByText("qwen3.8-max")).toBeVisible();
-  await noteDecisionDialog.getByRole("button", { name: "Confirm & Record Decision" }).click();
+  await noteDecisionDialog.getByRole("button", { name: "确认并记录决策" }).click();
   await expect.poll(() => writes.some((item) => item.path === "/api/tools/invoke")).toBe(true);
   const decisionWrite = writes.find((item) => item.path === "/api/tools/invoke" && (item.body as { tool_name?: string }).tool_name === "research_memory_append")?.body as { arguments?: { request?: { external_note_revision_id?: string } } };
   expect(decisionWrite.arguments?.request?.external_note_revision_id).toBe("external_note_revision_aapl_2");
@@ -732,37 +732,37 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
     (item) => item.path === "/api/observation-reviews/external_note_review_aapl_2",
   )).toBe(true);
 
-  await page.getByRole("tab", { name: "Timeline" }).click();
-  await expect(page.getByRole("heading", { name: "Timeline" })).toBeVisible();
+  await page.getByRole("tab", { name: "时间线" }).click();
+  await expect(page.getByRole("heading", { name: "时间线" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Unlinked Activity" })).toHaveCount(0);
 
   const cyclesRead = page.waitForRequest(request =>
     new URL(request.url()).pathname.endsWith("/api/decision-workbench")
     && new URL(request.url()).searchParams.get("scope") === "cycles"
   );
-  await page.getByRole("tab", { name: "Trade Cycles" }).click();
+  await page.getByRole("tab", { name: "交易周期" }).click();
   expect(new URL((await cyclesRead).url()).searchParams.get("cycle_view")).toBe("effective");
-  const cycleList = page.getByRole("list", { name: "Trade Cycles" });
+  const cycleList = page.getByRole("list", { name: "交易周期" });
   await expect(cycleList.getByRole("listitem")).toHaveCount(4);
   await page.setViewportSize({ width: 1280, height: 960 });
   await expect(cycleList.getByRole("listitem")).toHaveCount(8);
   await expect(cycleList.getByRole("listitem").first()).toContainText("08/19");
-  const cycleSort = page.getByRole("combobox", { name: "Sort Cycles" });
+  const cycleSort = page.getByRole("combobox", { name: "周期排序" });
   await cycleSort.selectOption("LATEST_ASC");
   await expect(cycleList.getByRole("listitem").first()).toContainText("08/01");
   await cycleSort.selectOption("LATEST_DESC");
-  const statusFilter = page.getByRole("combobox", { name: "Status", exact: true });
-  await statusFilter.fill("Open");
-  await page.getByRole("option", { name: /^Open Position quantity/ }).click();
+  const statusFilter = page.getByRole("combobox", { name: "周期状态", exact: true });
+  await statusFilter.fill("进行中");
+  await page.getByRole("option", { name: /^进行中 持仓数量/ }).click();
   await expect(cycleList.getByRole("listitem")).toHaveCount(1);
-  await statusFilter.fill("Unresolved");
-  await page.getByRole("option", { name: /^Unresolved/ }).click();
+  await statusFilter.fill("待核对");
+  await page.getByRole("option", { name: /^待核对/ }).click();
   await expect(cycleList.getByRole("listitem")).toHaveCount(2);
-  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("INCOMPLETE");
+  await page.getByRole("combobox", { name: "完整性", exact: true }).selectOption("INCOMPLETE");
   await expect(cycleList.getByRole("listitem")).toHaveCount(1);
-  await page.getByRole("button", { name: "Remove Open" }).click();
-  await page.getByRole("button", { name: "Remove Unresolved" }).click();
-  await page.getByRole("combobox", { name: "Quality", exact: true }).selectOption("ALL");
+  await page.getByRole("button", { name: "Remove 进行中" }).click();
+  await page.getByRole("button", { name: "Remove 待核对" }).click();
+  await page.getByRole("combobox", { name: "完整性", exact: true }).selectOption("ALL");
   await expect(cycleList.getByRole("listitem")).toHaveCount(8);
   await page.getByText("Cycle Adjustments", { exact: true }).click();
   const sourceCycle = page.getByRole("combobox", { name: "Source Cycle" });
@@ -775,7 +775,7 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   await expect(page.getByText("Proposed Effective Projection", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Apply Revision" }).click();
 
-  await page.getByRole("tab", { name: "Reviews" }).click();
+  await page.getByRole("tab", { name: "复查" }).click();
   await page.getByRole("button", { name: "Acknowledge" }).click();
   const acknowledgement = page.getByRole("dialog", { name: "Acknowledge Review Item" });
   await expect(acknowledgement).toBeVisible();
@@ -1326,7 +1326,7 @@ test("execution review blocks mismatched replay and incomplete annotations, and 
   await editor.getByRole("button", { name: "Confirm Execution Review" }).click();
   await expect(panel.getByText(/Execution review saved/)).toBeVisible();
   expect(writes[0]).toMatchObject({ status: "UNPLANNED", decision_id: null, subject_id: null });
-  await page.getByRole("tab", { name: "Reviews", exact: true }).click();
+  await page.getByRole("tab", { name: "复查", exact: true }).click();
   await expect(page.locator("#journal-panel-reviews .decision-metrics").getByText(/Active Queue/).locator("strong")).toHaveText("—");
 });
 
@@ -1408,8 +1408,8 @@ test("execution drafts survive rejected navigation and history while closed draf
     if (url.pathname.endsWith("/api/decision-workbench")) scopes.push(url.searchParams.get("scope") ?? "full");
   });
   await page.goto("/portfolio");
-  await page.getByRole("navigation", { name: "Console Navigation", exact: true }).getByRole("link", { name: "Journal", exact: true }).click();
-  await page.getByRole("tab", { name: "Execution", exact: true }).click();
+  await page.getByRole("navigation", { name: "Console Navigation", exact: true }).getByRole("link", { name: "日志", exact: true }).click();
+  await page.getByRole("tab", { name: "成交核对", exact: true }).click();
   const panel = page.locator("#journal-panel-execution");
   await panel.getByRole("button", { name: "Review This Fill" }).first().click();
   const editor = panel.getByRole("region", { name: "Review Selected Fill" });
@@ -1432,7 +1432,7 @@ test("execution drafts survive rejected navigation and history while closed draf
   await editor.getByRole("button", { name: "Close Fill Review" }).click();
   await panel.getByRole("link", { name: "Review Portfolio Performance" }).click();
   await expect(page).toHaveURL(/\/portfolio#performance$/);
-  await expect(page.getByRole("tab", { name: "Performance", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "收益", exact: true })).toHaveAttribute("aria-selected", "true");
   expect(writes).toHaveLength(0);
 });
 
@@ -1485,17 +1485,17 @@ test("a prior accepted action enters only the explicitly chosen Decision draft w
     } } });
   });
   await page.goto(`/decision-workbench?subject_id=${SUBJECT}`);
-  await page.getByRole("button", { name: "Record Decision", exact: true }).click();
+  await page.getByRole("button", { name: "记录决策", exact: true }).click();
   const dialog = page.getByRole("dialog");
   expect(reads).toBe(0);
-  await dialog.getByRole("button", { name: "Find Prior Review Actions" }).click();
+  await dialog.getByRole("button", { name: "查找以往复查行动" }).click();
   await dialog.locator("summary").filter({ hasText: "Original Review and Sample" }).click();
   await expect(dialog).toContainText("retro_review_synthetic_period v2");
   await expect(dialog).toContainText("Latest follow-up: resolved");
   await expect(dialog).toContainText("Due date cleared");
   await expect(dialog).toContainText("The filing was checked.");
   await expect(dialog.getByRole("button", { name: "Add to Decision Draft" })).toBeDisabled();
-  await dialog.getByRole("textbox", { name: "Reason", exact: true }).fill(
+  await dialog.getByRole("textbox", { name: "决策理由", exact: true }).fill(
     "Compare retro_synthetic_period / retro_review_synthetic_period v2 #1 with this draft.",
   );
   const followUp = dialog.getByRole("link", { name: "Open Action Follow-Up in New Tab" });
@@ -1508,28 +1508,28 @@ test("a prior accepted action enters only the explicitly chosen Decision draft w
     version: "2", cutoff: "2026-10-10T12:00:00Z", action: "1",
   });
   await actionPage.close();
-  await expect(dialog.getByRole("textbox", { name: "Reason", exact: true }))
+  await expect(dialog.getByRole("textbox", { name: "决策理由", exact: true }))
     .toHaveValue("Compare retro_synthetic_period / retro_review_synthetic_period v2 #1 with this draft.");
   expect(writes).toHaveLength(0);
   await dialog.getByLabel("本次适用性").selectOption("SKIP");
   await dialog.getByRole("button", { name: "Add to Decision Draft" }).click();
-  await expect(dialog.getByRole("textbox", { name: "Reason", exact: true })).toHaveValue(/本次不适用[\s\S]*Check the filing/);
+  await expect(dialog.getByRole("textbox", { name: "决策理由", exact: true })).toHaveValue(/本次不适用[\s\S]*Check the filing/);
   await expect(dialog.getByRole("button", { name: "Added to Decision Draft" })).toBeDisabled();
   expect(writes).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Save Decision", exact: true }).click();
+  await dialog.getByRole("button", { name: "保存决策", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ arguments: { request: { rationale: expect.stringContaining("retro_review_synthetic_period v2 #1") } } });
   expect(writes[0]).toMatchObject({ arguments: { request: { rationale: expect.stringContaining("读取截止 2026-10-10T12:00:00Z") } } });
-  await page.getByRole("button", { name: "Open Saved Decision", exact: true }).click();
+  await page.getByRole("button", { name: "查看已存决策", exact: true }).click();
   const decision = page.getByRole("region", { name: "Original Decision and Plan" });
   await decision.getByText("Read Cited Review Action 1", { exact: true }).click();
   await expect(decision.getByText(lesson.action, { exact: true })).toBeVisible();
   await expect(decision.getByText("Unrelated action", { exact: true })).toHaveCount(0);
   await page.reload();
-  await page.getByRole("tab", { name: "Timeline", exact: true }).click();
+  await page.getByRole("tab", { name: "时间线", exact: true }).click();
   const history = page.getByRole("region", { name: "Journal Timeline" });
-  await history.getByRole("button", { name: "Open Saved Decision", exact: true }).click();
+  await history.getByRole("button", { name: "查看已存决策", exact: true }).click();
   const historicalDecision = history.getByRole("region", { name: "Original Decision and Plan" });
   await historicalDecision.getByText("Read Cited Review Action 1", { exact: true }).click();
   await expect(historicalDecision.getByText(lesson.action, { exact: true })).toBeVisible();
@@ -1552,16 +1552,16 @@ test("uncertain Decision retry retains its original Plan after context is reload
     return route.fulfill({ json: { result: { ok: true, data: { ...submitted, subject_id: submitted.case_id, decision_id: DECISION } } } });
   });
   await page.goto(`/decision-workbench?subject_id=${SUBJECT}`);
-  await page.getByRole("button", { name: "Record Decision", exact: true }).click();
+  await page.getByRole("button", { name: "记录决策", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("combobox", { name: "Action", exact: true }).selectOption("add_intent");
-  await dialog.getByRole("textbox", { name: "Reason", exact: true }).fill("Explicit planned addition for synthetic verification.");
-  await dialog.getByRole("button", { name: "Save Decision", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "决策行动", exact: true }).selectOption("add_intent");
+  await dialog.getByRole("textbox", { name: "决策理由", exact: true }).fill("Explicit planned addition for synthetic verification.");
+  await dialog.getByRole("button", { name: "保存决策", exact: true }).click();
   await expect(dialog.getByText(/Save outcome is unconfirmed/)).toBeVisible();
   // A server refresh can replace the current Plan while the original write is unresolved.
   await page.evaluate(() => window.dispatchEvent(new Event("tp-observation-data-changed")));
-  await expect(dialog.getByText("No exact Plan linked", { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "Retry Same Decision", exact: true }).click();
+  await expect(dialog.getByText("未关联确切版本", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "重试原决策", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
@@ -1644,7 +1644,7 @@ test("a selected Cycle reads excursions on request and identifies daily, minute,
           reported_cash_dividends: [{ ex_date: "2026-08-19", per_share: "0.35" }] } } });
   });
   await page.goto("/decision-workbench#cycles");
-  await page.getByRole("list", { name: "Trade Cycles" }).getByRole("listitem").filter({ hasText: "08/19" }).first().click();
+  await page.getByRole("list", { name: "交易周期" }).getByRole("listitem").filter({ hasText: "08/19" }).first().click();
   await page.locator("summary").filter({ hasText: "Adverse and Favorable Excursions" }).click();
   expect(calls).toBe(0);
   const read = page.getByRole("button", { name: "Read Price Path" });
@@ -1793,10 +1793,10 @@ test("a reviewed Playbook Decision keeps its exact version through an interrupte
     } } });
   });
   await page.goto(`/decision-workbench?subject_id=${SUBJECT}`);
-  await page.getByRole("button", { name: "Record Decision", exact: true }).click();
+  await page.getByRole("button", { name: "记录决策", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("combobox", { name: "Action", exact: true }).selectOption("add_intent");
-  await dialog.locator("summary").filter({ hasText: "Use a Playbook Version" }).click();
+  await dialog.getByRole("combobox", { name: "决策行动", exact: true }).selectOption("add_intent");
+  await dialog.locator("summary").filter({ hasText: "选择经验手册版本" }).click();
   await dialog.getByRole("button", { name: "Load More Playbook Versions" }).click();
   await dialog.getByRole("button", { name: "Retry Playbook Read" }).click();
   const picker = dialog.getByRole("combobox", { name: "Playbook Version", exact: true });
@@ -1806,7 +1806,7 @@ test("a reviewed Playbook Decision keeps its exact version through an interrupte
   await expect(add).toBeDisabled();
   await dialog.getByRole("combobox", { name: "Read the original release.", exact: true }).selectOption("CHECKED");
   await dialog.getByRole("combobox", { name: "State the invalidation condition.", exact: true }).selectOption("REVISE");
-  const reason = dialog.getByRole("textbox", { name: "Reason", exact: true });
+  const reason = dialog.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep my own rationale.");
   await add.click();
   await reason.fill(await reason.inputValue() + "\n\nKeep my later note.");
@@ -1819,10 +1819,10 @@ test("a reviewed Playbook Decision keeps its exact version through an interrupte
   await expect(picker.getByRole("option", { name: /Revised method/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Retry Playbook Read" }).click();
   await expect(picker.getByRole("option", { name: /Revised method/ })).toHaveCount(1);
-  await expect(dialog.getByText(`Selected method ${version.title} · ${version.version_id}`, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(`已选方法 ${version.title} · ${version.version_id}`, { exact: true })).toBeVisible();
   expect(writes).toHaveLength(0);
-  await expect(dialog.getByRole("textbox", { name: "Reason", exact: true })).toHaveValue(/Needs a method revision/);
-  await dialog.getByRole("button", { name: "Save Decision", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "决策理由", exact: true })).toHaveValue(/Needs a method revision/);
+  await dialog.getByRole("button", { name: "保存决策", exact: true }).click();
   await expect(dialog.getByText(/Save outcome is unconfirmed/)).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ arguments: { request: {

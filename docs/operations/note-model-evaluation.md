@@ -7,6 +7,17 @@
 真实模型选型使用已获授权的真实案例；合成夹具用于协议、校验器和错误恢复回归。
 实时调用须有适用于本次材料、模型和用途的明确授权，不能从开发任务或旧评测许可推导。
 
+## 成交复盘的中文线索
+
+这一步只检查成交旁的本地文字提示。运行 `PYTHONPATH=src uv run python scripts/evaluate_activity_language.py`
+即可检查[合成语料](../../evals/activity-language.v1.json)。输出含语料指纹、逐句完全匹配数、
+误报和漏报本人自述的次数、误报意向的次数。每句可有多个线索，按方向和类别核对出现次数。
+
+加 `--questions` 只导出合成题目与编号。若已取得候选模型的独立答案，可用 `--predictions 文件路径`
+按相同标准评分。答案为 JSON 对象，键是题目编号字符串，值是标签数组，例如 `["ADD:OBSERVATION"]`。
+必须覆盖全部题号。脚本不调用模型，也不读取笔记库。回归题参与过调试，不能用来推算日常准确率。
+评估升级时另留未参与调试的样本，优先核对作者、条件、成交状态和意向误报，再比较遗漏、耗时与成本。
+
 ## 忠实度与比较条件
 
 - 保持原笔记正文不可变，用户澄清和持久成交上下文通过独立 `interpretation_context`
@@ -138,11 +149,24 @@ User-Agent 和稳定的不透明 session ID。免费层限制、地区限制及�
 `reviews.json` 的 `results` 按 `job_id` 填写人工判定，例如：
 
 ```json
-{"job-id": {"verdict": "FAIL", "findings": ["遗漏本人明确的参与意图"], "source_blocks": [0]}}
+{"job-id": {"verdict": "FAIL", "counterevidence": "FAIL", "findings": ["遗漏本人明确的反证"], "source_blocks": [0]}}
 ```
 
 `PASS` 必须核对原文含义、遗漏、额外断言、作者及日期；只有行动枚举检查通过不等于
-语义通过。改完人工判定后重跑相同命令会跳过已有调用并重算汇总。
+语义通过。另填 `counterevidence`，用 `PASS`、`FAIL` 或 `NOT_APPLICABLE` 区分反证处理正确、
+遗漏或曲解、原文没有相关内容。缺失或无效判定计入待审阅。改完判定后可离线重算，
+只更新已有私有运行目录中的 `summary.json`，不加载语料、凭证或发起模型调用。
+
+```sh
+uv run python scripts/evaluate_note_models.py --summary-only --run-dir "$RUN_DIR"
+```
+
+各档位的 `comparison` 列出成功返回任务的反证评审分布，以及按任务累加所有尝试用时的
+p50、p95 和缺测数。耗时不含两次尝试之间的等待。可选在 `reviews.json` 顶层的 `pricing`
+按 `模型名:档位` 填写每百万输入和输出 token 的十进制字符串费率 `input_per_million`、
+`output_per_million`、三位大写币种 `currency` 和费率日期 `as_of`（YYYY-MM-DD）。
+估计金额包含失败重试和修复调用。费率或用量不全时金额为未知，已观测用量仍单列。
+费率由评测者核对，估计不含套餐、缓存折扣等结算差异。
 
 **超时、供应商失败、无效输出都算失能，不能从分母剔除。** 汇总分别显示：
 

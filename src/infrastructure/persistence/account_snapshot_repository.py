@@ -163,6 +163,46 @@ def _persistence_integrity_error(
     )
 
 
+def latest_account_snapshot_ids(
+    session: Session, *, visible_through: datetime | None = None, as_of: datetime | None = None,
+    providers: tuple[VendorId, ...] = (), account_refs: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    if visible_through is not None:
+        require_aware_datetime(visible_through, field_name="visible_through")
+    if as_of is not None:
+        require_aware_datetime(as_of, field_name="as_of")
+    # A statement can be corrected after its period ends. Select facts by
+    # source time, then enforce the separate observation deadline to the microsecond.
+    model = AccountSnapshotRow
+    query = select(
+        model.provider, model.environment, model.account_ref, model.account_as_of,
+        model.fetched_at, model.snapshot_id, literal_column("rowid", Integer).label("arrival"),
+    )
+    if providers:
+        query = query.where(model.provider.in_(provider.value for provider in providers))
+    if account_refs:
+        query = query.where(model.account_ref.in_(account_refs))
+    rows = session.execute(query.execution_options(yield_per=512))
+    latest: dict[tuple[str, str, str], tuple[datetime, datetime, int, str]] = {}
+    for row in rows:
+        identity = (row.provider, row.environment, row.account_ref)
+        rank = (
+            datetime.fromisoformat(row.account_as_of),
+            datetime.fromisoformat(row.fetched_at),
+            row.arrival,
+            row.snapshot_id,
+        )
+        if as_of is not None and rank[0] > as_of:
+            continue
+        if visible_through is not None and max(rank[0], rank[1]) > visible_through:
+            continue
+        if identity not in latest or rank > latest[identity]:
+            latest[identity] = rank
+    ranked = sorted(latest, key=latest.__getitem__, reverse=True)
+    ranked.sort(key=lambda scope: scope[2])
+    return tuple(latest[scope][3] for scope in ranked)
+
+
 class SqlAlchemyAccountSnapshotRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -303,42 +343,14 @@ class SqlAlchemyAccountSnapshotRepository:
         return accounts
 
     def latest_accounts(
-        self, *, visible_through: datetime | None = None,
+        self, *, visible_through: datetime | None = None, as_of: datetime | None = None,
+        providers: tuple[VendorId, ...] = (), account_refs: tuple[str, ...] = (),
     ) -> tuple[AccountSnapshot, ...]:
-        if visible_through is not None:
-            require_aware_datetime(visible_through, field_name="visible_through")
         with Session(self._engine) as session:
-            # Compare actual instants rather than legacy ISO strings. Fetch time
-            # selects the most recent observation of a corrected source instant.
-            rows = session.execute(
-                select(
-                    AccountSnapshotRow.provider,
-                    AccountSnapshotRow.environment,
-                    AccountSnapshotRow.account_ref,
-                    AccountSnapshotRow.account_as_of,
-                    AccountSnapshotRow.fetched_at,
-                    AccountSnapshotRow.snapshot_id,
-                    literal_column("rowid", Integer).label("arrival"),
-                )
+            ids = latest_account_snapshot_ids(
+                session, visible_through=visible_through, as_of=as_of,
+                providers=providers, account_refs=account_refs,
             )
-            latest: dict[tuple[str, str, str], tuple[datetime, datetime, int, str]] = {}
-            for row in rows:
-                identity = (row.provider, row.environment, row.account_ref)
-                rank = (
-                    datetime.fromisoformat(row.account_as_of),
-                    datetime.fromisoformat(row.fetched_at),
-                    row.arrival,
-                    row.snapshot_id,
-                )
-                if visible_through is not None and max(rank[0], rank[1]) > visible_through:
-                    continue
-                if identity not in latest or rank > latest[identity]:
-                    latest[identity] = rank
-            if not latest:
-                return ()
-            ranked = sorted(latest, key=latest.__getitem__, reverse=True)
-            ranked.sort(key=lambda scope: scope[2])
-            ids = [latest[scope][3] for scope in ranked]
             by_id = self._accounts_by_id(session, ids)
             return tuple(by_id[key] for key in ids)
 

@@ -8,7 +8,8 @@ import { ObservationVerification } from "./observation-verification";
 import { ObservationContext } from "./observation-context";
 import { InvestmentProcessEntry } from "../components/investment-process-entry";
 import { NoteProviderReference, savedProviderCodes } from "../components/note-provider-reference";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { reveal } from "../lib/reading-focus";
 import type { ReactNode } from "react";
 import { ActionGroup,
   ActionButton,
@@ -204,11 +205,11 @@ function HistoryContent({
   historyError?: string;
 }) {
   if (historyBusy === noteId) {
-    return <p className="card-note">Loading revision history…</p>;
+    return <p className="card-note">正在读取历史版本…</p>;
   }
   if (historyError) return <ErrorNote>{historyError}</ErrorNote>;
   if (history.length === 0) {
-    return <p className="card-note">No revision history is available.</p>;
+    return <p className="card-note">没有可用的历史版本。</p>;
   }
   return (
     <div className="observation-history-list">
@@ -287,6 +288,8 @@ export function ObservationInbox({
   positionContext,
   cyclesContext,
 }: ObservationInboxProps) {
+  const reader = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [selectedNoteKey, setSelectedNoteKey] = useState<string | null>(null);
   const [historyByNote, setHistoryByNote] = useState<Record<string, Dict[]>>(
     {},
@@ -423,34 +426,32 @@ export function ObservationInbox({
   return (
     <Card
       className="notes-card"
-      title="Latest Thinking"
+      title="笔记与判断"
       action={
         <ActionGroup className="page-actions">
-          <Tag>{sources.length} SOURCES</Tag>
-          <Tag>{items.length} NOTES</Tag>
+          <Tag>{sources.length} 个来源</Tag>
+          <Tag>{items.length} 篇笔记</Tag>
           <ActionButton busy={busy} onClick={onRefresh}>
-            Refresh Sources
+            刷新来源
           </ActionButton>
         </ActionGroup>
       }
     >
       <p className="card-note">
-        Unprefixed text is your view; named prefixes remain external.
-        Compare the saved source, draft and current judgment. Model interpretation is optional.
+        无署名的文字归于本人，带姓名前缀的内容保留原作者。可直接对照原文和判断，按需选择模型解读。
       </p>
 
       {visible.length === 0 ? (
         <p className="observation-empty-inline">
-          No notes match the page filters. Clear the filters,
-          or refresh sources.
+          没有符合条件的笔记。请调整筛选或刷新来源。
         </p>
       ) : (
         <div className="notes-master-detail">
-          <aside className="notes-master" aria-label="Notes List">
+          <aside className="notes-master" aria-label="笔记目录">
             <div
               className="notes-list"
               role="listbox"
-              aria-label="Filtered Notes"
+              aria-label="筛选后的笔记"
               aria-orientation="horizontal"
               aria-busy={busy}
             >
@@ -471,7 +472,11 @@ export function ObservationInbox({
                     role="option"
                     data-review-note={text(revision.note_revision_id, "")}
                     aria-selected={isSelected}
-                    onClick={() => setSelectedNoteKey(key)}
+                    onClick={event => {
+                      setSelectedNoteKey(key);
+                      trigger.current = event.currentTarget;
+                      requestAnimationFrame(() => reveal(reader.current));
+                    }}
                   >
                     <span className="notes-cell-heading">
                       <strong>{text(identity.title, "Untitled Note")}</strong>
@@ -491,7 +496,9 @@ export function ObservationInbox({
           <section
             className="notes-detail"
             id="notes-detail"
-            aria-label="Selected Note"
+            ref={reader}
+            tabIndex={-1}
+            aria-label="当前笔记"
             aria-live="polite"
           >
             {selected ? (
@@ -502,34 +509,38 @@ export function ObservationInbox({
                     <p>
                       {text(selectedIdentity.source, "EXTERNAL")} ·{" "}
                       {shortId(selectedIdentity.primary_instrument_id)} · v
-                      {number(selectedRevision.version) || 1} · Observed{" "}
+                      {number(selectedRevision.version) || 1} · 观测于{" "}
                       {formatDate(selectedRevision.observed_at)}
                     </p>
                   </div>
                   <ActionGroup className="page-actions">
+                    <Button size="sm" onClick={() => {
+                      const option = document.querySelector<HTMLButtonElement>("[data-review-note][aria-selected=true]");
+                      reveal(option ?? trigger.current, "center");
+                    }}>返回笔记目录</Button>
                     <Badge value={`TEXT · ${selectedCoverage}`} />
                     <Badge value={`ANALYSIS · ${selectedInterpretationStatus}`} tone={selectedInterpretationStatus === "FAILED" ? "bad" : selectedInterpretationStatus === "SUCCEEDED" ? "good" : "neutral"} />
                     {selectedReview.status ? <Badge value={`REVIEW · ${upper(selectedReview.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? "good" : "warn"} /> : null}
                   </ActionGroup>
                 </header>
 
-                <Disclosure key={`source-${selectedRevisionId}`} title="Source & Attribution" variant="compact" defaultOpen>
+                <Disclosure key={`source-${selectedRevisionId}`} title="来源与署名" variant="compact" defaultOpen>
                   {selectedHasFullText ? (
                     selectedAttributionSections.length > 0 ? (
                       <div className="notes-attribution-sections">
                         {selectedAttributionSections.map((section, sectionIndex) => <section key={`${section.dateLabel ?? "undated"}-${sectionIndex}`}>
-                          <header><span>Date</span><strong>{section.dateLabel ?? "Undated"}</strong></header>
+                          <header><span>日期</span><strong>{section.dateLabel ?? "Undated"}</strong></header>
                           <div className="journal-timeline-list">{section.blocks.map((block, blockIndex) => <article key={`${block.speakerLabel}-${blockIndex}`}><Badge value={block.speakerLabel} /><div><p>{block.body}</p></div></article>)}</div>
                         </section>)}
                       </div>
                     ) : (
                       <p className="card-note">
-                        Full source text is not present in this revision.
+                        本版没有保留完整原文。
                       </p>
                     )
                   ) : (
                     <p className="notes-safety">
-                      This revision contains a saved excerpt. See Revision Summary below.
+                      本版仅保留摘录，详情见下方的版本摘要。
                     </p>
                   )}
                   <NoteProviderReference codes={savedProviderCodes(selectedRevision.related_provider_codes)} />
@@ -537,25 +548,25 @@ export function ObservationInbox({
 
                 {(selectedMatchingSubjects.length > 1 || (selectedHasFullText && manualSubjectReady && onManualDecision)) &&
                   <ActionGroup className="portfolio-form-actions notes-actions">
-                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>Research Subject</span><Select required aria-label="Research Subject for This Note" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">Choose the exact Research Subject</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "Untitled Research Subject")} · {upper(candidate.status)}</option>; })}</Select><small>More than one Research Subject uses this Instrument. Selection is required; the system will not guess.</small></label> : null}
+                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>研究档案</span><Select required aria-label="本篇笔记的研究档案" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">选择对应研究档案</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "Untitled Research Subject")} · {upper(candidate.status)}</option>; })}</Select><small>More than one Research Subject uses this Instrument. Selection is required; the system will not guess.</small></label> : null}
                     {selectedHasFullText && manualSubjectReady && onManualDecision && (
                       <ActionButton disabled={manualDecisionDisabled}
                         onClick={() => { void onManualDecision(selected, selectedMatchingSubjectId); }}>
-                        Record Independent Decision
+                        单独记录决策
                       </ActionButton>
                     )}
                   </ActionGroup>}
 
                 {!selectedInstrumentIdForContext ? <div className="inline-error">Canonical Instrument unresolved. Position and Trade Cycle absence cannot be verified, and Decision review remains unavailable until identity is attached.</div> : null}
 
-                {selectedInterpretationStatus === "FAILED" ? <div className="notes-recovery"><strong>Analysis failed</strong><span>{text(selectedInterpretation.error_code, "The durable draft could not be produced.")}</span>{selectedRevisionId ? <ActionButton busy={analysisBusyId === selectedRevisionId} onClick={() => onAnalyzeRevision(selectedRevisionId)}>Retry Analysis</ActionButton> : null}</div> : null}
+                {selectedInterpretationStatus === "FAILED" ? <div className="notes-recovery"><strong>分析失败</strong><span>{text(selectedInterpretation.error_code, "The durable draft could not be produced.")}</span>{selectedRevisionId ? <ActionButton busy={analysisBusyId === selectedRevisionId} onClick={() => onAnalyzeRevision(selectedRevisionId)}>重试分析</ActionButton> : null}</div> : null}
 
-                <Disclosure key={`summary-${selectedRevisionId}`} title="Revision Summary" variant="compact" defaultOpen={!selectedReady}>
+                <Disclosure key={`summary-${selectedRevisionId}`} title="版本摘要" variant="compact" defaultOpen={!selectedReady}>
                 <section className="notes-summary">
                   <header className="notes-section-heading">
                     <div>
-                      <span className="card-kicker">REVISION SUMMARY</span>
-                      <h4>What Changed</h4>
+                      <span className="card-kicker">版本摘要</span>
+                      <h4>本次变化</h4>
                     </div>
                     {selectedReady ? (
                       <Badge
@@ -577,8 +588,8 @@ export function ObservationInbox({
                 </section>
                 </Disclosure>
 
-                {excerptPayload && <section className="notes-section" aria-label="Cached Excerpt Analysis">
-                  <h3>Cached Excerpt Analysis</h3>
+                {excerptPayload && <section className="notes-section" aria-label="已存摘录分析">
+                  <h3>已存摘录分析</h3>
                   <p>{text(excerptPayload.material_change_summary)}</p>
                   <p>Coverage is limited to the latest cached text. Full-note review requires the complete source.</p>
                   <ul>{listOf<string>(excerptPayload, "missing_evidence").map((gap, index) => <li key={index}>{gap}</li>)}</ul>
@@ -591,8 +602,8 @@ export function ObservationInbox({
                 <section className="notes-section">
                   <header className="notes-section-heading">
                     <div>
-                      <span className="card-kicker">SCENARIO MAP</span>
-                      <h4>Current View</h4>
+                      <span className="card-kicker">情景对照</span>
+                      <h4>当前观点</h4>
                     </div>
                     {selectedReady ? <Badge value="4 SCENARIOS" /> : null}
                   </header>
@@ -622,7 +633,7 @@ export function ObservationInbox({
                   )}
                   {selectedReady && selectedViewpoints.length > 0 ? (
                     <div className="notes-viewpoints">
-                      <span className="card-kicker">INTERPRETATION ATTRIBUTION</span>
+                      <span className="card-kicker">解读来源</span>
                       {selectedViewpoints.map((viewpoint, index) => (
                         <article key={`${text(viewpoint.speaker_label)}-${index}`}>
                           <header>
@@ -639,21 +650,21 @@ export function ObservationInbox({
                 <section className="notes-section notes-context">
                   <header className="notes-section-heading">
                     <div>
-                      <span className="card-kicker">PORTFOLIO CONTEXT</span>
-                      <h4>Position &amp; Cycles</h4>
+                      <span className="card-kicker">账户快照</span>
+                      <h4>持仓与周期</h4>
                     </div>
                   </header>
                   {renderedPositionContext || renderedCyclesContext ? (
                     <div className="notes-context-grid">
                       {renderedPositionContext ? (
                         <div className="notes-context-slot">
-                          <span>Position</span>
+                          <span>持仓</span>
                           {renderedPositionContext}
                         </div>
                       ) : null}
                       {renderedCyclesContext ? (
                         <div className="notes-context-slot">
-                          <span>Trade Cycles</span>
+                          <span>交易周期</span>
                           {renderedCyclesContext}
                         </div>
                       ) : null}
@@ -670,7 +681,7 @@ export function ObservationInbox({
                     onToggle={(open) => {
                       if (open) void loadHistory(selectedNoteId);
                     }}
-                    title="Revision History"
+                    title="历史版本"
                     variant="compact"
                   >
                     <HistoryContent
@@ -694,20 +705,20 @@ export function ObservationInbox({
                       }
                     }}
                   >
-                    Open Research
+                    查看研究档案
                   </LinkButton>
                   {selectedReady && selectedMatchingSubjectId && !["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? (
                     <ActionButton
                       busy={reviewBusyId === text(selectedRevision.note_revision_id, "")}
-                      busyLabel="Preparing Deep Review…"
+                      busyLabel="正在准备深入复查…"
                       onClick={() => { void onReviewDecision(selected, selectedMatchingSubjectId); }}
                     >
-                      Review View Change
+                      审阅观点变化
                     </ActionButton>
                   ) : null}
                   {selectedReady && !["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status, "PENDING")) ? (
                     <Button type="button" onClick={() => { void onDeferReview(selected, selectedMatchingSubjectId); }}>
-                      Defer Review
+                      推迟复查
                     </Button>
                   ) : null}
                   {selectedHasFullText &&
@@ -718,8 +729,8 @@ export function ObservationInbox({
                       onClick={() => onAnalyzeRevision(selectedRevisionId)}
                     >
                       {selectedInterpretationStatus === "FAILED"
-                        ? "Retry Analysis"
-                        : "Analyze Note"}
+                        ? "重试分析"
+                        : "分析笔记"}
                     </ActionButton>
                   ) : null}
                   {!selectedHasFullText ? (

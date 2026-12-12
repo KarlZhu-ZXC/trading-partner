@@ -12,6 +12,11 @@
 - Instrument attribution separates Net Trading P/L, exact Dividend Income, and Total
   P/L. Never allocate a cash-only dividend by amount or holding proximity; ambiguous
   identity, unsupported corporate-action lots, or missing transferred basis fails closed.
+- `portfolio_get/activity_review` includes open same-day re-entries and explicit
+  limitations. It groups continuous same-order fragments and preserves an exact
+  first fill for review. Do not infer a new decision from every fill, missing
+  annotations, product direction, or the words in a note. Prior reasons prompt
+  questions and never authorize an action.
 - `portfolio_get/behavior_summary` exposes numerator, denominator, exclusions,
   and exact refs without an aggregate score. Do not infer exact Decision coverage
   from Instrument and time alone.

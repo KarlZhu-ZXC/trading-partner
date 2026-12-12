@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+import sqlite3
+from collections import Counter, defaultdict
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal, cast
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import BigInteger, DateTime, Select, extract, func, or_, select, true, tuple_
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement, SQLColumnExpression
 
+from application.ports.monitor_repository import MonitorDashboardRecord
 from domain.common.diagnostics import ProviderFailureDiagnostic
 from domain.common.errors import PersistenceError
 from domain.monitoring.enums import (
@@ -55,6 +61,34 @@ from infrastructure.persistence.orm import (
     MonitorVersionRow,
     NotificationOutboxRow,
 )
+from infrastructure.persistence.read_snapshot import sqlite_read_generation
+from infrastructure.persistence.repositories._mapping import ordered_times_to_db
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+_SUPERSEDED = "MONITOR_EVALUATION_SUPERSEDED"
+
+
+def _applied_run() -> ColumnElement[bool]:
+    warnings = func.json_each(MonitorRunRow.warning_codes).table_valued("value")
+    return ~select(1).select_from(warnings).where(warnings.c.value == _SUPERSEDED).exists()
+
+
+def _instant_us(stamp: str | None) -> int | None:
+    return None if stamp is None else (datetime.fromisoformat(stamp) - _EPOCH) // _MICROSECOND
+
+
+def _instant(session: Session, column: SQLColumnExpression[str | None]) -> ColumnElement[int]:
+    """Order existing SQLite ISO timestamps by exact instant before LIMIT or ranking."""
+    connection = session.connection()
+    if connection.dialect.name != "sqlite":
+        seconds = extract("epoch", sql_cast(column, DateTime(timezone=True)))
+        return sql_cast(seconds * 1_000_000, BigInteger)
+    if not connection.info.get("tp_monitor_instant_us"):
+        driver = cast(sqlite3.Connection, connection.connection.driver_connection)
+        driver.create_function("tp_monitor_instant_us", 1, _instant_us, deterministic=True)
+        connection.info["tp_monitor_instant_us"] = True
+    return func.tp_monitor_instant_us(column, type_=BigInteger)
 
 
 def _dt(value: str | None) -> datetime | None:
@@ -406,6 +440,7 @@ def _run(
     *,
     scoped_monitor_id: str | None = None,
 ) -> MonitorRun:
+    event_count: int | None = row.events_created
     if scoped_monitor_id is None:
         selected_monitor_ids = row.selected_monitor_ids
         monitors_evaluated = row.monitors_evaluated
@@ -423,7 +458,13 @@ def _run(
         error_codes = tuple(
             dict.fromkeys(code for item in observations for code in item.error_codes)
         )
+        if row.event_counts_json is not None:
+            event_count = json.loads(row.event_counts_json).get(scoped_monitor_id, 0)
+        elif row.events_created and row.monitors_evaluated != 1:
+            event_count = None
+            warning_codes = (*warning_codes, "MONITOR_EVENT_COUNT_UNAVAILABLE")
         status = (
+            MonitorRunStatus.PARTIAL if _SUPERSEDED in row.warning_codes else
             MonitorRunStatus.FAILED
             if not observations
             else MonitorRunStatus.PARTIAL
@@ -442,7 +483,7 @@ def _run(
         status=status,
         monitors_evaluated=monitors_evaluated,
         rules_evaluated=rules_evaluated,
-        events_created=row.events_created,
+        events_created=event_count,
         warning_codes=warning_codes,
         error_codes=error_codes,
         observation_history_complete=row.observation_history_complete,
@@ -531,6 +572,14 @@ class SqlAlchemyMonitorRepository:
             return _definition(row) if row is not None else None
 
     def list_current(self, status: MonitorStatus | None = None) -> tuple[MonitorDefinition, ...]:
+        with Session(self._engine) as session:
+            rows = session.scalars(self._current(session, status))
+            return tuple(_definition(row) for row in rows)
+
+    @staticmethod
+    def _current(
+        session: Session, status: MonitorStatus | None,
+    ) -> Select[tuple[MonitorVersionRow]]:
         latest = (
             select(
                 MonitorVersionRow.monitor_id,
@@ -546,9 +595,89 @@ class SqlAlchemyMonitorRepository:
         )
         if status is not None:
             statement = statement.where(MonitorVersionRow.status == status.value)
-        statement = statement.order_by(MonitorVersionRow.created_at, MonitorVersionRow.monitor_id)
+        return statement.order_by(
+            _instant(session, MonitorVersionRow.created_at), MonitorVersionRow.monitor_id,
+        )
+
+    def list_dashboard(self, status: MonitorStatus | None) -> tuple[MonitorDashboardRecord, ...]:
         with Session(self._engine) as session:
-            return tuple(_definition(row) for row in session.scalars(statement))
+            connection = session.connection()
+            generation = sqlite_read_generation(connection)
+            cache_key = ("monitor_dashboard", status)
+            cached = connection.info.get(cache_key)
+            if generation is not None and cached is not None and cached[0] == generation:
+                return cast(tuple[MonitorDashboardRecord, ...], cached[1])
+            statement = self._current(session, status).add_columns(MonitorIdentityRow.created_at)
+            rows = session.execute(statement.join(
+                MonitorIdentityRow, MonitorVersionRow.monitor_id == MonitorIdentityRow.monitor_id,
+            )).all()
+            result = []
+            for start in range(0, len(rows), 300):
+                batch = [(_definition(row), datetime.fromisoformat(at))
+                         for row, at in rows[start:start + 300]]
+                versions = [(monitor.monitor_id, monitor.version) for monitor, _ in batch]
+                states: dict[str, list[MonitorRuleState]] = defaultdict(list)
+                state = MonitorRuleStateRow
+                for item in session.scalars(select(state).where(
+                    tuple_(state.monitor_id, state.monitor_version).in_(versions)
+                ).order_by(state.rule_code)):
+                    states[item.monitor_id].append(_state(item))
+
+                judgment = MonitorJudgmentRow
+                ranked = select(judgment.judgment_id, func.row_number().over(
+                    partition_by=judgment.monitor_id,
+                    order_by=(_instant(session, judgment.created_at).desc(),
+                              judgment.judgment_id.desc()),
+                ).label("rank")).join(MonitorRunRow, MonitorRunRow.run_id == judgment.run_id).where(
+                    tuple_(judgment.monitor_id, judgment.monitor_version).in_(versions),
+                    _applied_run(),
+                ).subquery()
+                judgments = {item.monitor_id: _judgment(item) for item in session.scalars(
+                    select(judgment).join(ranked, judgment.judgment_id == ranked.c.judgment_id)
+                    .where(ranked.c.rank == 1)
+                )}
+                runs = self._dashboard_runs(session, [key for key, _ in versions])
+                for monitor, at in batch:
+                    key = monitor.monitor_id
+                    codes = {rule.rule_code for rule in monitor.rules}
+                    result.append(MonitorDashboardRecord(
+                        monitor, at, tuple(s for s in states[key] if s.rule_code in codes),
+                        runs.get(key), judgments.get(key),
+                    ))
+            records = tuple(result)
+            if generation is not None and len(records) <= 300:
+                connection.info[cache_key] = (generation, records)
+            return records
+
+    @staticmethod
+    def _dashboard_runs(session: Session, ids: list[str]) -> dict[str, MonitorRun]:
+        run, obs = MonitorRunRow, MonitorRunObservationRow
+        selected = func.json_each(run.selected_monitor_ids).table_valued("value")
+        # Legacy selections can lack observations. Older observations can lack a
+        # selected-ID list. Both are durable membership evidence for a receipt.
+        members = select(run.run_id, selected.c.value.label("monitor_id")).join_from(
+            run, selected, true(),
+        ).where(selected.c.value.in_(ids)).union(
+            select(obs.run_id, obs.monitor_id).where(obs.monitor_id.in_(ids))
+        ).subquery()
+        ranked = select(run.run_id, members.c.monitor_id, func.row_number().over(
+            partition_by=members.c.monitor_id,
+            order_by=(_instant(session, run.completed_at).desc(), run.run_id.desc()),
+        ).label("rank")).join(members, run.run_id == members.c.run_id).where(
+            _applied_run(),
+        ).subquery()
+        rows = session.execute(select(run, ranked.c.monitor_id).join(
+            ranked, run.run_id == ranked.c.run_id,
+        ).where(ranked.c.rank == 1)).all()
+        keys = [(row.run_id, monitor_id) for row, monitor_id in rows]
+        observations: dict[tuple[str, str], list[MonitorRunObservation]] = defaultdict(list)
+        if keys:
+            for item in session.scalars(select(obs).where(
+                tuple_(obs.run_id, obs.monitor_id).in_(keys),
+            ).order_by(obs.rule_code)):
+                observations[item.run_id, item.monitor_id].append(_observation(item))
+        return {key: _run(row, tuple(observations[row.run_id, key]), scoped_monitor_id=key)
+                for row, key in rows}
 
     def get_rule_states(self, monitor_id: str) -> tuple[MonitorRuleState, ...]:
         with Session(self._engine) as session:
@@ -563,27 +692,30 @@ class SqlAlchemyMonitorRepository:
         self, monitor_id: str, version: int, as_of: datetime
     ) -> tuple[MonitorRuleState, ...]:
         observation = MonitorRunObservationRow
-        ranked = (
-            select(
-                observation,
-                MonitorRunRow.completed_at.label("updated_at"),
-                func.row_number()
-                .over(
-                    partition_by=observation.rule_code,
-                    order_by=(MonitorRunRow.completed_at.desc(), observation.run_id.desc()),
-                )
-                .label("rank"),
-            )
-            .join(MonitorRunRow, MonitorRunRow.run_id == observation.run_id)
-            .where(
-                observation.monitor_id == monitor_id,
-                observation.monitor_version == version,
-                observation.state != MonitorRuleStateValue.NOT_EVALUATED.value,
-                MonitorRunRow.completed_at <= as_of.isoformat(),
-            )
-            .subquery()
-        )
         with Session(self._engine) as session:
+            completed = _instant(session, MonitorRunRow.completed_at)
+            ranked = (
+                select(
+                    observation.rule_code, observation.state, observation.observed_value,
+                    observation.fact_as_of, observation.message,
+                    MonitorRunRow.completed_at.label("updated_at"),
+                    func.row_number()
+                    .over(
+                        partition_by=observation.rule_code,
+                        order_by=(completed.desc(), observation.run_id.desc()),
+                    )
+                    .label("rank"),
+                )
+                .join(MonitorRunRow, MonitorRunRow.run_id == observation.run_id)
+                .where(
+                    observation.monitor_id == monitor_id,
+                    observation.monitor_version == version,
+                    observation.state != MonitorRuleStateValue.NOT_EVALUATED.value,
+                    _applied_run(),
+                    completed <= (as_of - _EPOCH) // _MICROSECOND,
+                )
+                .subquery()
+            )
             rows = session.execute(select(ranked).where(ranked.c.rank == 1)).mappings()
             return tuple(
                 MonitorRuleState(
@@ -599,6 +731,48 @@ class SqlAlchemyMonitorRepository:
                 for row in rows
             )
 
+    def _writable_rule_states(
+        self, session: Session, run: MonitorRun, states: tuple[MonitorRuleState, ...],
+        expected: tuple[MonitorRuleState, ...] | None,
+    ) -> dict[tuple[str, str], MonitorRuleStateRow] | None:
+        if not states:
+            return {}
+        # Acquire the writer lock before checking the definitions and predecessor
+        # states used to derive transitions. Provider/model calls have already ended.
+        versions = {state.monitor_id: state.monitor_version for state in states}
+        if self._engine.dialect.name == "sqlite":
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            session.execute(select(MonitorIdentityRow.monitor_id).where(
+                MonitorIdentityRow.monitor_id.in_(versions),
+            ).order_by(MonitorIdentityRow.monitor_id).with_for_update()).all()
+        current_versions = session.execute(
+            select(MonitorVersionRow.monitor_id, func.max(MonitorVersionRow.version))
+            .where(MonitorVersionRow.monitor_id.in_(versions)).group_by(MonitorVersionRow.monitor_id)
+        )
+        if dict(current_versions.tuples().all()) != versions:
+            return None
+
+        stored = {
+            (row.monitor_id, row.rule_code): row
+            for row in session.scalars(select(MonitorRuleStateRow).where(
+                MonitorRuleStateRow.monitor_id.in_(versions),
+            ))
+        }
+        baseline = {(s.monitor_id, s.rule_code): s for s in expected or ()}
+        for state in states:
+            key = state.monitor_id, state.rule_code
+            row = stored.get(key)
+            prior = (
+                _state(row) if row is not None and row.monitor_version == state.monitor_version
+                else None
+            )
+            if prior is not None and prior.updated_at > run.as_of:
+                return None
+            if expected is not None and prior != baseline.get(key):
+                return None
+        return stored
+
     def record_evaluation(
         self,
         run: MonitorRun,
@@ -606,8 +780,27 @@ class SqlAlchemyMonitorRepository:
         events: tuple[MonitorEvent, ...],
         notifications: tuple[NotificationMessage, ...],
         judgments: tuple[MonitorJudgment, ...] = (),
+        *,
+        expected_states: tuple[MonitorRuleState, ...] | None = None,
     ) -> MonitorRun:
         with Session(self._engine) as session, session.begin():
+            stored = self._writable_rule_states(session, run, states, expected_states)
+            if stored is None:
+                # Events and group notifications were derived together from this
+                # baseline. Archive the batch atomically without publishing them.
+                run = replace(
+                    run, status=MonitorRunStatus.PARTIAL, events_created=0,
+                    warning_codes=(*run.warning_codes, _SUPERSEDED),
+                    observations=tuple(
+                        replace(o, warning_codes=(*o.warning_codes, _SUPERSEDED))
+                        for o in run.observations
+                    ),
+                )
+                stored = {}
+                states, events, notifications = (), (), ()
+            if run.events_created is None:
+                raise ValueError("A full monitor receipt requires an event count")
+            started_at, completed_at = ordered_times_to_db(run.started_at, run.completed_at)
             session.add(
                 MonitorRunRow(
                     run_id=run.run_id,
@@ -615,19 +808,26 @@ class SqlAlchemyMonitorRepository:
                     selected_monitor_ids=run.selected_monitor_ids,
                     cadence=run.cadence.value if run.cadence is not None else None,
                     as_of=run.as_of.isoformat(),
-                    started_at=run.started_at.isoformat(),
-                    completed_at=run.completed_at.isoformat(),
+                    started_at=started_at,
+                    completed_at=completed_at,
                     status=run.status.value,
                     monitors_evaluated=run.monitors_evaluated,
                     rules_evaluated=run.rules_evaluated,
                     events_created=run.events_created,
+                    event_counts_json=(
+                        json.dumps(Counter(event.monitor_id for event in events), sort_keys=True)
+                        if len(events) == run.events_created else None
+                    ),
                     warning_codes=run.warning_codes,
                     error_codes=run.error_codes,
                     observation_history_complete=run.observation_history_complete,
                 )
             )
+            # Child rows refer to run_id without ORM relationships. Write their
+            # parent first while keeping all receipts and the outbox atomic.
+            session.flush()
             for value in states:
-                row = session.get(MonitorRuleStateRow, (value.monitor_id, value.rule_code))
+                row = stored.get((value.monitor_id, value.rule_code))
                 if row is None:
                     row = MonitorRuleStateRow(
                         monitor_id=value.monitor_id,
@@ -756,22 +956,26 @@ class SqlAlchemyMonitorRepository:
             session.add_all(_notification_row(message) for message in notifications)
         return run
 
-    def latest_judgment(self, monitor_id: str) -> MonitorJudgment | None:
-        with Session(self._engine) as session:
-            row = session.scalar(
-                select(MonitorJudgmentRow)
-                .where(MonitorJudgmentRow.monitor_id == monitor_id)
-                .order_by(MonitorJudgmentRow.created_at.desc())
-                .limit(1)
-            )
-            return _judgment(row) if row is not None else None
+    def latest_judgment(
+        self, monitor_id: str, *, version: int | None = None,
+    ) -> MonitorJudgment | None:
+        values = self.list_judgments(monitor_id, 1, version=version)
+        return values[0] if values else None
 
-    def list_judgments(self, monitor_id: str, limit: int) -> tuple[MonitorJudgment, ...]:
+    def list_judgments(
+        self, monitor_id: str, limit: int, *, version: int | None = None,
+    ) -> tuple[MonitorJudgment, ...]:
+        statement = select(MonitorJudgmentRow).join(
+            MonitorRunRow, MonitorRunRow.run_id == MonitorJudgmentRow.run_id,
+        ).where(MonitorJudgmentRow.monitor_id == monitor_id, _applied_run())
+        if version is not None:
+            statement = statement.where(MonitorJudgmentRow.monitor_version == version)
         with Session(self._engine) as session:
             rows = session.scalars(
-                select(MonitorJudgmentRow)
-                .where(MonitorJudgmentRow.monitor_id == monitor_id)
-                .order_by(MonitorJudgmentRow.created_at.desc())
+                statement.order_by(
+                    _instant(session, MonitorJudgmentRow.created_at).desc(),
+                    MonitorJudgmentRow.judgment_id.desc(),
+                )
                 .limit(limit)
             )
             return tuple(_judgment(row) for row in rows)
@@ -783,16 +987,18 @@ class SqlAlchemyMonitorRepository:
         limit: int,
     ) -> tuple[NotificationOutboxEntry, ...]:
         with Session(self._engine) as session:
+            retry_at = _instant(session, NotificationOutboxRow.next_attempt_at)
             rows = session.scalars(
                 select(NotificationOutboxRow)
                 .where(
                     NotificationOutboxRow.channel == channel.value,
                     NotificationOutboxRow.status == NotificationStatus.PENDING.value,
-                    NotificationOutboxRow.next_attempt_at <= as_of.isoformat(),
+                    retry_at <= (as_of - _EPOCH) // _MICROSECOND,
                 )
                 .order_by(
-                    NotificationOutboxRow.next_attempt_at,
-                    NotificationOutboxRow.created_at,
+                    retry_at,
+                    _instant(session, NotificationOutboxRow.created_at),
+                    NotificationOutboxRow.notification_id,
                 )
                 .limit(limit)
             )
@@ -845,10 +1051,11 @@ class SqlAlchemyMonitorRepository:
     def last_delivery_at(self, channel: NotificationChannel) -> datetime | None:
         with Session(self._engine) as session:
             value = session.scalar(
-                select(func.max(NotificationOutboxRow.delivered_at)).where(
+                select(NotificationOutboxRow.delivered_at).where(
                     NotificationOutboxRow.channel == channel.value,
                     NotificationOutboxRow.status == NotificationStatus.DELIVERED.value,
-                )
+                    NotificationOutboxRow.delivered_at.is_not(None),
+                ).order_by(_instant(session, NotificationOutboxRow.delivered_at).desc()).limit(1)
             )
             return _dt(value)
 
@@ -878,31 +1085,34 @@ class SqlAlchemyMonitorRepository:
             rows = session.scalars(
                 select(NotificationOutboxRow)
                 .where(NotificationOutboxRow.channel == channel.value)
-                .order_by(NotificationOutboxRow.created_at.desc())
+                .order_by(
+                    _instant(session, NotificationOutboxRow.created_at).desc(),
+                    NotificationOutboxRow.notification_id.desc(),
+                )
                 .limit(limit)
             )
             return tuple(_notification_entry(row) for row in rows)
 
-    def get_run(self, run_id: str) -> MonitorRun | None:
+    def get_run(self, run_id: str, *, scoped_monitor_id: str | None = None) -> MonitorRun | None:
         with Session(self._engine) as session:
             row = session.get(MonitorRunRow, run_id)
             if row is None:
                 return None
-            observations = tuple(
-                _observation(item)
-                for item in session.scalars(
-                    select(MonitorRunObservationRow)
-                    .where(MonitorRunObservationRow.run_id == run_id)
-                    .order_by(
-                        MonitorRunObservationRow.monitor_id,
-                        MonitorRunObservationRow.rule_code,
-                    )
-                )
-            )
-            return _run(row, observations)
+            obs = MonitorRunObservationRow
+            statement = select(obs).where(obs.run_id == run_id)
+            if scoped_monitor_id is not None:
+                statement = statement.where(obs.monitor_id == scoped_monitor_id)
+            observations = tuple(_observation(item) for item in session.scalars(
+                statement.order_by(obs.monitor_id, obs.rule_code),
+            ))
+            return _run(row, observations, scoped_monitor_id=scoped_monitor_id)
 
-    def list_runs(self, monitor_id: str | None, limit: int | None) -> tuple[MonitorRun, ...]:
+    def list_runs(
+        self, monitor_id: str | None, limit: int | None, *, applied_only: bool = False,
+    ) -> tuple[MonitorRun, ...]:
         statement = select(MonitorRunRow)
+        if applied_only:
+            statement = statement.where(_applied_run())
         if monitor_id is not None:
             selected_ids = func.json_each(MonitorRunRow.selected_monitor_ids).table_valued("value")
             selected = (
@@ -923,8 +1133,10 @@ class SqlAlchemyMonitorRepository:
                 .exists()
             )
             statement = statement.where(or_(selected, observed))
-        statement = statement.order_by(MonitorRunRow.completed_at.desc()).limit(limit)
         with Session(self._engine) as session:
+            statement = statement.order_by(
+                _instant(session, MonitorRunRow.completed_at).desc(), MonitorRunRow.run_id.desc(),
+            ).limit(limit)
             rows = tuple(session.scalars(statement))
             by_run: dict[str, list[MonitorRunObservation]] = {}
             for offset in range(0, len(rows), 500):
@@ -948,25 +1160,25 @@ class SqlAlchemyMonitorRepository:
             )
 
     def latest_run_for_monitor(self, monitor_id: str) -> MonitorRun | None:
-        values = self.list_runs(monitor_id, 1)
+        values = self.list_runs(monitor_id, 1, applied_only=True)
         return values[0] if values else None
 
     def latest_run_for_monitor_version(self, monitor_id: str, version: int) -> MonitorRun | None:
         with Session(self._engine) as session:
+            matching_runs = select(MonitorRunObservationRow.run_id).where(
+                MonitorRunObservationRow.monitor_id == monitor_id,
+                MonitorRunObservationRow.monitor_version == version,
+            )
             run_id = session.scalar(
-                select(MonitorRunObservationRow.run_id)
-                .where(
-                    MonitorRunObservationRow.monitor_id == monitor_id,
-                    MonitorRunObservationRow.monitor_version == version,
+                select(MonitorRunRow.run_id)
+                .where(MonitorRunRow.run_id.in_(matching_runs), _applied_run())
+                .order_by(
+                    _instant(session, MonitorRunRow.completed_at).desc(),
+                    MonitorRunRow.run_id.desc(),
                 )
-                .join(
-                    MonitorRunRow,
-                    MonitorRunRow.run_id == MonitorRunObservationRow.run_id,
-                )
-                .order_by(MonitorRunRow.completed_at.desc())
                 .limit(1)
             )
-        return self.get_run(run_id) if run_id is not None else None
+        return self.get_run(run_id, scoped_monitor_id=monitor_id) if run_id is not None else None
 
     def list_events_for_monitor_version(
         self, monitor_id: str, version: int, limit: int = 100
@@ -978,7 +1190,10 @@ class SqlAlchemyMonitorRepository:
                     MonitorEventRow.monitor_id == monitor_id,
                     MonitorEventRow.monitor_version == version,
                 )
-                .order_by(MonitorEventRow.created_at.desc())
+                .order_by(
+                    _instant(session, MonitorEventRow.created_at).desc(),
+                    MonitorEventRow.event_id.desc(),
+                )
                 .limit(limit)
             )
             return tuple(_event(row) for row in rows)
@@ -992,8 +1207,11 @@ class SqlAlchemyMonitorRepository:
         statement = select(MonitorEventRow)
         if monitor_id is not None:
             statement = statement.where(MonitorEventRow.monitor_id == monitor_id)
-        statement = statement.order_by(MonitorEventRow.created_at.desc()).limit(limit)
         with Session(self._engine) as session:
+            statement = statement.order_by(
+                _instant(session, MonitorEventRow.created_at).desc(),
+                MonitorEventRow.event_id.desc(),
+            ).limit(limit)
             return tuple(_event(row) for row in session.scalars(statement))
 
     def append_resolution(self, resolution: MonitorEventResolution) -> MonitorEventResolution:
@@ -1024,11 +1242,22 @@ class SqlAlchemyMonitorRepository:
             return _resolution(row) if row is not None else None
 
     def latest_resolution(self, event_id: str) -> MonitorEventResolution | None:
+        return self.latest_resolutions((event_id,)).get(event_id)
+
+    def latest_resolutions(self, event_ids: tuple[str, ...]) -> dict[str, MonitorEventResolution]:
+        if not event_ids:
+            return {}
+        row = MonitorEventResolutionRow
         with Session(self._engine) as session:
-            row = session.scalar(
-                select(MonitorEventResolutionRow)
-                .where(MonitorEventResolutionRow.event_id == event_id)
-                .order_by(MonitorEventResolutionRow.created_at.desc())
-                .limit(1)
-            )
-            return _resolution(row) if row is not None else None
+            latest = select(row.resolution_id, func.row_number().over(
+                partition_by=row.event_id,
+                order_by=(
+                    _instant(session, row.created_at).desc(),
+                    (row.action == MonitorEventAction.RESOLVE.value).desc(),
+                    row.resolution_id.desc(),
+                ),
+            ).label("rank")).where(row.event_id.in_(event_ids)).subquery()
+            rows = session.scalars(select(row).join(
+                latest, row.resolution_id == latest.c.resolution_id,
+            ).where(latest.c.rank == 1))
+            return {item.event_id: _resolution(item) for item in rows}

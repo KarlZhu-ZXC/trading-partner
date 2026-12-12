@@ -127,6 +127,18 @@ class TradeRetroService:
         self._annotations = annotations
         self._journal = journal
 
+    def scheduled_run_status(self, key: str, start: datetime, end: datetime) -> str:
+        """Only the exact prior weekly receipt proves the scheduled job completed."""
+        try:
+            run = self._repository.get_run_by_idempotency_key(key)
+        except Exception:
+            return "UNAVAILABLE"
+        if run is None:
+            return "MISSING"
+        if (run.period_start, run.period_end) != (start, end):
+            return "SCOPE_CONFLICT"
+        return run.status.value
+
     def workflow(self, run_id: str) -> dict[str, Any]:
         return retro_workflow(
             run_id,

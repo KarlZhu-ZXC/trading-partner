@@ -61,6 +61,17 @@ _EXECUTED = re.compile(
     r"(?:突破|结构)(?:已经|已)?确认",
     re.IGNORECASE,
 )
+_ORIGIN_KEYS = (
+    "provider", "snapshot_id", "provider_transaction_id", "note_revision_id",
+    "external_note_revision_id", "decision_id", "trade_plan_id", "trade_plan_version",
+)
+_RECORD_TIMES = (
+    "occurred_at", "account_as_of", "recorded_at", "source_timestamp", "fetched_at",
+)
+_VISIBILITY_TIMES = (
+    *_RECORD_TIMES, "as_of", "source_as_of", "observed_at", "published_at",
+    "timestamp", "snapshot_at", "quote_at", "confirmed_at",
+)
 _CONTEXT_KEYS = (
     "instrument_id",
     "account_ref",
@@ -226,6 +237,7 @@ def _aware_time(value: str) -> datetime | None:
 def _catalog_entries(
     receipts: Sequence[AgentToolReceipt],
     tool_payloads: Sequence[object],
+    evidence_cutoff: datetime | None,
 ) -> tuple[list[_CatalogField], int, bool]:
     current = {
         (r.request_id, r.capability, r.operation): r
@@ -284,7 +296,21 @@ def _catalog_entries(
                 traversal_truncated = True
                 continue
             if isinstance(value, Mapping):
-                if value.get("_truncated") or value.get("error") or value.get("ok") is False:
+                if (
+                    value.get("_truncated") or value.get("error") or value.get("errors")
+                    or value.get("ok") is False
+                ):
+                    continue
+                # Check each record before merging context. A valid time inside a
+                # child cannot make its enclosing snapshot visible any earlier.
+                if evidence_cutoff is not None and any(
+                    not isinstance(stamp, str)
+                    or (seen_at := _aware_time(stamp)) is None
+                    or seen_at > evidence_cutoff
+                    for name in _VISIBILITY_TIMES
+                    if (stamp := value.get(name)) is not None
+                ):
+                    traversal_truncated = True
                     continue
                 declared = value.get("as_of")
                 declared_time = _aware_time(declared) if isinstance(declared, str) else None
@@ -303,6 +329,7 @@ def _catalog_entries(
                         "quote_at",
                         "snapshot_at",
                         "source_as_of",
+                        "occurred_at", "account_as_of", "recorded_at", "source_timestamp",
                     )
                     if isinstance(value.get(name), str)
                 ]
@@ -314,6 +341,21 @@ def _catalog_entries(
                     scalar = _scalar(value.get(name))
                     if scalar is not None:
                         next_context[name] = scalar
+                # Exact record identities accompany a field only as host-owned context.
+                # A private body, free-form alias or arbitrary ID is never a catalog scalar.
+                if receipt.capability != "agent_web_search":
+                    for name in _ORIGIN_KEYS:
+                        if name in value:
+                            next_context.pop(name, None)
+                            identifier = _scalar(value[name])
+                            if identifier and _SAFE_PATH.fullmatch(identifier):
+                                next_context[name] = identifier
+                    for name in _RECORD_TIMES:
+                        if name in value and value[name] is not None:
+                            stamp = _scalar(value[name])
+                            next_context[name] = (
+                                stamp if stamp and _aware_time(stamp) else "unknown"
+                            )
                 for name, child in reversed(list(value.items())[:128]):
                     if isinstance(name, str) and _SAFE_PATH.fullmatch(name):
                         if name in {"body", "text", "prompt", "description", "content", "summary"}:
@@ -363,6 +405,9 @@ def _catalog_entries(
                 or context.get("source_as_of")
                 or context.get("observed_at")
                 or context.get("timestamp")
+                or context.get("occurred_at")
+                or context.get("account_as_of")
+                or context.get("recorded_at")
                 or context.get("as_of")
             )
             times = [
@@ -431,7 +476,9 @@ def _bounded_catalog_with_fields(
     *,
     evidence_cutoff: datetime | None = None,
 ) -> tuple[EvidenceCatalog, dict[str, _CatalogField]]:
-    catalog_fields, omitted, traversal_truncated = _catalog_entries(receipts, tool_payloads)
+    catalog_fields, omitted, traversal_truncated = _catalog_entries(
+        receipts, tool_payloads, evidence_cutoff,
+    )
     if evidence_cutoff is not None:
         retained = [
             field
@@ -439,6 +486,11 @@ def _bounded_catalog_with_fields(
             if field.entry["as_of"] is not None
             and (fact_time := _aware_time(field.entry["as_of"])) is not None
             and fact_time <= evidence_cutoff
+            and all(
+                (seen := _aware_time(value)) is not None and seen <= evidence_cutoff
+                for key, value in field.context
+                if key in _VISIBILITY_TIMES
+            )
         ]
         omitted += len(catalog_fields) - len(retained)
         catalog_fields = retained

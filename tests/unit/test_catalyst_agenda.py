@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from portfolio_budget_fixtures import holding, snapshot
 from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -23,7 +24,9 @@ from application.ports.catalyst_agenda_scope_reader import (
     AgendaScopeEntry,
     AgendaScopeSnapshot,
 )
+from application.services.attention_projection import project_agenda_overdue
 from application.services.catalyst_agenda_service import CatalystAgendaService
+from application.services.review_item_projection import observe_workflow_reviews
 from conftest import FixedClock, SequentialIdGenerator
 from domain.catalyst_agenda.enums import (
     AgendaDateCertainty,
@@ -33,15 +36,22 @@ from domain.catalyst_agenda.enums import (
     AgendaSourceType,
 )
 from domain.catalyst_agenda.models import CatalystAgendaIdentity, CatalystAgendaVersion
-from domain.common.enums import ResearchSubjectType
+from domain.common.enums import ResearchSubjectType, VendorId
 from domain.common.errors import (
     DataContractError,
     HistoricalVisibilityViolation,
     ImmutableResearchRecord,
     InvalidResearchLink,
 )
+from domain.portfolio.enums import AccountEnvironment
+from infrastructure.persistence.account_snapshot_repository import (
+    SqlAlchemyAccountSnapshotRepository,
+)
 from infrastructure.persistence.catalyst_agenda_outcome_reader import (
     SqlAlchemyCatalystAgendaOutcomeReader,
+)
+from infrastructure.persistence.catalyst_agenda_scope_reader import (
+    SqlAlchemyCatalystAgendaScopeReader,
 )
 from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.orm import CatalystAgendaVersionRow
@@ -640,6 +650,10 @@ def test_query_returns_overdue_item_and_reverify_warning() -> None:
         "AGENDA_EVENT_OUTCOME_UNVERIFIED",
         "AGENDA_DATE_REVERIFY_REQUIRED",
     }
+    attention = project_agenda_overdue(result.data.items[0])
+    assert attention is not None and attention.due_at == old
+    queue = observe_workflow_reviews(agenda=result.model_dump(mode="json"), retro={}, scorecards={})
+    assert [row.source_ref for row in queue.projections] == [attention.source_ref]
 
 
 def test_no_visible_item_is_coverage_unavailable_not_no_catalysts() -> None:
@@ -658,6 +672,50 @@ def test_no_visible_item_is_coverage_unavailable_not_no_catalysts() -> None:
     assert result.data.coverage[0].status.value == "UNAVAILABLE"
     assert result.data.summary.coverage_gap_count == 1
     assert "AGENDA_COVERAGE_UNAVAILABLE" in result.data.limitation_codes
+
+
+def test_portfolio_agenda_scope_keeps_latest_holdings_for_each_account_identity() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    accounts = SqlAlchemyAccountSnapshotRepository(engine)
+    position = replace(holding(), market_price_at=NOW - timedelta(hours=2))
+    base = snapshot(account_as_of=NOW, fetched_at=NOW, positions=(position,))
+    old_time = (NOW - timedelta(hours=1)).astimezone(timezone(timedelta(hours=8)))
+    accounts.append_account(
+        replace(
+            base, snapshot_id="older", account_as_of=old_time,
+            positions=(replace(position, instrument_id="equity:US:OLD"),),
+        )
+    )
+    accounts.append_account(base)
+    accounts.append_account(
+        replace(
+            base, snapshot_id="correction", fetched_at=NOW + timedelta(minutes=1),
+            positions=(replace(position, instrument_id="equity:US:NEW"),),
+        )
+    )
+    accounts.append_account(
+        replace(
+            base, snapshot_id="other_broker", provider=VendorId.MOOMOO,
+            positions=(replace(position, instrument_id="equity:US:OTHER"),),
+        )
+    )
+    accounts.append_account(
+        replace(
+            base, snapshot_id="manual", environment=AccountEnvironment.MANUAL,
+            positions=(replace(position, instrument_id="equity:US:MANUAL"),),
+        )
+    )
+
+    entries = SqlAlchemyCatalystAgendaScopeReader(engine).read_current().entries
+    instruments = {
+        entry.instrument_id for entry in entries if AgendaScopeReason.PORTFOLIO in entry.reasons
+    }
+    assert instruments == {"equity:US:NEW", "equity:US:OTHER", "equity:US:MANUAL"}
+    assert {row.snapshot_id for row in accounts.latest_accounts(visible_through=NOW)} == {
+        base.snapshot_id, "other_broker", "manual",
+    }
+    engine.dispose()
 
 
 def test_outcome_reader_validates_fact_and_evidence_visibility() -> None:

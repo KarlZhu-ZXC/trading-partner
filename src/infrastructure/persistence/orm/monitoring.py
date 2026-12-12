@@ -192,6 +192,7 @@ class MonitorRunRow(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False)
     monitors_evaluated: Mapped[int] = mapped_column(Integer, nullable=False)
     rules_evaluated: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_counts_json: Mapped[str | None] = mapped_column(Text)
     events_created: Mapped[int] = mapped_column(Integer, nullable=False)
     warning_codes: Mapped[tuple[str, ...]] = mapped_column(JsonStringTuple(), nullable=False)
     error_codes: Mapped[tuple[str, ...]] = mapped_column(JsonStringTuple(), nullable=False)

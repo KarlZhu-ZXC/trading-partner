@@ -59,7 +59,7 @@ export function PlaybookPicker({ instrument, locked, applied, onUse, onRemove }:
     }
   }
 
-  return <Disclosure title="Use a Playbook Version" variant="compact" onToggle={open => {
+  return <Disclosure title="选择经验手册版本" variant="compact" onToggle={open => {
     setOpened(open);
     if (open && !history) void load();
   }}>

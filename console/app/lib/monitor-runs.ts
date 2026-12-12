@@ -1,7 +1,7 @@
 type Dict = Record<string, unknown>;
 
 export type MonitorRunTarget = {
-  instrumentId: string | null;
+  instrumentIds: string[];
   monitorId: string;
   monitorName: string | null;
   version: number | null;
@@ -17,10 +17,9 @@ function stringValue(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function numberValue(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? numeric : null;
+function monitorVersion(value: unknown): number | null {
+  const numeric = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof numeric === "number" && Number.isSafeInteger(numeric) && numeric > 0 ? numeric : null;
 }
 
 function stringList(value: unknown): string[] {
@@ -28,8 +27,7 @@ function stringList(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
-function instrumentSymbol(instrumentId: string | null): string | null {
-  if (!instrumentId) return null;
+function instrumentSymbol(instrumentId: string): string {
   const parts = instrumentId.split(":");
   return parts.at(-1) ?? instrumentId;
 }
@@ -46,58 +44,55 @@ export function monitorRunTargets(run: Dict, dashboardItems: Dict[]): MonitorRun
     if (monitorId) currentById.set(monitorId, monitor);
   }
 
-  const targetsById = new Map<string, Omit<MonitorRunTarget, "monitorName">>();
+  const targetsById = new Map<string, MonitorRunTarget>();
   const observations = Array.isArray(run.observations) ? run.observations : [];
   for (const value of observations) {
     if (!value || typeof value !== "object") continue;
     const observation = value as Dict;
     const monitorId = stringValue(observation.monitor_id);
     if (!monitorId) continue;
-    const existing = targetsById.get(monitorId);
-    targetsById.set(monitorId, {
-      monitorId,
-      instrumentId: existing?.instrumentId ?? stringValue(observation.instrument_id),
-      version: existing?.version ?? numberValue(observation.monitor_version),
-    });
-  }
-
-  const selectedMonitorIds = [
-    ...stringList(run.selected_monitor_ids),
-    ...stringList(run.requested_monitor_ids),
-  ];
-  for (const monitorId of selectedMonitorIds) {
-    if (targetsById.has(monitorId)) continue;
-    const current = currentById.get(monitorId);
-    targetsById.set(monitorId, {
-      monitorId,
-      instrumentId: stringValue(current?.primary_instrument_id),
-      version: numberValue(current?.version),
-    });
-  }
-
-  return [...targetsById.values()].map((target) => {
-    const current = currentById.get(target.monitorId);
-    return {
-      ...target,
-      instrumentId: target.instrumentId ?? stringValue(current?.primary_instrument_id),
-      // Historical runs may target an older immutable version, but the current
-      // definition still supplies a much more useful identity than an opaque ID.
-      monitorName: stringValue(current?.name),
+    const target: MonitorRunTarget = targetsById.get(monitorId) ?? {
+      monitorId, instrumentIds: [], version: null, monitorName: null,
     };
-  });
+    const instrumentId = stringValue(observation.instrument_id);
+    if (instrumentId && !target.instrumentIds.includes(instrumentId)) target.instrumentIds.push(instrumentId);
+    target.version ??= monitorVersion(observation.monitor_version);
+    targetsById.set(monitorId, target);
+  }
+
+  const selectedMonitorIds = stringList(run.selected_monitor_ids);
+  const requestedMonitorIds = stringList(run.requested_monitor_ids);
+  // Pre-observation receipts can have an empty selection added by migration.
+  // A recorded count can confirm every requested monitor ran, but not which subset ran.
+  const legacySelection = !Array.isArray(run.selected_monitor_ids) || run.observation_history_complete === false;
+  const allRequested = run.monitors_evaluated === undefined || run.monitors_evaluated === requestedMonitorIds.length;
+  const monitorIds = !selectedMonitorIds.length && !targetsById.size && legacySelection && allRequested
+    ? requestedMonitorIds
+    : selectedMonitorIds;
+  for (const monitorId of monitorIds) {
+    if (targetsById.has(monitorId)) continue;
+    targetsById.set(monitorId, { monitorId, instrumentIds: [], version: null, monitorName: null });
+  }
+
+  for (const target of targetsById.values()) {
+    const current = currentById.get(target.monitorId);
+    if (!current || target.version === null || target.version !== monitorVersion(current.version)) continue;
+    target.monitorName = stringValue(current.name);
+    const primary = stringValue(current.primary_instrument_id);
+    if (!target.instrumentIds.length && primary) target.instrumentIds.push(primary);
+  }
+  return [...targetsById.values()];
 }
 
 export function monitorRunPresentation(run: Dict, dashboardItems: Dict[]): MonitorRunPresentation {
   const targets = monitorRunTargets(run, dashboardItems);
-  const symbols = targets
-    .map((target) => instrumentSymbol(target.instrumentId))
-    .filter((symbol): symbol is string => Boolean(symbol));
+  const symbols = [...new Set(targets.flatMap((target) => target.instrumentIds))].map(instrumentSymbol);
   const visibleSymbols = symbols.slice(0, 3);
   const symbolLabel = visibleSymbols.length
     ? `${visibleSymbols.join(" / ")}${symbols.length > visibleSymbols.length ? ` +${symbols.length - visibleSymbols.length}` : ""}`
     : "Target not recorded";
 
-  let nameLabel = "Unresolved Monitor";
+  let nameLabel = run.monitors_evaluated === 0 ? "No monitors evaluated" : "Unresolved Monitor";
   if (targets.length === 1) {
     const target = targets[0];
     nameLabel = target.monitorName

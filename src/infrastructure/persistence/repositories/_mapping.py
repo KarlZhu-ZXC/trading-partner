@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from domain.common.time import require_aware_datetime
@@ -15,6 +15,15 @@ def dt_to_db(value: datetime) -> str:
 
 def dt_from_db(value: str, *, field_name: str) -> datetime:
     return require_aware_datetime(datetime.fromisoformat(value), field_name=field_name)
+
+
+def ordered_times_to_db(earlier: datetime, later: datetime) -> tuple[str, str]:
+    """Use one offset for pairs compared by a SQLite TEXT ordering constraint."""
+    require_aware_datetime(earlier)
+    require_aware_datetime(later)
+    if earlier.utcoffset() != later.utcoffset():
+        earlier, later = earlier.astimezone(UTC), later.astimezone(UTC)
+    return earlier.isoformat(), later.isoformat()
 
 
 def dt_opt_to_db(value: datetime | None) -> str | None:

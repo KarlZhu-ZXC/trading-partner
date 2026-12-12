@@ -75,8 +75,64 @@ class BackupRetention:
         self.source_root = source_root.expanduser().resolve()
         self.staging_root = staging_root.expanduser().resolve() if staging_root else None
         self.policy = policy or BackupRetentionPolicy()
-        self._protected = (self.runtime_root, self.source_root, self.database_path,
-                           self.backup_root, (self.source_root / "console/.next").resolve())
+        self._live_web = self.source_root / "console/.next"
+        self._lock_path = self.runtime_root / "data/locks/backup-retention.lock"
+
+    def pin_web_build(self, name: str) -> None:
+        """Reserve an existing release for reuse, serialized with scheduled deletion."""
+        if not _WEB.fullmatch(name):
+            raise DataContractError("Expected a retained Console build directory name")
+        lock = ProcessFileLock(self._lock_path)
+        if not lock.acquire():
+            raise BlockingIOError("Backup retention is busy")
+        try:
+            console = self._live_web.parent
+            if console.is_symlink():
+                raise DataContractError("Expected a local Console directory")
+            directory = os.open(console / name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                try:
+                    marker = os.open(
+                        ".keep", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory,
+                    )
+                except FileExistsError:
+                    # The retention policy already honors any existing marker.
+                    return
+                os.close(marker)
+            finally:
+                os.close(directory)
+        finally:
+            lock.release()
+
+    def activate_web_build(self, name: str) -> None:
+        """Publish a verified build link under the scheduler's deletion lock."""
+        if not _WEB.fullmatch(name):
+            raise DataContractError("Expected a retained Console build directory name")
+        lock = ProcessFileLock(self._lock_path)
+        if not lock.acquire():
+            raise BlockingIOError("Backup retention is busy")
+        try:
+            console = self._live_web.parent
+            build = console / name
+            if console.is_symlink() or build.is_symlink() or not build.is_dir():
+                raise DataContractError("Expected a local Console build directory")
+            build_id = (build / "BUILD_ID").read_text().strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", build_id) or not (
+                build / "static" / build_id / "_buildManifest.js"
+            ).is_file():
+                raise DataContractError("Console build has no matching static manifest")
+            if self._live_web.exists() and not self._live_web.is_symlink():
+                raise DataContractError("Existing build directory requires a planned cutover")
+            pending = console / ".next-activation-pending"
+            if pending.is_symlink() and _WEB.fullmatch(os.readlink(pending)):
+                pending.unlink()  # A previous activation stopped before the atomic rename.
+            pending.symlink_to(name, target_is_directory=True)
+            try:
+                os.replace(pending, self._live_web)
+            finally:
+                pending.unlink(missing_ok=True)
+        finally:
+            lock.release()
 
     def available(self) -> bool:
         # Never recreate a missing external mount or redirect backups onto the system disk.
@@ -107,13 +163,13 @@ class BackupRetention:
         if not self.available():
             return {"status": "BACKUP_ROOT_UNAVAILABLE", "dry_run": dry_run,
                     "checked_at": now.isoformat(), "deleted": 0}
-        lock = ProcessFileLock(self.runtime_root / "data/locks/backup-retention.lock")
+        lock = ProcessFileLock(self._lock_path)
         if not lock.acquire():
             return {"status": "ALREADY_RUNNING", "dry_run": dry_run, "deleted": 0}
         try:
             active = active_filesystem_paths()
             created = self.ensure_daily_backup(now) if not dry_run else False
-            receipt = self.prune(
+            receipt = self._prune_locked(
                 now=now, dry_run=dry_run, active_paths=active,
                 refresh_active_paths=active_filesystem_paths,
             )
@@ -135,13 +191,19 @@ class BackupRetention:
             (self.source_root / "console", "web"),
             (self.runtime_root / "data/state/console-deploy-rollback", "rollback"),
         ])
+        protected_paths = (
+            self.runtime_root, self.source_root, self.database_path, self.backup_root,
+            self._live_web.resolve(),
+        )
         for root, category in roots:
             if not _directory_available(root) or root.is_symlink():
                 continue
             for path in sorted(root.iterdir()):
                 info = path.lstat()
                 regular, directory = stat.S_ISREG(info.st_mode), stat.S_ISDIR(info.st_mode)
-                if not (regular or directory) or self._contains_protected_path(path):
+                if not (regular or directory) or any(
+                    p.is_relative_to(path) for p in protected_paths
+                ):
                     continue
                 kind = None
                 modified = datetime.fromtimestamp(info.st_mtime, UTC)
@@ -172,9 +234,6 @@ class BackupRetention:
                         path, kind, modified, _identity(path),
                     ))
         return tuple(candidates)
-
-    def _contains_protected_path(self, path: Path) -> bool:
-        return any(path == protected or path in protected.parents for protected in self._protected)
 
     @staticmethod
     def _pinned(path: Path) -> bool:
@@ -260,6 +319,25 @@ class BackupRetention:
     ) -> dict[str, object]:
         if now.tzinfo is None:
             raise DataContractError("backup retention requires an aware datetime")
+        if not self.available():
+            return {"status": "BACKUP_ROOT_UNAVAILABLE", "checked_at": now.isoformat(),
+                    "dry_run": dry_run, "candidates": 0, "kept": 0, "protected": 0,
+                    "eligible": 0, "deleted": 0, "failed": 0}
+        lock = ProcessFileLock(self._lock_path)
+        if not lock.acquire():
+            return {"status": "ALREADY_RUNNING", "dry_run": dry_run, "deleted": 0}
+        try:
+            return self._prune_locked(now=now, dry_run=dry_run, active_paths=active_paths,
+                                      refresh_active_paths=refresh_active_paths)
+        finally:
+            lock.release()
+
+    def _prune_locked(
+        self, *, now: datetime, dry_run: bool, active_paths: tuple[str, ...],
+        refresh_active_paths: Callable[[], tuple[str, ...]] | None = None,
+    ) -> dict[str, object]:
+        if now.tzinfo is None:
+            raise DataContractError("backup retention requires an aware datetime")
         receipt: dict[str, object] = {
             "checked_at": now.isoformat(), "dry_run": dry_run, "status": "OK",
             "candidates": 0, "kept": 0, "protected": 0, "eligible": 0,
@@ -310,7 +388,9 @@ class BackupRetention:
                 protected += 1
                 continue
             try:
-                if self._tree_state(candidate, cutoff) != tree:
+                # A deployment can switch .next while a backup or tree scan is in progress.
+                if (self._tree_state(candidate, cutoff) != tree
+                        or self._live_web.resolve().is_relative_to(path)):
                     protected += 1
                     continue
                 if path.is_dir():

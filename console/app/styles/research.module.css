@@ -18,10 +18,10 @@
 .root :global(.research-field textarea) { resize:vertical; }
 .root :global(.research-index-item) { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(0,1fr) auto; align-content:start; gap:5px 7px; text-align:left; }
 .root :global(.research-index-item strong) { grid-column:1/-1; display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-.root :global(.research-index-item small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.root :global(.research-index-item small) { grid-column:1/-1; color:var(--muted); font-size:var(--text-label); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .root :global(.research-index-item time) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.root :global(.research-index-item time) { text-align:right; }
-.root :global(.research-index-status) { grid-column:1/-1; display:inline-flex; align-items:center; gap:6px; color:var(--muted); font:650 var(--text-label) var(--font-geist-mono); text-transform:uppercase; }
+.root :global(.research-index-item time) { grid-column:2; grid-row:1; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; text-align:right; }
+.root :global(.research-index-status) { grid-column:1; min-width:0; display:inline-flex; align-items:center; gap:6px; color:var(--muted); font:650 var(--text-label) var(--font-geist-mono); text-transform:uppercase; }
 .root :global(.research-detail) { min-width:0; }
 .root :global(.research-detail-stack) { display:grid; gap:14px; min-width:0; }
 .root :global(.research-detail-stack > [id^="research-section-"]:focus) { outline:2px solid var(--green); outline-offset:3px; }
@@ -314,3 +314,26 @@
 .root :global(.research-observation-source-details) { margin-top:12px; }
 .root :global(.research-observation-source-details pre) { white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--text-label); line-height:1.6; }
 @media (max-width:700px) { .root :global(.research-observation-source-meta) { grid-template-columns:1fr; } }
+
+.root :global(.research-editor-card) { container:subject-editor / inline-size; }
+.root :global(.research-editor-card .research-form-grid) { margin:var(--space-4) 0 0; padding:0; min-inline-size:0; gap:var(--space-4); align-items:start; }
+.root :global(.research-editor-card .research-field), .root :global(.research-thesis-editor .research-field) { display:grid; gap:var(--space-2); }
+.root :global(.research-editor-card .research-form-actions) { padding-top:var(--space-4); margin-top:var(--space-4); border-top:1px solid var(--line); }
+.root :global(.research-thesis-editor) { container:thesis-editor / inline-size; }
+.root :global(.research-thesis-editor-heading h3), .root :global(.research-array-heading h3) { font:600 var(--text-title)/1.35 var(--font-display); }
+.root :global(.research-subject-detail .research-tags) { margin-block:var(--space-3) var(--space-4); }
+.root :global(.research-editor-card .research-field > span), .root :global(.research-thesis-editor .research-field > span) { margin-bottom:0; }
+.root :global(.research-undo) { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-2); margin-top:var(--space-2); font-size:var(--text-label); color:var(--muted); }
+.root :global(.research-thesis-editor .research-array-row) { align-items:start; gap:var(--space-3); }
+.root :global(.research-array-heading) { flex-wrap:wrap; }
+.root :global(.research-array-row + .research-array-row) { margin-top:var(--space-3); }
+.root :global(.research-thesis-editor .research-array-row > .close-button) { align-self:end; justify-self:end; }
+@container thesis-editor (max-width:770px) {
+  .root :global(.research-thesis-editor .research-array-row) { grid-template-columns:minmax(0,1fr); }
+}
+@container subject-editor (max-width:580px) {
+  .root :global(.research-editor-card .research-form-grid) { grid-template-columns:minmax(0,1fr); }
+}
+@container thesis-editor (max-width:580px) {
+  .root :global(.research-thesis-editor .research-form-grid) { grid-template-columns:minmax(0,1fr); }
+}

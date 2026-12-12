@@ -44,6 +44,7 @@ export type EntityBrowserProps<T> = {
   status?: StatusFilter;
   onClearFilters: () => void;
   clearDisabled: boolean;
+  clearLabel?: string;
   selectedIsFilteredOut?: boolean;
   filteredNotice?: ReactNode;
   resultLabel?: (filteredCount: number, totalCount: number) => ReactNode;
@@ -84,6 +85,7 @@ export function EntityBrowser<T>({
   status,
   onClearFilters,
   clearDisabled,
+  clearLabel = "Clear Filters",
   selectedIsFilteredOut = false,
   filteredNotice,
   resultLabel,
@@ -192,7 +194,7 @@ export function EntityBrowser<T>({
             </label>
           )}
           <Button className="entity-filter-clear" size="sm" type="button" disabled={clearDisabled} onClick={onClearFilters}>
-            <X aria-hidden="true" /> Clear Filters
+            <X aria-hidden="true" /> {clearLabel}
           </Button>
           {resultLabel && <span className="entity-filter-results" aria-live="polite">{resultLabel(filteredItems.length, items.length)}</span>}
         </div>
@@ -203,7 +205,7 @@ export function EntityBrowser<T>({
           <IconButton className="entity-browser-arrow" type="button" disabled={page === 0} onClick={() => { setPageDirection("previous"); setPage((current) => Math.max(0, current - 1)); }} aria-label={previousAriaLabel}>
             <ChevronLeft aria-hidden="true" />
           </IconButton>
-          <div className={`entity-index-list slide-${pageDirection}`} key={`${page}-${pageSize}`} style={{ "--entity-per-page": pageSize } as CSSProperties} role="listbox" aria-label={listAriaLabel}>
+          <div className={`entity-index-list slide-${pageDirection}`} key={`${page}-${pageSize}`} style={{ "--entity-per-page": Math.min(pageSize, filteredItems.length) } as CSSProperties} role="listbox" aria-label={listAriaLabel}>
             {visibleItems.map((item) => renderItem(item, selectedId === getId(item), selectEntity))}
           </div>
           <div className="entity-browser-next-rail">

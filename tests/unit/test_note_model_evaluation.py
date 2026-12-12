@@ -482,6 +482,8 @@ async def test_bounded_retry_keeps_attempts_and_resume_cannot_reset_budget(
         lambda: SimpleNamespace(
             opencode_enabled=True,
             opencode_model_profiles={},
+            external_note_analysis_provider="opencode_go",
+            external_note_agy_model=None,
             resolved_external_note_analysis_config=Config(),
             provider_proxy_url="http://proxy.invalid",
         ),
@@ -534,3 +536,66 @@ async def test_bounded_retry_keeps_attempts_and_resume_cannot_reset_budget(
     summary = evaluation.summarize(args.run_dir)["groups"]["model:high"]
     assert summary["failed_attempts"] == min(failures, expected)
     assert summary["recovered_jobs"] == (1 if failures < expected else 0)
+
+
+def test_model_comparison_keeps_failed_attempts_unknown_usage_and_counterevidence():
+    usage = {"input_tokens": 1000, "output_tokens": 500}
+    rows = [
+        {"job_id": "a", "seconds": 1, "provider_calls": 1, "usage": [usage]},
+        {"job_id": "a", "seconds": 2, "provider_calls": 2, "usage": [usage, usage]},
+        {"job_id": "b", "seconds": 7, "provider_calls": 1, "usage": [usage]},
+    ]
+    review = {"a": {"counterevidence": "FAIL", "private": "not a metric"}}
+    prices = {
+        "currency": "USD", "as_of": "2026-10-01",
+        "input_per_million": "2.5", "output_per_million": "5",
+    }
+    stats = evaluation._comparison(rows, {"a": {}, "b": {}}, review, prices)
+    assert stats["estimated_token_cost"]["amount"] == "0.02"
+    assert stats["job_seconds_including_retries"] == {
+        "observed": 2, "missing": 0, "p50": 3, "p95": 7,
+    }
+    assert stats["counterevidence"] == {
+        "pass": 0, "fail": 1, "not_applicable": 0, "pending": 1,
+    }
+    assert "not a metric" not in str(stats)
+    for price in (
+        None, dict(prices, input_per_million="unknown"), dict(prices, as_of="2026-02-29"),
+    ):
+        assert evaluation._comparison(rows, {}, {}, price)["estimated_token_cost"] is None
+    rows[0]["usage"] = [None]
+    unknown = evaluation._comparison(rows, {}, {}, prices)
+    assert unknown["estimated_token_cost"] is None and not unknown["usage"]["complete"]
+    assert unknown["usage"]["observed_input_tokens"] == 3000
+
+
+def test_offline_rescore_never_opens_a_provider_or_the_source_corpus(tmp_path, monkeypatch):
+    import sys
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("must not start evaluation or load credentials or corpus")
+
+    for name in ("evaluate", "load_settings", "load_corpus"):
+        monkeypatch.setattr(evaluation, name, forbidden)
+    monkeypatch.setattr(evaluation.os, "umask", lambda _: None)
+    monkeypatch.setattr(evaluation.logging, "disable", lambda _: None)
+    monkeypatch.setattr(sys, "argv", ["evaluate", "--summary-only", "--run-dir", str(tmp_path)])
+    tmp_path.chmod(0o700)
+    evaluation.write_json(tmp_path / "manifest.json", {
+        "variants": [["test", "high"]], "cases": ["one", "two"], "repeats": 1,
+    })
+    evaluation.write_json(tmp_path / "reviews.json", {
+        "results": {"job": {"verdict": "FAIL", "counterevidence": "FAIL"}},
+    })
+    evaluation.write_json(tmp_path / "result-1.json", {
+        "job_id": "job", "status": "SUCCEEDED", "model": "test", "effort": "high",
+        "attempt": 1, "seconds": 0.5, "mechanical": {"failed_scenarios": []},
+    })
+    evaluation.main()
+    summary = json.loads((tmp_path / "summary.json").read_text())["groups"]["test:high"]
+    assert summary["end_to_end_pass_fraction"] == "0/2"
+    assert summary["comparison"]["counterevidence"]["fail"] == 1
+    assert not summary["assessment_complete"]
+    (tmp_path / "reviews.json").chmod(0o644)
+    with pytest.raises(ValueError, match="owner-only"):
+        evaluation.rescore(tmp_path)

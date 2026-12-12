@@ -332,3 +332,23 @@ test("a Theme membership survives an uncertain save and can be reused by exact v
   await page.getByRole("button", { name: "Compare Theme Exposure" }).click();
   await expect.poll(() => exposureRequests).toEqual([{ accounts: [scope], theme_version_id: version.version_id }]);
 });
+
+test("pending buy values disclose the verified subtotal and the order missing its price", async ({ page }) => {
+  await page.route("**/api/console/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const order = { snapshot_id: "snapshot-test", instrument_id: "equity:US:SYN", remaining_quantity: "3", currency: "USD" };
+    const payload = path.endsWith("/api/portfolio") ? {
+      risk_check: { ok: true, data: { overall_status: "INCOMPLETE", checks: [], buy_order_valuations: [
+        { ...order, provider_order_id: "known-order", limit_price: "11", value: "33", reasons: [] },
+        { ...order, provider_order_id: "unknown-order", limit_price: null, value: null, reasons: ["OPEN_ORDER_PRICE_UNAVAILABLE"] },
+      ] } },
+    } : {};
+    return route.fulfill({json:payload});
+  });
+  await page.goto("/portfolio#risk");
+  await page.getByText("Pending Buy Order Values",{exact:true}).click();
+  await expect(page.getByText("Verified buy subtotal · 33 USD")).toBeVisible();
+  const unknown = page.getByRole("row").filter({hasText:"unknown-order"});
+  await expect(unknown).toContainText("Limit price unavailable");
+  await expect(unknown).toContainText("Unknown");
+});

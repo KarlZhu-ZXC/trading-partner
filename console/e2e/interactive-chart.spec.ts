@@ -36,27 +36,30 @@ test("interactive technical chart loads indicators, SMC, styles, and drawing con
   await expect(page.getByRole("button", { name: "Open Copilot Panel", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Open Chart", exact: true }).click();
 
-  const chart = page.getByRole("img", { name: /interactive candlestick chart/i });
+  const chart = page.getByRole("img", { name: /交互价格图/i });
   await expect(chart).toBeVisible();
   await expect(chart.locator("canvas").first()).toBeVisible();
+  await page.getByRole("button", { name: "图形与指标" }).click();
   await expect(page.getByRole("button", { name: "EMA", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "SMC", exact: true })).toHaveAttribute("aria-pressed", "true");
 
-  await page.getByLabel("Chart Style").selectOption("ohlc");
+  await page.getByLabel("图形样式").selectOption("ohlc");
   await page.getByRole("button", { name: "MA", exact: true }).click();
   await expect(page.getByRole("button", { name: "MA", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel("Drawing Tool").selectOption("horizontalStraightLine");
-  await page.getByRole("button", { name: "Draw", exact: true }).click();
+  await page.getByRole("button", { name: "画线", exact: true }).click();
+  await page.getByLabel("画线工具").selectOption("horizontalStraightLine");
+  await page.getByRole("button", { name: "开始绘制", exact: true }).click();
   const box = await chart.boundingBox();
   expect(box).not.toBeNull();
   await chart.click({ position: { x: box!.width * 0.55, y: box!.height * 0.35 } });
-  await expect(page.getByText("1 drawing", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Clear Drawings", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Clear Drawings", exact: true }).click();
-  await expect(page.getByText("0 drawings", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 个图形", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "清空画线", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "清空画线", exact: true }).click();
+  await page.getByRole("button", { name: "确认清空 1 个图形" }).click();
+  await expect(page.getByText("0 个图形", { exact: true })).toBeVisible();
 
   const downloaded = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "导出图片", exact: true }).click();
   const download = await downloaded;
   const png = await readFile(await download.path());
   expect(png.subarray(0, 8)).toEqual(Buffer.from("89504e470d0a1a0a", "hex"));
@@ -73,18 +76,18 @@ test("breaker selection becomes available at flip confirmation and keeps its ori
   scene.algorithm_version = "tp_technical_v5";
   await mockChart(page, scene);
   await page.getByRole("button", { name: "Open Chart", exact: true }).click();
-  await expect(page.getByRole("img", { name: /interactive candlestick chart/i })).toBeVisible();
-  await expect(page.getByText(/BB reverses an original order block/)).toBeVisible();
-  const cutoff = page.getByLabel("Historical Cutoff (UTC)");
+  await expect(page.getByRole("img", { name: /交互价格图/i })).toBeVisible();
+  await expect(page.getByText(/当后续收盘越过原订单块远端/)).toBeVisible();
+  await page.getByRole("button", { name: "回看", exact: true }).click();
+  const cutoff = page.getByLabel("历史截止时间 (UTC)");
   await cutoff.fill(scene.bars[219].timestamp.slice(0, 16));
-  const inspector = page.getByLabel("Inspect Structure");
+  const inspector = page.getByLabel("检查图表结构");
   await expect(inspector.locator('option[value="zone-1"]')).toHaveCount(0);
   await cutoff.fill(breaker.confirmed_at.slice(0, 16));
   await expect(inspector.locator('option[value="zone-1"]')).toHaveCount(1);
   await inspector.selectOption("zone-1");
   await expect(page.getByText(`swing breaker_block bearish · ${breaker.low} – ${breaker.high}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(`Occurred ${breaker.created_at} · Confirmed ${breaker.confirmed_at}`, { exact: true })).toBeVisible();
-  await page.screenshot({ path: "/tmp/tp-breakers-chart.png", fullPage: true });
+  await expect(page.getByText(`发生 ${breaker.created_at} · 确认 ${breaker.confirmed_at}`, { exact: true })).toBeVisible();
 });
 
 
@@ -109,9 +112,10 @@ test("liquidity events reveal first breach and later retest at their own cutoff"
   smc.algorithm_version = "tp_smc_v3"; scene.algorithm_version = "tp_technical_v6";
   await mockChart(page, scene);
   await page.getByRole("button", { name: "Open Chart", exact: true }).click();
-  await expect(page.getByText(/Liquidity history records the first breach/)).toBeVisible();
-  const cutoff = page.getByLabel("Historical Cutoff (UTC)");
-  const inspector = page.getByLabel("Inspect Structure");
+  await expect(page.getByText(/流动性事件记录首次越界/)).toBeVisible();
+  await page.getByRole("button", { name: "回看", exact: true }).click();
+  const cutoff = page.getByLabel("历史截止时间 (UTC)");
+  const inspector = page.getByLabel("检查图表结构");
   await cutoff.fill(scene.bars[218].timestamp.slice(0, 16));
   await expect(inspector.locator('option[value^="liquidity-event-"]')).toHaveCount(0);
   await cutoff.fill(times[0].slice(0, 16));
@@ -120,5 +124,4 @@ test("liquidity events reveal first breach and later retest at their own cutoff"
   await cutoff.fill(times[2].slice(0, 16));
   await inspector.selectOption("liquidity-event-0-2");
   await expect(page.getByText(`equal_high break_retest · Level 130 ± 0.2 · Open 132 · Extreme 129 · Close 132 · Breakout ${times[1]}`, { exact: true })).toBeVisible();
-  await page.screenshot({ path: "/tmp/tp-sweeps-chart.png", fullPage: true });
 });

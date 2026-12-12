@@ -1,0 +1,7 @@
+.root { display:grid; gap:12px; min-width:0; }
+.root p { font-size:var(--text-label); color:var(--muted); }
+.line { display:grid; align-items:center; grid-template-columns:minmax(72px,15%) minmax(12px,1fr) minmax(90px,auto); gap:10px; }
+.line strong { font:600 13px/1.4 var(--font-geist-mono); text-align:right; overflow-wrap:anywhere; }
+.track { background:var(--line); height:8px; border-radius:6px; overflow:hidden; }
+.track span { display:block; height:100%; border-radius:inherit; background:var(--accent); transform-origin:left; animation:extend 260ms var(--ease-out); }
+@keyframes extend { from { transform:scaleX(0); } }

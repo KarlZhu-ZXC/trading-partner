@@ -18,7 +18,7 @@ from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 from domain.portfolio.enums import TradeCycleClassification
 
-BEHAVIOR_SUMMARY_ALGORITHM_VERSION = "behavior_summary_v5"
+BEHAVIOR_SUMMARY_ALGORITHM_VERSION = "behavior_summary_v6"
 BEHAVIOR_RETURN_BASIS = "NET_PNL_OVER_MAXIMUM_DEPLOYED_CAPITAL"
 type BehaviorScalar = int | Decimal | None
 

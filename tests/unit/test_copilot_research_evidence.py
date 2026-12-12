@@ -600,3 +600,58 @@ def test_inline_path_is_an_exact_selection_without_redundant_ref_array(
         assert block.evidence_refs == (ref,)
         assert "quantity: 100" in block.text and "currency=USD" in block.text
         assert block.kind == "INFERENCE"
+
+
+def test_record_identity_stays_with_exact_facts_and_late_observations_are_not_evidence():
+    from application.services.copilot_research_evidence import research_evidence_catalog
+
+    receipt = AgentToolReceipt(
+        capability="portfolio_get", operation="transactions",
+        request_id="req_origin", effect="READ_DURABLE",
+    )
+    at = "2026-10-02T11:00:00Z"
+    cutoff = datetime.fromisoformat(at)
+    fact = {
+        "as_of": at, "account_ref": "example", "provider": "schwab",
+        "instrument_id": "equity:US:SYN", "currency": "USD", "price": "1.234",
+        "provider_transaction_id": "tx_demo", "occurred_at": at,
+        "snapshot_id": "snap_demo", "note_revision_id": "note_rev_1",
+        "decision_id": "decision_1", "body": "must stay private",
+    }
+
+    def entries(**changes):
+        payload = {"receipt": receipt.as_dict(), "result": {"items": [fact | changes]}}
+        return research_evidence_catalog([receipt], [payload], evidence_cutoff=cutoff)["entries"]
+
+    price, = [r for r in entries() if r["ref"].endswith("/price")]
+    for tag in ("tx_demo", "snap_demo", "note_rev_1", "decision_1", "currency=USD"):
+        assert tag in price["text"]
+    assert "must stay private" not in str(entries())
+    assert not any(x["ref"].endswith("/decision_id") for x in entries())
+    for key in ("occurred_at", "account_as_of", "source_timestamp", "fetched_at", "recorded_at"):
+        for value in ("2026-10-02T11:00:00.000001Z", "not-a-time"):
+            assert not entries(**{key: value})
+    assert not entries(errors=[{"code": "incomplete"}])
+
+
+@pytest.mark.parametrize("key", ["fetched_at", "as_of", "confirmed_at", "source_timestamp"])
+@pytest.mark.parametrize("late", ["2026-10-02T11:00:00.000001Z", "malformed", 0])
+def test_nested_fact_cannot_erase_parent_visibility_time(key, late):
+    from application.services.copilot_research_evidence import research_evidence_catalog
+
+    receipt = AgentToolReceipt(
+        capability="portfolio_get", operation="transactions",
+        request_id="req_parent", effect="READ_DURABLE",
+    )
+    at = "2026-10-02T11:00:00Z"
+    child = {"as_of": at, "price": "100", key: at}
+    payload = {
+        "receipt": receipt.as_dict(),
+        "result": {"items": [{key: late, "record": child}, {key: at, "record": child}]},
+    }
+    rows = research_evidence_catalog(
+        [receipt], [payload], evidence_cutoff=datetime.fromisoformat(at),
+    )["entries"]
+    assert [row["ref"] for row in rows if row["ref"].endswith("/price")] == [
+        "req_parent/result/items/1/record/price",
+    ]

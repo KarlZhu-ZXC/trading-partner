@@ -7,7 +7,7 @@ import { protectEvidenceImpactHistory as protectDraftHistory } from "./evidence-
 const drafts = new Map<symbol, { uncertain: boolean; description: string }>();
 let releaseHistory: (() => void) | null = null;
 
-function confirmLeave(): boolean {
+export function confirmJournalDraftDiscard(): boolean {
   if (!drafts.size) return true;
   const entries = [...drafts.values()];
   return window.confirm(entries.some(entry => entry.uncertain)
@@ -24,7 +24,7 @@ function beforeNavigation(event: MouseEvent) {
   const destination = new URL(link.href, window.location.href);
   // Journal tabs keep the editor mounted and must remain available during recovery.
   if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
-  if (!confirmLeave()) { event.preventDefault(); event.stopPropagation(); }
+  if (!confirmJournalDraftDiscard()) { event.preventDefault(); event.stopPropagation(); }
 }
 
 export function useJournalDraftGuard(dirty: boolean, uncertain = false, description = "Decision or execution review") {
@@ -38,7 +38,7 @@ export function useJournalDraftGuard(dirty: boolean, uncertain = false, descript
       const { pathname, search } = window.location;
       releaseHistory ??= protectDraftHistory(() => (
         window.location.pathname === pathname && window.location.search === search
-      ) || confirmLeave());
+      ) || confirmJournalDraftDiscard());
     }
     return () => {
       drafts.delete(id);

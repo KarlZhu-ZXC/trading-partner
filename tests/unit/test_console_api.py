@@ -12,6 +12,7 @@ from sqlalchemy import create_engine
 
 import application.services.review_item_projection as review_projection
 import interfaces.console.api as console_api
+import interfaces.console.observation_api as observation_api
 from application.dto.activity_annotations import ActivityAnnotationDTO
 from application.ports.external_note_provider import ObservationSourceCapability
 from application.services.review_item_projection import authoritative_review_refs
@@ -57,7 +58,7 @@ def test_console_bff_canonicalizes_legacy_subject_transport_fields() -> None:
 
 
 def test_observation_history_diff_is_bounded_and_directional() -> None:
-    added, removed = console_api._bounded_observation_diff(
+    added, removed = observation_api._bounded_observation_diff(
         "hold\nold risk",
         "hold\nnew catalyst\nnew risk",
     )
@@ -2909,7 +2910,7 @@ async def test_observation_lock_contention_returns_retryable_code_without_except
         )
     )
     with pytest.raises(HTTPException) as caught:
-        await console_api._sync_observations(request, source_code=None, analyze=False)
+        await observation_api._sync_observations(request, source_code=None, analyze=False)
     assert caught.value.status_code == 503
     assert caught.value.detail == {"code": "OBSERVATION_SYNC_BUSY", "retryable": True}
 
@@ -2937,3 +2938,38 @@ async def test_notes_workbench_reads_only_selected_judgment_and_saved_positions(
     assert [(c.args[1], c.args[2]["request"]["operation"])
             for c in reads.call_args_list] == [("research_get", "state"),
                                               ("portfolio_get", "positions")]
+
+
+@pytest.mark.asyncio
+async def test_operations_keeps_healthy_sections_when_one_source_fails(monkeypatch):
+    from unittest.mock import Mock
+
+    container = Mock()
+    api = console_api
+    secret = "never echo the broken source"
+    container.operations.maintenance.status.return_value.model_dump.return_value = {
+        "database_bytes": 99
+    }
+    container.operations.post_market_sync.status.side_effect = RuntimeError(secret)
+    container.operations.post_market_sync.recent_runs.return_value = []
+    container.operations.notifications.status.return_value.model_dump.return_value = {"pending": 2}
+    container.operations.notifications.recent_entries.side_effect = RuntimeError(secret)
+    container.services.external_note_reviews.metrics.return_value.model_dump.return_value = {}
+
+    async def capability(request, name, inputs, **kwargs):
+        if name == "monitor_read":
+            raise RuntimeError(secret)
+        return {"ok": True, "data": {"status": "HEALTHY"}}
+
+    monkeypatch.setattr(api, "_invoke_capability", capability)
+    monkeypatch.setattr(api, "_runtime_identity", Mock(side_effect=RuntimeError(secret)))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(container=container)))
+    value = await api.operations(request, include_backups=False)
+    assert set(value["unavailable"]) == {
+        "identity", "monitor_read", "post_market_sync", "outbox_entries",
+    }
+    assert not value["monitor_dashboard"]["ok"] and value["health"]["ok"]
+    assert value["notifications"]["pending"] == 2 and value["maintenance"]["database_bytes"] == 99
+    assert value["outbox_entries"] is None and value["sync_receipts"] == []
+    assert secret not in str(value)
+    container.operations.maintenance.status.assert_called_once_with(include_backups=False)

@@ -27,6 +27,7 @@ from application.dto.portfolio_budget import (
     PortfolioSelectedAccountsInput,
     PortfolioThemeExposureInput,
 )
+from application.dto.portfolio_diagnostics import PortfolioDiagnosticsInput
 from application.dto.theme_membership import ThemeMembershipReceiptInput, ThemeMembershipSaveInput
 from bootstrap import ApplicationContainer
 from domain.common.enums import Market
@@ -318,3 +319,11 @@ async def combined_cash_evidence(request: Request, body: CombinedCashEvidenceInp
         "total": result.get(f"{field}_total", 0),
         "items": result.get(field, []),
     }}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/portfolio/diagnostics")
+async def portfolio_diagnostics(request: Request, body: PortfolioDiagnosticsInput) -> JSONResponse:
+    service = cast(ApplicationContainer, request.app.state.container).services.portfolio_diagnostics
+    return await preview_response(
+        "Check account identity and dated assumptions.", service.read, body,
+    )

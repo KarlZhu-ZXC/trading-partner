@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
+from fractions import Fraction
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -92,9 +93,15 @@ class AccountPositionDTO(_DTO):
             return self.market_price
         if self.market_value is None or self.quantity <= 0:
             return None
-        return (abs(self.market_value) / self.quantity).quantize(
-            Decimal("0.0001"), rounding=ROUND_HALF_UP
-        )
+        if not self.market_value or self.market_value.adjusted() - self.quantity.adjusted() < -5:
+            return Decimal("0.0000")
+        # Round the exact quotient once. The default Decimal context can lose
+        # the last digit before quantization or reject a large four-place result.
+        scaled = Fraction(self.market_value.copy_abs()) * 10_000 / Fraction(self.quantity)
+        units, remainder = divmod(scaled.numerator, scaled.denominator)
+        if 2 * remainder >= scaled.denominator:
+            units += 1
+        return Decimal((0, Decimal(units).as_tuple().digits, -4))
 
     @computed_field  # type: ignore[prop-decorator]  # pydantic computed property
     @property

@@ -145,14 +145,14 @@ def test_v7_retains_every_operation_schema_default_and_policy() -> None:
     assert len(expected_operations) == contracts["operation_count"]
     assert len({(item[0], item[1]) for item in expected_operations}) == 109
     # The compatibility fixture covers all original operations and records migrations.
-    v18_additions = {("portfolio_get", "fill_cycle_review")}
-    assert len(descriptors) == contracts["operation_count"] + len(v18_additions)
+    additions = {("portfolio_get", op) for op in ("fill_cycle_review", "activity_review")}
+    assert len(descriptors) == contracts["operation_count"] + len(additions)
 
     actual = {
         (descriptor.capability, descriptor.operation): descriptor for descriptor in descriptors
     }
     expected_keys = {(item[2], item[1]) for item in expected_operations}
-    assert set(actual) == expected_keys | v18_additions
+    assert set(actual) == expected_keys | additions
 
     for old_capability, operation, new_capability, schema_sha256, policy in expected_operations:
         descriptor = actual[(new_capability, operation)]
@@ -192,6 +192,7 @@ def test_v7_portfolio_get_reserves_discriminator_and_forwards_adapter_operation(
     assert request_schema["properties"]["operation"]["enum"] == [
         *portfolio_operations,
         "fill_cycle_review",
+        "activity_review",
     ]
     assert request_schema["required"] == ["operation"]
 

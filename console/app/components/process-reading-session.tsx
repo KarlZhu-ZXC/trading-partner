@@ -138,23 +138,23 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
   }
   return <div ref={host} role="region" aria-label="Continuous Review">
     {message && <ErrorNote>{message}</ErrorNote>}
-    {range && anchor && cursor ? <Card title="Continuous Review">
-      <p role="status">Item {cursor.index + 1} of {range.anchors.length} · {range.scope.mode === "notes" ? "Note revisions" : "Saved fills"} · {range.scope.sort === "newest" ? "Newest first" : "Oldest first"}</p>
+    {range && anchor && cursor ? <Card title="连续回看">
+      <p role="status">第 {cursor.index + 1} / {range.anchors.length} 项 · {range.scope.mode === "notes" ? "笔记版本" : "已存成交"} · {range.scope.sort === "newest" ? "从新到旧" : "从旧到新"}</p>
       <ActionGroup>
-        <Button disabled={busy || cursor.index === 0} onClick={() => move(-1)}>Previous Item</Button>
-        <Button disabled={busy || cursor.index + 1 >= range.anchors.length} onClick={() => move(1)}>Next Item</Button>
-        <Button disabled={busy} onClick={leave}>Return to List</Button>
-        <Button disabled={busy} onClick={() => { void end(); }}>End Session</Button>
-        <Button disabled={busy || !ready} onClick={onCheck}>Check Saved List</Button>
+        <Button disabled={busy || cursor.index === 0} onClick={() => move(-1)}>上一项</Button>
+        <Button disabled={busy || cursor.index + 1 >= range.anchors.length} onClick={() => move(1)}>下一项</Button>
+        <Button disabled={busy} onClick={leave}>返回列表</Button>
+        <Button disabled={busy} onClick={() => { void end(); }}>结束回看</Button>
+        <Button disabled={busy || !ready} onClick={onCheck}>核对已存列表</Button>
       </ActionGroup>
-      {hasChanged && <><p role="status">The current list has changed. This review keeps its original items and order.</p>
-        <Button disabled={busy || !ordered.anchors.length} onClick={() => { void load(false); }}>Use Current List</Button></>}
+      {hasChanged && <><p role="status">当前列表已变化。本次回看保留原有条目和顺序。</p>
+        <Button disabled={busy || !ordered.anchors.length} onClick={() => { void load(false); }}>使用当前列表</Button></>}
       <Reader key={processAnchorKey(anchor)} anchor={anchor} onReady={scrollToPlace} />
     </Card> : <ActionGroup>
-      <FormField label="Review Order"><Select value={sort} onChange={event => setSort(event.target.value as RangeSort)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></Select></FormField>
-      {cursor ? <><Button disabled={busy} onClick={() => { void load(true); }}>Resume Continuous Review</Button>
-        <Button disabled={busy} onClick={() => { void end(); }}>End Session</Button></> :
-        <Button disabled={busy || !ready || !ordered.anchors.length} onClick={() => { void load(false); }}>Start Continuous Review</Button>}
+      <FormField label="回看顺序"><Select value={sort} onChange={event => setSort(event.target.value as RangeSort)}><option value="newest">从新到旧</option><option value="oldest">从旧到新</option></Select></FormField>
+      {cursor ? <><Button disabled={busy} onClick={() => { void load(true); }}>继续上次回看</Button>
+        <Button disabled={busy} onClick={() => { void end(); }}>结束回看</Button></> :
+        <Button disabled={busy || !ready || !ordered.anchors.length} onClick={() => { void load(false); }}>开始连续回看</Button>}
       {ordered.total > ordered.anchors.length && <small>First {ordered.anchors.length} of {ordered.total} items in this order.</small>}
     </ActionGroup>}
     {fallback && <section ref={fallbackFocus} tabIndex={-1} aria-label="Original Review Item">

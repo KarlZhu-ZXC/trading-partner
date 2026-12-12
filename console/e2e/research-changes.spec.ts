@@ -155,11 +155,11 @@ test("Research review opens the exact historical Observation and returns after r
   await panel.getByRole("button", { name: "Next Changes" }).click();
   await panel.getByRole("button", { name: /Demand note changed/ }).click();
   await panel.getByRole("link", { name: "Review This Change" }).click();
-  await expect(page.getByRole("region", { name: "Selected Note" }).getByRole("heading", { name: "Historical Synthetic Note" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Selected Note" })).toContainText("v2");
+  await expect(page.getByRole("region", { name: "当前笔记" }).getByRole("heading", { name: "Historical Synthetic Note" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "当前笔记" })).toContainText("v2");
   await expect(page.getByText("Latest revision three", { exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("region", { name: "Selected Note" }).getByRole("heading", { name: "Historical Synthetic Note" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "当前笔记" }).getByRole("heading", { name: "Historical Synthetic Note" })).toBeVisible();
   await page.getByRole("link", { name: "Return to Research Changes" }).click();
   await expect(panel.getByText("Demand weakening", { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("changes_offset")).toBe("25");

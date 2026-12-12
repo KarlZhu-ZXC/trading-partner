@@ -85,6 +85,18 @@ async def test_union_deduplicates_and_reconciles_then_noops():
 
 
 @pytest.mark.asyncio
+async def test_omitted_zero_quantity_row_allows_reconciliation():
+    w = Watchlist("equity:US:CLOSED")
+    warning = "MOOMOO_ZERO_QUANTITY_POSITION_OMITTED"
+    moomoo = account("a", "equity:US:HELD", warnings=(warning,))
+    moomoo.provider = VendorId.MOOMOO
+    facts = portfolio(moomoo, warnings=(warning,))
+
+    assert await run(w, facts, {("moomoo", "a")}) == ()
+    assert set(w.items) == {"equity:US:HELD"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "warning", ["SCHWAB_READ_FAILED", "MOOMOO_NO_ACCOUNTS", "NEW_UNKNOWN_WARNING"]
 )

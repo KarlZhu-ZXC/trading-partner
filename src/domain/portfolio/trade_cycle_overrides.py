@@ -144,6 +144,15 @@ class TradeCycleOverrideProjection:
     impacts: tuple[TradeCycleOverrideImpact, ...]
 
     @property
+    def recompute_cycle_ids(self) -> set[str]:
+        """Neither side of a manual change can reuse an invalidated result."""
+        return {
+            ref
+            for impact in self.impacts if impact.recompute_required
+            for ref in (*impact.source_cycle_ids, *impact.result_cycle_ids)
+        }
+
+    @property
     def original_projection(self) -> TradeCycleProjection:
         """Compatibility spelling emphasizing that algorithm facts are retained."""
 

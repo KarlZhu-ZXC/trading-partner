@@ -18,6 +18,7 @@ from infrastructure.persistence.repositories._mapping import (
     dt_opt_from_db,
     dt_opt_to_db,
     dt_to_db,
+    ordered_times_to_db,
 )
 from infrastructure.persistence.repositories._research_memory_validation import (
     require_evidence_ids_linked_and_visible,
@@ -66,14 +67,15 @@ def _to_row(
     idempotency_key: str,
     idempotency_payload_sha256: str,
 ) -> DecisionRecordRow:
+    decided_at, recorded_at = ordered_times_to_db(decision.decided_at, decision.recorded_at)
     return DecisionRecordRow(
         decision_id=decision.decision_id,
         subject_id=decision.subject_id,
         decision_type=decision.decision_type.value,
         title=decision.title,
         rationale=decision.rationale,
-        decided_at=dt_to_db(decision.decided_at),
-        recorded_at=dt_to_db(decision.recorded_at),
+        decided_at=decided_at,
+        recorded_at=recorded_at,
         decided_by=decision.decided_by,
         confirmation_mode=decision.confirmation_mode.value,
         primary_instrument_id=decision.primary_instrument_id,

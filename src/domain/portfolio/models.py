@@ -29,6 +29,7 @@ FROZEN_PORTFOLIO_MODEL_NAMES: tuple[str, ...] = (
     "AccountSnapshot",
     "PortfolioSnapshot",
 )
+UNVERIFIED_FUNDS_CURRENCY = "MOOMOO_FUNDS_REPORT_CURRENCY_UNVERIFIED"
 
 
 @lru_cache(maxsize=256)
@@ -94,6 +95,16 @@ class AccountPosition:
             raise DataContractError("market_price requires market_price_at")
         _text(self.currency, "currency", 16)
 
+    def reported_value_at(self, as_of: datetime) -> Decimal | None:
+        """Respect the account valuation cutoff even if the broker reply arrived later."""
+        if self.market_price_at is not None and self.market_price_at > as_of:
+            return None
+        if self.side is AccountPositionSide.LONG and (
+            self.market_value is not None and self.market_value < 0
+        ):
+            return None
+        return self.market_value
+
 
 @dataclass(frozen=True, slots=True)
 class AccountOpenOrder:
@@ -140,6 +151,18 @@ class AccountOpenOrder:
         if self.filled_quantity_reported or self.filled_quantity > 0:
             return self.filled_quantity
         return None
+
+
+def distinct_open_orders(
+    orders: tuple[AccountOpenOrder, ...],
+) -> tuple[tuple[AccountOpenOrder, ...], frozenset[str]]:
+    """Return one consistent observation per broker order within this account snapshot."""
+    by_id: dict[str, AccountOpenOrder] = {}
+    conflicts = set()
+    for order in orders:
+        if by_id.setdefault(order.provider_order_id, order) != order:
+            conflicts.add(order.provider_order_id)
+    return tuple(by_id[key] for key in sorted(by_id) if key not in conflicts), frozenset(conflicts)
 
 
 SCHWAB_BANK_SWEEP_MAPPING_VERSION = "schwab_bank_sweep_v1"
@@ -632,6 +655,22 @@ class AccountSnapshot:
         ):
             raise DataContractError("funds_details must contain normalized account funds")
         _warnings(self.warning_codes)
+
+    @property
+    def native_net_assets(self) -> Decimal | None:
+        """NAV that can be used in arithmetic denominated in the account's base currency."""
+        return None if UNVERIFIED_FUNDS_CURRENCY in self.warning_codes else self.net_assets
+
+    @property
+    def native_book_cash(self) -> Decimal | None:
+        if UNVERIFIED_FUNDS_CURRENCY not in self.warning_codes:
+            return self.cash
+        if self.funds_details is None:
+            return None
+        return next(
+            (row.cash for row in self.funds_details.native_cash
+             if row.currency == self.base_currency.upper()), None,
+        )
 
     @property
     def valuation_uses_fetch_time(self) -> bool:

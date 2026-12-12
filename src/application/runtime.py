@@ -12,6 +12,7 @@ from application.ports.telemetry import NOOP_TELEMETRY, Telemetry
 from application.services.a_share_tool_coordinator import AShareToolCoordinator
 from application.services.account_transaction_coordinator import AccountTransactionCoordinator
 from application.services.activity_annotation_service import ActivityAnnotationService
+from application.services.activity_review_service import ActivityReviewService
 from application.services.association_suggestion_service import AssociationSuggestionService
 from application.services.attention_query_service import AttentionQueryService
 from application.services.behavior_review_service import BehaviorReviewService
@@ -47,6 +48,7 @@ from application.services.note_position_preview_service import NotePositionPrevi
 from application.services.note_relative_strength_service import NoteRelativeStrengthService
 from application.services.plan_workflow_query_service import PlanWorkflowQueryService
 from application.services.portfolio_budget_service import PortfolioBudgetService
+from application.services.portfolio_diagnostics import PortfolioDiagnostics
 from application.services.portfolio_opportunity_service import PortfolioOpportunityService
 from application.services.portfolio_tool_coordinator import PortfolioToolCoordinator
 from application.services.position_sleeve_service import PositionSleeveService
@@ -79,6 +81,7 @@ from application.services.valuation_service import ValuationService
 from application.services.view_review_service import ViewReviewService
 from application.services.watchlist_hub_service import WatchlistHubService
 from application.services.weekly_review_service import WeeklyReviewService
+from application.services.workspace_service import WorkspaceService
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +130,8 @@ class ApplicationServices:
     external_note_reviews: ExternalNoteReviewService
     external_note_review_drafts: ExternalNoteReviewDraftService
     view_reviews: ViewReviewService
+    workspace: WorkspaceService
+    activity_review: ActivityReviewService
     note_desk: NoteDeskService
     note_position_preview: NotePositionPreviewService
     note_relative_strength: NoteRelativeStrengthService
@@ -145,6 +150,7 @@ class ApplicationServices:
     valuation: ValuationService
     chart_drawings: ChartDrawingService
     reference_returns: ReferenceReturnService
+    portfolio_diagnostics: PortfolioDiagnostics
     portfolio_budget: PortfolioBudgetService
     held_position_risk: HeldPositionRiskService
     theme_memberships: ThemeMembershipService
@@ -168,10 +174,13 @@ class RuntimeContext:
 class ReviewWorkspace:
     """Application services sharing the durable Console review context."""
 
+    workspace: WorkspaceService
+    activity_review: ActivityReviewService
     note_desk: NoteDeskService
     note_position_preview: NotePositionPreviewService
     note_relative_strength: NoteRelativeStrengthService
     reference_returns: ReferenceReturnService
+    portfolio_diagnostics: PortfolioDiagnostics
     portfolio_budget: PortfolioBudgetService
     held_position_risk: HeldPositionRiskService
     theme_memberships: ThemeMembershipService

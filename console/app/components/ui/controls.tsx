@@ -44,15 +44,15 @@ export function Textarea({ className = "", appearance = "default", ...props }: C
 export function FilterBar({ className = "", children, ...props }: ComponentProps<"section">) {
   return <section {...props} className={`${controlStyles.filterBar} ${className}`}>{children}</section>;
 }
-export function DateRange({ start, end, onStartChange, onEndChange, invalid = false }: { start: string; end: string; onStartChange: (value: string) => void; onEndChange: (value: string) => void; invalid?: boolean }) {
-  return <><label className={controlStyles.field}><span><b className="required-mark" aria-hidden="true">*</b>Start Date</span><Input type="date" required value={start} aria-invalid={invalid} onChange={(e) => onStartChange(e.target.value)} /></label><label className={controlStyles.field}><span><b className="required-mark" aria-hidden="true">*</b>End Date</span><Input type="date" required value={end} aria-invalid={invalid} onChange={(e) => onEndChange(e.target.value)} /></label></>;
+export function DateRange({ startLabel = "Start Date", endLabel = "End Date", start, end, onStartChange, onEndChange, invalid = false }: { startLabel?: string; endLabel?: string; start: string; end: string; onStartChange: (value: string) => void; onEndChange: (value: string) => void; invalid?: boolean }) {
+  return <><label className={controlStyles.field}><span><b className="required-mark" aria-hidden="true">*</b>{startLabel}</span><Input type="date" required value={start} aria-invalid={invalid} onChange={(e) => onStartChange(e.target.value)} /></label><label className={controlStyles.field}><span><b className="required-mark" aria-hidden="true">*</b>{endLabel}</span><Input type="date" required value={end} aria-invalid={invalid} onChange={(e) => onEndChange(e.target.value)} /></label></>;
 }
 export function SelectableRow({ selected, className = "", type = "button", ...props }: ComponentProps<"button"> & { selected?: boolean }) {
   return <button {...props} type={type} className={`${controlStyles.row} ${selected ? controlStyles.selected : ""} ${className}`} />;
 }
 /** Full-surface reader trigger. Expanded content remains a sibling, never nested controls. */
-export function CardTrigger({ children, className = "", type = "button", ...props }: ComponentProps<"button">) {
-  return <button {...props} type={type} className={`${controlStyles.cardTrigger} ${className}`}>
+export function CardTrigger({ children, className = "", type = "button", readingRow = false, ...props }: ComponentProps<"button"> & { readingRow?: boolean }) {
+  return <button {...props} type={type} className={`${controlStyles.cardTrigger} ${readingRow ? controlStyles.readingRow : ""} ${className}`}>
     <span className={controlStyles.cardTriggerContent}>{children}</span>
     {props["aria-expanded"] != null ? <ChevronDown className={controlStyles.cardChevron} aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
   </button>;

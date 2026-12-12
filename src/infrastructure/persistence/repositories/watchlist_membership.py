@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from domain.common.errors import WatchlistMembershipNotFound
 from domain.watchlist.enums import WatchlistSource
 from domain.watchlist.models import WatchlistMembership
-from infrastructure.persistence.orm import WatchlistMembershipRow
+from infrastructure.persistence.orm import WatchlistGroupRow, WatchlistMembershipRow
 from infrastructure.persistence.repositories._mapping import (
     bool_from_db,
     bool_to_db,
@@ -109,6 +109,22 @@ class SqlAlchemyWatchlistMembershipRepository:
         if not include_inactive:
             stmt = stmt.where(WatchlistMembershipRow.active == 1)
         return int(self._session.scalar(stmt) or 0)
+
+    def active_provider_codes(self, *, source: WatchlistSource) -> tuple[str, ...]:
+        membership, group = WatchlistMembershipRow, WatchlistGroupRow
+        statement = (
+            select(membership.provider_code)
+            .join(group, group.group_id == membership.group_id)
+            .where(
+                membership.source == source.value,
+                group.source == source.value,
+                membership.active == 1,
+                group.active == 1,
+            )
+            .distinct()
+            .order_by(membership.provider_code)
+        )
+        return tuple(self._session.scalars(statement))
 
     def upsert(self, membership: WatchlistMembership) -> WatchlistMembership:
         row = self._session.get(

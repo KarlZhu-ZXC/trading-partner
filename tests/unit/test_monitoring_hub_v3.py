@@ -648,6 +648,22 @@ async def test_monitor_scoped_latest_run_is_partial_when_fact_was_not_evaluated(
     assert latest is not None
     assert latest.status is MonitorRunStatus.PARTIAL
     assert latest.observations[0].state is MonitorRuleStateValue.NOT_EVALUATED
+    # A healthy first sample for an edited rule is not a recovery of v1's outage.
+    next_monitor = replace(
+        monitor, version=2, created_at=evaluation_time, idempotency_key="edited-price-rule",
+    )
+    repository.append_version(next_monitor)
+    fresh = _quote()
+    assert fresh.data is not None
+    fresh_data = fresh.data.model_copy(
+        update={"quote_at": evaluation_time, "last": Decimal("5000")},
+    )
+    market.get_market_snapshot.return_value = fresh.model_copy(update={"data": fresh_data})
+    first_v2 = await evaluator.evaluate(MonitorEvaluateInput(monitor_ids=(monitor.monitor_id,)))
+    assert first_v2.observations[0].state is MonitorRuleStateValue.QUIET
+    assert all(entry.source_id != first_v2.run_id for entry in repository.list_due(
+        MonitorNotificationChannel.TELEGRAM, evaluation_time, 20,
+    ))
     engine.dispose()
 
 

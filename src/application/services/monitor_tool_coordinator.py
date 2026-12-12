@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 
 from application.dto.monitoring import (
     MonitorArchiveInput,
@@ -28,11 +27,10 @@ from application.dto.tool_envelope import SourceReference, ToolEnvelope, Warning
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import exception_envelope
+from application.services._router_envelope_support import ToolResponses
 from application.services.monitor_evaluation_service import MonitorEvaluationService
 from application.services.monitor_service import MonitorService
 from domain.common.enums import Freshness, SourceRole
-from domain.common.ids import EntityIdPrefix
 
 
 class MonitorToolCoordinator:
@@ -47,8 +45,7 @@ class MonitorToolCoordinator:
         self._service = service
         self._evaluator = evaluator
         self._clock = clock
-        self._ids = id_generator
-        self._redactor = redactor
+        self._responses = ToolResponses(clock, id_generator, redactor)
 
     def create(self, request: MonitorCreateInput) -> ToolEnvelope[MonitorDetailDTO]:
         return self._database_call(lambda: self._service.create(request))
@@ -82,8 +79,7 @@ class MonitorToolCoordinator:
         )
 
     async def evaluate(self, request: MonitorEvaluateInput) -> ToolEnvelope[MonitorRunDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = request.as_of or self._clock.now()
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             value = await self._evaluator.evaluate(request)
             warnings = tuple(
@@ -120,11 +116,10 @@ class MonitorToolCoordinator:
                 ),
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     def _database_call[T](self, call: Callable[[], T]) -> ToolEnvelope[T]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        now = self._clock.now()
+        request_id, now = self._responses.begin()
         try:
             return ToolEnvelope.success(
                 request_id=request_id,
@@ -142,15 +137,4 @@ class MonitorToolCoordinator:
                 data=call(),
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, now, exc)
-
-    def _failure[T](
-        self, request_id: str, as_of: datetime, exc: BaseException
-    ) -> ToolEnvelope[T]:
-        return exception_envelope(
-            request_id=request_id,
-            as_of=as_of,
-            exc=exc,
-            clock=self._clock,
-            redactor=self._redactor,
-        )
+            return self._responses.failure(request_id, now, exc)

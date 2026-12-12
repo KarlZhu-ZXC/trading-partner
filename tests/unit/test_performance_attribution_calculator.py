@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from application.dto.performance_attribution import AccountPerformanceDTO
 from application.services.performance_attribution_calculator import (
     PerformanceAttributionCalculator,
 )
@@ -298,3 +299,178 @@ def test_fifo_checkpoint_preserves_later_sales_and_covers_older_corporate_action
     assert instrument.activity_ids == ("sell_1",)
     assert "ENDING_POSITION_MISMATCH" not in instrument.warning_codes
     assert "CORPORATE_ACTION_LOT_EFFECT_UNSUPPORTED" not in result.warning_codes
+
+
+@pytest.mark.parametrize("method", list(CostBasisMethod))
+def test_unpriced_dividend_withholds_total_without_erasing_verified_trading_pnl(method):
+    buy = _trade(
+        "buy", side=AccountTransactionSide.BUY, quantity="1", price="100", fees="0",
+        occurred_at=START,
+    )
+    dividend = replace(
+        buy, provider_transaction_id="div", kind=AccountTransactionKind.DIVIDEND,
+        side=None, quantity=None, price=None, occurred_at=NOW, cash_amount=None,
+    )
+    saved = _snapshot(side=AccountPositionSide.LONG, quantity="1", market_price="115")
+    saved = replace(saved, positions=(replace(saved.positions[0], realized_pnl=Decimal(0)),))
+    account = PerformanceAttributionCalculator().calculate_account(
+        account_ref=buy.account_ref, provider=buy.provider, currency="USD",
+        transactions=(buy, dividend), snapshot=saved, start=START, end=NOW,
+        method=method, opening_history_verified=True,
+    )
+    item = account.instruments[0]
+    assert item.net_trading_pnl is not None
+    assert item.dividend_income is None and item.total_pnl is None
+    assert "DIVIDEND_ACTIVITY_AMOUNT_UNAVAILABLE" in account.warning_codes
+    wire = AccountPerformanceDTO.from_domain(account).model_dump(mode="json")
+    assert wire["dividends"] is None and wire["interest"] == "0"
+
+
+def test_future_price_cannot_be_recovered_from_the_same_snapshots_market_value():
+    buy = _trade(
+        "buy", side=AccountTransactionSide.BUY, quantity="1", price="100", fees="0",
+        occurred_at=START,
+    )
+    saved = _snapshot(
+        side=AccountPositionSide.LONG, quantity="1", market_price="115", market_value="115",
+    )
+    future = replace(saved.positions[0], market_price_at=NOW + timedelta(microseconds=1))
+    account = PerformanceAttributionCalculator().calculate_account(
+        account_ref=buy.account_ref, provider=buy.provider, currency="USD",
+        transactions=(buy,), snapshot=replace(saved, positions=(future,)), start=START, end=NOW,
+        method=CostBasisMethod.FIFO, opening_history_verified=True,
+    )
+    assert account.unrealized_pnl_before_fees is None
+    assert "TIMESTAMPED_VALUATION_UNAVAILABLE" in account.warning_codes
+
+
+@pytest.mark.parametrize("method", list(CostBasisMethod))
+def test_cash_charges_count_once_and_unknown_interest_remains_unknown(method):
+    fee = replace(
+        _trade("fee", side=AccountTransactionSide.BUY, quantity="1", price="1",
+               fees="2", occurred_at=START),
+        kind=AccountTransactionKind.FEE, side=None, quantity=None, price=None,
+        cash_amount=Decimal("-2"),
+    )
+    interest = replace(
+        fee, provider_transaction_id="interest", kind=AccountTransactionKind.INTEREST,
+        cash_amount=None, fees=None,
+    )
+    result = PerformanceAttributionCalculator().calculate_account(
+        account_ref=fee.account_ref, provider=fee.provider, currency="USD",
+        transactions=(fee, interest), snapshot=None, start=START, end=NOW,
+        method=method, opening_history_verified=True,
+    )
+    assert result.known_fees == 2 and result.fees_complete
+    assert result.interest is None and result.dividends == 0
+    assert "INTEREST_ACTIVITY_AMOUNT_UNAVAILABLE" in result.warning_codes
+
+
+def test_unpriced_lot_keeps_units_and_only_suppresses_dependent_metrics():
+    buy = replace(_trade(
+        "unpriced", side=AccountTransactionSide.BUY, quantity="2", price="1", fees="0",
+        occurred_at=START,
+    ), price=None)
+    sale = replace(buy, provider_transaction_id="reduce", side=AccountTransactionSide.SELL,
+                   quantity=Decimal(1), price=Decimal("112"), occurred_at=START + timedelta(days=1))
+    next_buy = replace(buy, provider_transaction_id="known", quantity=Decimal(1),
+                       price=Decimal("90"), occurred_at=START + timedelta(days=2))
+
+    def inspect(*records):
+        report = PerformanceAttributionCalculator().calculate_account(
+            account_ref=buy.account_ref, provider=buy.provider, currency=buy.currency,
+            transactions=records, snapshot=None, start=START, end=NOW,
+            method=CostBasisMethod.FIFO, opening_history_verified=True,
+        )
+        return AccountPerformanceDTO.from_domain(report).instruments[0]
+
+    opened = inspect(buy)
+    assert opened.ending_quantity == 2 and opened.open_cost_basis is None
+    assert opened.net_trading_pnl is None
+    partial = inspect(buy, sale)
+    assert partial.ending_quantity == partial.matched_quantity == 1
+    assert partial.realized_pnl_before_fees is partial.realized_pnl_after_fees is None
+    assert partial.fees_complete and "TRANSACTION_FEES_UNAVAILABLE" not in partial.warning_codes
+    closed = inspect(buy, replace(sale, quantity=Decimal(2)))
+    assert closed.ending_quantity == closed.open_cost_basis == 0
+    assert closed.total_pnl is None
+    reopened = inspect(buy, replace(sale, quantity=Decimal(2)), next_buy)
+    assert reopened.ending_quantity == 1 and reopened.open_cost_basis == 90
+    assert reopened.realized_pnl_before_fees is None
+    unpriced_exit = inspect(replace(buy, price=Decimal(50)), replace(sale, price=None))
+    assert unpriced_exit.ending_quantity == 1 and unpriced_exit.open_cost_basis == 50
+    assert unpriced_exit.realized_pnl_before_fees is None
+
+
+@pytest.mark.parametrize("average", [None, Decimal(0), Decimal("2.50")])
+def test_reported_basis_distinguishes_unknown_from_zero(average):
+    book = _snapshot(side=AccountPositionSide.LONG, quantity="3", market_price="5")
+    position = replace(book.positions[0], average_cost=average)
+    result = PerformanceAttributionCalculator().calculate_account(
+        account_ref=book.account_ref, provider=book.provider, currency="USD", transactions=(),
+        snapshot=replace(book, positions=(position,)), start=START, end=NOW,
+        method=CostBasisMethod.BROKER_REPORTED, opening_history_verified=False,
+    )
+    item = AccountPerformanceDTO.from_domain(result).instruments[0]
+    assert item.open_cost_basis == (average * 3 if average is not None else None)
+    assert ("OPEN_COST_BASIS_UNAVAILABLE" in item.warning_codes) == (average is None)
+
+
+def test_complete_fifo_exit_charges_the_same_whole_fee_as_the_cycle():
+    from application.services.trade_cycle_calculator import TradeCycleCalculator
+    from domain.portfolio.enums import AccountActivityCoverageStatus
+
+    buy = _trade("open", side=AccountTransactionSide.BUY, quantity="3", price="100",
+                 fees="0.04", occurred_at=START)
+    trades = (buy, *(
+        replace(buy, provider_transaction_id=f"sale-{i}", quantity=Decimal(1),
+                side=AccountTransactionSide.SELL, fees=Decimal(0),
+                occurred_at=START + timedelta(minutes=i + 1))
+        for i in range(3)
+    ))
+    cycle, = TradeCycleCalculator().calculate(
+        transactions=trades, as_of=NOW, coverage_status=AccountActivityCoverageStatus.COMPLETE,
+    ).cycles
+    result = PerformanceAttributionCalculator().calculate_account(
+        account_ref=buy.account_ref, provider=buy.provider, currency="USD", transactions=trades,
+        snapshot=None, start=START, end=NOW, method=CostBasisMethod.FIFO,
+        opening_history_verified=True,
+    )
+    assert result.realized_pnl_after_fees == cycle.net_realized_pnl == Decimal("-0.04")
+
+
+def test_historical_projection_ignores_late_observations_and_unrelated_accounts():
+    saved = _snapshot(side=AccountPositionSide.LONG, quantity="1", market_price="5")
+    future = NOW + timedelta(microseconds=1)
+    calc = PerformanceAttributionCalculator()
+    result = calc.calculate(
+        transactions=(), snapshots=(saved, replace(saved, fetched_at=future)), coverage=(),
+        start=START, end=NOW, observed_by=NOW, method=CostBasisMethod.BROKER_REPORTED,
+    )
+    assert result.accounts[0].snapshot_id == saved.snapshot_id
+    for other in (replace(saved, account_ref="another"), replace(saved, account_as_of=future,
+                                                                 fetched_at=future)):
+        account = calc.calculate_account(
+            account_ref=saved.account_ref, provider=saved.provider, currency="USD",
+            transactions=(), snapshot=other, start=START, end=NOW,
+            method=CostBasisMethod.BROKER_REPORTED, opening_history_verified=False,
+        )
+        assert account.snapshot_id is None and not account.instruments
+
+
+@pytest.mark.parametrize("side", [AccountPositionSide.LONG, AccountPositionSide.SHORT])
+def test_fifo_preserves_small_price_difference_before_extending_by_quantity(side):
+    long = side is AccountPositionSide.LONG
+    price = "1234567890.123456789012345678"
+    mark = "1234567890.123456789012345679"
+    qty = "112"
+    trade = _trade(
+        "precision", side=AccountTransactionSide.BUY if long else AccountTransactionSide.SELL,
+        quantity=qty, price=price, fees="0", occurred_at=START,
+    )
+    result = PerformanceAttributionCalculator().calculate_account(
+        account_ref=trade.account_ref, provider=trade.provider, currency="USD",
+        transactions=(trade,), snapshot=_snapshot(side=side, quantity=qty, market_price=mark),
+        start=START, end=NOW, method=CostBasisMethod.FIFO, opening_history_verified=True,
+    )
+    assert result.unrealized_pnl_before_fees == Decimal("112e-18") * (1 if long else -1)

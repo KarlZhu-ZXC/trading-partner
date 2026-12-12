@@ -128,36 +128,36 @@ test("continuous review freezes exact membership, restores range and position, a
   result.state.detail = anchor => ({ ...processDetail(anchor), note: { note_revision_id: anchor.note_revision_id, title: String(anchor.note_revision_id), version: 1, coverage: "FULL", observed_at: AT },
     decisions: [], activities: [], reviews: [] });
   const session = page.getByRole("region", { name: "Continuous Review", exact: true });
-  await page.getByLabel("Search Notes").fill("process note");
-  await session.getByLabel("Review Order").selectOption("oldest");
-  await session.getByRole("button", { name: "Start Continuous Review" }).click();
-  await expect(session).toContainText("Item 1 of 2");
-  await session.getByRole("button", { name: "Next Item" }).focus(); await page.keyboard.press("Enter");
-  await expect(session).toContainText("Item 2 of 2");
+  await page.getByLabel("搜索笔记").fill("process note");
+  await session.getByLabel("回看顺序").selectOption("oldest");
+  await session.getByRole("button", { name: "开始连续回看" }).click();
+  await expect(session).toContainText("第 1 / 2 项");
+  await session.getByRole("button", { name: "下一项" }).focus(); await page.keyboard.press("Enter");
+  await expect(session).toContainText("第 2 / 2 项");
   await expect.poll(() => result.processReads.at(-1)).toEqual(noteAnchor(OTHER));
   result.state.notes.push(note("external_note_revision_process_third"));
-  await session.getByRole("button", { name: "Check Saved List" }).click();
-  await expect(session).toContainText("The current list has changed");
-  await expect(session.getByRole("button", { name: "Next Item" })).toBeDisabled();
+  await session.getByRole("button", { name: "核对已存列表" }).click();
+  await expect(session).toContainText("当前列表已变化");
+  await expect(session.getByRole("button", { name: "下一项" })).toBeDisabled();
   const browserState = await page.evaluate(() => JSON.stringify(sessionStorage));
   expect(browserState).not.toMatch(/process note|external_note_revision|synthetic-a|private passage/u);
   await page.reload();
-  await session.getByRole("button", { name: "Resume Continuous Review" }).click();
-  await expect(session).toContainText("Item 2 of 2"); await expect(page.getByLabel("Search Notes")).toHaveValue("process note");
-  await session.getByRole("button", { name: "Return to List" }).click();
+  await session.getByRole("button", { name: "继续上次回看" }).click();
+  await expect(session).toContainText("第 2 / 2 项"); await expect(page.getByLabel("搜索笔记")).toHaveValue("process note");
+  await session.getByRole("button", { name: "返回列表" }).click();
   await expect(page.getByRole("option", { name: /Second process note/ }).first()).toBeFocused();
-  await expect(session.getByLabel("Review Order")).toHaveValue("oldest");
-  await session.getByRole("button", { name: "Resume Continuous Review" }).click();
-  await expect(session).toContainText("Item 2 of 2");
+  await expect(session.getByLabel("回看顺序")).toHaveValue("oldest");
+  await session.getByRole("button", { name: "继续上次回看" }).click();
+  await expect(session).toContainText("第 2 / 2 项");
   const newer = "external_note_revision_process_two_v2";
   result.state.notes[1] = {
     identity: { ...note(OTHER).identity, title: "Second process note updated" },
     revision: { ...note(OTHER).revision, note_revision_id: newer, version: 2 },
     interpretation: null, review: null,
   };
-  await session.getByRole("button", { name: "Check Saved List" }).click();
+  await session.getByRole("button", { name: "核对已存列表" }).click();
   await expect(page.getByRole("option", { name: /Second process note updated/ })).toBeVisible();
-  await session.getByRole("button", { name: "Return to List" }).click();
+  await session.getByRole("button", { name: "返回列表" }).click();
   const original = session.getByRole("region", { name: "Original Review Item" });
   await expect(original).toBeFocused();
   await expect(original).toContainText("The original note revision is outside the current list.");
@@ -166,9 +166,9 @@ test("continuous review freezes exact membership, restores range and position, a
   await expect.poll(() => result.processReads.slice(readsBeforeReopen)).toEqual([noteAnchor(OTHER)]);
   const [id] = result.ranges.keys();
   result.ranges.delete(id);
-  await session.getByRole("button", { name: "Resume Continuous Review" }).click();
+  await session.getByRole("button", { name: "继续上次回看" }).click();
   await expect(session).toContainText("This reading session expired");
-  await expect(session.getByRole("button", { name: "Start Continuous Review" })).toBeVisible();
+  await expect(session.getByRole("button", { name: "开始连续回看" })).toBeVisible();
   expect(result.navigation.filter(path => path.endsWith("/sessions"))).toHaveLength(1);
   expect(result.contentReads).toEqual([]); expect(result.writes).toEqual([]);
 });
@@ -377,7 +377,7 @@ test("Investment Process reads a summary-only revision's saved text on demand", 
   const note = detail.getByRole("region", { name: "Cached Original Note" });
   await expect(note).toContainText("First saved passage");
   await expect(note).toContainText("完整及作者归属尚未核验");
-  await note.getByRole("button", { name: "Continue This Section" }).click();
+  await note.getByRole("button", { name: "继续阅读本段" }).click();
   await expect(note).toContainText("Continued saved passage");
   await expect(detail.getByText("Saved Conclusions & Position Assumptions")).toHaveCount(0);
   expect(offsets).toEqual(["0", "20"]);
@@ -720,7 +720,7 @@ test("primary Notes offers keyboard access at narrow width without requiring a f
   const result = await setup(page, "/");
   result.state.detail = anchor => ({ ...processDetail(anchor), decisions: [], activities: [], reviews: [] });
   expect(result.contentReads).toEqual([]);
-  await page.getByRole("button", { name: /^Open Note ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect.poll(() => result.contentReads).toEqual([NOTE]);
   await page.getByRole("button", { name: "View Investment Process", exact: true }).focus();
   await page.keyboard.press("Enter");
@@ -965,7 +965,7 @@ test("the original note reader verifies the Decision cutoff on each passage", as
   expect(reads).toBe(0);
   await detail.getByRole("button", { name: "Read Original Private Note" }).click();
   await expect(detail.getByText("Original passage bound to the Decision")).toHaveCount(0);
-  await detail.getByRole("button", { name: "Retry Original Passage" }).click();
+  await detail.getByRole("button", { name: "重试读取原文" }).click();
   await expect(detail.getByText("Original passage bound to the Decision")).toBeVisible();
   expect(reads).toBe(2);
   expect(writes).toEqual([]);
@@ -1003,9 +1003,10 @@ test("saved chart uses the selected archive, exact price basis and read-only day
   await detail.getByRole("button", { name: "Read Saved Charts" }).click();
   await detail.getByRole("button", { name: "Next 10", exact: true }).click();
   await detail.getByRole("button", { name: /Open 1d Chart/ }).click();
-  await expect(detail.getByRole("img", { name: /candlestick chart with 2 bars/ })).toBeVisible();
+  await expect(detail.getByRole("img", { name: /交互价格图，共 2 根 K 线/ })).toBeVisible();
   await expect(detail).toContainText("Saved archive provider"); await expect(detail).toContainText("synthetic_split_adjusted");
-  await expect(detail).toContainText("Trading day 2026-10-02"); await expect(detail.getByRole("button", { name: "Draw", exact: true })).toHaveCount(0);
+  await expect(detail).toContainText("Trading day 2026-10-02"); await expect(detail.getByRole("button", { name: "画线", exact: true })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "开始绘制", exact: true })).toHaveCount(0);
   expect(calls.map(q => [q.window, q.library, q.offset, q.journal_id])).toEqual([
     ["followup", "instrument", 0, null], ["followup", "instrument", 10, null],
     ["followup", "instrument", 10, receipt.journal_id],
@@ -1015,13 +1016,13 @@ test("saved chart uses the selected archive, exact price basis and read-only day
   await expect(archiveRow).toBeFocused();
   expect(calls).toHaveLength(3);
   await archiveRow.press("Enter");
-  await expect(detail.getByRole("img", { name: /candlestick chart with 2 bars/ })).toBeVisible();
+  await expect(detail.getByRole("img", { name: /交互价格图，共 2 根 K 线/ })).toBeVisible();
   await detail.getByLabel("Chart Instrument").selectOption(observed);
   await expect(detail.getByRole("img")).toHaveCount(0);
   expect(calls).toHaveLength(4);
   await detail.getByRole("button", { name: "Read Saved Charts" }).click();
   await detail.getByRole("button", { name: /Open 1d Chart/ }).click();
-  await expect(detail.getByRole("img", { name: /candlestick chart with 1 bars/ })).toBeVisible();
+  await expect(detail.getByRole("img", { name: /交互价格图，共 1 根 K 线/ })).toBeVisible();
   await expect(detail).toContainText(`The price scale belongs to ${observed}.`);
   await expect(detail.getByText(/BUY ·.*101\.125 USD · Different instrument\./).first()).toBeVisible();
   await expect(detail.getByText(/Trading day 2026-10-02/)).toHaveCount(0);
@@ -1100,7 +1101,7 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
       timeline: envelope({ items: [] }), retro: envelope({ runs: [] }),
     } });
   });
-  await page.getByRole("tab", { name: "Behavior", exact: true }).click();
+  await page.getByRole("tab", { name: "交易行为", exact: true }).click();
   const panel = page.getByRole("region", { name: "Behavior Questions" });
   await panel.getByLabel("Review Question").selectOption({ label: "How did this method perform?" });
   await panel.getByText("Method and Horizon Filters", { exact: true }).click();
@@ -1214,14 +1215,14 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
   expect(cohortReads).toHaveLength(5);
   expect(cohortReads[0]).toMatchObject({ strategy_code: "sample", strategy_version: "2", horizon: "swing", account_refs: [], end: NOW });
   expect(cohortReads.every(request => JSON.stringify(request) === JSON.stringify(cohortReads[0]))).toBe(true);
-  await page.getByRole("tab", { name: "Trade Cycles", exact: true }).click();
-  await page.getByRole("tab", { name: "Behavior", exact: true }).click();
+  await page.getByRole("tab", { name: "交易周期", exact: true }).click();
+  await page.getByRole("tab", { name: "交易行为", exact: true }).click();
   await expect(panel.getByLabel("Review Question")).toHaveValue("Did I revisit my NO_ACTION decisions?");
   await expect(panel.getByLabel("Sample Membership")).toHaveValue("related");
   await expect(panel.getByLabel("Source Sample")).toHaveValue(cycleId);
   await page.getByRole("button", { name: "Open Journal Page Actions" }).click();
   const readsBeforeRefresh = cohortReads.length;
-  await page.getByRole("menuitem", { name: /^Refresh/ }).click();
+  await page.getByRole("menuitem", { name: /^刷新/ }).click();
   await expect.poll(() => cohortReads.length).toBeGreaterThan(readsBeforeRefresh);
   await expect(panel.getByLabel("Source Sample")).toHaveValue(cycleId);
   await expect(panel).toContainText("18.125 USD");
@@ -1395,3 +1396,47 @@ test("a Decision reads its original Playbook version at the recorded Decision cu
   expect(reads).toBe(2);
   expect(result.writes).toEqual([]);
 });
+
+test("a late-page fill opens on its own account beside its original decision, note and plan", async ({ page }) => {
+  const result = await setup(page, "/decision-workbench#cycles");
+  result.state.detail = anchor => {
+    const basis = processDetail(anchor);
+    const activities = basis.activities as { identity: Row; transaction: Row; annotation: Row }[];
+    const others = Array.from({ length: 7 }, (_, i) => ({ ...activities[0],
+      identity: activityAnchor("synthetic-a", "other-" + i), transaction: tx("synthetic-a", "other-" + i),
+    }));
+    return { ...basis, activities: [...others, activities.at(-1)] };
+  };
+  const path = page.getByRole("region", { name: "Cycle Activity Path" });
+  await path.getByRole("button", { name: "View Investment Process" }).click();
+  const detail = path.getByRole("region", { name: "Investment Process Details" });
+  await expect(detail.getByText("Selected Fill", { exact: true })).toBeVisible();
+  await expect(detail.getByText("Selected Fill").locator("..")).toContainText("ETIC-B");
+  await expect(detail).toContainText("Original rationale before execution");
+  await detail.getByRole("button", { name: "Read Original Private Note" }).click();
+  await expect(detail).toContainText("Explicitly read original private passage");
+  await detail.locator("summary").filter({ hasText: "Historical Trade Plan" }).click();
+  await expect(detail.getByRole("region", { name: "Historical Trade Plan" })).toContainText("9007199254740993");
+  expect(result.processReads).toEqual([activityAnchor("synthetic-b")]); expect(result.writes).toEqual([]);
+});
+
+for (const timing of [
+  { source: "2026-10-01T08:00:00.000001Z", observed: AT, reason: "The original source time is later", visible: false },
+  { source: AT, observed: "2026-10-02T08:00:00Z", reason: "first observed this note version after", visible: false },
+  { source: null, observed: AT, reason: "Eligibility uses the system observation time", visible: true },
+]) {
+  test(`source timing explains historical eligibility · ${timing.reason}`, async ({ page }) => {
+    const result = await setup(page);
+    result.state.detail = anchor => {
+      const basis = processDetail(anchor);
+      return { ...basis, note: { ...basis.note as Row, source_timestamp: timing.source, observed_at: timing.observed } };
+    };
+    await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
+    const detail = page.getByRole("region", { name: "Investment Process Details" });
+    await detail.getByLabel("Replay Period").selectOption("cutoff");
+    const original = detail.getByRole("region", { name: "Original Basis" });
+    await expect(original).toContainText(timing.reason);
+    await expect(original.getByRole("button", { name: "Read Original Private Note" })).toHaveCount(timing.visible ? 1 : 0);
+    expect(result.contentReads).toEqual([]);
+  });
+}

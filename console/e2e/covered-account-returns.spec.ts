@@ -127,6 +127,10 @@ test("shows a supported subperiod beside unavailable full-period returns and tra
           provider_transaction_id: `synthetic-blocker-${i}`, occurred_at: closing, kind: "other",
           interrupted_intervals: [{ start: opening, end: closing }],
           cash_amount: "-25", currency: "USD", source_type: "CASH_RECEIPT", mapping_version: "synthetic_v1",
+          ...(i === 3 ? { kind: "transfer", counterpart_search: { candidate_count: 1, candidates: [{
+            account_snapshot_id: combinedAccounts[0].snapshot_id, provider_transaction_id: "candidate-other-ledger",
+            occurred_at: closing, cash_amount: "25", currency: "USD",
+          }] } } : {}),
           ...(i === 1 ? { kind: "transfer", unresolved_security: true, quantity: "2", cash_amount: "0" } : {}),
           ...(i === 2 ? { kind: "transfer", unresolved_security: true, instrument_id: "equity:US:SYNTH", cash_amount: null } : {}) })),
         window: { period_start: earlyOpen, period_end: earlyClose, valuation_count: 2,
@@ -207,6 +211,8 @@ test("shows a supported subperiod beside unavailable full-period returns and tra
   await expect(interval.getByText("synthetic-deposit", { exact: true })).toBeVisible();
   await expect(interval.getByText("1000 USD", { exact: true })).toBeVisible();
   await expect(interval.getByRole("list", { name: "历史转账小计差异" })).toContainText("原记录 0 USD · 流水核对 50 USD");
+  await interval.getByText("逐期核对净值与转账", { exact: true }).click();
+  await expect(interval.getByRole("listitem").filter({ hasText: "期初估值" })).toContainText("source-open");
   expect(requests).toHaveLength(reads);
   await transferFree.getByRole("button", { name: "核对逐笔流水来源" }).click();
   await expect(transferFree.getByRole("list", { name: "区间现金流水" })).toContainText("short-window-sweep");
@@ -238,7 +244,7 @@ test("shows a supported subperiod beside unavailable full-period returns and tra
   await interval.getByRole("combobox", { name: "收益显示币种" }).selectOption("HKD");
   await expect(projection).toHaveCount(0);
   expect(referenceReads).toEqual(["CNY"]);
-  for (const [name, scope] of [["Holdings", "holdings"], ["Activity", "activity"], ["Risk", "risk"], ["Performance", "returns"]]) {
+  for (const [name, scope] of [["持仓", "holdings"], ["流水", "activity"], ["风险", "risk"], ["收益", "returns"]]) {
     await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/portfolio") && new URL(r.url()).searchParams.get("scope") === scope),
       page.getByRole("tab", { name, exact: true }).click(),
@@ -275,6 +281,8 @@ test("shows a supported subperiod beside unavailable full-period returns and tra
   await combined.locator("summary").filter({ hasText: "Saved Receipt Warnings" }).press("Enter");
   await expect(combined.getByText("SYNTHETIC_TRUNCATED", { exact: true })).toBeVisible();
   await combined.getByText("Activity That Can Interrupt Returns", { exact: true }).click();
+  await combined.getByText("Compare Other Account Entries", { exact: true }).click();
+  await expect(combined.getByText(/candidate-other-ledger/)).toContainText("25 USD");
   const securities = combined.getByRole("listitem").filter({ hasText: "Unresolved security activity" });
   await expect(securities.filter({ hasText: "synthetic-blocker-1" })).toContainText("0 USD · Quantity 2");
   await expect(securities.filter({ hasText: "synthetic-blocker-2" })).toContainText("Amount unavailable USD · equity:US:SYNTH");

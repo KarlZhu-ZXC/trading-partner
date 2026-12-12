@@ -15,8 +15,9 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -28,6 +29,7 @@ from application.ports.external_note_provider import (
     ExternalNoteScanResult,
     ObservationSourceCapability,
 )
+from application.ports.external_note_repository import NoteDiscoverySeed
 from domain.common.errors import ProviderNotConfigured
 from domain.external_note.attribution import (
     attributed_blocks,
@@ -36,6 +38,12 @@ from domain.external_note.attribution import (
 )
 from domain.external_note.enums import NoteCoverage
 from domain.external_note.models import ExternalNoteSourceSnapshot
+from infrastructure.providers.moomoo_notes_progress import (
+    MoomooNotesScanProgress,
+    rotate_after,
+    scan_key,
+    valid_cursor,
+)
 
 _NOTE_LIST_MARKER = b"/community/v2/api/note/list"
 _EDITOR_MARKER = b"window.__INITIAL_STATE__ = "
@@ -48,6 +56,11 @@ _REMOTE_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0 Safari/537.36"
 )
 _SECURE_RANDOM = secrets.SystemRandom()
+_STOCK_EXCHANGES = {
+    "US": "US", "HK": "SEHK", "SH": "SSE", "SZ": "SZSE",
+    "NYMEX": "NYMEX", "COMEX": "COMEX", "CME": "CME", "CBOT": "CBOT",
+}
+_STOCK_MARKETS = {exchange: market for market, exchange in _STOCK_EXCHANGES.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +77,10 @@ class _CachedNote:
 
 class _CookieUnavailable(Exception):
     """Internal secret-safe marker; its detail must never leave this module."""
+
+
+class _RemoteConnectionBlocked(Exception):
+    """The local runtime denied opening a connection to the remote service or proxy."""
 
 
 class OwnerOnlyMoomooNoteCredentialStore:
@@ -101,6 +118,7 @@ class MoomooNotesRemoteClient:
         if timeout_seconds <= 0:
             raise ValueError("Moomoo note request timeout must be positive")
         self._cookie_file = cookie_file
+        self._progress_file = cookie_file.with_name(f"{cookie_file.name}.progress.json")
         self._delay_min_seconds = delay_min_seconds
         self._delay_max_seconds = delay_max_seconds
         self._timeout_seconds = timeout_seconds
@@ -117,14 +135,49 @@ class MoomooNotesRemoteClient:
         listed: dict[str, _CachedNote],
         full: dict[str, _CachedNote],
         candidate_stock_ids: set[str],
+        saved: tuple[NoteDiscoverySeed, ...] = (),
+        defer_progress: Callable[[Callable[[], str | None]], None] | None = None,
     ) -> tuple[dict[str, _CachedNote], dict[str, _CachedNote], tuple[str, ...]]:
         try:
             cookie = read_owner_only_cookie_file(self._cookie_file)
         except _CookieUnavailable:
             return listed, full, ("MOOMOO_NOTES_REMOTE_COOKIE_UNAVAILABLE",)
+        warnings: list[str] = []
+        try:
+            progress = MoomooNotesScanProgress.read(self._progress_file)
+        except (OSError, ValueError):
+            progress = MoomooNotesScanProgress()
+            warnings.append("MOOMOO_NOTES_REMOTE_PROGRESS_UNAVAILABLE")
+        previous = replace(progress, pages=dict(progress.pages))
+        remote_listed, remote_full = self._fetch(
+            cookie, listed, full, candidate_stock_ids, saved, progress, warnings,
+        )
+        if progress != previous:
+            def commit() -> str | None:
+                try:
+                    progress.save(self._progress_file)
+                except (OSError, ValueError):
+                    return "MOOMOO_NOTES_REMOTE_PROGRESS_UNAVAILABLE"
+                return None
+
+            if defer_progress is not None:
+                defer_progress(commit)
+            elif warning := commit():
+                warnings.append(warning)
+        return remote_listed, remote_full, tuple(dict.fromkeys(warnings))
+
+    def _fetch(
+        self,
+        cookie: str,
+        listed: dict[str, _CachedNote],
+        full: dict[str, _CachedNote],
+        candidate_stock_ids: set[str],
+        saved: tuple[NoteDiscoverySeed, ...],
+        progress: MoomooNotesScanProgress,
+        warnings: list[str],
+    ) -> tuple[dict[str, _CachedNote], dict[str, _CachedNote]]:
         remote_listed = dict(listed)
         remote_full = dict(full)
-        warnings: list[str] = []
         client_kwargs: dict[str, Any] = {
             "headers": {
                 "Cookie": cookie,
@@ -146,13 +199,21 @@ class MoomooNotesRemoteClient:
                 # Cached notes are discovery seeds, not proof the cloud list is current.
                 known_stocks = {
                     stock for note in listed.values() for stock in note.related_stock_ids
+                } | {
+                    stock for note in saved for stock in note.related_stock_ids
                 }
-                stock_ids = sorted(known_stocks) + sorted(candidate_stock_ids - known_stocks)
+                def stock_key(stock_id: str) -> str:
+                    return scan_key(stock_id, priority=int(stock_id not in known_stocks))
+
+                stock_ids = rotate_after(
+                    known_stocks | candidate_stock_ids, stock_key, progress.stock_after,
+                )
                 stock_ids_to_refresh = stock_ids[: self._max_stock_ids]
                 if len(stock_ids) > self._max_stock_ids:
                     warnings.append("MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED")
                 for stock_id in stock_ids_to_refresh:
-                    cursor = ("", "")
+                    page_key = scan_key(stock_id)
+                    cursor = progress.pages.get(page_key, ("", ""))
                     seen_cursors: set[tuple[str, str]] = set()
                     for _ in range(self._max_notes):
                         response = self._request(
@@ -171,31 +232,11 @@ class MoomooNotesRemoteClient:
                         )
                         state = _response_state(response)
                         if state == "AUTH":
-                            return (
-                                remote_listed,
-                                remote_full,
-                                tuple(
-                                    dict.fromkeys(
-                                        [
-                                            *warnings,
-                                            "MOOMOO_NOTES_REMOTE_AUTH_REQUIRED",
-                                        ]
-                                    )
-                                ),
-                            )
+                            warnings.append("MOOMOO_NOTES_REMOTE_AUTH_REQUIRED")
+                            return remote_listed, remote_full
                         if state == "RATE_LIMIT":
-                            return (
-                                remote_listed,
-                                remote_full,
-                                tuple(
-                                    dict.fromkeys(
-                                        [
-                                            *warnings,
-                                            "MOOMOO_NOTES_REMOTE_RATE_LIMITED",
-                                        ]
-                                    )
-                                ),
-                            )
+                            warnings.append("MOOMOO_NOTES_REMOTE_RATE_LIMITED")
+                            return remote_listed, remote_full
                         parsed = (
                             _parse_note_list_payload(response.content, time.time_ns())
                             if response is not None and state == "OK"
@@ -203,39 +244,62 @@ class MoomooNotesRemoteClient:
                         )
                         if parsed is None or response is None:
                             warnings.append("MOOMOO_NOTES_REMOTE_LIST_UNAVAILABLE")
+                            if state == "OK":
+                                progress.pages.pop(page_key, None)
                             break
                         for note in parsed:
                             _prefer(remote_listed, note)
                         page = response.json().get("data", {})
                         if not page.get("hasMore"):
+                            progress.pages.pop(page_key, None)
                             break
                         next_cursor = (
                             str(page.get("moreMark") or ""),
                             str(page.get("sequence") or ""),
                         )
                         if (
-                            not next_cursor[0]
+                            not valid_cursor(next_cursor)
                             or next_cursor == cursor
                             or next_cursor in seen_cursors
                         ):
                             warnings.append("MOOMOO_NOTES_REMOTE_LIST_PARTIAL")
+                            progress.pages.pop(page_key, None)
                             break
                         seen_cursors.add(cursor)
                         cursor = next_cursor
+                        progress.pages[page_key] = cursor
                     else:
                         warnings.append("MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED")
+                    progress.stock_after = stock_key(stock_id)
 
-                detail_candidates = sorted(
-                    remote_listed.values(),
-                    key=lambda item: item.source_timestamp or datetime.min.replace(tzinfo=UTC),
-                    reverse=True,
-                )[: self._max_notes]
-                if len(remote_listed) > self._max_notes:
+                saved_by_id = {note.external_id: note for note in saved}
+                candidates = {
+                    note.external_id: _CachedNote(
+                        note.external_id, note.title, note.summary, None, note.source_timestamp,
+                        note.related_stock_ids, note.visibility, 0,
+                    )
+                    for note in saved
+                }
+                candidates.update(remote_listed)
+
+                def detail_key(note: _CachedNote) -> str:
+                    known = saved_by_id.get(note.external_id)
+                    cached = full.get(note.external_id)
+                    current = (
+                        known is not None and known.coverage is NoteCoverage.FULL
+                        and known.title == note.title and known.summary == note.summary
+                        and known.source_timestamp == note.source_timestamp
+                    ) or (cached is not None and _matching_body(cached, note) is not None)
+                    return scan_key(note.external_id, priority=int(current))
+
+                ordered = rotate_after(candidates.values(), detail_key, progress.detail_after)
+                if len(ordered) > self._max_notes:
                     warnings.append("MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED")
                 detail_failures = 0
-                for summary_note in detail_candidates:
+                for summary_note in ordered[:self._max_notes]:
                     if not summary_note.related_stock_ids:
                         detail_failures += 1
+                        progress.detail_after = detail_key(summary_note)
                         continue
                     response = self._request(
                         client,
@@ -253,14 +317,12 @@ class MoomooNotesRemoteClient:
                     )
                     state = _response_state(response)
                     if state == "AUTH":
-                        return (
-                            remote_listed,
-                            remote_full,
-                            tuple(dict.fromkeys([*warnings, "MOOMOO_NOTES_REMOTE_AUTH_REQUIRED"])),
-                        )
+                        warnings.append("MOOMOO_NOTES_REMOTE_AUTH_REQUIRED")
+                        break
                     if state == "RATE_LIMIT":
                         warnings.append("MOOMOO_NOTES_REMOTE_RATE_LIMITED")
                         break
+                    progress.detail_after = detail_key(summary_note)
                     if state != "OK" or response is None:
                         detail_failures += 1
                         continue
@@ -273,28 +335,33 @@ class MoomooNotesRemoteClient:
                         detail_failures += 1
                         continue
                     resolved = matches[-1]
+                    body = _matching_body(resolved, summary_note)
+                    if body is None:
+                        detail_failures += 1
+                        warnings.append("MOOMOO_NOTES_REMOTE_EDITOR_VERSION_UNVERIFIED")
+                        continue
+                    _prefer(remote_listed, summary_note)
                     _prefer(
                         remote_full,
-                        _CachedNote(
-                            external_id=resolved.external_id,
-                            title=resolved.title,
-                            summary=resolved.summary,
-                            full_body=resolved.full_body,
+                        replace(
+                            resolved,
+                            full_body=body,
                             source_timestamp=(
-                                summary_note.source_timestamp or resolved.source_timestamp
+                                resolved.source_timestamp or summary_note.source_timestamp
                             ),
                             related_stock_ids=(
                                 resolved.related_stock_ids or summary_note.related_stock_ids
                             ),
                             visibility=summary_note.visibility,
-                            mtime_ns=resolved.mtime_ns,
                         ),
                     )
                 if detail_failures:
                     warnings.append("MOOMOO_NOTES_REMOTE_DETAIL_PARTIAL")
+        except _RemoteConnectionBlocked:
+            warnings.append("MOOMOO_NOTES_REMOTE_CONNECTION_BLOCKED")
         except (httpx.HTTPError, OSError, ImportError):
             warnings.append("MOOMOO_NOTES_REMOTE_UNAVAILABLE")
-        return remote_listed, remote_full, tuple(dict.fromkeys(warnings))
+        return remote_listed, remote_full
 
     def _request(
         self,
@@ -316,8 +383,9 @@ class MoomooNotesRemoteClient:
                 self._sleeper(max(self._delay_min_seconds, min(delay, self._delay_max_seconds)))
                 try:
                     return client.get(target, params=query, headers={"Accept": accept})
-                except httpx.TransportError:
-                    continue
+                except httpx.TransportError as error:
+                    if _is_connection_permission_error(error):
+                        raise _RemoteConnectionBlocked from None
             return None
 
         response = get(url, params)
@@ -335,6 +403,24 @@ class MoomooNotesRemoteClient:
                 break
             response = get(target)
         return response
+
+
+def _is_connection_permission_error(error: BaseException) -> bool:
+    # httpx/httpcore can wrap the OS exception as a cause, context, or argument.
+    pending = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, PermissionError):
+            return True
+        pending.extend(
+            wrapped for wrapped in (current.__cause__, current.__context__, *current.args)
+            if isinstance(wrapped, BaseException)
+        )
+    return False
 
 
 def read_owner_only_cookie_file(path: Path) -> str:
@@ -444,11 +530,17 @@ class MoomooNotesCacheProvider:
         stock_database_path: Path,
         clock: Clock,
         remote_client: MoomooNotesRemoteClient | None = None,
+        discovery_seeds: Callable[[], tuple[NoteDiscoverySeed, ...]] | None = None,
+        watchlist_codes: Callable[[], tuple[str, ...]] | None = None,
+        user_data_dir: Path | None = None,
     ) -> None:
         self._cache_data_dir = cache_data_dir
         self._stock_database_path = stock_database_path
         self._clock = clock
         self._remote_client = remote_client
+        self._discovery_seeds = discovery_seeds
+        self._watchlist_codes = watchlist_codes
+        self._user_data_dir = user_data_dir
 
     @classmethod
     def default(
@@ -456,6 +548,8 @@ class MoomooNotesCacheProvider:
         clock: Clock,
         *,
         remote_client: MoomooNotesRemoteClient | None = None,
+        discovery_seeds: Callable[[], tuple[NoteDiscoverySeed, ...]] | None = None,
+        watchlist_codes: Callable[[], tuple[str, ...]] | None = None,
     ) -> MoomooNotesCacheProvider:
         support = (
             Path.home() / "Library/Containers/com.moomoo.mm-mac/Data/Library/Application Support"
@@ -465,22 +559,27 @@ class MoomooNotesCacheProvider:
             stock_database_path=support / "Common/stock_v18.db",
             clock=clock,
             remote_client=remote_client,
+            discovery_seeds=discovery_seeds,
+            watchlist_codes=watchlist_codes,
+            user_data_dir=support / "Users",
         )
 
     def scan(self) -> ExternalNoteScanResult:
-        if not self._cache_data_dir.is_dir() or not self._stock_database_path.is_file():
+        cache_available = self._cache_data_dir.is_dir()
+        if not cache_available and self._remote_client is None:
             raise ProviderNotConfigured("Moomoo desktop Notes cache is unavailable")
         listed: dict[str, _CachedNote] = {}
         full: dict[str, _CachedNote] = {}
         candidate_stock_ids: set[str] = set()
         candidates: list[tuple[Path, int]] = []
-        for entry in os.scandir(self._cache_data_dir):
-            if not entry.is_file(follow_symlinks=False) or not entry.name.endswith("_0"):
-                continue
-            stat = entry.stat(follow_symlinks=False)
-            if stat.st_size <= 0 or stat.st_size > _MAX_CACHE_FILE_BYTES:
-                continue
-            candidates.append((Path(entry.path), stat.st_mtime_ns))
+        if cache_available:
+            with os.scandir(self._cache_data_dir) as entries:
+                for entry in entries:
+                    if not entry.is_file(follow_symlinks=False) or not entry.name.endswith("_0"):
+                        continue
+                    stat = entry.stat(follow_symlinks=False)
+                    if 0 < stat.st_size <= _MAX_CACHE_FILE_BYTES:
+                        candidates.append((Path(entry.path), stat.st_mtime_ns))
         with ThreadPoolExecutor(max_workers=8, thread_name_prefix="moomoo-notes") as executor:
             cache_values = executor.map(_read_note_cache_file, candidates, chunksize=128)
             for raw, mtime_ns in cache_values:
@@ -493,9 +592,17 @@ class MoomooNotesCacheProvider:
                 if _EDITOR_MARKER in raw:
                     for note in _parse_editor_state(raw, mtime_ns):
                         _prefer(full, note)
-        cached_full = dict(full)
+        warnings = ["MOOMOO_NOTES_ACCOUNT_INVENTORY_UNVERIFIED"]
+        checkpoints: list[Callable[[], str | None]] = []
         remote_warnings: tuple[str, ...] = ()
+        saved: tuple[NoteDiscoverySeed, ...] = ()
         if self._remote_client is not None:
+            candidate_stock_ids.update(self._watchlist_stock_ids(warnings))
+            if self._discovery_seeds is not None:
+                try:
+                    saved = self._discovery_seeds()
+                except Exception:  # noqa: BLE001 - still retain cached and remote source text
+                    warnings.append("MOOMOO_NOTES_SAVED_DISCOVERY_UNAVAILABLE")
             listed, full, remote_warnings = self._remote_client.fetch(
                 listed=listed,
                 full=full,
@@ -505,39 +612,36 @@ class MoomooNotesCacheProvider:
                     for value in (*listed.values(), *full.values())
                     for stock_id in value.related_stock_ids
                 },
+                saved=saved,
+                defer_progress=checkpoints.append,
             )
-        stock_metadata = _stock_metadata(
-            self._stock_database_path,
-            {
-                stock_id
-                for value in (*listed.values(), *full.values())
-                for stock_id in value.related_stock_ids
-            },
+        stock_ids_seen = {
+            stock_id
+            for value in (*listed.values(), *full.values())
+            for stock_id in value.related_stock_ids
+        }
+        stock_metadata = (
+            _stock_metadata(self._stock_database_path, stock_ids_seen)
+            if self._stock_database_path.is_file() else {}
         )
+        saved_by_id = {note.external_id: note for note in saved}
         stale_editor = False
         snapshots: list[ExternalNoteSourceSnapshot] = []
         for external_id in sorted(set(listed) | set(full)):
             summary_note = listed.get(external_id)
             full_note = full.get(external_id)
-            chosen = full_note or summary_note
+            body = _matching_body(full_note, summary_note) if full_note is not None else None
+            stale_editor |= full_note is not None and body is None
+            chosen = full_note if body is not None else summary_note
             assert chosen is not None
             summary = (
                 summary_note.summary
                 if summary_note is not None and summary_note.summary
                 else chosen.summary
             )
-            body = (
-                prefer_proven_complete_text(full_note.full_body or "", summary)
-                if full_note is not None
-                else None
-            )
-            if (
-                body is not None
-                and cached_full.get(external_id) is full_note
-                and not summary_matches_body(body, summary)
-            ):
-                body = None
-                stale_editor = True
+            source_timestamp = chosen.source_timestamp
+            if body is not None and source_timestamp is None:
+                source_timestamp = datetime.fromtimestamp(chosen.mtime_ns / 1_000_000_000, UTC)
             stock_ids = tuple(
                 dict.fromkeys(
                     item
@@ -547,11 +651,21 @@ class MoomooNotesCacheProvider:
                 )
             )
             codes = tuple(stock_metadata[item][0] for item in stock_ids if item in stock_metadata)
-            instrument_ids = tuple(
-                stock_metadata[item][1]
-                for item in stock_ids
-                if item in stock_metadata and stock_metadata[item][1] is not None
+            instrument_id = next(
+                (
+                    stock_metadata[item][1]
+                    for item in stock_ids
+                    if item in stock_metadata and stock_metadata[item][1] is not None
+                ),
+                None,
             )
+            known = saved_by_id.get(external_id)
+            if (
+                not codes and known is not None and stock_ids
+                and known.related_stock_ids == stock_ids
+            ):
+                codes = known.related_codes
+                instrument_id = known.primary_instrument_id
             blocks = attributed_blocks(body or summary)
             snapshots.append(
                 ExternalNoteSourceSnapshot(
@@ -561,23 +675,64 @@ class MoomooNotesCacheProvider:
                     summary=summary,
                     full_body=body,
                     coverage=(NoteCoverage.FULL if body is not None else NoteCoverage.SUMMARY_ONLY),
-                    source_timestamp=chosen.source_timestamp,
+                    source_timestamp=source_timestamp,
                     observed_at=self._clock.now(),
-                    primary_instrument_id=instrument_ids[0] if instrument_ids else None,
+                    primary_instrument_id=instrument_id,
                     related_provider_stock_ids=stock_ids,
                     related_provider_codes=codes,
                     visibility=chosen.visibility,
                     blocks=blocks,
                 )
             )
-        warnings = remote_warnings + (() if snapshots else ("MOOMOO_NOTES_CACHE_EMPTY",))
+        warnings.extend(remote_warnings)
+        if not snapshots:
+            warnings.append("MOOMOO_NOTES_CACHE_EMPTY")
         if stale_editor:
-            warnings += ("MOOMOO_NOTES_EDITOR_BEHIND_LIST",)
+            warnings.append("MOOMOO_NOTES_EDITOR_BEHIND_LIST")
         return ExternalNoteScanResult(
             snapshots=tuple(snapshots),
             cache_files_scanned=len(candidates),
-            warning_codes=warnings,
+            warning_codes=tuple(warnings),
+            commit_progress=checkpoints[0] if checkpoints else None,
         )
+
+    def _watchlist_stock_ids(self, warnings: list[str]) -> set[str]:
+        result: set[str] = set()
+        if self._user_data_dir is not None:
+            try:
+                local = _local_watchlist_stock_ids(self._user_data_dir)
+            except (OSError, sqlite3.Error):
+                local = None
+            if local is None:
+                warnings.append("MOOMOO_NOTES_LOCAL_WATCHLIST_UNAVAILABLE")
+            else:
+                result.update(local)
+        if self._watchlist_codes is not None:
+            try:
+                codes = self._watchlist_codes()
+                mapped = _watchlist_codes_to_stock_ids(self._stock_database_path, codes)
+                result.update(mapped.values())
+                if len(mapped) < len(codes):
+                    warnings.append("MOOMOO_NOTES_WATCHLIST_CODES_UNMAPPED")
+            except Exception:  # noqa: BLE001 - durable lookup failure must not mask other sources
+                warnings.append("MOOMOO_NOTES_SAVED_WATCHLIST_UNAVAILABLE")
+        return result
+
+
+def _matching_body(editor: _CachedNote, listed: _CachedNote | None) -> str | None:
+    body = editor.full_body
+    if not body or listed is None:
+        return body
+    if (
+        editor.title != listed.title
+        or (
+            editor.source_timestamp is not None and listed.source_timestamp is not None
+            and editor.source_timestamp < listed.source_timestamp
+        )
+    ):
+        return None
+    complete = prefer_proven_complete_text(body, listed.summary)
+    return complete if summary_matches_body(complete, listed.summary) else None
 
 
 def _parse_note_list(raw: bytes, mtime_ns: int) -> tuple[_CachedNote, ...]:
@@ -687,10 +842,7 @@ def _parse_editor_state(raw: bytes, mtime_ns: int) -> tuple[_CachedNote, ...]:
                 title=title,
                 summary=body,
                 full_body=body,
-                source_timestamp=(
-                    _timestamp(feed.get("timestamp"))
-                    or datetime.fromtimestamp(mtime_ns / 1_000_000_000, UTC)
-                ),
+                source_timestamp=_timestamp(feed.get("timestamp")),
                 related_stock_ids=_related_stock_ids(stocks),
                 visibility="SELF",
                 mtime_ns=mtime_ns,
@@ -719,6 +871,56 @@ def _full_body(raw: object) -> str:
     return "\n\n".join(parts)
 
 
+def _local_watchlist_stock_ids(users_dir: Path) -> set[str] | None:
+    if users_dir.is_symlink() or not users_dir.is_dir():
+        return set()
+    profiles = [
+        entry for entry in users_dir.iterdir()
+        if entry.name != "0" and entry.name.isascii() and entry.name.isdecimal()
+        and not entry.is_symlink() and entry.is_dir()
+    ]
+    if len(profiles) > 1:
+        return None
+    if not profiles:
+        return set()
+    watchlist = profiles[0] / "WatchlistGroup.db"
+    if watchlist.is_symlink() or not watchlist.is_file():
+        return set()
+    with closing(sqlite3.connect(watchlist.as_uri() + "?mode=ro", uri=True)) as connection:
+        return {
+            str(stock_id)
+            for (stock_id,) in connection.execute(
+                "SELECT DISTINCT stock_id FROM t_watchlist_group WHERE stock_id > 0"
+            )
+            if isinstance(stock_id, int)
+        }
+
+
+def _watchlist_codes_to_stock_ids(path: Path, codes: tuple[str, ...]) -> dict[str, str]:
+    wanted: dict[tuple[str, str], str] = {}
+    for code in codes:
+        market, separator, symbol = code.partition(".")
+        if separator and symbol and market in _STOCK_EXCHANGES:
+            wanted[_STOCK_EXCHANGES[market], symbol] = code
+    if not wanted or not path.is_file():
+        return {}
+    resolved: dict[str, str] = {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        for symbols in batched(sorted({symbol for _, symbol in wanted}), 400, strict=False):
+            placeholders = ",".join("?" for _ in symbols)
+            rows = connection.execute(
+                f"SELECT UPPER(exchange), code, MIN(stock_id) FROM t_stock "
+                f"WHERE code IN ({placeholders}) GROUP BY UPPER(exchange), code "
+                "HAVING COUNT(DISTINCT stock_id) = 1",
+                symbols,
+            )
+            for exchange, symbol, stock_id in rows:
+                provider_code = wanted.get((exchange, symbol))
+                if provider_code is not None and isinstance(stock_id, int) and stock_id > 0:
+                    resolved[provider_code] = str(stock_id)
+    return resolved
+
+
 def _stock_metadata(path: Path, stock_ids: set[str]) -> dict[str, tuple[str, str | None]]:
     if not stock_ids:
         return {}
@@ -732,14 +934,7 @@ def _stock_metadata(path: Path, stock_ids: set[str]) -> dict[str, tuple[str, str
             if row is None:
                 continue
             code, exchange, instrument_type = str(row[0]), str(row[1]).upper(), int(row[2])
-            prefix = {
-                "US": "US",
-                "SEHK": "HK",
-                "SSE": "SH",
-                "SZSE": "SZ",
-            }.get(exchange)
-            if exchange in {"NYMEX", "COMEX", "CME", "CBOT"}:
-                result[stock_id] = (f"{exchange}.{code}", None)
+            prefix = _STOCK_MARKETS.get(exchange)
             if prefix is not None:
                 provider_code = f"{prefix}.{code}"
                 asset = {3: "equity", 4: "etf", 6: "index", 10: "future"}.get(instrument_type)

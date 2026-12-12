@@ -60,7 +60,7 @@ test("library searches latest judgment summaries without loading unselected full
   await page.goto(`/research#subject-${A}`);
   await expect(page.getByRole("heading", { name: "First Synthetic Subject", exact: true })).toBeVisible();
   expect(api.details).toEqual([A]);
-  await page.getByRole("searchbox", { name: "Filter Research Subjects" }).fill("cash durability");
+  await page.getByRole("searchbox", { name: "搜索研究档案" }).fill("cash durability");
   await expect(page.getByRole("option", { name: /Second Synthetic Subject/ })).toBeVisible();
   await expect(page.getByRole("option", { name: /First Synthetic Subject/ })).toHaveCount(0);
   expect(api.details).toEqual([A]);
@@ -68,9 +68,9 @@ test("library searches latest judgment summaries without loading unselected full
   await expect(page.getByRole("heading", { name: "Second Synthetic Subject", exact: true })).toBeVisible();
   expect(api.details).toEqual([A, B]);
   expect(api.evidence).toEqual([]);
-  await page.getByRole("tab", { name: "Evidence", exact: true }).click();
+  await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   await expect.poll(() => api.evidence).toEqual([B]);
-  await page.getByRole("tab", { name: "Thesis", exact: true }).click();
+  await page.getByRole("tab", { name: "研究判断", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Research Questions", exact: true })).toBeVisible();
   expect(api.evidence).toEqual([B]);
   expect(api.libraryCount()).toBe(1);
@@ -94,18 +94,73 @@ test("selection discards a delayed previous Subject state", async ({ page }) => 
 test("failed detail refresh preserves the open editor and retries independently", async ({ page }) => {
   const api = await mockLibrary(page);
   await page.goto(`/research#subject-${A}`);
-  await page.getByRole("button", { name: "Edit Research Subject", exact: true }).click();
-  await page.getByLabel("Title").fill("Unsaved synthetic draft");
+  await page.getByRole("button", { name: "编辑档案", exact: true }).click();
+  await page.getByLabel("标题").fill("Unsaved synthetic draft");
   api.fail();
   await page.getByRole("button", { name: "Research Page Actions" }).click();
-  await page.getByRole("menuitem", { name: /^Refresh/ }).click();
-  await expect(page.getByRole("button", { name: "Retry Research Detail" })).toBeVisible();
-  await expect(page.getByLabel("Title")).toHaveValue("Unsaved synthetic draft");
+  await page.getByRole("menuitem", { name: /^刷新/ }).click();
+  await expect(page.getByRole("button", { name: "重新读取档案详情" })).toBeVisible();
+  await expect(page.getByLabel("标题")).toHaveValue("Unsaved synthetic draft");
   api.recover();
-  await page.getByRole("button", { name: "Retry Research Detail" }).click();
-  await expect(page.getByRole("button", { name: "Retry Research Detail" })).toHaveCount(0);
-  await expect(page.getByLabel("Title")).toHaveValue("Unsaved synthetic draft");
+  await page.getByRole("button", { name: "重新读取档案详情" }).click();
+  await expect(page.getByRole("button", { name: "重新读取档案详情" })).toHaveCount(0);
+  await expect(page.getByLabel("标题")).toHaveValue("Unsaved synthetic draft");
   expect(api.details).toEqual([A, A, A]);
   expect(api.libraryCount()).toBe(2);
+  expect(api.writes).toEqual([]);
+});
+
+test("linking a Subject respects IME composition, excludes self and protects cancelled edits", async ({ page }) => {
+  const api = await mockLibrary(page);
+  await page.goto(`/research#subject-${A}`);
+  await page.getByRole("button", { name: "编辑档案", exact: true }).click();
+  const find = page.getByRole("combobox", { name: "关联研究档案" });
+  await find.focus();
+  const list = page.getByRole("listbox", { name: "关联研究档案候选项" });
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await find.fill("Second");
+  await find.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  await expect(find).toHaveValue("Second");
+  await find.press("Enter");
+  await expect(find).toHaveValue("");
+  await find.press("Tab");
+  await expect(list).toHaveCount(0);
+  const card = page.locator(".research-editor-card");
+  await expect(card.getByText("Second Synthetic Subject", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "继续编辑" }).click();
+  await expect(card.getByText("Second Synthetic Subject", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "收起编辑器" }).click();
+  await page.getByRole("button", { name: "放弃修改" }).click();
+  await expect(card).toHaveCount(0);
+  expect(api.writes).toEqual([]);
+});
+
+test("partial premise rows are not silently dropped and removing a row is reversible", async ({ page }) => {
+  const api = await mockLibrary(page);
+  await page.goto(`/research#subject-${A}`);
+  await page.getByRole("tab", { name: "研究判断" }).click();
+  await page.getByRole("button", { name: "新建研究判断" }).click();
+  const editor = page.getByRole("region", { name: "新建研究判断" });
+  await expect(editor.getByRole("textbox", { name: "标题", exact: true })).toBeFocused();
+  for (const label of ["标题", "判断内容", "判断依据", "失效检查说明"]) {
+    await editor.getByRole("textbox", { name: label, exact: true }).fill("Synthetic " + label);
+  }
+  await editor.getByRole("button", { name: "添加假设" }).click();
+  const statement = editor.getByLabel("假设内容");
+  await expect(statement).toBeFocused();
+  await editor.getByLabel("证伪方式").fill("Synthetic boundary");
+  await editor.getByRole("button", { name: "提交提议" }).click();
+  await expect(statement).toBeFocused();
+  await expect(editor.getByRole("alert")).toContainText("第 1 条假设");
+  await editor.getByRole("button", { name: "移除假设 1" }).click();
+  await editor.getByRole("button", { name: "撤销移除" }).click();
+  await expect(editor.getByLabel("证伪方式")).toHaveValue("Synthetic boundary");
+  await editor.getByRole("button", { name: "移除假设 1" }).click();
+  await editor.getByRole("button", { name: "添加条件" }).click();
+  await editor.getByLabel("可观测信号").fill("Synthetic signal");
+  await editor.getByRole("button", { name: "提交提议" }).click();
+  await expect(editor.getByLabel("条件描述")).toBeFocused();
+  await expect(editor.getByRole("alert")).toContainText("第 1 个失效条件");
   expect(api.writes).toEqual([]);
 });

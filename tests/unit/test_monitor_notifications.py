@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy import event as sa_event
 
 from application.dto.monitor_notifications import NotificationSendReceipt
 from application.dto.monitoring import MonitorEvaluateInput, MonitorRuleInput
@@ -39,7 +40,7 @@ from application.services.monitor_notification_rendering import (
 from application.services.notification_service import NotificationService
 from domain.common.diagnostics import ProviderFailureDiagnostic
 from domain.common.enums import Freshness, Market, SourceRole, TradingSession
-from domain.common.errors import ProviderTimeoutError
+from domain.common.errors import DataContractError, ProviderTimeoutError
 from domain.monitoring.enums import (
     MonitorCadence,
     MonitorEventType,
@@ -986,6 +987,33 @@ def test_post_market_model_degradation_stays_in_existing_digest() -> None:
     assert "建议数量0" not in rendered
 
 
+def test_large_post_market_digest_round_trips_without_relaxing_plain_message_bounds() -> None:
+    body = "POST_MARKET_SUMMARY\n本轮变化：0\n" + "".join(
+        f"MONITOR\nSynthetic {i}\n标的：DEMO{i}\n当前价格：10\nRULES\n"
+        "• 状态：TRIGGERED · 条件：> 9 · 含义：演练 · 级别：HIGH\nEND_MONITOR\n"
+        for i in range(100)
+    )
+    assert len(body) > 4096
+    message = NotificationMessage(
+        notification_id="synthetic-digest",
+        source_type=NotificationSourceType.MONITOR_RUN,
+        source_id="synthetic-run",
+        channel=NotificationChannel.TELEGRAM,
+        title="Synthetic",
+        body=body,
+        created_at=NOW,
+    )
+    entry = replace(_outbox_entry(), source_type=message.source_type, body=message.body)
+    assert "DEMO99" in _format_notification_html(entry.title, entry.body)
+    for invalid in (NotificationSourceType.SYSTEM, NotificationSourceType.MONITOR_EVENT):
+        with pytest.raises(DataContractError):
+            replace(message, source_type=invalid)
+    with pytest.raises(DataContractError):
+        replace(entry, body="x" * 4097)
+    with pytest.raises(DataContractError):
+        replace(message, body=body * 20)
+
+
 def test_post_market_digest_formats_zero_change_run_as_mobile_cards() -> None:
     body = """POST_MARKET_SUMMARY
 运行时间：2026-07-29T20:20:15+00:00
@@ -1280,6 +1308,11 @@ async def test_monitor_transition_and_post_market_digest_are_durable(
     tmp_path, fixed_clock, id_generator
 ) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'notifications.db'}")
+
+    @sa_event.listens_for(engine, "connect")
+    def enforce_foreign_keys(dbapi_connection, _):
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
     Base.metadata.create_all(engine)
     repository = SqlAlchemyMonitorRepository(engine)
     repository.create(

@@ -1,3 +1,14 @@
-.root { display:inline-flex; width:fit-content; align-items:center; gap:var(--space-1); padding:0; }
-.icon { width:16px; height:16px; }.label { display:none; }
-@media(max-width:700px) { .label { display:none; } }
+.root, .themes { display:flex; align-items:center; gap:4px; }
+.root { position:relative; }
+.themes { padding:2px; gap:2px; border-radius:10px; background:var(--surface-subtle); border:1px solid var(--line); }
+.themes button { background:transparent; border-color:transparent; border-radius:7px; }
+.themes button[aria-pressed=true] { color:var(--accent); background:var(--panel); box-shadow:var(--shadow-control); border-color:var(--line); }
+.popover { position:absolute; right:0; top:calc(100% + 10px); width:min(280px, calc(100vw - 76px)); display:grid; gap:12px; padding:16px; border-radius:14px; background:var(--panel); border:1px solid var(--line); box-shadow:0 16px 44px var(--shadow); z-index:25; animation:appear var(--motion-enter); }
+.popover .themes { display:none; }
+.choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+@keyframes appear { from { opacity:0; transform:translateY(-4px); } }
+@container workspace (max-width:760px) {
+  .root > .themes { display:none; }
+  .popover .themes { display:flex; justify-content:center; }
+  .popover .themes button { width:44px; min-height:40px; }
+}

@@ -6,7 +6,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import groupby
 from typing import Any
@@ -250,6 +250,41 @@ class CombinedReturnBasis:
     valuations: tuple[tuple[AccountSnapshot, ...], ...] = ()
 
 
+def _transfer_comparisons(
+    rows: list[AccountTransaction], snapshot_ids: dict[tuple[VendorId, str], str],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Read-only leads across the selected accounts; never net a lead into performance."""
+    groups: dict[tuple[str, Decimal], dict[str, list[AccountTransaction]]] = defaultdict(dict)
+    for row in rows:
+        if is_cash_transfer(row) and row.cash_amount and not row.is_internal_cash_movement:
+            snapshot = snapshot_ids[row.provider, row.account_ref]
+            groups[row.currency, row.cash_amount].setdefault(snapshot, []).append(row)
+    result = {}
+    span = timedelta(days=7)
+    for (currency, amount), accounts in groups.items():
+        opposite = groups.get((currency, amount.copy_negate()), {})
+        for snapshot, transfers in accounts.items():
+            for row in transfers:
+                total = 0
+                candidates: list[dict[str, Any]] = []
+                for other, entries in opposite.items():
+                    if snapshot == other:
+                        continue
+                    first = bisect_left(entries, row.occurred_at - span,
+                                        key=lambda a: a.occurred_at)
+                    end = bisect_right(entries, row.occurred_at + span, key=lambda a: a.occurred_at)
+                    total += end - first
+                    for item in entries[first:min(end, first + 3 - len(candidates))]:
+                        candidates.append({
+                            "account_snapshot_id": other,
+                            **ReturnTransferDTO.model_validate(item).model_dump(mode="json"),
+                        })
+                result[snapshot, row.provider_transaction_id] = {
+                    "candidate_count": total, "candidates": candidates,
+                }
+    return result
+
+
 def combined_transfer_free_basis(
     accounts: tuple[AccountSnapshot, ...],
     histories: tuple[tuple[AccountSnapshot, ...], ...],
@@ -391,8 +426,12 @@ def combined_transfer_free_basis(
             **({"unresolved_security": True} if row.is_unresolved_security_movement else {}),
         }
 
+    comparisons = _transfer_comparisons(blockers, account_snapshots)
     cash = [
-        {**cash_evidence(row), "interrupted_intervals": blocking_intervals.get(index, [])}
+        {**cash_evidence(row), "interrupted_intervals": blocking_intervals.get(index, []),
+         **({"counterpart_search": comparison} if (comparison := comparisons.get((
+             account_snapshots[row.provider, row.account_ref], row.provider_transaction_id,
+         ))) is not None else {})}
         for index, row in reversed(tuple(enumerate(blockers)))
     ]
     internal = [cash_evidence(row) for row in reversed(ordered) if row.is_internal_cash_movement]

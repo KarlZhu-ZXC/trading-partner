@@ -1,8 +1,8 @@
 "use client";
 
+import { BookOpen, CalendarRange, History, Radar } from "lucide-react";
+import dynamic from "next/dynamic";
 import { NoteDesk } from "./components/note-desk";
-import { TodayReview } from "./components/today-review";
-import { WeeklyReview } from "./components/weekly-review";
 import { useState, useSyncExternalStore } from "react";
 import { useAccountLabel } from "./components/account-aliases";
 
@@ -27,12 +27,17 @@ import {
 import { envelopeData, listOf, postApi, useApi } from "./lib/api";
 import { buildConsoleNotices } from "./lib/attention";
 import { confirmNoteDraftDiscard } from "./lib/note-draft-guard";
+import { confirmJournalDraftDiscard } from "./lib/journal-draft-guard";
 
 type Dict = Record<string, unknown>;
 
+const ActivityReview = dynamic(() => import("./components/activity-review").then(module => module.ActivityReview));
+const TodayReview = dynamic(() => import("./components/today-review").then(module => module.TodayReview));
+const WeeklyReview = dynamic(() => import("./components/weekly-review").then(module => module.WeeklyReview));
+
 function reviewWindow() {
   const mode = new URLSearchParams(window.location.search).get("review_window");
-  return mode === "week" || mode === "today" ? mode : "notes";
+  return mode === "week" || mode === "today" || mode === "activity" ? mode : "notes";
 }
 function subscribeReviewWindow(onChange: () => void) {
   window.addEventListener("popstate", onChange);
@@ -44,7 +49,7 @@ function subscribeReviewWindow(onChange: () => void) {
 }
 function setReviewMode(value: string) {
   const url = new URL(window.location.href);
-  if (value === "week" || value === "today") url.searchParams.set("review_window", value);
+  if (value === "week" || value === "today" || value === "activity") url.searchParams.set("review_window", value);
   else url.searchParams.delete("review_window");
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   window.dispatchEvent(new Event("review-window-change"));
@@ -66,7 +71,8 @@ export default function OverviewPage() {
   const [submittedReceipt, setSubmittedReceipt] = useState<Dict | null>(null);
   const accountLabel = useAccountLabel();
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const fullOverview = reviewMode !== "notes" || detailsOpen;
+  const compactOverview = reviewMode === "notes" || reviewMode === "activity";
+  const fullOverview = !compactOverview || detailsOpen;
   const noteOverview = useApi<Dict>("/api/overview?scope=notes", { enabled: !fullOverview });
   const backgroundOverview = useApi<Dict>("/api/overview", { enabled: fullOverview });
   const result = fullOverview ? backgroundOverview : noteOverview;
@@ -157,21 +163,33 @@ export default function OverviewPage() {
 
   return (
     <ConsoleShell active="overview">
-      <HorizontalTabs items={[{id:"notes",label:"Your Notes"},{id:"today",label:"Changes and Risks"},{id:"week",label:"Weekly Review"}]} value={reviewMode} onChange={value => {
+      <HorizontalTabs items={[
+        { id: "notes", label: <><BookOpen aria-hidden="true" />我的笔记</> },
+        { id: "activity", label: <><History aria-hidden="true" />成交复盘</> },
+        { id: "today", label: <><Radar aria-hidden="true" />变化与风险</> },
+        { id: "week", label: <><CalendarRange aria-hidden="true" />每周回顾</> },
+      ]} value={reviewMode} onChange={value => {
         if (value !== reviewMode && reviewMode === "notes" && !confirmNoteDraftDiscard()) return;
+        if (value !== reviewMode && reviewMode === "activity" && !confirmJournalDraftDiscard()) return;
         setDetailsOpen(false);
         setReviewMode(value);
       }} ariaLabel="Review Window" idPrefix="review-window" panelIdPrefix="review-window-panel" />
-      <section id={`review-window-panel-${reviewMode}`} role="tabpanel" aria-labelledby={`review-window-${reviewMode}`}>{reviewMode === "notes" ? <NoteDesk /> : reviewMode === "today" ? <TodayReview /> : <WeeklyReview />}</section>
       {result.error && <div role="status">
         <ErrorNote>{result.error}</ErrorNote>
-        <p>{result.data ? "Showing the last loaded overview. Refresh to check for newer items." : "Risk and operational coverage is unavailable. This does not mean there are no pending actions."}</p>
-        <Button disabled={result.loading} onClick={result.refresh}>Retry Overview</Button>
+        <p>{result.data ? "保留上次读取结果，请刷新核对最新状态。" : "尚未核实风险和运行状态，可能仍有待处理事项。"}</p>
+        <Button disabled={result.loading} onClick={result.refresh}>重新读取概况</Button>
       </div>}
-      {result.loading && result.data && <p role="status">Refreshing overview. Current items remain visible.</p>}
-      {reviewMode === "notes" && exceptionCoverageIncomplete && <ErrorNote>Some risk or recovery sources are incomplete or unavailable. Available signals remain visible; this is not an all-clear.</ErrorNote>}
-      {reviewMode === "notes" && (operationalActions.length > 0 || pendingOperationalReviews.length > 0 || triggered > 0 || blindMonitorCount > 0) && <Card kicker="EXCEPTIONS" title="Risk and Operations"><p>Risk and operational signals remain separate from note discussions.</p>{triggered > 0 && <LinkButton href="/monitors">Inspect {triggered} Triggered Rules</LinkButton>}{blindMonitorCount > 0 && <LinkButton href="/monitors">Inspect Unavailable Monitor Facts</LinkButton>}{operationalActions.map(item => <p key={item.key}><LinkButton href={item.href}>{item.title}</LinkButton></p>)}{pendingOperationalReviews.map(item => <p key={String(item.review_item_id ?? item.source_key)}><LinkButton href={String(item.href ?? "/decision-workbench")}>{String(item.title ?? "Inspect Pending Operational Action")}</LinkButton></p>)}</Card>}
-      <Disclosure key={reviewMode} title="Background Workspace Details" defaultOpen={reviewMode !== "notes"} onToggle={setDetailsOpen}>
+      {result.loading && result.data && <p role="status">正在核对最新概况，保留现有记录。</p>}
+      {compactOverview && exceptionCoverageIncomplete && <ErrorNote>部分风险或恢复记录不完整。请检查缺失的来源。</ErrorNote>}
+      {compactOverview && (operationalActions.length > 0 || pendingOperationalReviews.length > 0 || triggered > 0 || blindMonitorCount > 0) &&
+        <Card kicker="EXCEPTIONS" title="优先核对">
+          {triggered > 0 && <LinkButton href="/monitors">查看触发的 {triggered} 条规则</LinkButton>}
+          {blindMonitorCount > 0 && <LinkButton href="/monitors">核实缺失的监控数据</LinkButton>}
+          {pendingOperationalReviews.map(item => <p key={String(item.review_item_id ?? item.source_key)}><LinkButton href={String(item.href ?? "/decision-workbench")}>{String(item.title ?? "核对待处理事项")}</LinkButton></p>)}
+          {operationalActions.map(item => <p key={item.key}><LinkButton href={item.href}>{item.title}</LinkButton></p>)}
+        </Card>}
+      <section key={"panel-" + reviewMode} id={`review-window-panel-${reviewMode}`} role="tabpanel" aria-labelledby={`review-window-${reviewMode}`}>{reviewMode === "notes" ? <NoteDesk /> : reviewMode === "activity" ? <ActivityReview /> : reviewMode === "today" ? <TodayReview /> : <WeeklyReview />}</section>
+      <Disclosure key={reviewMode} title="查看后台状态与待办" defaultOpen={!compactOverview} onToggle={setDetailsOpen}>
       {fullOverview && <>
       <DataBoundary loading={result.loading && result.data === null} error={result.data ? null : result.error}>
         <div className="workspace-controls">

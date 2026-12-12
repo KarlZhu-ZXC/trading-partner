@@ -7,8 +7,8 @@ import { Button, Disclosure, ErrorNote, formatDate } from "./ui";
 import styles from "../styles/note-account-context.module.css";
 type Dict = Record<string, unknown>;
 const WARNING: Record<string, string> = {
-  DURABLE_SNAPSHOTS_NOT_LIVE: "Account values are saved snapshots, not live quotes.",
-  TRANSACTION_WINDOW_COVERAGE_UNVERIFIED: "The saved ledger does not prove complete broker history.",
+  DURABLE_SNAPSHOTS_NOT_LIVE: "账户数据取自已存快照。",
+  TRANSACTION_WINDOW_COVERAGE_UNVERIFIED: "现有流水无法证明券商历史完整。",
   TRANSACTION_HISTORY_LIMIT_REACHED: "Older matching transactions exceed this view's history limit.",
   OTHER_OPTION_POSITIONS_NOT_ASSOCIATED: "Other option positions could not be associated with this note.",
   OPTION_MASTER_UNAVAILABLE: "Saved option metadata is unavailable; symbol hints remain unverified.",
@@ -19,8 +19,15 @@ const WARNING: Record<string, string> = {
   ACTIVITY_COVERAGE_ACCOUNT_SCOPE_UNAVAILABLE: "The relevant saved account identities are unavailable.",
   ACTIVITY_COVERAGE_UNAVAILABLE: "Saved source-window receipts are unavailable; positions and transactions remain separate facts.",
   MOOMOO_NOTES_SUMMARY_ONLY: "Some notes contain cached original text whose completeness is unverified.",
+  MOOMOO_NOTES_ACCOUNT_INVENTORY_UNVERIFIED: "Moomoo account-wide note coverage is unverified.",
+  MOOMOO_NOTES_LOCAL_WATCHLIST_UNAVAILABLE: "Local Moomoo watchlist scope could not be verified.",
+  MOOMOO_NOTES_SAVED_WATCHLIST_UNAVAILABLE: "Saved Moomoo watchlist codes could not be loaded.",
+  MOOMOO_NOTES_WATCHLIST_CODES_UNMAPPED: "Some watchlist codes could not be mapped to Moomoo note queries.",
   MOOMOO_NOTES_REMOTE_SCAN_LIMIT_REACHED: "Cloud retrieval reached its configured limit; additional notes may remain.",
   MOOMOO_NOTES_REMOTE_LIST_PARTIAL: "Cloud note-list pagination was incomplete; cached originals remain available.",
+  MOOMOO_NOTES_REMOTE_CONNECTION_BLOCKED: "The sync runtime could not open a network connection to Moomoo or its configured proxy.",
+  MOOMOO_NOTES_REMOTE_EDITOR_VERSION_UNVERIFIED: "Some editor bodies could not be matched to the corresponding list version.",
+  MOOMOO_NOTES_REMOTE_PROGRESS_UNAVAILABLE: "Saved cloud scan progress could not be used; a later sync may repeat some reads.",
   MOOMOO_NOTES_EDITOR_BEHIND_LIST: "The list cache is newer than the editor cache; the latest available original text is shown without claiming completeness.",
   MOOMOO_NOTES_FULL_TEXT_UNAVAILABLE: "Complete bodies could not be verified; available cached text remains readable.",
   OBSERVATION_OUT_OF_ORDER_IGNORED: "Older source revisions did not replace newer saved notes.",
@@ -70,33 +77,33 @@ export function NoteAccountContext({ context: saved, cursor: contextCursor, load
   const coverage = asObject(context.transaction_coverage);
   const contextCurrent = saved !== null && !error && (context.cursor ?? null) === contextCursor && !loading;
   return <section aria-label="Saved Trades and Holdings" className={styles.root}>
-    {loading && <p role="status">Loading saved trades and holdings…</p>}
-    <Disclosure title="Trades and Holdings" defaultOpen>
-      <p>Saved account context across accounts. Times and currencies remain separate; matching a symbol does not link a trade to this note.</p>
-      {error && <><ErrorNote>The requested account page could not be read or verified.</ErrorNote>
-        <Button onClick={retry}>Retry Account Page</Button></>}
-      {saved && !contextCurrent && <p role="status">Showing the last verified account page.</p>}
-      {context.status === "UNMAPPED" && <p>This note has no exact instrument mapping. No position match is inferred from its title.</p>}
-      {context.status === "UNAVAILABLE" && <p>Account context unavailable.</p>}
-      {context.positions_status === "UNAVAILABLE" && <p>Position snapshots unavailable; this does not mean you have no holdings.</p>}
-      {context.transactions_status === "UNAVAILABLE" && <p>Saved transactions unavailable.</p>}
+    {loading && <p role="status">正在读取已存持仓与交易…</p>}
+    <Disclosure title="持仓与流水" defaultOpen>
+      <p>分账户、时间和币种展示。同一标的的成交仅供对照。</p>
+      {error && <><ErrorNote>无法读取或核实此页账户记录。</ErrorNote>
+        <Button onClick={retry}>重新读取账户记录</Button></>}
+      {saved && !contextCurrent && <p role="status">保留上一次已核实的记录。</p>}
+      {context.status === "UNMAPPED" && <p>没有明确关联的证券，无法按标题推断对应持仓。</p>}
+      {context.status === "UNAVAILABLE" && <p>账户资料暂不可用。</p>}
+      {context.positions_status === "UNAVAILABLE" && <p>持仓快照暂不可用，当前仓位未知。</p>}
+      {context.transactions_status === "UNAVAILABLE" && <p>已存流水暂不可用。</p>}
       <div className={styles.ledger}>{listOf<Dict>(context, "items").map((entry, i) => {
         const row = asObject(entry.kind === "POSITION" ? entry.position : entry.transaction);
         const option = asObject(entry.option);
         return <article className={styles.row} key={`${text(context.cursor, "first")}-${i}`}>
           <div className={styles.identity}><strong>{text(row.instrument_id)} · {entry.kind === "POSITION" ? "Holding" : "Recorded Transaction"}</strong></div>
           <div className={styles.account}><strong>{text(entry.provider ?? row.provider)} · {text(entry.account_ref ?? row.account_ref)}</strong></div>
-          <div className={styles.amount}><strong>Qty {text(row.quantity)}</strong><span>{entry.kind === "POSITION" ? "Held quantity" : text(row.side)} · {text(row.currency)}</span></div>
-          {entry.kind === "POSITION" ? <p className={styles.facts}>Broker average cost: {text(row.average_cost, "Unavailable")} · Market value: {text(row.market_value, "Unavailable")}<br />Snapshot: {formatDate(entry.fetched_at)}</p> : <p className={styles.facts}>Price: {text(row.price, "Unavailable")} · Fees: {text(row.fees, "Unavailable")}<br />{formatDate(row.occurred_at)}</p>}
+          <div className={styles.amount}><strong>数量 {text(row.quantity)}</strong><span>{entry.kind === "POSITION" ? "持有数量" : text(row.side)} · {text(row.currency)}</span></div>
+          {entry.kind === "POSITION" ? <p className={styles.facts}>券商平均成本 {text(row.average_cost, "Unavailable")} · 市值 {text(row.market_value, "Unavailable")}<br />快照时间 {formatDate(entry.fetched_at)}</p> : <p className={styles.facts}>Price: {text(row.price, "Unavailable")} · Fees: {text(row.fees, "Unavailable")}<br />{formatDate(row.occurred_at)}</p>}
           {entry.option != null && <NoteOptionFacts option={option} />}
           {entry.kind === "TRANSACTION" && row.kind === "trade" && (entry.provider == null || entry.provider === row.provider)
             && (entry.account_ref == null || entry.account_ref === row.account_ref) && <div className={styles.review}><FillCycleReview fill={row} fromNote /></div>}
           {listOf<string>(entry, "warning_codes").map(code => <p key={code}>{noteWarningText(code)}</p>)}
         </article>;
       })}</div>
-      <p>History coverage: {text(context.history_coverage, "Unavailable")}. These snapshots are not live. {listOf<string>(context, "warning_codes").map(noteWarningText).join(" ")}</p>
-      <Disclosure title="Recorded Transaction Coverage">
-        <p>Saved source windows do not prove complete account history.</p>
+      <p>History coverage: {text(context.history_coverage, "Unavailable")}. 快照并非实时数据。 {listOf<string>(context, "warning_codes").map(noteWarningText).join(" ")}</p>
+      <Disclosure title="交易流水覆盖情况">
+        <p>已存回执仅覆盖所列区间，无法证明整个账户历史完整。</p>
         {listOf<Dict>(coverage, "receipts").map(receipt => <article key={text(receipt.receipt_id)}>
           <strong>{text(receipt.provider)} · {text(receipt.account_ref)}</strong>
           <p>Recorded window: {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · {text(receipt.status)}</p>
@@ -109,7 +116,7 @@ export function NoteAccountContext({ context: saved, cursor: contextCursor, load
         {listOf<string>(coverage, "warning_codes").map(code => <p key={code}>{noteWarningText(code)}</p>)}
       </Disclosure>
       {contextCursor && <Button onClick={() => onCursorChange(null)}>First Account Context Page</Button>}
-      {contextCurrent && typeof context.next_cursor === "string" && <Button disabled={loading} onClick={() => onCursorChange(text(context.next_cursor))}>More Trades and Holdings</Button>}
+      {contextCurrent && typeof context.next_cursor === "string" && <Button disabled={loading} onClick={() => onCursorChange(text(context.next_cursor))}>更多持仓与流水</Button>}
     </Disclosure>
   </section>;
 }

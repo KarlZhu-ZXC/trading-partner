@@ -84,19 +84,19 @@ test("Refresh failures preserve filtered reviews and overview with retry control
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByText("Synthetic overview unavailable", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Operations & Workflow", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry Overview", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "重新读取概况", exact: true })).toBeEnabled();
   expect(api.writes).toEqual([]);
 });
 
 test("Weekly Review selection survives reload without losing unrelated URL context", async ({ page }) => {
   const api = await mock(page); await page.goto("/?agent=open#review-queue");
-  await page.getByRole("tab", { name: "Weekly Review", exact: true }).click();
+  await page.getByRole("tab", { name: "每周回顾", exact: true }).click();
   await expect(page).toHaveURL(/review_window=week/);
   expect(new URL(page.url()).searchParams.get("agent")).toBe("open");
   expect(new URL(page.url()).hash).toBe("#review-queue");
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Weekly Review", exact: true })).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Changes and Risks", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "每周回顾", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "变化与风险", exact: true }).click();
   expect(new URL(page.url()).searchParams.get("review_window")).toBe("today");
   expect(api.writes).toEqual([]);
 });

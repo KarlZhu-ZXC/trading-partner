@@ -58,6 +58,8 @@ from domain.research.validation import (
     compute_report_content_sha256,
 )
 
+PERSONAL_CONCLUSION_TAG = "personal_conclusion_v1"
+
 
 def stable_instrument_union(*groups: tuple[str, ...]) -> tuple[str, ...]:
     """Keep the first occurrence of each instrument across research records."""

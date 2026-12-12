@@ -1,9 +1,11 @@
 # Trading Partner 中文快速开始
 
 本指南用于第一次安装核心 MCP，并把它接入 Codex 或其他支持本地 stdio 的
-MCP 客户端。Trading Partner 是研究、事实和长期记忆服务；仅 Schwab 单腿美股/ETF
-提供短时效预览后逐笔确认的下单/状态/撤单接口。已安装的 SGOV 专用现金管理调度有独立
-授权边界，见[当前产品说明](../product.md#orders-and-unattended-work)。
+MCP 客户端。日常复盘可以从[已存成交](note-decision-workflow.md#从成交开始复盘)
+或 [Moomoo 笔记](note-decision-workflow.md#使用流程)开始。
+
+若这台 Mac 已经安装固定日常版，请沿用[项目入口](mcp-host-setup.md#codex-project-entry)，
+直接跳到[验证连接](#3-验证连接)。下面的独立安装步骤适用于首次使用发布版的客户端。
 
 ## 1. 安装
 
@@ -11,7 +13,7 @@ MCP 客户端。Trading Partner 是研究、事实和长期记忆服务；仅 Sc
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.10.1"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.11.0"
 trading-partner-init --json
 ```
 
@@ -50,7 +52,7 @@ JSON。Claude Desktop、Cursor 以及源码目录模式的准确位置和重启�
 [MCP 客户端配置指南](mcp-host-setup.md)。Codex 项目模式也可以采用同样的
 command/args 进程契约。
 
-Codex 的项目配置写法是：
+单独安装发布版时可使用以下 Codex 配置。已有本仓库项目入口时请保留原配置。
 
 ```toml
 [mcp_servers.trading-partner]
@@ -100,11 +102,12 @@ Research Subject（研究标的/研究档案）保存长期研究对象或研究
 
 新建研究标的、确认 Thesis 或 Trade Plan 等持久化动作都需要明确的用户授权。
 研究确认不授权订单；Schwab 下单或撤单另需精确、未过期的预览及该动作的明确授权。
-项目不提供模拟交易引擎，也不因研究或仓位计划自动执行交易。
+研究与仓位计划不会自动执行交易。已安装的 SGOV 专用现金管理调度有[独立授权边界](../product.md#orders-and-unattended-work)。
 
 ## 6. 升级与卸载
 
-升级到新 Tag 后再次运行初始化，以应用随 wheel 发布的数据库迁移：
+独立安装的发布版升级前先备份并验证数据库。确定目标版本后安装并重新初始化，以应用随发布包提供的迁移。
+已安装固定日常版的机器按[换版与回退流程](../operations/local-console-and-maintenance.md#将服务和定时任务绑定到同一版本)操作。
 
 ```bash
 uv tool install --python 3.13 --force \

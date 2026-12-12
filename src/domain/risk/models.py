@@ -345,7 +345,8 @@ class RiskCheck:
         if self.limit is not None:
             _require_amount(self.limit, field="limit")
         _require_text(self.unit, field="unit", maximum=64)
-        _require_text(self.scope, field="scope", maximum=128)
+        # Composite scopes can include the provider, environment, account and instrument.
+        _require_text(self.scope, field="scope", maximum=512)
         _require_text(self.message, field="message", maximum=4000)
 
 
@@ -446,6 +447,18 @@ class PositionSizingResult:
 
 
 @dataclass(frozen=True, slots=True)
+class BuyOrderValuation:
+    snapshot_id: str
+    provider_order_id: str
+    instrument_id: str
+    currency: str | None
+    remaining_quantity: Decimal | None
+    limit_price: Decimal | None
+    value: Decimal | None
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RiskCheckResult:
     policy: RiskPolicy
     account_snapshot_ids: tuple[str, ...]
@@ -456,6 +469,7 @@ class RiskCheckResult:
     overall_status: RiskOverallStatus
     position_sizing: PositionSizingResult | None = None
     execution_effect: bool = False
+    buy_order_valuations: tuple[BuyOrderValuation, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy, RiskPolicy):

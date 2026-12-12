@@ -17,6 +17,8 @@ from domain.catalyst_agenda.enums import (
 )
 from domain.catalyst_agenda.models import CatalystAgendaVersion
 
+AGENDA_EVENT_OUTCOME_UNVERIFIED = "AGENDA_EVENT_OUTCOME_UNVERIFIED"
+
 
 class _DTO(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, use_enum_values=False)

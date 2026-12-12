@@ -16,3 +16,9 @@
 
 .events > li > article:has(> button[aria-expanded]) { padding:0; }
 .events > li > article:has(> button[aria-expanded]) > .content { margin-top:0; padding:var(--space-4); }
+
+@container activity-timeline (max-width:320px) {
+  .events > li { grid-template-columns:minmax(0,1fr); }
+  .events > li > .marker, .events > li:not(:last-child)::after { display:none; }
+  .events > li > article:has(> button[aria-expanded]) > .content { padding:var(--space-2); }
+}

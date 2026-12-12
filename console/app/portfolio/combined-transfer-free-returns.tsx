@@ -8,6 +8,7 @@ import {
 } from "../components/ui";
 import { postApi, useApi } from "../lib/api";
 import { activityCoverageLabelsEn, coverageReasonLabels, readCoverageDiagnosis, readCoverageGap } from "../lib/fill-cycle-review";
+import { sumDecimals } from "../lib/decimal-sums";
 import { historicalTime } from "../lib/historical-trade-plan";
 import { sameBudgetAccount, type BudgetAccount } from "../lib/portfolio-budget";
 import { useCashEvidencePages } from "../lib/use-cash-evidence-pages";
@@ -26,6 +27,7 @@ type Valuation = { at: string; equity: string | null; rate_version: string | nul
 type BlockingCash = { account_snapshot_id: string; provider_transaction_id: string; occurred_at: string;
   kind: "transfer" | "other" | "corporate_action"; cash_amount: string | null; currency: string;
   source_type: string | null; mapping_version: string | null;
+  counterpart_search?: { candidate_count: number; candidates: { account_snapshot_id: string; provider_transaction_id: string; cash_amount: string; currency: string; occurred_at: string }[] };
   unresolved_security?: true; instrument_id?: string; quantity?: string;
   interrupted_intervals?: { start: string; end: string }[] };
 type Result = Scope & {
@@ -104,6 +106,30 @@ function validCash(result: Result, rows: BlockingCash[] | undefined, total: numb
     });
 }
 
+function comparableEntries(row: BlockingCash, accounts: SavedAccountIdentity[]): boolean {
+  const search = row.counterpart_search;
+  const at = historicalTime(row.occurred_at);
+  if (!search || row.kind !== "transfer" || row.unresolved_security || at === null
+      || !Number.isSafeInteger(search.candidate_count) || search.candidate_count < 0
+      || !Array.isArray(search.candidates) || search.candidates.length !== Math.min(search.candidate_count, 3)
+      || !row.cash_amount || !/^-?\d+(?:\.\d+)?$/.test(row.cash_amount)) return false;
+  const ids = new Set<string>();
+  return search.candidates.every(entry => {
+    const time = historicalTime(entry?.occurred_at);
+    if (!entry || entry.currency !== row.currency || typeof entry.cash_amount !== "string"
+        || !/^-?\d+(?:\.\d+)?$/.test(entry.cash_amount)
+        || entry.cash_amount.startsWith("-") === row.cash_amount!.startsWith("-")
+        || !/^0(?:\.0+)?$/.test(sumDecimals([entry.cash_amount, row.cash_amount!]) ?? "")
+        || typeof entry.provider_transaction_id !== "string" || !entry.provider_transaction_id
+        || entry.account_snapshot_id === row.account_snapshot_id
+        || !accounts.some(account => account.snapshot_id === entry.account_snapshot_id)
+        || time === null || (time > at ? time - at : at - time) > BigInt(604800) * BigInt(1_000_000_000)) return false;
+    const key = JSON.stringify([entry.account_snapshot_id, entry.provider_transaction_id]);
+    if (ids.has(key)) return false;
+    ids.add(key); return true;
+  });
+}
+
 function CashHistory({ result, internal = false }: { result: Result; internal?: boolean }) {
   const accountLabel = useAccountLabel();
   const total = (internal ? result.internal_cash_total : result.blocking_cash_total) ?? 0;
@@ -138,6 +164,17 @@ function CashHistory({ result, internal = false }: { result: Result; internal?: 
       {row.quantity && <> · Quantity {row.quantity}</>}
       <br />{accountLabel(result.accounts.find(account => account.snapshot_id === row.account_snapshot_id)!)}
       <br /><small>{[row.provider_transaction_id, row.source_type, row.mapping_version].filter(Boolean).join(" · ")}</small>
+      {row.counterpart_search && !comparableEntries(row, result.accounts) && <p>Counterpart evidence could not be verified.</p>}
+      {row.counterpart_search && comparableEntries(row, result.accounts) && <Disclosure title="Compare Other Account Entries" variant="compact">
+        <p>{row.counterpart_search.candidate_count} opposite entries with the same native amount and currency within seven days. Fees can change the amount. Each transfer remains in the ledger pending evidence of both postings.</p>
+        {row.counterpart_search.candidates.map(candidate => {
+          const account = result.accounts.find(a => a.snapshot_id === candidate.account_snapshot_id);
+          return account && <p key={JSON.stringify([account.snapshot_id, candidate.provider_transaction_id])}>
+            {accountLabel(account)} · {candidate.occurred_at} · {candidate.cash_amount} {candidate.currency} · {candidate.provider_transaction_id}
+          </p>;
+        })}
+        {row.counterpart_search.candidate_count > 3 && <p>Showing three candidates.</p>}
+      </Disclosure>}
       {row.interrupted_intervals?.map(interval => <div key={interval.start}>
         Interrupted interval · {interval.start} → {interval.end}
       </div>)}
@@ -307,7 +344,7 @@ export function CombinedTransferFreeReturns({ percent }: { percent: (value: unkn
         {window ? <>
           <DescriptionList items={[
             { label: "Verified Interval", value: `${formatDate(window.period_start)} → ${formatDate(window.period_end)}` },
-            { label: "Time-Weighted Return", value: window.twr === null ? "Unavailable" : `${percent(window.twr)}%` },
+            { label: "Time-Weighted Return", value: window.twr === null ? "Unavailable" : percent(window.twr) },
             { label: "Opening / Closing Equity", value: `${window.opening_equity ?? "Unavailable"} → ${window.closing_equity ?? "Unavailable"} ${result.currency}` },
             { label: "Common Valuations Used", value: window.valuation_count },
           ]} />

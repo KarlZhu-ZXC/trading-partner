@@ -466,3 +466,35 @@ async def test_slow_send_rechecks_expiry_and_starts_backoff_at_response(fixed_cl
     )
     assert [item.notification_id for item in due] == [first.notification_id]
     engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_outbox_due_selection_and_delivery_status_respect_exact_offset_times(fixed_clock):
+    from datetime import timezone
+
+    engine = create_engine("sqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        repo = SqlAlchemyMonitorRepository(engine)
+        sender = AsyncMock()
+        sender.send.return_value = NotificationSendReceipt(delivered=True, retryable=False)
+        service = NotificationService(repo, sender, fixed_clock, enabled=True, configured=True)
+        cutoff = fixed_clock.now()
+        older = cutoff.astimezone(timezone(timedelta(hours=8)))
+        newer = (cutoff + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4)))
+        for at, key in ((older, "first"), (newer, "second")):
+            fixed_clock.set(at)
+            await service.enqueue_system_text(
+                source_id=key, title=key, body="Synthetic", idempotency_key=key,
+                expires_at=at + timedelta(hours=1),
+            )
+        channel = NotificationChannel.TELEGRAM
+        assert [r.source_id for r in repo.list_due(channel, cutoff, 1)] == ["first"]
+        assert [r.source_id for r in repo.list_recent(channel, 1)] == ["second"]
+        fixed_clock.set(cutoff)
+        assert (await service.flush_pending()).delivered == 1
+        fixed_clock.set(newer)
+        assert (await service.flush_pending()).delivered == 1
+        assert repo.last_delivery_at(channel) == newer
+    finally:
+        engine.dispose()

@@ -3,9 +3,10 @@
 import json
 import re
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from difflib import SequenceMatcher
 from functools import cache
+from heapq import nlargest
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -52,51 +53,58 @@ class LatestThinkingReader:
             previous = latest.get(revision.note_id)
             if previous is None or revision.version > previous[0].version:
                 latest[revision.note_id] = revision, identity
-        eligible = list(latest.values())
-        eligible.sort(
-            key=lambda pair: (
-                pair[0].source_timestamp or pair[0].observed_at,
-                pair[0].observed_at, pair[0].note_id,
-            ),
-            reverse=True,
-        )
+
+        def source_time(revision: ExternalNoteRevision) -> datetime:
+            stamp = revision.source_timestamp
+            visible = stamp if stamp is not None and stamp <= now else revision.observed_at
+            return visible.astimezone(UTC)
+
+        eligible = nlargest(50, latest.values(), key=lambda pair: (
+            source_time(pair[0]), pair[0].observed_at.astimezone(UTC), pair[0].note_id,
+        ))
+        today = now.astimezone(self._zone).date()
+        ranked = []
+        for revision, identity in eligible:
+            warnings: list[str] = []
+            selected = (
+                latest_user_blocks(revision.blocks, today, warnings)
+                if revision.coverage is NoteCoverage.FULL else []
+            )
+            # All selected dated blocks belong to the same day. Keep undated
+            # thoughts labelled unknown, using the local source day only for ordering.
+            thought_day = _section_date(selected[0].section_date, today, []) if selected else None
+            stamp = source_time(revision)
+            key = (thought_day or stamp.astimezone(self._zone).date(), stamp,
+                   revision.observed_at.astimezone(UTC), revision.note_id)
+            ranked.append((key, revision, identity, selected, thought_day, warnings))
+
         result = []
-        for revision, identity in eligible[:50]:
-            item = self._extract(revision, now)
-            self._describe_change(item, revision, now, identity, instrument_id)
+        for _, revision, identity, selected, thought_day, warnings in nlargest(
+            5, ranked, key=lambda candidate: candidate[0],
+        ):
+            item = self._extract(revision, now, selected, warnings)
+            item["thinking_date"] = thought_day.isoformat() if thought_day else None
+            basis = "UNKNOWN"
+            if thought_day is not None:
+                inferred = any(b.section_date and "/" in b.section_date for b in selected)
+                basis = "INFERRED_YEAR" if inferred else "EXPLICIT_SECTION"
+            item["thinking_date_basis"] = basis
+            self._describe_change(item, revision, today, identity, instrument_id, selected)
+            item_warnings = item["warnings"]
+            assert isinstance(item_warnings, list)
+            if len(latest) > 50:
+                item_warnings.append("THINKING_CANDIDATE_NOTES_BOUNDED")
+            if len(latest) > 5:
+                item_warnings.append("LATEST_NOTES_TRUNCATED_TO_FIVE")
             result.append(item)
-        # Thought dates outrank edit/capture metadata when the note supplies them.
-        result.sort(
-            key=lambda item: (
-                str(
-                    item.get("thinking_date")
-                    or str(item.get("source_timestamp") or item["observed_at"])[:10]
-                ),
-                str(item.get("source_timestamp") or item["observed_at"]),
-                str(item["note_id"]),
-            ),
-            reverse=True,
-        )
-        result = result[:5]
-        if len(eligible) > 50:
-            for item in result:
-                assert isinstance(item["warnings"], list)
-                item["warnings"].append("THINKING_CANDIDATE_NOTES_BOUNDED")
-        if len(eligible) > 5:
-            for item in result:
-                warnings = item["warnings"]
-                assert isinstance(warnings, list)
-                warnings.append("LATEST_NOTES_TRUNCATED_TO_FIVE")
         return result
 
     def _describe_change(
-        self, item: dict[str, object], revision: ExternalNoteRevision, now: datetime,
-        identity: ExternalNoteIdentity, instrument_id: str,
+        self, item: dict[str, object], revision: ExternalNoteRevision, today: date,
+        identity: ExternalNoteIdentity, instrument_id: str, selected: list[AttributedNoteBlock],
     ) -> None:
         item.update(
             {
-                "thinking_date": None,
-                "thinking_date_basis": "UNKNOWN",
                 "previous_revision_id": None,
                 "comparison_basis": "NO_PREVIOUS_REVISION",
                 "added_lines": [],
@@ -106,18 +114,6 @@ class LatestThinkingReader:
         )
         if revision.coverage is not NoteCoverage.FULL:
             return
-        warnings: list[str] = []
-        today = now.astimezone(self._zone).date()
-        selected = _latest_user_blocks(revision.blocks, today, warnings)
-        dates = [_section_date(b.section_date, today, warnings) for b in selected]
-        known = [d for d in dates if d is not None]
-        if known:
-            item["thinking_date"] = max(known).isoformat()
-            item["thinking_date_basis"] = (
-                "INFERRED_YEAR"
-                if any(b.section_date and "/" in b.section_date for b in selected)
-                else "EXPLICIT_SECTION"
-            )
         try:
             previous = self._notes.previous_revision(revision.note_id, revision.version)
         except Exception:
@@ -134,7 +130,7 @@ class LatestThinkingReader:
         ):
             item["comparison_basis"] = "PREVIOUS_REVISION_NOT_COMPARABLE"
             return
-        old = _latest_user_blocks(previous.blocks, today, [])
+        old = latest_user_blocks(previous.blocks, today, [])
         current_text = "\n".join(b.body for b in selected)
         previous_text = "\n".join(b.body for b in old)
         truncated = len(current_text) > 8000 or len(previous_text) > 8000
@@ -159,8 +155,10 @@ class LatestThinkingReader:
             }
         )
 
-    def _extract(self, revision: ExternalNoteRevision, now: datetime) -> dict[str, object]:
-        warnings: list[str] = []
+    def _extract(
+        self, revision: ExternalNoteRevision, now: datetime,
+        selected: list[AttributedNoteBlock], warnings: list[str],
+    ) -> dict[str, object]:
         item: dict[str, object] = {
             "note_id": revision.note_id,
             "note_revision_id": revision.note_revision_id,
@@ -184,7 +182,6 @@ class LatestThinkingReader:
             item["status"] = "SUMMARY_ONLY"
             warnings.append("SUMMARY_ONLY_NO_AUTHOR_EXTRACTION")
             return item
-        selected = _latest_user_blocks(revision.blocks, now.astimezone(self._zone).date(), warnings)
         item["user_excerpt"] = _bounded(
             "\n\n".join(
                 f"[{block.section_date or 'date unknown'} · block {block.ordinal}] {block.body}"
@@ -289,7 +286,7 @@ def _visible_date(value: str | None, today: date, warnings: list[str]) -> bool:
     return not value or (parsed is not None and parsed <= today)
 
 
-def _latest_user_blocks(
+def latest_user_blocks(
     blocks: tuple[AttributedNoteBlock, ...], today: date, warnings: list[str]
 ) -> list[AttributedNoteBlock]:
     users = [block for block in blocks if block.speaker_kind is NoteSpeakerKind.USER]

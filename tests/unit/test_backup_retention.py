@@ -208,6 +208,78 @@ def test_live_web_symlink_and_recent_nested_staging_are_protected(tmp_path: Path
     assert old.exists() and staging.exists()
 
 
+def test_deploy_switch_to_expiring_build_during_retention_preserves_live_console(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path)
+    console = service.source_root / "console"
+    console.mkdir(parents=True)
+    builds = [
+        console / f".next-release-{version}" for version in ("live", "newest", "previous", "old")
+    ]
+    for index, build in enumerate(builds):
+        build.mkdir()
+        _age(build, NOW - timedelta(days=index + 1))
+    live = console / ".next"
+    live.symlink_to(builds[0], target_is_directory=True)
+
+    def switch_to_rollback_build() -> tuple[str, ...]:
+        live.unlink()
+        live.symlink_to(builds[-1], target_is_directory=True)
+        return ()
+
+    result = service.prune(
+        now=NOW, dry_run=False, active_paths=(), refresh_active_paths=switch_to_rollback_build,
+    )
+    assert result["deleted"] == 0
+    assert result["protected"] == 1
+    assert live.samefile(builds[-1])
+
+
+def test_pin_web_build_serializes_rollback_with_retention(tmp_path, monkeypatch, capsys):
+    service = _service(tmp_path)
+    console = service.source_root / "console"
+    console.mkdir(parents=True)
+    builds = []
+    for days in range(4):
+        build = console / f".next-release-{days}"
+        build.mkdir()
+        builds.append(_age(build, NOW - timedelta(days=days + 1)))
+    pinned, expired = builds[2:]
+    monkeypatch.setattr(cli, "_retention", lambda args: service)
+    for _ in range(2):
+        maintenance.main(["backup-retention", "pin-web-build", pinned.name])
+        assert json.loads(capsys.readouterr().out)["status"] == "WEB_BUILD_PINNED"
+    assert (pinned / ".keep").stat().st_mode & 0o777 == 0o600
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    def before_removal():
+        with pytest.raises(SystemExit, match="BACKUP_RETENTION_BUSY"):
+            cli.main(["pin-web-build", expired.name])
+        return ()
+
+    monkeypatch.setattr(retention_module, "datetime", Clock)
+    monkeypatch.setattr(service, "ensure_daily_backup", lambda now: False)
+    monkeypatch.setattr(retention_module, "active_filesystem_paths", before_removal)
+    assert service.run(dry_run=False)["deleted"] == 1
+    assert pinned.is_dir() and not expired.exists()
+    with pytest.raises(SystemExit, match="WEB_BUILD_PIN_FAILED"):
+        cli.main(["pin-web-build", expired.name])
+    assert not expired.exists()
+
+    outside = tmp_path / "other"
+    outside.mkdir()
+    expired.symlink_to(outside, target_is_directory=True)
+    for name in (expired.name, str(outside), "../other", ".next"):
+        with pytest.raises(SystemExit, match="WEB_BUILD_PIN_FAILED"):
+            cli.main(["pin-web-build", name])
+    assert not (outside / ".keep").exists()
+
+
 def test_new_pin_during_prune_prevents_removal(tmp_path: Path, monkeypatch) -> None:
     service = _service(tmp_path)
     for hours in (2, 3, 4):
@@ -298,7 +370,7 @@ def test_daily_backup_is_verified_and_reused(tmp_path: Path) -> None:
 def test_backup_failure_prevents_pruning(tmp_path: Path, monkeypatch):
     service = _service(tmp_path)
     monkeypatch.setattr(retention_module, "active_filesystem_paths", lambda: ())
-    monkeypatch.setattr(service, "prune", lambda **kwargs: pytest.fail("must not prune"))
+    monkeypatch.setattr(service, "_prune_locked", lambda **kwargs: pytest.fail("must not prune"))
     # No live database exists; the online backup must fail before pruning starts.
     with pytest.raises(DataContractError, match="source database does not exist"):
         service.run(dry_run=False)
@@ -412,3 +484,84 @@ def test_install_and_uninstall_persist_only_explicit_policy(tmp_path: Path, monk
 def test_invalid_retention_values_are_rejected(value):
     with pytest.raises(DataContractError, match="retention values"):
         BackupRetentionPolicy(recent=value)
+
+
+def test_activation_is_atomic_across_processes_and_recovers_an_interrupted_switch(tmp_path):
+    import multiprocessing
+    from unittest.mock import patch
+
+    service = _service(tmp_path)
+    console = service.source_root / "console"
+    for name in ("old", "new"):
+        build = console / f".next-release-{name}"
+        assets = build / "static" / name
+        assets.mkdir(parents=True)
+        (build / "BUILD_ID").write_text(name)
+        (assets / "_buildManifest.js").write_text(name)
+    service.activate_web_build(".next-release-old")
+    context = multiprocessing.get_context("fork")
+    ready = context.Event()
+    def pause(*args):
+        ready.set()
+        context.Event().wait(20)
+    def interrupted():
+        with patch.object(os, "replace", pause):
+            service.activate_web_build(".next-release-new")
+    process = context.Process(target=interrupted)
+    process.start()
+    try:
+        assert ready.wait(5)
+        assert service.run(dry_run=False)["status"] == "ALREADY_RUNNING"
+        assert (console / ".next/static/old/_buildManifest.js").read_text() == "old"
+    finally:
+        process.terminate()
+        process.join(5)
+    assert not process.is_alive()
+    service.activate_web_build(".next-release-new")
+    assert (console / ".next/static/new/_buildManifest.js").read_text() == "new"
+    assert not (console / ".next-activation-pending").is_symlink()
+
+
+def test_activation_cannot_publish_expiring_target_after_prunes_last_check(tmp_path):
+    import multiprocessing
+    import shutil
+    from unittest.mock import patch
+
+    service = _service(tmp_path)
+    console = service.source_root / "console"
+    names = [f".next-release-{i}" for i in range(4)]
+    for i, name in enumerate(names):
+        root = console / name
+        assets = root / "static" / name[1:]
+        assets.mkdir(parents=True)
+        (assets / "_buildManifest.js").write_text(name)
+        (root / "BUILD_ID").write_text(name[1:])
+        for item in [*root.rglob("*"), root]:
+            _age(item, NOW - timedelta(days=i + 2))
+    service.activate_web_build(names[0])
+    ctx = multiprocessing.get_context("fork")
+    ready, resume = ctx.Event(), ctx.Event()
+    def prune():
+        original = shutil.rmtree
+        def remove(path):
+            if path == console / names[-1]:
+                ready.set()
+                assert resume.wait(10)
+            original(path)
+        remove.avoids_symlink_attacks = original.avoids_symlink_attacks
+        with patch.object(shutil, "rmtree", remove):
+            service.prune(now=NOW, dry_run=False, active_paths=())
+    worker = ctx.Process(target=prune)
+    worker.start()
+    try:
+        assert ready.wait(5)
+        with pytest.raises(BlockingIOError):
+            service.activate_web_build(names[-1])
+    finally:
+        resume.set()
+        worker.join(5)
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(5)
+    assert worker.exitcode == 0 and not (console / names[-1]).exists()
+    assert (console / ".next/static" / names[0][1:] / "_buildManifest.js").read_text() == names[0]

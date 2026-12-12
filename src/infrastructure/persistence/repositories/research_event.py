@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from domain.common.enums import ResearchEventType
@@ -112,17 +112,24 @@ class SqlAlchemyResearchEventRepository:
         event_types: tuple[ResearchEventType, ...],
     ) -> tuple[ResearchEvent, ...]:
         stmt = select(ResearchEventRow).where(ResearchEventRow.subject_id == subject_id)
+        occurred = func.julianday(ResearchEventRow.occurred_at)
         if start is not None:
-            stmt = stmt.where(ResearchEventRow.occurred_at >= dt_to_db(start))
+            stmt = stmt.where(occurred >= func.julianday(dt_to_db(start)))
         if end is not None:
-            stmt = stmt.where(ResearchEventRow.occurred_at <= dt_to_db(end))
+            stmt = stmt.where(occurred <= func.julianday(dt_to_db(end)))
         if as_of is not None:
-            stmt = stmt.where(ResearchEventRow.recorded_at <= dt_to_db(as_of))
+            stmt = stmt.where(
+                func.julianday(ResearchEventRow.recorded_at) <= func.julianday(dt_to_db(as_of))
+            )
         if event_types:
             stmt = stmt.where(ResearchEventRow.event_type.in_([t.value for t in event_types]))
-        stmt = stmt.order_by(
-            ResearchEventRow.occurred_at.desc(),
-            ResearchEventRow.recorded_at.desc(),
-            ResearchEventRow.event_id.asc(),
-        )
-        return tuple(_to_domain(row) for row in self._session.scalars(stmt).all())
+        visible = []
+        for row in self._session.scalars(stmt.order_by(ResearchEventRow.event_id)):
+            occurred_at = dt_from_db(row.occurred_at, field_name="occurred_at")
+            if (start is not None and occurred_at < start) or (
+                end is not None and occurred_at > end
+            ):
+                continue
+            if as_of is None or dt_from_db(row.recorded_at, field_name="recorded_at") <= as_of:
+                visible.append(_to_domain(row))
+        return tuple(sorted(visible, key=lambda e: (e.occurred_at, e.recorded_at), reverse=True))

@@ -40,6 +40,13 @@ coverage、limitations、truncated 与 next_read 语义。next_read 只是建议
 动作授权，也不得自动逐项执行。total_count_is_lower_bound=true 时，数量和 metrics 只能称
 “当前已知下界”，不得表述成完整待办总数。
 
+用户询问最近操作、交易行为或一段时间的操作复盘时，先读 `portfolio_get/activity_review`。
+按美东自然日核对范围、来源缺口、分笔、现金管理和净收益资格。无笔记也可以复盘。
+同标的笔记关键词不证明交易原因。否定、假设和引用不作执行事实。再入场不等于动机，
+不同账户分别重建，分笔、操作组与判断次数分开。区分成交时可见的旧版和后补的原因。
+按需沿 next_cursor 续读。只给有事实依据的复盘问题，
+不自动写原因或修改研究判断。单笔成交收益仍用 `portfolio_get/fill_cycle_review`。
+
 用户提到“刚在 Moomoo 更新了笔记”“复核我的最新看法”或“有哪些观点变化”时，优先读取
 `view_get/notes`（只读元数据，不要求档案或模型解释）。仅在明确要求结构化审阅时使用
 `view_get/inbox`，再对用户指定的 exact Note Revision 读取 `view_get/review`；用户询问某研究标的

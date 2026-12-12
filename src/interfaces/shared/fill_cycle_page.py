@@ -10,6 +10,7 @@ from pydantic import Field
 
 from application.dto.investment_process import FillCycleReviewDTO
 from domain.common.errors import DataContractError
+from interfaces.shared.durable_page import fit_record_page
 
 _CURSOR_PATTERN = r"^fc1\.[0-9a-f]{64}\.[1-9][0-9]{0,9}$"
 FillCycleCursor = Annotated[str, Field(max_length=79, pattern=_CURSOR_PATTERN)]
@@ -104,15 +105,12 @@ def fit_fill_cycle_page(
     """Never advance past evidence that the caller did not actually receive."""
     data = envelope.get("data")
     if intact and isinstance(data, dict) and isinstance(data.get("evidence"), list):
-        if fits(envelope):
+        def update(page: dict[str, Any]) -> None:
+            stop = page["offset"] + len(page["evidence"])
+            page["next_cursor"] = _cursor(page["evidence_version"], stop)
+
+        if fit_record_page(envelope, "evidence", update, fits):
             return envelope
-        evidence = data["evidence"]
-        while len(evidence) > 1:
-            evidence.pop()
-            data["next_cursor"] = _cursor(data["evidence_version"], data["offset"] + len(evidence))
-            data["has_more"] = True
-            if fits(envelope):
-                return envelope
     # One indivisible financial record or its summary exceeded the transport.
     # Do not emit a shortened amount, an implied zero, or a continuation.
     envelope.update(

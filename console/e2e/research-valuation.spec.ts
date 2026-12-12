@@ -106,7 +106,7 @@ async function mock(page: Page, delayedSource = false) {
 
 async function openValuation(page: Page) {
   await page.goto(`/research#subject-${A}`);
-  await page.getByRole("tab", { name: "Valuation", exact: true }).click();
+  await page.getByRole("tab", { name: "估值", exact: true }).click();
   return page.locator("#research-panel-valuation");
 }
 
@@ -184,10 +184,10 @@ test("historical price comparison converts an agreed chain and withholds a dispu
 test("valuation separates explicit source, string assumptions, compute, and reviewed save", async ({ page }) => {
   const api = await mock(page);
   await page.goto(`/research#subject-${A}`);
-  await expect(page.getByRole("tab", { name: "Valuation", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "估值", exact: true })).toBeVisible();
   expect(api.posts).toHaveLength(0);
   expect(api.reads.some((path) => path.endsWith("/valuation"))).toBe(false);
-  await page.getByRole("tab", { name: "Valuation", exact: true }).click();
+  await page.getByRole("tab", { name: "估值", exact: true }).click();
   const panel = page.locator("#research-panel-valuation");
   await expect(panel.getByText("No source loaded. Retrieval occurs only when requested.")).toBeVisible();
   expect(api.posts).toHaveLength(0);
@@ -230,7 +230,7 @@ test("saved assumption restore pins exact prior version and switching subjects c
   await panel.getByRole("button", { name: "Save Valuation Version", exact: true }).click();
   await expect.poll(() => api.posts.find((request) => request.path.endsWith("/versions"))?.body.supersedes_version_id).toBe(oldVersion.version_id);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
-  await page.getByRole("tab", { name: "Valuation", exact: true }).click();
+  await page.getByRole("tab", { name: "估值", exact: true }).click();
   await expect(panel.getByLabel("P/E Multiple")).toHaveValue("");
   await expect(panel.getByText("No source loaded. Retrieval occurs only when requested.")).toBeVisible();
   await expect(panel.getByText(oldVersion.version_id, { exact: true })).toHaveCount(0);
@@ -262,7 +262,7 @@ test("late source response cannot populate another subject", async ({ page }) =>
   await panel.getByRole("button", { name: "Retrieve SEC Annual EPS", exact: true }).click();
   await expect.poll(() => api.posts.length).toBe(1);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
-  await page.getByRole("tab", { name: "Valuation", exact: true }).click();
+  await page.getByRole("tab", { name: "估值", exact: true }).click();
   api.release();
   await expect(panel.getByText("No source loaded. Retrieval occurs only when requested.")).toBeVisible();
   await expect(panel.getByText("synthetic-sec-accession", { exact: true })).toHaveCount(0);
@@ -271,7 +271,7 @@ test("late source response cannot populate another subject", async ({ page }) =>
 
 test("calibration keeps not-due NO_ACTION and missing baseline separate from failure verdicts", async ({ page }) => {
   const api = await mock(page); await page.goto(`/research#subject-${A}`);
-  await page.getByRole("tab", { name: "Calibration", exact: true }).click();
+  await page.getByRole("tab", { name: "校准", exact: true }).click();
   const panel = page.locator("#research-panel-calibration");
   await expect(panel.getByText("NOT_DUE", { exact: true })).toBeVisible();
   await expect(panel.getByText("Wait for evidence · no_action", { exact: true })).toBeVisible();
@@ -281,7 +281,7 @@ test("calibration keeps not-due NO_ACTION and missing baseline separate from fai
   await expect(panel.getByText("ATTRIBUTION_NOT_AVAILABLE", { exact: true })).toBeVisible();
   await expect(panel.getByText(/^(FAILED|PASS|WIN|LOSS)$/)).toHaveCount(0);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
-  await page.getByRole("tab", { name: "Calibration", exact: true }).click();
+  await page.getByRole("tab", { name: "校准", exact: true }).click();
   await expect(panel.getByText(/No user-reviewed Decision yet/)).toBeVisible();
   await expect(panel.getByText("NOT_DUE", { exact: true })).toHaveCount(0);
   expect(api.posts).toHaveLength(0);
@@ -407,7 +407,7 @@ test("discounted cash flow uses a matched filing and explicit equity assumptions
     } } });
   });
   await page.goto(`/research#subject-${A}`);
-  await page.getByRole("tab", { name: "Valuation", exact: true }).click();
+  await page.getByRole("tab", { name: "估值", exact: true }).click();
   const panel = page.locator("#research-panel-valuation");
   await panel.getByRole("button", { name: "Retrieve SEC Annual EPS" }).click();
   await panel.getByLabel("Valuation Method").selectOption("dcf");

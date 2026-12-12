@@ -106,7 +106,10 @@ test("specialist pages share compact Header actions while Overview remains indep
 // Journal controls and rendering are covered by journal-loop, research-changes,
 // and manual-observation-review browser tests. Keep provenance/write boundaries here.
 test("journal reuses durable workflow stages without replacing specialist pages", async () => {
-  const source = await readFile(new URL("../app/decision-workbench/page.tsx", import.meta.url), "utf8");
+  const source = (await Promise.all([
+    "page.tsx", "journal-types.ts", "journal-filters.ts", "journal-sources.ts", "cycle-selection.ts",
+    "cycle-results.tsx", "decision-review.ts", "review-cards.tsx",
+  ].map(name => readFile(new URL("../app/decision-workbench/" + name, import.meta.url), "utf8")))).join("\n");
   const observationSource = await readFile(new URL("../app/decision-workbench/observation-inbox.tsx", import.meta.url), "utf8");
   const refreshSource = await readFile(new URL("../app/components/observation-refresh-status.tsx", import.meta.url), "utf8");
   const scenarioSource = await readFile(new URL("../app/decision-workbench/scenario-digest.tsx", import.meta.url), "utf8");
@@ -115,10 +118,10 @@ test("journal reuses durable workflow stages without replacing specialist pages"
   assert.match(source, /partial_failures/);
   assert.match(source, /postApi/);
   assert.match(source, /INCOMPLETE/);
-  assert.match(source, /This does not submit or authorize an order/);
+  assert.match(source, /此操作不会提交或授权订单/);
   assert.match(scenarioSource, /UPSIDE\|SIDEWAYS\|PULLBACK\|INVALIDATION/);
   assert.match(observationSource, /create: "observation"/);
-  assert.match(observationSource, /Choose the exact Research Subject/);
+  assert.match(observationSource, /选择对应研究档案/);
   assert.match(source, /await startObservationRefresh\(\)/);
   assert.match(source, /<ObservationRefreshStatus/);
   assert.match(refreshSource, /postApi<Response>\("\/api\/observation-refresh", \{ request_id: requestId \}\)/);
@@ -131,9 +134,9 @@ test("journal reuses durable workflow stages without replacing specialist pages"
   assert.match(observationSource, /added_lines/);
   assert.match(observationSource, /removed_lines/);
   assert.match(source, /Source Note Revision/);
-  assert.match(source, /Exact Durable Provenance/);
+  assert.match(source, /核对原始版本标识/);
   assert.match(source, /external_note_revision_id: decisionSourceRevisionId/);
-  assert.match(observationSource, /unprefixed\s+text\s+is\s+your\s+view/i);
+  assert.match(observationSource, /无署名的文字归于本人/i);
   assert.match(source, /research_memory_append/);
   assert.match(source, /confirmation: "research_memory_append"/);
   assert.match(source, /\["watch", "no_action", "research_more"\]\.includes\(decisionAction\)/);
@@ -237,9 +240,12 @@ test("monitor evidence labels support explicit and legacy previous-close feature
 
 test("portfolio distinguishes exposure and snapshot prices from account NAV", async () => {
   const source = await readFile(new URL("../app/portfolio/page.tsx", import.meta.url), "utf8");
-  assert.match(source, /label="Snapshot Price"/);
-  assert.match(source, /Math\.abs\(marketValue\) \/ quantity/);
-  assert.match(source, /label="Market Value \(Not NAV\)"/);
+  assert.match(source, /column="snapshot_price"/);
+  assert.match(source, /snapshotPrice\(position\)/);
+  const { snapshotPrice } = await import("../app/lib/portfolio-holdings.ts");
+  assert.equal(snapshotPrice({ market_value: "-21.625", quantity: "2" }), "10.8125");
+  assert.equal(snapshotPrice({ market_value: null, quantity: "2" }), null);
+  assert.match(source, /column="market_value"/);
   assert.match(source, /gross exposure—not account NAV or long\/short net exposure/);
   assert.ok((source.match(/preserve_full_result: true/g) ?? []).length >= 2);
 });
@@ -249,7 +255,7 @@ test("scorecards route uses judgment scorecard source-contract calls", async () 
   const source = await readFile(new URL("../app/scorecards/page.tsx", import.meta.url), "utf8");
 
   assert.doesNotMatch(shellSource.split("const advancedNavigation")[0], /href: "\/scorecards"/);
-  assert.match(shellSource, /Scorecards/);
+  assert.match(shellSource, /scorecards: "评分卡"/);
   assert.match(source, /\/api\/scorecards/);
   assert.match(source, /window\.location\.search/);
   assert.match(source, /research_workflow_run/);
@@ -263,21 +269,24 @@ test("scorecards route uses judgment scorecard source-contract calls", async () 
 });
 
 test("research console is a responsive Research Subject/Thesis master-detail workspace", async () => {
-  const source = await readFile(new URL("../app/research/page.tsx", import.meta.url), "utf8");
+  const source = (await Promise.all([
+    "page.tsx", "research-library.ts", "subject-editor.tsx", "thesis-editor.tsx",
+    "subject-detail.tsx", "subject-candidates.tsx",
+  ].map(name => readFile(new URL("../app/research/" + name, import.meta.url), "utf8")))).join("\n");
   const entitySource = await readFile(new URL("../app/components/entity-browser.tsx", import.meta.url), "utf8");
   const continuitySource = await readFile(new URL("../app/research/research-continuity.tsx", import.meta.url), "utf8");
   const styles = await consoleStyles();
   const shellSource = await readFile(new URL("../app/components/console-shell.tsx", import.meta.url), "utf8");
   assert.match(source, /\/api\/research/);
   assert.match(source, /decision-workbench\?subject_id=.*capture=decision/);
-  assert.match(source, /including archived/i);
+  assert.match(source, /含已归档/i);
   assert.match(source, /const SUBJECT_STATUSES = \["draft", "active", "archived"\]/);
   assert.match(source, /const \[status, setStatus\] = useState\("ACTIVE"\)/);
   assert.match(source, /setStatus\("DRAFT"\)/);
   assert.match(source, /const THESIS_STATUSES = \["draft", "active", "strengthened", "weakened", "invalidated", "archived"\]/);
-  assert.match(source, /Research Library/);
-  assert.match(source, /Text Filter/);
-  assert.doesNotMatch(source, /title="Research Library"/);
+  assert.match(source, /档案列表/);
+  assert.match(source, /搜索档案/);
+  assert.doesNotMatch(source, /title="档案列表"/);
   assert.match(source, /<EntityBrowser/);
   assert.match(source, /entity-filter-notice/);
   assert.match(entitySource, /entity-filter-results/);
@@ -286,17 +295,17 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /ariaLabel="Research Page Actions"/);
   assert.match(styles, /page-action-menu/);
   assert.match(entitySource, /EntityBrowser/);
-  assert.match(source, /Filter by Research Subject Status/);
-  assert.match(source, /Show Previous Research Subjects/);
-  assert.match(source, /Show Next Research Subjects/);
-  assert.match(source, /The current Research Subject is outside this filter/);
+  assert.match(source, /筛选档案状态/);
+  assert.match(source, /上一组研究档案/);
+  assert.match(source, /下一组研究档案/);
+  assert.match(source, /当前档案不在筛选结果内/);
   assert.doesNotMatch(source, /kicker="RESEARCH SUBJECTS" title="All Research Subjects"/);
   assert.match(source, /Research Subject/);
   assert.match(source, /searchParams\.get\("create"\) !== "observation"/);
   assert.match(source, /observation_source/);
   assert.match(source, /optionLabel/);
   assert.match(source, /latest_revisions/);
-  assert.match(source, /Partial Read Failed/);
+  assert.match(source, /部分资料未能读取/);
   assert.match(source, /investment_case_manage/);
   assert.match(source, /operation: "update"/);
   assert.match(source, /operation: "archive"/);
@@ -304,18 +313,18 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /research_judgment_confirm/);
   assert.match(source, /pending_candidates/);
   assert.match(source, /continuity-checklist-action/);
-  assert.match(source, /title="Health Check"/);
+  assert.match(source, /title="完整性检查"/);
   assert.match(source, /Research is not tracking yet/);
   assert.match(source, /goToSection\("research-section-review"\)/);
   assert.ok(source.indexOf('className="research-section-nav"') < source.indexOf('id="research-section-overview"'));
   assert.ok(source.indexOf('id="research-section-review"') < source.indexOf('id="research-section-selection"'));
   assert.match(source, /research-section-nav/);
   assert.match(source, /RESEARCH_MODULES/);
-  assert.match(source, /Overview/);
+  assert.match(source, /概览/);
   assert.match(source, /Instruments/);
   assert.match(source, /Trade Plan/);
   assert.match(source, /<HorizontalTabs/);
-  assert.match(source, /kicker=\{text\(researchSubject\.subject_type/);
+  assert.match(source, /kicker=\{optionLabel\(text\(researchSubject\.subject_type/);
   assert.match(source, /title=\{text\(researchSubject\.title/);
   assert.match(source, /role="tabpanel"/);
   assert.match(source, /url\.searchParams\.set\("section", module\)/);
@@ -326,7 +335,7 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(styles, /\.entity-filters \{ display:grid; grid-template-columns:/);
   assert.match(styles, /\.tabs button\[aria-selected="true"\]/);
   assert.match(styles, /\.research-module-panel\[hidden\] \{ display:none; \}/);
-  assert.match(source, /INSTRUMENT SELECTION/);
+  assert.match(source, /标的筛选/);
   assert.match(source, /candidateInstrumentId/);
   assert.match(source, /instrument_resolve[^\n]*preserve_full_result: true/);
   assert.ok((continuitySource.match(/preserve_full_result: true/g) ?? []).length >= 3);
@@ -337,7 +346,7 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /<Input appearance="embedded" id="candidate-instrument-query"/);
   assert.match(source, /research-field-immutable/);
   assert.match(source, /disabled=\{editing\}/);
-  assert.match(source, /title="Instruments"/);
+  assert.match(source, /title="关联标的"/);
   assert.match(styles, /\.cardHead[^}]*border-bottom:1px solid var\(--line\)/);
   assert.match(source, /research-overview-instruments/);
   assert.match(source, /additionalInstrumentCandidates/);
@@ -345,9 +354,9 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /readOnly placeholder="Filled after Instrument selection"/);
   assert.match(source, /disabled=\{!candidateInstrumentId \|\| !candidateDisplayName\}/);
   assert.match(source, /required-mark/);
-  assert.match(source, /notifyConsole\(\{ title: "Research Updated"/);
+  assert.match(source, /notifyConsole\(\{ title: "研究资料已更新"/);
   assert.match(source, /candidateProposalSuccess/);
-  assert.match(source, /Propose Instrument/);
+  assert.match(source, /提议关联标的/);
   assert.match(source, /Approve Instrument/);
   assert.doesNotMatch(source, />Shortlist</);
   assert.doesNotMatch(source, />Select</);
@@ -367,14 +376,14 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /"selected"/);
   assert.doesNotMatch(source, /ATTACHED_INSTRUMENT_STATUSES = new Set\([^\n]*"rejected"/);
   assert.match(source, /subject-activate-propose/);
-  assert.match(source, /Start Tracking/);
+  assert.match(source, /开始跟踪/);
   assert.doesNotMatch(source, /Submit a candidate to move this Research Subject/);
   assert.match(continuitySource, /Create Monitor From Plan/);
   assert.match(continuitySource, /trade_plan_version=/);
   assert.match(source, /thesisStatusExplicit/);
-  assert.match(source, /Edit Thesis · New Revision/);
-  assert.match(source, /Parent PRIMARY Thesis/);
-  assert.match(source, /Rival Theses/);
+  assert.match(source, /起草新版本/);
+  assert.match(source, /上级主判断/);
+  assert.match(source, /竞争性判断/);
   assert.match(source, /ThesisRelationshipList/);
   assert.match(source, /formatDate\(thesis\.created_at\)/);
   assert.match(source, /parent_thesis_id/);
@@ -490,7 +499,7 @@ test("portfolio is a four-tab durable hub with explicit account writes", async (
   assert.match(portfolioSource, /Closed Cycle Returns/);
   assert.match(portfolioSource, /Risk/);
   assert.match(portfolioSource, /external_state_sync/);
-  assert.match(portfolioSource, /No durable account snapshots\. Explicitly sync accounts from Activity\./);
+  assert.match(portfolioSource, /尚无已存账户快照/);
   assert.doesNotMatch(portfolioSource, /watchlist_manage/);
   assert.doesNotMatch(portfolioSource, /Sync Watchlist/);
   assert.match(portfolioSource, /risk_policy_update/);
@@ -500,13 +509,13 @@ test("portfolio is a four-tab durable hub with explicit account writes", async (
   assert.match(portfolioSource, /ACCOUNT_PROVENANCE_NOTES/);
   assert.match(portfolioSource, /ACCOUNT_QUALITY_ISSUES/);
   assert.match(portfolioSource, /Data Provenance/);
-  assert.match(portfolioSource, /qualityCodes\.length > 0 \? "LIMITED" : "AVAILABLE"/);
+  assert.match(portfolioSource, /qualityCodes\.length > 0 \? "warn" : "good"/);
   assert.match(portfolioSource, /<DescriptionList columns=\{6\}/);
-  assert.match(portfolioSource, /label: "Data Time"/);
+  assert.match(portfolioSource, /label: "估值时间"/);
   assert.doesNotMatch(portfolioSource, /portfolio-account-facts/);
   assert.doesNotMatch(portfolioSource, /<dt>account_as_of<\/dt>|<dt>fetched_at<\/dt>|<dt>Account environment<\/dt>/);
   assert.match(portfolioSource, /portfolio-account-title[^>]*>\{accountLabel\(account\)\}/);
-  assert.match(portfolioSource, /Broker valuation only/);
+  assert.match(portfolioSource, /仅供估值/);
   assert.match(uiSource, /ChevronsUpDown/);
   assert.match(uiSource, /className=\{`sort-indicator\$\{active \? " active" : ""\}`\}/);
   assert.match(styles, /\.trade-cycle-list/);

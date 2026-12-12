@@ -23,13 +23,12 @@ from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.services._router_envelope_support import (
+    ToolResponses,
     account_snapshot_sources,
-    exception_envelope,
 )
 from application.services.account_service import AccountService
 from application.services.portfolio_service import PortfolioService
 from domain.common.enums import Freshness
-from domain.common.ids import EntityIdPrefix
 from domain.portfolio.models import AccountSnapshot
 
 
@@ -45,14 +44,12 @@ class PortfolioToolCoordinator:
         self._accounts = account_service
         self._portfolio = portfolio_service
         self._clock = clock
-        self._ids = id_generator
-        self._redactor = secret_redactor
+        self._responses = ToolResponses(clock, id_generator, secret_redactor)
 
     async def get_account_snapshot(
         self, request: AccountGetSnapshotInput
     ) -> ToolEnvelope[AccountSnapshotsDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = request.as_of or self._clock.now()
+        request_id, as_of = self._responses.begin(request.as_of)
         try:
             result = await self._accounts.refresh(providers=request.providers, as_of=as_of)
             data = AccountSnapshotsDTO(
@@ -63,13 +60,12 @@ class PortfolioToolCoordinator:
             )
             return self._success(request_id, as_of, data, result.snapshots, codes)
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     def get_account_positions(
         self, request: AccountGetPositionsInput
     ) -> ToolEnvelope[AccountPositionsDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = self._clock.now()
+        request_id, as_of = self._responses.begin()
         try:
             ids = (request.snapshot_id,) if request.snapshot_id else ()
             snapshots = self._accounts.get_snapshots(ids)
@@ -104,13 +100,12 @@ class PortfolioToolCoordinator:
             codes = tuple(code for item in snapshots for code in item.warning_codes)
             return self._success(request_id, as_of, data, snapshots, codes)
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     def analyze_portfolio(
         self, request: PortfolioAnalyzeInput
     ) -> ToolEnvelope[PortfolioSnapshotDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = self._clock.now()
+        request_id, as_of = self._responses.begin()
         try:
             value, snapshots = self._portfolio.analyze(
                 account_snapshot_ids=request.account_snapshot_ids,
@@ -124,13 +119,12 @@ class PortfolioToolCoordinator:
                 value.warning_codes,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     def simulate_addition(
         self, request: PortfolioSimulateAdditionInput
     ) -> ToolEnvelope[PortfolioSimulationDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
-        as_of = self._clock.now()
+        request_id, as_of = self._responses.begin()
         try:
             value, snapshots = self._portfolio.simulate_addition(
                 account_snapshot_ids=request.account_snapshot_ids,
@@ -149,7 +143,7 @@ class PortfolioToolCoordinator:
                 codes,
             )
         except Exception as exc:  # noqa: BLE001
-            return self._failure(request_id, as_of, exc)
+            return self._responses.failure(request_id, as_of, exc)
 
     def _success[T](
         self,
@@ -174,15 +168,4 @@ class PortfolioToolCoordinator:
             data=data,
             degraded=bool(warnings),
             warnings=warnings,
-        )
-
-    def _failure[T](
-        self, request_id: str, as_of: datetime, exc: BaseException
-    ) -> ToolEnvelope[T]:
-        return exception_envelope(
-            request_id=request_id,
-            as_of=as_of,
-            exc=exc,
-            clock=self._clock,
-            redactor=self._redactor,
         )

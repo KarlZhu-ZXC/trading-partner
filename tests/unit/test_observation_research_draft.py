@@ -24,7 +24,7 @@ from domain.external_note.models import (
     ExternalNoteInterpretation,
     ExternalNoteRevision,
 )
-from interfaces.console.api import observation_research_draft
+from interfaces.console.observation_api import observation_research_draft
 from interfaces.console.observation_research_draft import (
     project_observation_research_draft,
 )
@@ -317,7 +317,7 @@ async def test_console_endpoint_returns_404_for_missing_exact_revision() -> None
 async def test_exact_review_revision_is_scoped_and_read_only(monkeypatch) -> None:
     from unittest.mock import AsyncMock
 
-    import interfaces.console.api as api
+    import interfaces.console.observation_api as api
 
     container = MagicMock()
     container.settings.observation_review_workflow_enabled = False
@@ -361,7 +361,7 @@ async def test_exact_review_revision_is_scoped_and_read_only(monkeypatch) -> Non
 async def test_exact_note_revision_needs_no_subject_model_or_discussion(monkeypatch) -> None:
     from unittest.mock import AsyncMock, call
 
-    import interfaces.console.api as api
+    import interfaces.console.observation_api as api
 
     container = MagicMock()
     container.settings.observation_review_workflow_enabled = False
@@ -390,7 +390,7 @@ async def test_exact_note_revision_needs_no_subject_model_or_discussion(monkeypa
 
 @pytest.mark.asyncio
 async def test_exact_note_revision_missing_does_not_fall_back_to_latest() -> None:
-    import interfaces.console.api as api
+    import interfaces.console.observation_api as api
 
     container = MagicMock()
     container.services.external_notes.read_revision.return_value = None
@@ -404,7 +404,7 @@ async def test_exact_note_revision_missing_does_not_fall_back_to_latest() -> Non
 
 @pytest.mark.asyncio
 async def test_changes_endpoint_retains_full_projection_without_mutation() -> None:
-    import interfaces.console.api as api
+    import interfaces.console.review_api as api
 
     container = MagicMock()
     payload = {

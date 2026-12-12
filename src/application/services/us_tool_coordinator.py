@@ -36,7 +36,7 @@ from application.dto.us_market import (
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
-from application.services._router_envelope_support import exception_envelope, provider_sources
+from application.services._router_envelope_support import ToolResponses, provider_sources
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.us_market_context_service import (
     USMarketContextResult,
@@ -53,7 +53,6 @@ from domain.common.enums import (
     TradingSession,
 )
 from domain.common.errors import DataContractError, TradingPartnerError
-from domain.common.ids import EntityIdPrefix
 from domain.instruments.models import Instrument
 from domain.us_market.enums import USBarInterval
 from domain.us_market.models import (
@@ -362,8 +361,7 @@ class USToolCoordinator:
     ) -> None:
         self._instrument_access = instrument_access
         self._clock = clock
-        self._id_generator = id_generator
-        self._secret_redactor = secret_redactor
+        self._responses = ToolResponses(clock, id_generator, secret_redactor, Market.US)
         self._data_service = data_service
         self._context_service = context_service
         self._technical_service = technical_service
@@ -371,7 +369,7 @@ class USToolCoordinator:
     async def get_market_snapshot(
         self, request: MarketGetSnapshotInput
     ) -> ToolEnvelope[USQuoteDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(
                 request.instrument_id, as_of=effective_as_of
@@ -385,10 +383,10 @@ class USToolCoordinator:
                 market=instrument.market,
             )
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
 
     async def get_market_bars(self, request: MarketGetBarsInput) -> ToolEnvelope[USBarSeriesDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(
                 request.instrument_id, as_of=effective_as_of
@@ -416,13 +414,13 @@ class USToolCoordinator:
                 market=instrument.market,
             )
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
 
     async def get_market_context(
         self, request: MarketGetContextInput
     ) -> ToolEnvelope[USMarketContextDTO]:
         """US market proxy/breadth/rotation context only (operation=us_market)."""
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             if request.operation != "us_market":
                 raise DataContractError(
@@ -432,12 +430,12 @@ class USToolCoordinator:
             result = await self._context_service.get_context_result(effective_as_of)
             return self._envelope_from_context(request_id, effective_as_of, result)
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
 
     async def get_technical_snapshot(
         self, request: TechnicalGetSnapshotInput
     ) -> ToolEnvelope[USTechnicalSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(
                 request.instrument_id, as_of=effective_as_of
@@ -475,12 +473,12 @@ class USToolCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
+            return self._responses.failure(request_id, effective_as_of, exc)
 
     async def get_us_snapshot(
         self, request: USGetSnapshotInput
     ) -> ToolEnvelope[USCompositeSnapshotDTO]:
-        request_id, effective_as_of = self._begin(request.as_of)
+        request_id, effective_as_of = self._responses.begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(
                 request.instrument_id, as_of=effective_as_of
@@ -591,13 +589,7 @@ class USToolCoordinator:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._exception_failure(request_id, effective_as_of, exc)
-
-    def _begin(self, as_of: datetime | None) -> tuple[str, datetime]:
-        """Sample request_id once; sample effective as_of only when caller omitted it."""
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
-        effective_as_of = self._clock.now() if as_of is None else as_of
-        return request_id, effective_as_of
+            return self._responses.failure(request_id, effective_as_of, exc)
 
     async def _fetch_technical_bars(
         self,
@@ -728,7 +720,7 @@ class USToolCoordinator:
         fetched_at = _max_fetched_at(metas)
         if fetched_at is None:
             fetched_at = self._clock.now()
-        error = _error_from_router(result, self._secret_redactor)
+        error = _error_from_router(result, self._responses.redactor)
         return ToolEnvelope.failure(
             request_id=request_id,
             market=market,
@@ -740,21 +732,6 @@ class USToolCoordinator:
             degraded=True,
             warnings=warnings,
             data=None,
-        )
-
-    def _exception_failure(
-        self,
-        request_id: str,
-        effective_as_of: datetime,
-        exc: BaseException,
-    ) -> ToolEnvelope[T]:
-        return exception_envelope(
-            request_id=request_id,
-            market=Market.US,
-            as_of=effective_as_of,
-            exc=exc,
-            clock=self._clock,
-            redactor=self._secret_redactor,
         )
 
 

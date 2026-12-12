@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Eraser } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChartCandlestick, Download, Eraser, History, PencilRuler, RotateCcw } from "lucide-react";
+import { ChartBarTable, ChartReadout, type DisplayBar } from "./chart-readout";
+import dynamic from "next/dynamic";
 import type {
   CandleType,
   Chart,
   DeepPartial,
-  KLineData,
   Styles,
 } from "klinecharts";
 import { collectUserDrawings, isPlainDrawingAnnotation, type DrawingCanvas, type UserChartDrawing } from "../lib/chart-drawings";
@@ -15,9 +16,11 @@ import type { DayMarker } from "../lib/decision-archive";
 import { historicalTime } from "../lib/historical-trade-plan";
 import { postApi } from "../lib/api";
 import { smcDisclosures } from "../lib/technical-disclosures";
-import { Button, Input, Select } from "./ui/controls";
+import { Button, IconButton, Input, Select } from "./ui/controls";
 import { ActionButton, Disclosure, ErrorNote, FieldLabel } from "./ui";
 import styles from "../styles/technical-chart.module.css";
+
+const SavedChartEvents = dynamic(() => import("./saved-chart-events").then(module => module.SavedChartEvents));
 
 export type TechnicalWireBar = {
   timestamp: string;
@@ -112,22 +115,22 @@ type StructureOverlayData = { color: string; dashed: boolean; label: string };
 const INDICATORS = ["EMA", "MA", "BOLL", "VOL", "MACD", "RSI", "KDJ"] as const;
 const OVERLAY_INDICATORS = new Set(["EMA", "MA", "BOLL"]);
 const DRAWING_TOOLS = [
-  { name: "segment", label: "Trend Line" },
-  { name: "horizontalStraightLine", label: "Horizontal Line" },
-  { name: "priceChannelLine", label: "Price Channel" },
-  { name: "parallelStraightLine", label: "Parallel Lines" },
-  { name: "fibonacciLine", label: "Fibonacci" },
-  { name: "brush", label: "Brush" },
-  { name: "simpleAnnotation", label: "Annotation" },
+  { name: "segment", label: "趋势线" },
+  { name: "horizontalStraightLine", label: "水平线" },
+  { name: "priceChannelLine", label: "价格通道" },
+  { name: "parallelStraightLine", label: "平行线" },
+  { name: "fibonacciLine", label: "斐波那契" },
+  { name: "brush", label: "画笔" },
+  { name: "simpleAnnotation", label: "文字标注" },
 ] as const;
 
 const CHART_TYPES: Array<{ value: CandleType; label: string }> = [
-  { value: "candle_solid", label: "Solid Candles" },
-  { value: "candle_stroke", label: "Hollow Candles" },
-  { value: "candle_up_stroke", label: "Hollow Up" },
-  { value: "candle_down_stroke", label: "Hollow Down" },
-  { value: "ohlc", label: "OHLC Bars" },
-  { value: "area", label: "Area" },
+  { value: "candle_solid", label: "实心蜡烛" },
+  { value: "candle_stroke", label: "空心蜡烛" },
+  { value: "candle_up_stroke", label: "阳线空心" },
+  { value: "candle_down_stroke", label: "阴线空心" },
+  { value: "ohlc", label: "OHLC 线" },
+  { value: "area", label: "面积图" },
 ];
 
 function cssColor(name: string, fallback: string): string {
@@ -156,6 +159,11 @@ function chartStyles(type: CandleType): DeepPartial<Styles> {
     },
     candle: {
       type,
+      tooltip: { showRule: "none" },
+      priceMark: {
+        high: { color: colors.ink }, low: { color: colors.ink },
+        last: { upColor: colors.positive, downColor: colors.negative, noChangeColor: colors.muted, text: { color: colors.panel } },
+      },
       bar: {
         upColor: colors.positive,
         downColor: colors.negative,
@@ -168,12 +176,24 @@ function chartStyles(type: CandleType): DeepPartial<Styles> {
         noChangeWickColor: colors.muted,
       },
       area: {
+        point: { animation: false, color: colors.accent },
         lineColor: colors.accent,
         backgroundColor: [
           { offset: 0, color: `${colors.accent}08` },
           { offset: 1, color: `${colors.accent}32` },
         ],
       },
+    },
+    indicator: {
+      tooltip: {
+        offsetTop: 2, offsetLeft: 1,
+        title: { color: colors.muted, size: 11, marginTop: 2, marginBottom: 2, marginRight: 4 },
+        legend: { color: colors.ink, size: 11, marginLeft: 4, marginRight: 4, marginTop: 2, marginBottom: 2 },
+      },
+      lines: [colors.amber, cssColor("--chart-violet", "#8555ad"), cssColor("--chart-blue", "#2763a8"),
+        colors.negative, colors.positive].map(color => ({ color, style: "solid" as const, size: 1, smooth: false, dashedValue: [2, 2] })),
+      bars: [{ upColor: colors.positive + "bb", downColor: colors.negative + "bb", noChangeColor: colors.muted,
+        style: "fill", borderSize: 1, borderStyle: "solid", borderDashedValue: [2, 2] }],
     },
     xAxis: {
       axisLine: { color: colors.line },
@@ -187,8 +207,8 @@ function chartStyles(type: CandleType): DeepPartial<Styles> {
     },
     separator: { color: colors.line, activeBackgroundColor: colors.accent },
     crosshair: {
-      horizontal: { line: { color: colors.muted }, text: { backgroundColor: colors.muted } },
-      vertical: { line: { color: colors.muted }, text: { backgroundColor: colors.muted } },
+      horizontal: { line: { color: colors.muted }, text: { backgroundColor: colors.muted, color: colors.panel } },
+      vertical: { line: { color: colors.muted }, text: { backgroundColor: colors.muted, color: colors.panel } },
     },
   };
 }
@@ -199,11 +219,12 @@ function timestamp(value: string): number | null {
 }
 
 function number(value: string): number | null {
+  if (typeof value !== "string" || !value.trim()) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function chartData(bars: TechnicalWireBar[]): KLineData[] {
+function chartData(bars: TechnicalWireBar[]): DisplayBar[] {
   return bars.flatMap((bar) => {
     const time = timestamp(bar.timestamp);
     const open = number(bar.open);
@@ -213,7 +234,7 @@ function chartData(bars: TechnicalWireBar[]): KLineData[] {
     const volume = number(bar.volume);
     return time === null || open === null || high === null || low === null || close === null
       ? []
-      : [{ timestamp: time, open, high, low, close, volume: volume ?? undefined }];
+      : [{ source: bar, timestamp: time, open, high, low, close, volume: volume ?? undefined }];
   });
 }
 
@@ -410,43 +431,45 @@ function LiquiditySessionDetail({ request }: { request: LiquiditySessionRequest 
       const result = await postApi<{ data: Evidence }>("/api/chart-drawings/liquidity-session/read", request, { signal: controller.signal });
       if (!controller.signal.aborted) setEvidence(result.data);
     } catch (cause) {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Regular-session detail is unavailable.");
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "常规交易时段资料暂不可用。");
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
 
+  const side = evidence?.side === "high" ? "最高价" : "最低价";
   function describe(session: ExtendedSession, showDate = false) {
-    if (session.status === "after_cutoff") return `ends at ${session.session_close_at.slice(11, 16)} ET, after the cutoff.`;
-    if (session.status === "no_reported_trades") return "no trades reported across the complete minute grid.";
-    if (session.status !== "verified") return "complete OpenD evidence unavailable.";
+    if (session.status === "after_cutoff") return `结束于 ${session.session_close_at.slice(11, 16)} ET，晚于截止时间。`;
+    if (session.status === "no_reported_trades") return "分钟线完整，该时段未报告成交。";
+    if (session.status !== "verified") return "缺少完整的 OpenD 记录。";
     const format = (stamp: string) => stamp.slice(showDate ? 0 : 11, 16).replace("T", " ");
-    return `${format(session.session_open_at)}–${format(session.session_close_at)} ET · ${evidence?.side} ${session.price} ${evidence?.currency}, first recorded in the ${format(session.minute_start_at)}–${format(session.minute_end_at)} ET bar · trading volume in ${session.traded_minute_count} of ${session.minute_count} minutes.`;
+    return `${format(session.session_open_at)}–${format(session.session_close_at)} ET · ${side} ${session.price} ${evidence?.currency}，首次出现在 ${format(session.minute_start_at)}–${format(session.minute_end_at)} ET · 共 ${session.minute_count} 分钟，其中 ${session.traded_minute_count} 分钟有成交。`;
   }
   const trigger = evidence?.adjusted_trigger;
   const comparison = { gt: ">", lt: "<", ge: "≥", le: "≤" };
 
   return <div>
-    {!evidence && <ActionButton busy={busy} onClick={() => void read()}>Check Trading Sessions</ActionButton>}
+    {!evidence && <ActionButton busy={busy} busyLabel="核对中…" onClick={() => void read()}>核对交易时段</ActionButton>}
     <ErrorNote>{error}</ErrorNote>
-    {evidence && <div aria-live="polite">
-      <p>OpenD as-traded session {evidence.side} {evidence.price} {evidence.currency}. First recorded in the {evidence.minute_start_at.slice(11, 16)}–{evidence.minute_end_at.slice(11, 16)} ET bar.</p>
-      <p>Regular session closed at {evidence.session_close_at.slice(11, 16)} ET. All {evidence.minute_count} minutes match the OpenD daily OHLC. The adjusted chart event is confirmed at the daily close.</p>
-      {trigger?.status === "verified" && <p>OpenD forward-adjusted regular session · first minute meeting {evidence.side} {comparison[trigger.comparison]} {trigger.boundary_price} {evidence.currency} was {trigger.minute_start_at.slice(11, 16)}–{trigger.minute_end_at.slice(11, 16)} ET at {trigger.price}. {trigger.minute_count} minutes reconcile to the saved daily bar · Retrieved {trigger.fetched_at}</p>}
-      {trigger && trigger.status !== "verified" && <p>Forward-adjusted minute crossing {trigger.status === "unreconciled" ? "could not be reconciled to the captured daily bar" : trigger.status === "no_reported_crossing" ? "was absent from minutes with reported trades" : "is unavailable"}.</p>}
+    {evidence && <div aria-live="polite" className={styles.sessions}>
+      <p>OpenD 常规时段原价 · {side} {evidence.price} {evidence.currency}，首次出现在 {evidence.minute_start_at.slice(11, 16)}–{evidence.minute_end_at.slice(11, 16)} ET。</p>
+      <p>常规时段收盘于 {evidence.session_close_at.slice(11, 16)} ET。全部 {evidence.minute_count} 分钟汇总与 OpenD 日线开高低收一致。复权图表事件按日线收盘确认。</p>
+      {trigger?.status === "verified" && <p>常规时段前复权 · 首次满足{side} {comparison[trigger.comparison]} {trigger.boundary_price} {evidence.currency} 的分钟为 {trigger.minute_start_at.slice(11, 16)}–{trigger.minute_end_at.slice(11, 16)} ET，价格 {trigger.price}。{trigger.minute_count} 分钟已与存档日线核对 · 采集 {trigger.fetched_at}</p>}
+      {trigger && trigger.status !== "verified" && <p>前复权分钟越界情况 · {trigger.status === "unreconciled" ? "与存档日线不一致" : trigger.status === "no_reported_crossing" ? "有成交的分钟内未报告越界" : "暂不可用"}</p>}
       {evidence.extended_hours && <>
-        {evidence.extended_hours.overnight && <p>Overnight before the event day · {describe(evidence.extended_hours.overnight, true)} {evidence.extended_hours.overnight.fetched_at && `Retrieved ${evidence.extended_hours.overnight.fetched_at}`}</p>}
-        <p>Premarket · {describe(evidence.extended_hours.premarket)}</p>
-        <p>After hours · {describe(evidence.extended_hours.after_hours)}</p>
-        {evidence.extended_hours.fetched_at && <p>Extended-hours data retrieved {evidence.extended_hours.fetched_at}</p>}
+        {evidence.extended_hours.overnight && <p>事件日前一晚至当日凌晨 · {describe(evidence.extended_hours.overnight, true)} {evidence.extended_hours.overnight.fetched_at && `采集 ${evidence.extended_hours.overnight.fetched_at}`}</p>}
+        <p>盘前 · {describe(evidence.extended_hours.premarket)}</p>
+        <p>盘后 · {describe(evidence.extended_hours.after_hours)}</p>
+        {evidence.extended_hours.fetched_at && <p>扩展时段采集 {evidence.extended_hours.fetched_at}</p>}
       </>}
-      <p>Moomoo OpenD · {evidence.source_reports.join(", ")} · Retrieved {evidence.fetched_at}</p>
+      <p>Moomoo OpenD · {evidence.source_reports.join("、")} · 采集 {evidence.fetched_at}</p>
     </div>}
   </div>;
 }
 
-export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextReset, initialDrawings = [], initialCutoff = null, onCanvasChange, archivedMarkers, preparedScope }: {
-  onContextReset?: () => void; scene: InteractiveTechnicalScene;
+export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextReset, initialDrawings = [], initialCutoff = null, onCanvasChange, archivedMarkers, preparedScope, savedEvents }: {
+  savedEvents?: boolean;
+  onContextReset?: () => boolean; scene: InteractiveTechnicalScene;
   onSelectStructure?: (structure: ChartStructure, cutoff: string | null) => void;
   initialDrawings?: UserChartDrawing[]; initialCutoff?: string | null;
   onCanvasChange?: (canvas: DrawingCanvas) => void;
@@ -455,6 +478,10 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<Chart | null>(null);
+  const [ready, setReady] = useState<Chart | null>(null);
+  const [panel, setPanel] = useState<"indicators" | "draw" | "cutoff" | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const panelId = useId();
   const [chartType, setChartType] = useState<CandleType>("candle_solid");
   const [indicators, setIndicators] = useState<Set<string>>(() => new Set(["EMA", "VOL", "RSI"]));
   const [drawingTool, setDrawingTool] = useState("segment");
@@ -465,6 +492,8 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
   canvasCallback.current = onCanvasChange;
   const [showSmc, setShowSmc] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const options = useRef({ chartType, indicators, showSmc });
+  options.current = { chartType, indicators, showSmc };
   const [requestedCutoff, setCutoff] = useState(initialCutoff ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const timeframe = scene.timeframes.find((item) => item.interval === scene.bars_interval);
@@ -484,6 +513,7 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
     if (chartRef.current !== chart || archivedMarkers) return;
     const overlays = chart.getOverlays({ groupId: "user:drawing" });
     setDrawingCount(overlays.length);
+    setConfirmClear(false);
     if (!canvasCallback.current) return;
     try {
       const drawings = collectUserDrawings(overlays, new Set(data.map((bar) => bar.timestamp)));
@@ -495,6 +525,7 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
 
   useEffect(() => {
     const container = containerRef.current;
+    setReady(null);
     if (!container || data.length === 0 || !timeframe) return;
     let disposed = false;
     let animationFrame = 0;
@@ -506,17 +537,30 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
       chartModule = module;
       registerTradingPartnerOverlays(module);
       const chart = module.init(container, {
-        locale: "en-US",
+        locale: "zh-CN",
         timezone: "UTC",
-        styles: chartStyles(chartType),
+        styles: chartStyles(options.current.chartType),
         hotkey: { enabled: true },
+        layout: { yAxis: { gap: { top: 0.45, bottom: 0.1 } } },
       });
       if (!chart) {
-        setError("Unable to initialize the interactive chart");
+        setError("图表初始化失败。");
         return;
       }
       chartRef.current = chart;
       setDrawingCount(0);
+      // The library draws tick text centred at its date, even at a clipped edge.
+      // Keep the grid and timestamp intact, hiding only incomplete labels.
+      chart.overrideXAxis({
+        createTicks: ({ bounding, defaultTicks }) => {
+          const { size, weight, family } = chart.getStyles().xAxis.tickText;
+          return defaultTicks.map(tick => {
+            const half = module.utils.calcTextWidth(tick.text, size, weight, family) / 2 + 2;
+            return tick.coord < half || tick.coord > bounding.width - half ? { ...tick, text: "" } : tick;
+          });
+        },
+      });
+      if (container.clientWidth < 500) chart.setOffsetRightDistance(28);
       chart.setDataLoader({
         getBars: ({ type, callback }) => {
           callback(type === "init" ? data : [], { backward: false, forward: false });
@@ -528,9 +572,9 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
         volumePrecision: 0,
       });
       chart.setPeriod({ type: scene.bars_interval === "1w" ? "week" : "day", span: 1 });
-      syncIndicators(chart, indicators);
+      syncIndicators(chart, options.current.indicators);
       animationFrame = requestAnimationFrame(() => {
-        if (showSmc) addDerivedOverlays(chart, timeframe, data[data.length - 1].timestamp, cutoff, setSelectedId);
+        if (options.current.showSmc) addDerivedOverlays(chart, timeframe, data[data.length - 1].timestamp, cutoff, setSelectedId);
         for (const drawing of savedDrawings.current) {
           chart.createOverlay({
             name: drawing.tool, groupId: archivedMarkers ? "archive:drawing" : "user:drawing", mode: "strong_magnet", lock: Boolean(archivedMarkers),
@@ -549,13 +593,17 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
         }
         setDrawingCount(savedDrawings.current.length);
         chart.scrollToRealTime();
+        setReady(chart);
       });
       resizeObserver = new ResizeObserver(() => chart.resize());
       resizeObserver.observe(container);
-      themeObserver = new MutationObserver(() => chart.setStyles(chartStyles(chartType)));
+      themeObserver = new MutationObserver(() => {
+        chart.setStyles(chartStyles(options.current.chartType));
+        if (options.current.showSmc) addDerivedOverlays(chart, timeframe, data[data.length - 1].timestamp, cutoff, setSelectedId);
+      });
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
       setError(null);
-    }).catch(() => setError("Unable to load KLineChart"));
+    }).catch(() => { if (!disposed) setError("图表加载失败，请重试。"); });
     return () => {
       disposed = true;
       cancelAnimationFrame(animationFrame);
@@ -595,7 +643,7 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
     const chart = chartRef.current;
     if (!chart) return;
     if (drawingTool === "simpleAnnotation" && !isPlainDrawingAnnotation(annotation)) {
-      setError("Enter plain annotation text before drawing."); return;
+      setError("请先输入纯文本标注。"); return;
     }
     setError(null);
     const updateDrawingCount = () => reportCanvas(chart);
@@ -610,6 +658,7 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
   }
 
   function clearDrawings() {
+    setConfirmClear(false);
     chartRef.current?.removeOverlay({ groupId: "user:drawing" });
     savedDrawings.current = [];
     setDrawingCount(0);
@@ -617,10 +666,27 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
   }
 
   function changeCutoff(value: string) {
-    if (drawingCount > 0 && !window.confirm("Changing the cutoff starts a fresh canvas. Save this version first to keep its drawings. Continue?")) return;
+    if (value === cutoff || (drawingCount > 0 && !window.confirm("更改截止时间将清空画布。如需保留画线，请先保存版本。确定继续吗？"))) return;
+    if (onContextReset?.() === false) return;
+    setConfirmClear(false);
     savedDrawings.current = [];
-    setCutoff(value); setSelectedId(null); onContextReset?.();
+    setCutoff(value); setSelectedId(null); setDrawingCount(0); setError(null);
     canvasCallback.current?.({ drawings: [], cutoff: value || null, error: null });
+  }
+
+  function locateEvent(marker: DayMarker | null) {
+    const chart = chartRef.current;
+    if (!chart) return false;
+    chart.removeOverlay({ groupId: "saved:events" });
+    if (!marker) return true;
+    const bar = data.find(b => b.timestamp === Date.parse(marker.timestamp));
+    if (!bar) return false;
+    chart.createOverlay({ name: "simpleAnnotation", groupId: "saved:events", lock: true,
+      points: [{ timestamp: bar.timestamp, value: bar.high }], extendData: marker.label,
+      onRightClick: event => event.preventDefault?.() });
+    chart.scrollToTimestamp(bar.timestamp);
+    containerRef.current?.scrollIntoView({ block: "center" });
+    return true;
   }
 
   function exportImage() {
@@ -630,6 +696,11 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
     anchor.href = chart.getConvertPictureUrl(true, "png", chartColors().panel);
     anchor.download = `${scene.instrument_id.replaceAll(":", "-")}-${scene.bars_interval}.png`;
     anchor.click();
+  }
+
+  function togglePanel(next: NonNullable<typeof panel>) {
+    setPanel(value => value === next ? null : next);
+    setConfirmClear(false);
   }
 
   const smartMoney = timeframe?.smart_money;
@@ -646,55 +717,95 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
         event_index: Number(eventIndices[2]), cutoff: cutoff || null }}
     /> : null;
   return (
-    <section className={styles.workspace} aria-label="Interactive Technical Chart">
-      <div className={styles.toolbar}>
-        {!archivedMarkers && <label><span>Historical Cutoff (UTC)</span><Input type="datetime-local" disabled={dateLabelTimes} value={cutoff.replace(/Z$/, "")} onChange={(event) => changeCutoff(event.target.value ? `${event.target.value}Z` : "")} /></label>}
-        <label><span>Chart Style</span><Select value={chartType} onChange={(event) => setChartType(event.target.value as CandleType)}>{CHART_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></label>
-        <div className={styles.indicators} aria-label="Chart Indicators">
-          <span>Indicators</span>
-          <div>{INDICATORS.map((name) => <Button size="sm" key={name} aria-pressed={indicators.has(name)} onClick={() => toggleIndicator(name)}>{name}</Button>)}</div>
-        </div>
-        {!archivedMarkers && <><label><span>Drawing Tool</span><Select value={drawingTool} onChange={(event) => setDrawingTool(event.target.value)}>{DRAWING_TOOLS.map((item) => <option key={item.name} value={item.name}>{item.label}</option>)}</Select></label>
-        {drawingTool === "simpleAnnotation" && <label><FieldLabel required>Annotation Text</FieldLabel><Input required maxLength={500} value={annotation} onChange={(event) => setAnnotation(event.target.value)} /></label>}
-        <Button onClick={startDrawing}>Draw</Button></>}
-        <Button aria-pressed={showSmc} onClick={() => setShowSmc((value) => !value)}>SMC</Button>
-        {!archivedMarkers && <Button onClick={clearDrawings}><Eraser aria-hidden="true" />Clear Drawings</Button>}
-        <Button onClick={exportImage}><Download aria-hidden="true" />Export</Button>
+    <section className={styles.workspace} aria-label="交互行情图">
+      <div className={styles.tools}>
+        <Button size="sm" aria-expanded={panel === "indicators"} aria-controls={panelId + "-indicators"}
+          onClick={() => togglePanel("indicators")}><ChartCandlestick aria-hidden="true" />图形与指标</Button>
+        {!archivedMarkers && <>
+          <Button size="sm" aria-expanded={panel === "draw"} aria-controls={panelId + "-draw"} onClick={() => togglePanel("draw")}>
+            <PencilRuler aria-hidden="true" />画线</Button>
+          <Button size="sm" aria-expanded={panel === "cutoff"} aria-controls={panelId + "-cutoff"} onClick={() => togglePanel("cutoff")}>
+            <History aria-hidden="true" />回看</Button>
+        </>}
+        <Button size="sm" title="显示或隐藏结构图层" aria-pressed={showSmc} onClick={() => setShowSmc(value => !value)}>SMC</Button>
+        <IconButton size="sm" aria-label="导出图片" title="导出 PNG" disabled={!ready} onClick={exportImage}><Download aria-hidden="true" /></IconButton>
       </div>
-      <div
-        className={styles.chart}
-        ref={containerRef}
-        role="img"
-        aria-label={`${scene.instrument_id} ${scene.bars_interval} interactive candlestick chart with ${data.length} bars`}
-      />
+      <div className={styles.panel} hidden={panel !== "indicators"} id={panelId + "-indicators"}>
+        <label><span>图形样式</span><Select value={chartType} onChange={event => setChartType(event.target.value as CandleType)}>
+          {CHART_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </Select></label>
+        <div className={styles.indicators} role="group" aria-label="技术指标">
+          <span>主图与副图</span>
+          <div>{INDICATORS.map(name => <Button size="sm" key={name} aria-pressed={indicators.has(name)}
+            onClick={() => toggleIndicator(name)}>{name}</Button>)}</div>
+        </div>
+      </div>
+      {!archivedMarkers && <>
+        <div className={styles.panel} hidden={panel !== "draw"} id={panelId + "-draw"}>
+          <label><span>画线工具</span><Select value={drawingTool} onChange={event => setDrawingTool(event.target.value)}>
+            {DRAWING_TOOLS.map(item => <option key={item.name} value={item.name}>{item.label}</option>)}
+          </Select></label>
+          {drawingTool === "simpleAnnotation" && <label><FieldLabel required>标注文字</FieldLabel><Input required maxLength={500} value={annotation} onChange={event => setAnnotation(event.target.value)} /></label>}
+          <Button disabled={!ready} variant="primary" onClick={startDrawing}>开始绘制</Button>
+          <div className={styles.remove}>
+            {confirmClear && drawingCount > 0 ? <>
+              <Button onClick={() => setConfirmClear(false)}>取消</Button>
+              <Button variant="danger" onClick={clearDrawings}>确认清空 {drawingCount} 个图形</Button>
+            </> : <Button disabled={!drawingCount || !ready} onClick={() => setConfirmClear(true)}><Eraser aria-hidden="true" />清空画线</Button>}
+          </div>
+        </div>
+        <div className={styles.panel} hidden={panel !== "cutoff"} id={panelId + "-cutoff"}>
+          <label><span>历史截止时间 (UTC)</span><Input type="datetime-local" disabled={dateLabelTimes} value={cutoff.replace(/Z$/, "")}
+            onChange={event => changeCutoff(event.target.value ? event.target.value + "Z" : "")} /></label>
+          <Button onClick={() => changeCutoff("")} disabled={!cutoff}><RotateCcw aria-hidden="true" />恢复完整快照</Button>
+          <span className={styles.help}>{dateLabelTimes ? "来源仅提供日期标签，无法按确认时间回看。" : "只筛选 K 线和已确认的结构。调整时间将重置画布。"}</span>
+        </div>
+      </>}
+      {cutoff && <p className={styles.limit}>截至 {cutoff} · 趋势、区域和流动性状态仍取自整份快照。流动性事件保留各自的观测时间。</p>}
+      {error && <ErrorNote role="alert">{error}</ErrorNote>}
+      {data.length > 0 && timeframe ? <>
+        <ChartReadout key={cutoff} chart={ready} data={data} dateLabels={dateLabelTimes} instrument={scene.instrument_id} interval={scene.bars_interval} />
+        <div className={styles.chart} ref={containerRef} role="img"
+          aria-label={`${scene.instrument_id} ${scene.bars_interval} 交互价格图，共 ${data.length} 根 K 线`} />
+      </> : <div className={styles.empty} role="status">
+        <strong>{cutoff ? "截止时间内没有可显示的 K 线" : "当前快照没有可显示的 K 线"}</strong>
+        {cutoff && <Button onClick={() => changeCutoff("")}>查看完整区间</Button>}
+      </div>}
       <div className={styles.status} aria-live="polite">
-        <span>{data.length} bars</span>
+        <span>{data.length} 根 K 线</span>
         <span>{scene.bars_interval.toUpperCase()}</span>
         <span>{scene.price_basis.replaceAll("_", " ")}</span>
-        <span>Snapshot Trend {timeframe?.trend_state ?? "unknown"}</span>
-        <span>Snapshot SMC {smartMoney?.trend ?? "unavailable"}</span>
-        {!cutoff && typeof signedBody === "string" && <span>Latest Bar Body / Prior ATR(14) {signedBody}×</span>}
-        <span>{drawingCount} {drawingCount === 1 ? "drawing" : "drawings"}</span>
+        <span>快照趋势 {timeframe?.trend_state ?? "未知"}</span>
+        <span>快照 SMC {smartMoney?.trend ?? "暂无"}</span>
+        {!cutoff && typeof signedBody === "string" && <span>末根实体 / 前期 ATR(14) {signedBody}×</span>}
+        <span>{drawingCount} 个图形</span>
       </div>
-      {limitations.length > 0 && <div className={styles.help} role="note" aria-label="SMC Limitations">
-        <p>SMC Limitations</p>
+      {data.length > 0 && timeframe && <ChartBarTable key={cutoff} data={data} dateLabels={dateLabelTimes} />}
+      {limitations.length > 0 && <div className={styles.help} role="note" aria-label="SMC 使用限制">
+        <p>SMC 使用限制</p>
         <ul>{limitations.map((limitation) => <li key={limitation.code}>
           <span>{limitation.message}</span>
-          <Disclosure title="Source Detail" variant="compact"><code>{limitation.code}</code></Disclosure>
+          <Disclosure title="来源代码" variant="compact"><code>{limitation.code}</code></Disclosure>
         </li>)}</ul>
       </div>}
-      <p className={styles.help}>Algorithm {scene.algorithm_version ?? "unavailable"} · SMC {smartMoney?.algorithm_version ?? "unavailable"} · Source interval {scene.bars_interval} · Snapshot {scene.as_of ?? "unavailable"}. {archivedMarkers ? "Saved drawings and trading-day labels are locked." : <>Derived SMC is locked; user drawings are editable{onCanvasChange ? " and can be saved as a reviewed version below" : " and session-only"}.</>}</p>
-      {smartMoney?.liquidity_levels.some(level => Boolean(level.events?.length)) && <p className={styles.help}>Liquidity history records the first breach, the first close beyond its tolerance band, and the first later wick retest or close back through the level. Event times follow the source bar labels.</p>}
-      {Boolean(smartMoney?.breaker_blocks?.length) && <p className={styles.help}>BB reverses an original order block after a later close through its far boundary. Its overlay begins at flip confirmation. A later close beyond the opposite boundary invalidates the zone.</p>}
-      {cutoff && <p className={styles.help}>Cutoff filters confirmation times and bars. Zone and liquidity statuses describe the captured snapshot. Liquidity events retain their own observation times.</p>}
+      <p className={styles.help}>算法 {scene.algorithm_version ?? "未知"} · SMC {smartMoney?.algorithm_version ?? "未知"} · {scene.bars_interval} · 快照 {scene.as_of ?? "时间未知"}</p>
+      {archivedMarkers ? <p className={styles.help}>归档画线与交易日标记已锁定。</p> :
+        <p className={styles.help}>SMC 图层已锁定。右键可移除个人画线。{onCanvasChange ? "保存版本后才能保留画线。" : "画线仅在本次查看期间保留。"}切换标的、周期、口径、算法版本或截止时间会重置画布。指标仅供辅助查看，技术数据以来源记录为准。</p>}
+      {smartMoney?.liquidity_levels.some(level => Boolean(level.events?.length)) && <p className={styles.help}>流动性事件记录首次越界、首次收盘越过容差带，以及随后首次影线回测或收盘回穿。时间沿用源 K 线标签。</p>}
+      {Boolean(smartMoney?.breaker_blocks?.length) && <p className={styles.help}>当后续收盘越过原订单块远端，BB 从反转确认时开始显示。再有收盘越过另一端时，该区域失效。</p>}
+      {savedEvents && !archivedMarkers && !dateLabelTimes && scene.bars_interval === "1d" && scene.as_of &&
+        <SavedChartEvents key={[scene.instrument_id, scene.as_of, scene.price_basis, cutoff].join("|")} scene={scene} cutoff={cutoff} ready={Boolean(ready)} locate={locateEvent} />}
       <div className={styles.inspector}>
-        <label><span>Inspect Structure</span><Select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">Select an overlay or structure</option>{structures.map((row) => <option key={row.id} value={row.id}>{row.kind} · {row.occurred_at}</option>)}</Select></label>
-        {selected && <div><p>{selected.kind} · {selected.values}</p><p>{dateLabelTimes ? "Occurrence label" : "Occurred"} {selected.occurred_at} · {dateLabelTimes ? "Confirmation label" : "Confirmed"} {selected.confirmed_at}</p><p>Status at snapshot: {selected.status}</p>{onSelectStructure && <Button onClick={() => onSelectStructure(selected, cutoff || null)}>Use as Research Context</Button>}</div>}
+        <label><span>检查图表结构</span><Select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">选择图层或结构</option>{structures.map((row) => <option key={row.id} value={row.id}>{row.kind} · {row.occurred_at}</option>)}</Select></label>
+        {selected && <div>
+          <p>{selected.kind} · {selected.values}</p>
+          <p>{dateLabelTimes ? "发生日期标签" : "发生"} {selected.occurred_at} · {dateLabelTimes ? "确认日期标签" : "确认"} {selected.confirmed_at}</p>
+          <p>快照状态 {selected.status}</p>
+          {onSelectStructure && <Button onClick={() => onSelectStructure(selected, cutoff || null)}>带入研究草稿</Button>}
+        </div>}
         {sessionDetail}
-        {structures.length === 0 && <p>{dateLabelTimes ? "No structures in this snapshot." : "No confirmed structures at this cutoff."}</p>}
+        {structures.length === 0 && <p>{dateLabelTimes ? "快照中没有结构。" : "当前区间没有已确认的结构。"}</p>}
       </div>
-      {error && <p className={styles.error}>{error}</p>}
-      {!archivedMarkers && <p className={styles.help}>Right-click a user drawing to remove it. Drawings {onCanvasChange ? "are retained only after Save Drawing Version;" : "remain in the current chart session;"} changing Instrument, period, basis, algorithm version or cutoff starts a fresh canvas. Chart indicators are visual aids; the receipt below remains the sourced technical record.</p>}
     </section>
   );
 }
