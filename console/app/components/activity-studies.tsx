@@ -72,7 +72,9 @@ export function StudyPanels({ studies, actions, jump }: {
         {studies.cycle_process && <>
           <h3>按已核实的平仓周期去重</h3>
           {studies.cycle_process.length === 0 && <p>本期没有净额可核实的完整平仓样本。</p>}
-          {studies.cycle_process.map(row => <p key={row.rating + row.adherence + row.result}>过程评价 · {labels[row.rating]}　计划执行 · {labels[row.adherence ?? "UNKNOWN"]}　结果 · {outcome(row.result)} · {row.count} 个周期</p>)}
+          {studies.cycle_process.map(row => <p key={row.rating + row.adherence + row.result}>
+            过程评价 · {labels[row.rating]}&#x3000;计划执行 · {labels[row.adherence ?? "UNKNOWN"]}&#x3000;结果 · {outcome(row.result)} · {row.count} 个周期
+          </p>)}
           <p>每个周期只计一次。过程和执行评价取自窗口内的个人回看，盈利本身不能证明判断正确。</p>
         </>}
         {Boolean(studies.review_plan_count) && <>

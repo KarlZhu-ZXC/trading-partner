@@ -7,7 +7,7 @@ import json
 from application.dto.agent_answer import AgentAnswerEnvelope
 from application.dto.attention import AttentionDigestDTO, AttentionHealthSummaryDTO
 from application.dto.operational_job import OperationalJobRunDTO
-from interfaces.console.agent_api import (
+from interfaces.console.agent_inputs import (
     ArchiveConversationRequest,
     CreateConversationRequest,
     EphemeralContextRequest,
