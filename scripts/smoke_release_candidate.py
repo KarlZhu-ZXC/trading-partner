@@ -1,6 +1,7 @@
 """Start a trusted release in a disposable directory and read, save and reopen a fixture note."""
 
 import argparse
+import hashlib
 import os
 import socket
 import subprocess
@@ -117,6 +118,18 @@ def start(stack, command, directory, env, probe):
     raise RuntimeError("Candidate process did not become ready")
 
 
+def server_fingerprint(web: Path) -> bytes:
+    """Include new route cache files as well as changes to existing server assets."""
+    server = web / ".next/server"
+    digest = hashlib.sha256()
+    for path in sorted(server.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(server).as_posix().encode() + b"\0")
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.digest()
+
+
 def smoke(release: Path, staging: Path, offline: bool) -> None:
     import json
     import sqlite3
@@ -180,6 +193,7 @@ def smoke(release: Path, staging: Path, offline: bool) -> None:
             EXPECTED_PYTHON_SOURCE=receipt["python_source_sha256"],
             EXPECTED_MIGRATION_HEAD=receipt["migration_head"],
         )
+        original_server = server_fingerprint(web)
         with ExitStack() as stack:
             start(
                 stack,
@@ -206,6 +220,8 @@ def smoke(release: Path, staging: Path, offline: bool) -> None:
                 url,
             )
             subprocess.run(["node", "-e", BROWSER, url, build], cwd=web, env=env, check=True)
+        if server_fingerprint(web) != original_server:
+            raise ValueError("Serving the Console changed the sealed server files")
         with sqlite3.connect(db) as conn:
             if conn.execute("SELECT count(*) FROM journal_entries").fetchone() != (
                 1,

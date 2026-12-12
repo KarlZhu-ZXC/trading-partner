@@ -9,5 +9,6 @@ export default function nextConfig(phase: string): NextConfig {
     // Capture the artifact being loaded before the server begins accepting requests.
     process.env.TRADING_PARTNER_WEB_BUILD_ID = readFileSync(join(distDir, "BUILD_ID"), "utf8").trim();
   }
-  return { distDir };
+  // A first visit must not change the sealed server files used on the next launch.
+  return { distDir, experimental: { isrFlushToDisk: false } };
 }
