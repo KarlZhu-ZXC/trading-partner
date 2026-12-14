@@ -1761,6 +1761,9 @@ async def test_neon_console_default_and_catalog_are_account_bound(monkeypatch, t
         ) as client:
             catalog = await client.get("/api/agent/providers/agy/models")
             assert len(catalog.json()["models"]) == 4
+            assert catalog.json()["api_style"] == "agy_cli"
+            assert catalog.json()["default_model"] == model
+            assert _PIN not in catalog.text
             response = await client.post(
                 f"/api/agent/conversations/{conversation_id}/messages/stream",
                 headers={"X-Trading-Partner-Console-Token": "test-token"},

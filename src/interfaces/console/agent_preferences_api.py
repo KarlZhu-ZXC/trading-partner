@@ -147,7 +147,8 @@ async def list_agent_provider_models(
     provider = state.model_providers.get(provider_id)
     if provider is None:
         raise HTTPException(status_code=404, detail="Copilot Provider was not found")
-    config = getattr(provider, "config", None)
+    # Local CLI adapters expose public model metadata on the provider itself.
+    config = getattr(provider, "config", provider)
     configured_model = getattr(config, "model", None) or getattr(provider, "model", None)
     list_models = getattr(provider, "list_models", None)
     try:
