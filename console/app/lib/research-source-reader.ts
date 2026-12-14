@@ -65,7 +65,7 @@ export function parseSourceReadPage(value: unknown, scope: SourceReadScope, posi
     next = { block: content.next_block_index, offset: 0 };
   }
   return {
-    title: optionalText(metadata.title) ?? "精确来源", origin: optionalText(metadata.origin) ?? "不可用",
+    title: optionalText(metadata.title) ?? "对应来源", origin: optionalText(metadata.origin) ?? "不可用",
     factAt: optionalText(metadata.fact_at), recordedAt: optionalText(metadata.recorded_at),
     author: optionalText(data.author), recordedBy: optionalText(data.recorded_by), speakerLabel: optionalText(content.speaker_label),
     sectionDate: optionalText(content.section_date), label: optionalText(content.label) ?? "存储路径",

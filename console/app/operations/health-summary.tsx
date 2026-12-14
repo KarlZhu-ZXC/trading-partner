@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code";
 import { Card, DescriptionList, Disclosure, ErrorNote, formatDate } from "../components/ui";
 import { envelopeData, listOf } from "../lib/api";
 
@@ -54,7 +55,7 @@ export function HealthSummary({ data, inventory, loading, error, requested }: {
     ]} />
     {issues.length > 0 && <Disclosure title="查看异常和恢复依据" variant="compact">
       {issues.map((issue, i) => <p key={i}>
-        {String(issue.scope)} · {String(issue.code)} · {issue.automatic_recovery_expected === true ? "预计自动恢复，仍需后续回执" : "需要核对"}
+        {displayCode(issue.scope)} · {displayCode(issue.code)} · {issue.automatic_recovery_expected === true ? "预计自动恢复，仍需后续回执" : "需要核对"}
         {issue.recommended_action_code ? " · " + String(issue.recommended_action_code) : ""}
         {issue.observed_at ? " · " + formatDate(issue.observed_at) : ""}
       </p>)}

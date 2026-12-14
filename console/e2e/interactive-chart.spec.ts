@@ -86,7 +86,7 @@ test("breaker selection becomes available at flip confirmation and keeps its ori
   await cutoff.fill(breaker.confirmed_at.slice(0, 16));
   await expect(inspector.locator('option[value="zone-1"]')).toHaveCount(1);
   await inspector.selectOption("zone-1");
-  await expect(page.getByText(`swing breaker_block bearish · ${breaker.low} – ${breaker.high}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`波段 · 反转订单块 · 看跌 · ${breaker.low} – ${breaker.high}`, { exact: true })).toBeVisible();
   await expect(page.getByText(`发生 ${breaker.created_at} · 确认 ${breaker.confirmed_at}`, { exact: true })).toBeVisible();
 });
 
@@ -123,5 +123,5 @@ test("liquidity events reveal first breach and later retest at their own cutoff"
   await expect(inspector.locator('option[value="liquidity-event-0-2"]')).toHaveCount(0);
   await cutoff.fill(times[2].slice(0, 16));
   await inspector.selectOption("liquidity-event-0-2");
-  await expect(page.getByText(`equal_high break_retest · 价位 130 ± 0.2 · 开盘 132 · 极值 129 · 收盘 132 · 突破 ${times[1]}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`等高点 · 突破回测 · 价位 130 ± 0.2 · 开盘 132 · 极值 129 · 收盘 132 · 突破 ${times[1]}`, { exact: true })).toBeVisible();
 });

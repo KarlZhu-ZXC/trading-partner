@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef } from "react";
 import { useApi } from "../lib/api";
 import { ActionGroup, Button, Card, DescriptionList, Disclosure, ErrorNote, formatDate } from "../components/ui";
@@ -45,12 +46,12 @@ export function HistoricalThesisRevision({ subjectId, revisionId, onReadRevision
       {revision && <>
         <DescriptionList columns={2} items={[
           { label: "投资判断/版本", value: `${revision.thesis_id} · v${revision.revision_no}` },
-          { label: "已确认", value: `${formatDate(revision.confirmed_at)} · ${revision.confirmed_by}` },
-          { label: "评级", value: revision.rating },
-          { label: "置信度", value: revision.confidence_band },
+          { label: "已确认", value: `${formatDate(revision.confirmed_at)} · ${displayCode(revision.confirmed_by)}` },
+          { label: "评级", value: displayCode(revision.rating) },
+          { label: "置信度", value: displayCode(revision.confidence_band) },
           { label: "声明", value: revision.statement },
           { label: "理由", value: revision.rationale },
-          { label: "无效性检查", value: revision.invalidation_check_note },
+          { label: "失效条件检查", value: revision.invalidation_check_note },
         ]} />
         {!!revision.assumptions?.length && <Disclosure title="已确认假设" variant="compact">
           {revision.assumptions.map((item, index) => <DescriptionList key={index} items={[
@@ -63,7 +64,7 @@ export function HistoricalThesisRevision({ subjectId, revisionId, onReadRevision
           {revision.invalidations.map((item, index) => <DescriptionList key={index} items={[
             { label: "条件", value: item.description },
             { label: "可观测", value: item.observable },
-            { label: "严重程度", value: item.severity.toUpperCase() },
+            { label: "严重程度", value: displayCode(item.severity) },
           ]} />)}
         </Disclosure>}
         {source && proposedAt !== null && <OriginalNoteDisclosure key={source.revision_id}

@@ -35,7 +35,7 @@ test("stage summaries separate original facts from derived state and preserve un
   result.stages[1].status = "UNAVAILABLE";
   result.stages[1].warning_codes = ["PREVIOUS_STAGE_UNAVAILABLE"];
   const summary = stagedSummary(result);
-  for (const expected of ["原始净资产：100000", "现金：30000", "synthetic-snapshot", "环境：real", "阶段 2", "压力价：0", "用户条件：Synthetic second condition", "上一阶段没有可承接", "现金缺口：0", "未创建计划"]) assert.ok(summary.includes(expected));
+  for (const expected of ["原始净资产：100000", "现金：30000", "synthetic-snapshot", "环境：实盘", "阶段 2", "压力价：0", "用户条件：Synthetic second condition", "上一阶段没有可承接", "现金缺口：0", "未创建计划"]) assert.ok(summary.includes(expected));
   assert.ok(summary.includes("假设账面现金：阶段前 未知 → 阶段后 未知"));
   assert.equal(stagedRows(result.stages[0], "USD").find(row => row[0] === "本阶段现货压力损失")[1], "未计算");
   assert.equal(stagedRows(result.stages[1], "USD").find(row => row[0] === "本阶段现货压力损失")[1], "未知");

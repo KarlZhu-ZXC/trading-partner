@@ -222,7 +222,7 @@ export function normalizeSnapshot(value: unknown, subjectId: string): EvidenceLi
 function sourceLabel(item: EvidenceSource): string {
   const ref = item.source;
   const suffix = ref.kind === "MONITOR" && ref.rule_code ? ` · ${ref.rule_code}` : "";
-  return `${item.title} · ${ref.kind} · ${ref.source_id}${suffix}`;
+  return `${item.title} · ${displayCode(ref.kind)} · ${ref.source_id}${suffix}`;
 }
 
 function impactTargetKey(impact: EvidenceImpact): string {
@@ -230,7 +230,7 @@ function impactTargetKey(impact: EvidenceImpact): string {
 }
 
 function targetLabel(target: EvidenceTarget): string {
-  const current = target.is_current ? "current" : "history";
+  const current = target.is_current ? "当前版本" : "历史版本";
   return `${target.thesis_title} · v${target.revision_no} · ${current} · ${target.statement}`;
 }
 
@@ -303,7 +303,7 @@ export function EvidenceImpactPanel({ subjectId, onWrite, onRefresh, busy, links
       if (!seen.has(key)) values.push(sourceOptionForImpact(impact));
     }
     if (researchOrigin && !seen.has(sourceKey(researchOrigin.source.source))) values.push(researchOrigin.source);
-    if (associationOrigin && !seen.has(sourceKey(associationOrigin.binding.source))) values.push({ source: associationOrigin.binding.source, title: "来自已保存建议的精确来源", fact_at: null, recorded_at: null, origin: "已保存的关联结果", warning_codes: [] });
+    if (associationOrigin && !seen.has(sourceKey(associationOrigin.binding.source))) values.push({ source: associationOrigin.binding.source, title: "来自已保存建议的对应来源", fact_at: null, recorded_at: null, origin: "已保存的关联结果", warning_codes: [] });
     return values;
   }, [currentSnapshot, researchOrigin, associationOrigin]);
   const targetOptions = [...(currentSnapshot?.targets ?? [])];
@@ -438,7 +438,7 @@ export function EvidenceImpactPanel({ subjectId, onWrite, onRefresh, busy, links
       <Button type="button" disabled={readLoading} onClick={() => { if (linksRead) linksRead.refresh(); else setReload((value) => value + 1); }}>{readLoading ? "刷新中…" : "刷新证据关联"}</Button>
     </ActionGroup>
     {readLoading && <p role="status">加载已存证据关联…</p>}
-    {readError && <ErrorNote role="alert">无法读取证据关联。写入操作被阻断，直到该源范围可用。 {readError}</ErrorNote>}
+    {readError && <ErrorNote role="alert">无法读取证据关联。请在来源恢复后再提交变更。 {readError}</ErrorNote>}
     {sourceCoverageUnavailable && <ErrorNote role="alert">来源覆盖范围不可用。新的证据-链接提案仍处于禁用状态，已保存的历史链接仍会显示。</ErrorNote>}
     {effectiveSnapshot && <>
       <DescriptionList columns={3} items={[{ label: "来源", value: <Badge value={effectiveSnapshot.coverage.sources} /> }, { label: "影响", value: <Badge value={effectiveSnapshot.coverage.impacts} /> }, { label: "快照时间", value: formatDate(effectiveSnapshot.as_of) }]} />
@@ -458,8 +458,8 @@ export function EvidenceImpactPanel({ subjectId, onWrite, onRefresh, busy, links
     <EvidenceComparison subjectId={subjectId} snapshot={effectiveSnapshot} linksRead={linksRead} />
       {draft && <section className="continuity-editor" aria-label={`${draft.mode === "create" ? "创建" : draft.mode === "revise" ? "修订" : "撤回"}证据关联`}>
         {researchOrigin && <p>准备问题v{researchOrigin.handoff.context.question_version} · 截止日期 {formatDate(researchOrigin.handoff.context.evidence_cutoff)}。此草稿保留了完全相同的上下文。</p>}
-      <div className="continuity-heading"><div><p className="card-kicker">候选草稿</p><h3>{draft.mode === "create" ? "链接证据" : draft.mode === "revise" ? "修订证据关联" : "撤回证据关联"}</h3></div><Badge value="PENDING REVIEW" /></div>
-        {draft.mode === "retract" ? <DescriptionList columns={3} items={[{ label: "影响", value: draft.impactId ?? "—" }, { label: "预期版本", value: `v${draft.expectedVersion ?? 1}` }, { label: "当前链接", value: `${draft.stance} · ${draft.sourceKey}` }]} /> : <div className="research-form-grid">
+      <div className="continuity-heading"><div><p className="card-kicker">候选草稿</p><h3>{draft.mode === "create" ? "链接证据" : draft.mode === "revise" ? "修订证据关联" : "撤回证据关联"}</h3></div><Badge value="PENDING_REVIEW" /></div>
+        {draft.mode === "retract" ? <DescriptionList columns={3} items={[{ label: "影响", value: draft.impactId ?? "—" }, { label: "预期版本", value: `v${draft.expectedVersion ?? 1}` }, { label: "当前链接", value: `${displayCode(draft.stance)} · ${draft.sourceKey}` }]} /> : <div className="research-form-grid">
           <FormField label="投资判断修订与假设" required={!associationOrigin}><Select disabled={busy || Boolean(associationOrigin)} required={!associationOrigin} aria-required={!associationOrigin} value={draft.targetKey} onChange={(event) => setDraft({ ...draft, targetKey: event.target.value })}><option value="">请选择已复核的目标</option>{targetOptions.map((target) => <option key={`${target.thesis_revision_id}:${target.assumption_id}`} value={`${target.thesis_revision_id}:${target.assumption_id}`}>{targetLabel(target)}</option>)}</Select></FormField>
           <FormField label="证据来源" required={!associationOrigin}><Select disabled={busy || Boolean(associationOrigin)} required={!associationOrigin} aria-required={!associationOrigin} value={draft.sourceKey} onChange={(event) => setDraft({ ...draft, sourceKey: event.target.value, sourceLocation: null, locationInvalid: false })}><option value="">选择来源</option>{sourceOptions.map((source) => <option key={sourceKey(source.source)} value={sourceKey(source.source)}>{sourceLabel(source)}</option>)}</Select></FormField>
           <FormField label="立场" required><Select disabled={busy} required aria-required="true" value={draft.stance} onChange={(event) => setDraft({ ...draft, stance: event.target.value as ImpactDraft["stance"] })}><option value="uncertain">不确定</option><option value="supports">支持</option><option value="contradicts">反驳</option></Select></FormField>
@@ -480,7 +480,7 @@ export function EvidenceImpactPanel({ subjectId, onWrite, onRefresh, busy, links
       <div className="research-selection-subhead"><strong>已保存的证据关联 · {effectiveSnapshot.impacts.filter((impact) => impact.state === "ACTIVE").length + effectiveSnapshot.impacts.filter((impact) => impact.state === "RETRACTED").length}</strong></div>
       {effectiveSnapshot.impacts.filter((impact) => impact.state === "ACTIVE").length === 0 && effectiveSnapshot.impacts.filter((impact) => impact.state === "RETRACTED").length === 0 ? <Empty>目前尚无证据关联已确认该研究标的。</Empty> : <div className="research-selection-list">{[...effectiveSnapshot.impacts.filter((impact) => impact.state === "ACTIVE"), ...effectiveSnapshot.impacts.filter((impact) => impact.state === "RETRACTED")].map((impact) => {
         const target = effectiveSnapshot.targets.find((item) => impactTargetKey(impact) === `${item.thesis_revision_id}:${item.assumption_id}`);
-        return <article className="research-selection-item" key={`${impact.impact_id}:${impact.version}`}><div><strong>{target?.thesis_title ?? "历史投资判断修订"} · {displayCode(impact.stance)}</strong><small>{target ? `v${target.revision_no} · ${target.statement}` : `投资判断修订 ${impact.thesis_revision_id} · 假设 ${impact.assumption_id}`}</small><small>{displayCode(impact.source.kind)} · {impact.source.source_id}{impact.source.monitor_id ? ` · 监控 ${impact.source.monitor_id}` : ""}{impact.source.rule_code ? ` · ${impact.source.rule_code}` : ""}</small><p>{impact.rationale}</p><small>v{impact.version} · 确认 {formatDate(impact.confirmed_at)}{impact.confirmed_by ? ` by ${impact.confirmed_by}` : ""}</small><SavedEvidenceLocation subjectId={subjectId} source={impact.source} locator={impact.source_locator} asOf={impact.source_reviewed_as_of} />{impact.source_available === false && <span className="muted" role="status">历史源目前不可用，不可变链接仍保留。</span>}{effectiveSnapshot.impact_history.some((row) => row.impact_id === impact.impact_id && row.version < impact.version) && <Disclosure title="复核历史"><ul>{effectiveSnapshot.impact_history.filter((row) => row.impact_id === impact.impact_id).map((row) => <li key={row.version}><strong>v{row.version} · {displayCode(row.state)} · {row.stance.toUpperCase()}</strong><p>{row.rationale}</p><small>{displayCode(row.source.kind)} · {row.source.source_id}{row.source.monitor_id ? ` · ${row.source.monitor_id} / ${row.source.rule_code}` : ""} · 投资判断修订 {row.thesis_revision_id} · 假设 {row.assumption_id}</small><small>{formatDate(row.confirmed_at)} · {row.confirmed_by}</small><SavedEvidenceLocation subjectId={subjectId} source={row.source} locator={row.source_locator} asOf={row.source_reviewed_as_of} /></li>)}</ul></Disclosure>}</div><ActionGroup className="research-selection-actions" align="end"><Badge value={impact.state} />{impact.state === "ACTIVE" && <><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startRevise(impact)}>修订</Button><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startRetract(impact)}>撤回</Button></>}</ActionGroup></article>;
+        return <article className="research-selection-item" key={`${impact.impact_id}:${impact.version}`}><div><strong>{target?.thesis_title ?? "历史投资判断修订"} · {displayCode(impact.stance)}</strong><small>{target ? `v${target.revision_no} · ${target.statement}` : `投资判断修订 ${impact.thesis_revision_id} · 假设 ${impact.assumption_id}`}</small><small>{displayCode(impact.source.kind)} · {impact.source.source_id}{impact.source.monitor_id ? ` · 监控 ${impact.source.monitor_id}` : ""}{impact.source.rule_code ? ` · ${impact.source.rule_code}` : ""}</small><p>{impact.rationale}</p><small>v{impact.version} · 确认 {formatDate(impact.confirmed_at)}{impact.confirmed_by ? ` · 确认人 ${displayCode(impact.confirmed_by)}` : ""}</small><SavedEvidenceLocation subjectId={subjectId} source={impact.source} locator={impact.source_locator} asOf={impact.source_reviewed_as_of} />{impact.source_available === false && <span className="muted" role="status">历史源目前不可用，不可变链接仍保留。</span>}{effectiveSnapshot.impact_history.some((row) => row.impact_id === impact.impact_id && row.version < impact.version) && <Disclosure title="复核历史"><ul>{effectiveSnapshot.impact_history.filter((row) => row.impact_id === impact.impact_id).map((row) => <li key={row.version}><strong>v{row.version} · {displayCode(row.state)} · {displayCode(row.stance)}</strong><p>{row.rationale}</p><small>{displayCode(row.source.kind)} · {row.source.source_id}{row.source.monitor_id ? ` · ${row.source.monitor_id} / ${row.source.rule_code}` : ""} · 投资判断修订 {row.thesis_revision_id} · 假设 {row.assumption_id}</small><small>{formatDate(row.confirmed_at)} · {displayCode(row.confirmed_by)}</small><SavedEvidenceLocation subjectId={subjectId} source={row.source} locator={row.source_locator} asOf={row.source_reviewed_as_of} /></li>)}</ul></Disclosure>}</div><ActionGroup className="research-selection-actions" align="end"><Badge value={impact.state} />{impact.state === "ACTIVE" && <><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startRevise(impact)}>修订</Button><Button type="button" disabled={Boolean(draft) || busy} onClick={() => startRetract(impact)}>撤回</Button></>}</ActionGroup></article>;
       })}</div>}
       {["PARTIAL", "UNAVAILABLE"].includes(effectiveSnapshot.coverage.impact_history) && <p role="status">此视图中的复核历史不完整，已保存的版本仍被保留。</p>}
       {effectiveSnapshot.impacts_has_more && <p className="muted" role="status">历史证据关联仍超出本视图的边界。</p>}

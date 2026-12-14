@@ -97,7 +97,7 @@ function ProjectionWarnings({ projection }: { projection: SleeveProjection }) {
     {event && <Disclosure title="需验证的首个持仓活动" variant="compact">
       <DescriptionList columns={2} items={[
         { label: "活动 ID", value: event.activity_id },
-        { label: "活动类型", value: event.kind.replaceAll("_", " ") },
+        { label: "活动类型", value: displayCode(event.kind) },
         { label: "记录时间", value: event.occurred_at },
         { label: "记录的标的", value: event.instrument_id ?? "未知" },
         { label: "报告股数", value: amount(event.quantity) },
@@ -384,7 +384,7 @@ export function PositionSleeves({ active }: { active: boolean }) {
         { label: "已保存股数/货币", value: `${read.source.quantity} / ${read.source.scope.currency}` },
         ...(read.source_projection ? [{ label: "重建股数", value: amount(read.source_projection.quantity) }] : []),
         { label: "活动/覆盖范围", value: `${read.source.activity_count} 条记录 · ${read.source.coverage_complete ? "记录窗口已完整" : "覆盖范围需要验证"}` },
-        { label: "开仓基准检查点", value: read.source.checkpoint_id ?? "零初始持仓需进行所有者验证" },
+        { label: "开仓基准检查点", value: read.source.checkpoint_id ?? "期初持仓为零，需本人核实" },
         { label: "当前版本", value: read.latest_version?.version_id ?? "首个版本" },
         { label: "成本政策", value: "LIFO · recorded_lifo_sleeves_v1" },
       ]} />

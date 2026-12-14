@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, Maximize2, Minimize2, PanelRight, RotateCw } from "lucide-react";
 import { ChartRecordLink } from "./chart-record-link";
@@ -51,7 +52,7 @@ export function NoteReader({ item, showHistory = true, onClose, compare, focus, 
     return [...historySources, {
       id: `${revision}:block:${block}:${offset}`, revision, blockIndex: block, textOffset: offset,
       label: `当前已读段落 ${block + 1} · 偏移 ${offset}`,
-      attribution: `${text(passage.speaker_kind)} · ${text(author, "作者未提供")}`,
+      attribution: `${displayCode(passage.speaker_kind)} · ${text(author, "作者未提供")}`,
     }];
   }, [passage, author, block, offset, historySources, revision]);
   const symbolLabel = text(item.instrument_id, "").split(":").at(-1)

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useState } from "react";
 import { HistoricalTradePlan } from "../components/historical-trade-plan";
 import { matchesConclusionScope } from "../components/note-conversation";
@@ -78,17 +79,17 @@ function ExactDecisionSource({ binding, item }: { binding: DecisionSourceIdentit
         <DecisionNote key={JSON.stringify([data.external_note_revision_id, data.cutoff])} replay={data} decisionId={decisionId} />
         <section aria-label="原始固定投资判断"><h4>已固定的投资判断修订及假设</h4>
           {rows(data.revisions).length === 0 ? <Empty>在此截止时间点，没有已固定的投资判断修订版本。</Empty> : rows(data.revisions).map(revision => <Disclosure key={text(revision.revision_id)} title={text(revision.statement)} description={`投资判断 ${text(revision.thesis_id)} · v${text(revision.revision_no)} · ${text(revision.revision_id)}`}>
-            <p>{text(revision.rationale)}</p><p>已确认 {text(revision.confirmed_at)} · {text(revision.confirmed_by)}</p>
-            <p>原始无效性检查： {text(revision.invalidation_check_note, "未记录")}</p>
+            <p>{text(revision.rationale)}</p><p>已确认 {text(revision.confirmed_at)} · {displayCode(revision.confirmed_by)}</p>
+            <p>原始失效条件检查： {text(revision.invalidation_check_note, "未记录")}</p>
             {rows(revision.assumptions).length === 0 && <p>此已固定的修订版本中没有可用的假设。</p>}
             <ReplayThesisDefinitions revision={revision} cutoff={data.cutoff} />
           </Disclosure>)}
         </section>
         <HistoricalTradePlan replay={data} subjectId={subjectId} decisionId={decisionId} />
         <Disclosure title="历史覆盖范围及排除项" variant="compact">
-          <DescriptionList columns={2} items={Object.entries(coverage).map(([label, value]) => ({ label, value: text(value) }))} />
-          {Array.isArray(data.warnings) && data.warnings.length > 0 && <ul>{data.warnings.map((warning, index) => <li key={index}>{text(warning)}</li>)}</ul>}
-          {rows(data.excluded_references).map((item, index) => <p key={index}>{text(item.reference_id)} · {text(item.reason)}</p>)}
+          <DescriptionList columns={2} items={Object.entries(coverage).map(([label, value]) => ({ label: displayCode(label), value: displayCode(value) }))} />
+          {Array.isArray(data.warnings) && data.warnings.length > 0 && <ul>{data.warnings.map((warning, index) => <li key={index}>{displayCode(warning)}</li>)}</ul>}
+          {rows(data.excluded_references).map((item, index) => <p key={index}>{text(item.reference_id)} · {displayCode(item.reason)}</p>)}
         </Disclosure>
         {item && <p>使用提醒中的独立复核操作，决定是否取代此决策。</p>}
       </>}

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useId, useRef, useState } from "react";
 import { postApi } from "../lib/api";
 import { keepSelectedBudgetAccounts, readBudgetAccounts, selectScenarioInstrument, usePortfolioScenarioDraftGuard, useScenarioInstrumentSearch, type InstrumentSearchRow } from "../lib/portfolio-scenario";
@@ -16,7 +17,7 @@ import styles from "../styles/portfolio-budget.module.css";
 type Row = CombinedBudgetInput & InstrumentSearchRow;
 const emptyBuy = { price: "", quantity: "" };
 const newRow = (id: number): Row => ({ id, snapshot_id: "", instrument_id: "", ...emptyBuy, market: "US", query: "", hits: [], searching: false, searchError: null });
-const accountLabel = (account: BudgetAccount) => `${account.provider} · ${account.account_ref} · ${account.currency} · ${account.account_as_of} · 读取 ${account.fetched_at}`;
+const accountLabel = (account: BudgetAccount) => `${displayCode(account.provider)} · ${account.account_ref} · ${account.currency} · ${account.account_as_of} · 读取 ${account.fetched_at}`;
 function valuationLabel(asset: Pick<CombinedBudgetAsset, "valuation_basis" | "selected" | "trade_unit_basis">) {
   if (asset.valuation_basis === "SNAPSHOT_VALUE") return "快照市值 · 未重估";
   if (!asset.selected) return "统一假设价重估 · 本账户未买入";
@@ -67,7 +68,7 @@ function ReferenceBudgetDetails({ result }: { result: ReferenceBudget }) {
       <tbody>{result.accounts.map(({ native, reference, rate, fx_status }) => {
         const { account } = native;
         return <tr key={account.snapshot_id}>
-          <th scope="row">{account.provider} · {account.account_ref}<br />{account.account_as_of}</th>
+          <th scope="row">{displayCode(account.provider)} · {account.account_ref}<br />{account.account_as_of}</th>
           <td>{previewValue(native.total_allocated, ` ${account.currency}`)}<br />
             {previewValue(native.residual_cash, ` ${account.currency}`)}<br />{budgetFunding(native.funding_status)}</td>
           <td>{amount(reference.total_allocated)}<br />{amount(reference.residual_cash)}</td>
@@ -161,7 +162,7 @@ export function PortfolioCombinedBudget() {
       onChange={event => changeCutoff(event.target.value)} /></FormField>
     <p>留空读取各账户最新快照。选择截止日可读取当日结束前已保存的版本。</p>
     <Button disabled={loading} onClick={() => { void loadAccounts(); }}>{loading ? "正在读取跨账户快照…" : "读取跨账户快照"}</Button><p>仅显式读取已保存快照；不刷新券商、不自动测算。</p>
-    <div className={styles.fields}>{selectedIds.map((id, index) => <FormField key={index} label={`跨账户快照 ${index + 1}`} required><Select required value={id} aria-invalid={attempted && Boolean(accountError)} aria-describedby={attempted && accountError ? `${uid}-accounts-error` : undefined} onChange={event => selectAccount(index, event.target.value)}><option value="">请选择账户</option>{accounts.map(account => <option key={account.snapshot_id} value={account.snapshot_id} disabled={account.environment !== "real"}>{accountLabel(account)}{account.environment !== "real" ? " · 非真实环境，不能选择" : ""}</option>)}</Select></FormField>)}</div>
+    <div className={styles.fields}>{selectedIds.map((id, index) => <FormField key={index} label={`跨账户快照 ${index + 1}`} required><Select required value={id} aria-invalid={attempted && Boolean(accountError)} aria-describedby={attempted && accountError ? `${uid}-accounts-error` : undefined} onChange={event => selectAccount(index, event.target.value)}><option value="">请选择账户</option>{accounts.map(account => <option key={account.snapshot_id} value={account.snapshot_id} disabled={account.environment !== "real"}>{accountLabel(account)}{account.environment !== "real" ? " · 仅支持实盘账户" : ""}</option>)}</Select></FormField>)}</div>
     <div id={`${uid}-accounts-error`}><ErrorNote role="alert">{attempted ? accountError : null}</ErrorNote></div>
     <ActionGroup className={styles.actions}>
       <Button disabled={selectedIds.length >= MAX_COMBINED_ACCOUNTS} onClick={() => changeAccountCount(true)}>增加账户</Button>
@@ -206,7 +207,7 @@ export function PortfolioCombinedBudget() {
         <Table><thead><tr><th scope="col">账户 / 快照</th><th scope="col">账面现金</th>
           {holdingsOnly ? <th scope="col">快照净资产</th> : <><th scope="col">拟投入</th><th scope="col">剩余账面现金</th><th scope="col">本账户资金情况</th></>}
         </tr></thead><tbody>{result.accounts.map(item => <tr key={item.account.snapshot_id}>
-          <th scope="row">{item.account.provider} · {item.account.account_ref}<br />{item.account.snapshot_id}</th>
+          <th scope="row">{displayCode(item.account.provider)} · {item.account.account_ref}<br />{item.account.snapshot_id}</th>
           <td>{previewValue(item.account.cash, ` ${result.currency}`)}</td>
           {holdingsOnly ? <td>{previewValue(item.account.net_assets, ` ${result.currency}`)}</td> : <>
             <td>{previewValue(item.total_allocated, ` ${result.currency}`)}</td>

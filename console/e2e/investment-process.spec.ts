@@ -921,7 +921,7 @@ test("at-decision view removes later notes, backfilled rationale, execution and 
   await expect(detail.getByText("Late replay evidence", { exact: true })).toHaveCount(0);
   await detail.getByText("Evidence available at the cutoff", { exact: true }).click();
   expect(sourceReads).toBe(0);
-  const reader = detail.getByRole("region", { name: "精确源读取器" });
+  const reader = detail.getByRole("region", { name: "原始来源详情" });
   await reader.getByRole("button", { name: "读取来源", exact: true }).press("Enter");
   await expect(reader.getByRole("alert")).toBeVisible();
   await expect(reader.getByText("Saved historical passage", { exact: true })).toHaveCount(0);
@@ -1108,7 +1108,7 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
   await panel.getByLabel("方法代码").fill("sample"); await panel.getByLabel("方法版本").fill("2"); await panel.getByLabel("记录的展望周期").fill("swing");
   await panel.getByRole("button", { name: "应用方法筛选" }).click();
   await expect(panel).toContainText("sample · 版本 2 · 持有周期 swing");
-  await panel.getByLabel("数据源样本").selectOption(cycleId); await expect(panel).toContainText("18.125 USD"); await expect(panel).toContainText(/open cycle/i);
+  await panel.getByLabel("数据源样本").selectOption(cycleId); await expect(panel).toContainText("18.125 USD"); await expect(panel).toContainText(/尚未平仓的交易周期/);
   rejectCohort = true;
   await panel.getByRole("button", { name: "重新加载队列" }).click();
   await expect(panel.getByRole("alert")).toContainText("显示此范围最后经过验证的结果。");
@@ -1122,7 +1122,7 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
   await panel.getByRole("button", { name: "关闭投资流程" }).click();
   await expect(panel.getByLabel("复核问题")).toHaveValue("该方法表现如何？");
   await panel.getByLabel("示例归属关系").selectOption("excluded"); await panel.getByLabel("数据源样本").selectOption("open_cycle");
-  await expect(panel).toContainText("示例排除 · OPEN CYCLE");
+  await expect(panel).toContainText("示例排除 · 尚未平仓的交易周期");
   await expect(panel).toContainText("该确切的交易周期在加载的历史中不可用"); await expect(panel).not.toContainText("18.125 USD");
   await panel.getByLabel("复核问题").selectOption({ label: "哪些交易在首次成交前已有决策？" });
   coverageRecordedAt = NOW.replace("Z", ".000001Z");
@@ -1167,7 +1167,7 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
   await expect(preFill.getByText("已计入", { exact: true })).toBeVisible();
   await panel.getByLabel("示例归属关系").selectOption("excluded");
   await panel.getByLabel("数据源样本").selectOption("open_cycle");
-  await expect(panel).toContainText("示例排除 · OPEN CYCLE");
+  await expect(panel).toContainText("示例排除 · 尚未平仓的交易周期");
   await panel.getByLabel("问题指标").selectOption("plan_coverage");
   await panel.getByLabel("数据源样本").selectOption(cycleId);
   const plans = panel.getByRole("region", { name: "已计数的交易计划链接" });

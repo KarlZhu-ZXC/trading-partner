@@ -1,4 +1,4 @@
-import { displayCode } from "../lib/display-code";
+import { displayCode, planPhaseLabel } from "../lib/display-code";
 import { DescriptionList, Disclosure, Empty, ErrorNote } from "./ui";
 import { historicalTradePlan, type HistoricalPlan } from "../lib/historical-trade-plan";
 
@@ -27,19 +27,19 @@ export function SavedTradePlan({ plan }: { plan: HistoricalPlan }) {
       { label: "保存的参考价格", value: `${plan.reference_price} ${plan.currency}` },
       { label: "参考价格为", value: plan.reference_price_at },
       { label: "已保存有效起始时间", value: plan.valid_from }, { label: "已保存，有效至", value: plan.valid_until ?? "未记录结束日期" },
-      { label: "已确认人", value: plan.confirmed_by }, { label: "版本创建时间", value: plan.created_at },
+      { label: "确认人", value: displayCode(plan.confirmed_by) }, { label: "版本创建时间", value: plan.created_at },
     ]} />
     <p>参考价格是所示时刻保存的交易计划输入值。此记录不建立服务商、调整依据、当前报价、股数或现金金额。</p>
     <Disclosure title="原始计划笔记"><p>{plan.notes}</p></Disclosure>
     <section aria-label="历史交易计划条件"><h4>已保存的条件</h4>
-      {plan.conditions.length === 0 ? <Empty>本版本中未记录任何条件。</Empty> : plan.conditions.map(condition => <Disclosure key={condition.condition_code} title={condition.description} description={`${condition.phase} · ${condition.mode} · ${condition.severity}`}>
+      {plan.conditions.length === 0 ? <Empty>本版本中未记录任何条件。</Empty> : plan.conditions.map(condition => <Disclosure key={condition.condition_code} title={condition.description} description={`${planPhaseLabel(condition.phase)} · ${displayCode(condition.mode)} · ${displayCode(condition.severity)}`}>
         <DescriptionList columns={2} items={[
-          { label: "条件", value: condition.condition_code },
+          { label: "条件", value: displayCode(condition.condition_code) },
           ...(condition.mode === "MANUAL" ? [{ label: "评估", value: "需人工复核，无法推断历史结果。" }] : [
-            { label: "事实类型", value: displayCode(condition.fact_type) }, { label: "指标", value: condition.metric_key },
+            { label: "事实类型", value: displayCode(condition.fact_type) }, { label: "指标", value: displayCode(condition.metric_key) },
             { label: "对比", value: displayCode(condition.comparator) }, { label: "阈值", value: condition.threshold ?? "不适用" },
             { label: "单位", value: condition.unit?.trim() ? condition.unit : "未记录" }, { label: "标的", value: condition.instrument_id ?? "未记录" },
-            { label: "最大事实年龄", value: `${condition.max_fact_age_seconds} 秒` },
+            { label: "数据最长有效期", value: `${condition.max_fact_age_seconds} 秒` },
             { label: "事件之后", value: condition.event_after ?? "未记录" },
           ]),
         ]} />

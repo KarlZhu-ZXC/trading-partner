@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useState, type ReactNode } from "react";
 import { useApi } from "../lib/api";
 import { historicalTime } from "../lib/historical-trade-plan";
@@ -76,7 +77,7 @@ export function OriginalPeriodReview({ runId, reviewId, version, cutoff, action,
   const exact = review?.run_id === runId && review.review_id === reviewId && review.version === version
     && created !== null && limit !== null && created <= limit && Array.isArray(review.action_items)
     && (action === undefined || typeof review.action_items[action - 1] === "string");
-  const disclosureTitle = title ?? (action === undefined ? "读取精确周期复核" : `阅读引用的复核操作 ${action}`);
+  const disclosureTitle = title ?? (action === undefined ? "查看对应的周期复盘" : `阅读引用的复核操作 ${action}`);
   const accepted = review?.status === "ACCEPTED" && review.reviewed_by === "user";
   const summaryPath = `/api/retro/action-summary?${new URLSearchParams({
     run_id: runId, review_id: reviewId, version: String(version), through: cutoff,
@@ -100,9 +101,9 @@ export function OriginalPeriodReview({ runId, reviewId, version, cutoff, action,
   return <Disclosure title={disclosureTitle} meta={`v${version}`} variant="compact" onToggle={setOpen}>
     {open && (read.loading ? <p role="status">正在读取已保存的复核…</p>
       : read.error || !exact ? <><ErrorNote>无法验证确切的保存复核。</ErrorNote>
-        <Button onClick={read.refresh}>重试 复核 阅读</Button></>
+        <Button onClick={read.refresh}>重新读取复核记录</Button></>
       : <>
-        <p><Badge value={review.status} /> {formatDate(review.created_at)} · {review.reviewed_by}</p>
+        <p><Badge value={review.status} /> {formatDate(review.created_at)} · {displayCode(review.reviewed_by)}</p>
         {review.note_markdown && <p>{review.note_markdown}</p>}
         {action === undefined && !!review.finding_reviews?.length && <Disclosure title="查找处置情况" variant="compact">
           <ul>{review.finding_reviews.map(finding => <li key={finding.finding_key}>

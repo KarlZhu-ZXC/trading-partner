@@ -47,7 +47,7 @@ export default function LanLoginPage() {
           输入运行 Trading Partner 的 Mac 上设置的密码。此浏览器的会话有效期为 12 小时。
         </p>
         <form className="lan-login-form" onSubmit={submit}>
-          <label htmlFor="lan-password"><b className="required-mark" aria-hidden="true">*</b>LAN 密码</label>
+          <label htmlFor="lan-password"><b className="required-mark" aria-hidden="true">*</b>局域网密码</label>
           <Input
             autoComplete="current-password"
             autoFocus
@@ -67,7 +67,7 @@ export default function LanLoginPage() {
         </form>
         <div className="lan-login-note">
           <ShieldCheck aria-hidden="true" />
-          <span>数据 API 仍绑定在主机 Mac 上的127.0.0.1地址。</span>
+          <span>数据接口仅监听主机 Mac 的本地地址 127.0.0.1。</span>
         </div>
       </section>
     </main>

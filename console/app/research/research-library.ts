@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code.ts";
 import { envelopeData, listOf } from "../lib/api";
 import { textDash as text } from "../lib/coerce";
 import { ResearchWriteRejected } from "./use-thesis-proposal";
@@ -50,7 +51,7 @@ const labels: Record<string, string> = {
 };
 export function optionLabel(value: string): string {
   if (Object.hasOwn(labels, value)) return labels[value];
-  return value.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return displayCode(value);
 }
 
 export const INVALIDATION_SEVERITIES = ["soft", "hard"];

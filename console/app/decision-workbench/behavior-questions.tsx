@@ -1,6 +1,6 @@
 "use client";
 
-import { displayCode } from "../lib/display-code";
+import { displayCode, cycleStatusLabel } from "../lib/display-code";
 import { useEffect, useState, type ReactNode } from "react";
 import { behaviorQuestionRequest, matchesBehaviorAccounts, matchesBehaviorSubjects, matchesQuestionCohort, emptyMethod, type MethodFilter } from "../lib/behavior-question-scope";
 import { postApi } from "../lib/api";
@@ -45,8 +45,8 @@ function CycleSample({ cycle, returnBasis, entryActivity }: {
   const account = typeof cycle.account_ref === "string" ? cycle.account_ref : "", provider = typeof cycle.provider === "string" ? cycle.provider : "";
   return <>
     <DescriptionList columns={2} items={[
-      { label: "标的/账户", value: `${text(cycle.instrument_id)} · ${accountLabel(cycle)} · ${text(cycle.provider)}` },
-      { label: "周期状态", value: `${text(cycle.status)} · ${text(cycle.quality)}` },
+      { label: "标的/账户", value: `${text(cycle.instrument_id)} · ${accountLabel(cycle)} · ${displayCode(cycle.provider)}` },
+      { label: "周期状态", value: `${cycleStatusLabel(cycle.status)} · ${displayCode(cycle.quality)}` },
       { label: "开仓/平仓", value: `${formatDate(cycle.opened_at)} → ${formatDate(cycle.closed_at)}` },
       { label: "已实现净值盈亏", value: cycle.net_realized_pnl != null && cycle.currency ? `${cycle.net_realized_pnl} ${cycle.currency}` : "不可用" },
       ...(returnBasis ? [{ label: "最大部署资本",
@@ -105,7 +105,7 @@ function PreFillSources({ metric, cycle, subjectId, cutoff }: { metric: Row; cyc
 function PlanCoverageSources({ metric, cycle, cutoff }: { metric: Row; cycle: Row; cutoff: bigint | null }) {
   const cycleId = String(cycle.cycle_id);
   if (metric.name !== "plan_coverage" || !historyIds(metric, "eligible_cycle_ids").includes(cycleId)) return null;
-  if (!historyIds(metric, "cycle_ids").includes(cycleId)) return <p>本周期未统计到确切的交易计划版本链接。</p>;
+  if (!historyIds(metric, "cycle_ids").includes(cycleId)) return <p>本周期没有可核对的交易计划版本关联。</p>;
   const sources = asObject(metric.plan_coverage_evidence)[cycleId];
   if (!Array.isArray(sources) || !sources.length) return <Empty>此计数中使用的具体计划链接不可用。</Empty>;
   const activities = historyIds(cycle, "activity_ids");
@@ -246,8 +246,8 @@ function SampleList({ metric, cycles, subjects, subjectId, owners, reviewSources
     {samples.length ? <><FormField label="数据源样本"><Select value={selected?.id ?? ""} onChange={e => select({ group, offset, id: e.target.value })}>
       <option value="">选择来源记录</option>{page.map(item => <option key={item.type + item.id} value={item.id}>{displayCode(item.type)} · {item.id}</option>)}
     </Select></FormField>{samples.length > 10 && <Paginator offset={offset} step={10} hasMore={offset + 10 < samples.length}
-      onOffsetChange={next => select({ group, offset: next, id: "" })} summary={`${offset + 1}–${offset + page.length} of ${samples.length} 条引用`} />}</>
-      : <Empty>{isPayoff && !payoff && group !== "excluded" ? "胜败样本无法验证。"
+      onOffsetChange={next => select({ group, offset: next, id: "" })} summary={`${offset + 1}–${offset + page.length}，共 ${samples.length} 条引用`} />}</>
+      : <Empty>{isPayoff && !payoff && group !== "excluded" ? "无法核实盈亏样本。"
         : "此归属关系未返回确切参考信息。"}</Empty>}
     {exclusion.length === 1 && <p>示例排除 · {exclusionLabel(exclusion[0])}</p>}
     {selected?.type === "Cycle" && (matches.length === 1 ? <>
@@ -347,7 +347,7 @@ export function BehaviorQuestions({ summary: baseline, cycles, subjects, selecte
         <p>{!isPayoff && <>分子 {text(metric.numerator)} · 分母 {text(metric.denominator)} · </>}已排除 {text(metric.excluded_count)} · {historyIds(metric, "exclusion_reasons").map(exclusionLabel).join(", ") || "无记录的排除原因"}</p>
         <p>{text(metric.note, "")} {metric.unavailable_reason ? exclusionLabel(String(metric.unavailable_reason)) : ""}</p>
         {name === "pre_fill_decision_coverage" && <p>覆盖范围使用决策时间。请打开源文件以核实决策实际记录的时间。</p>}
-        <p>原生货币 {historyIds(summary, "native_currencies").join(", ") || "unavailable"} · 收益基准 {text(summary.return_basis)}每个符合条件的交易周期在平均交易周期收益中权重相等。</p>
+        <p>原币种 {historyIds(summary, "native_currencies").join("、") || "不可用"} · 收益口径 {displayCode(summary.return_basis)}。计算平均收益率时，各符合条件的交易周期等权。</p>
         <SampleList key={sampleKey} metric={metric} cycles={cycles} subjects={subjects} subjectId={subjectId} cycleActivity={cycleActivity}
           selection={sample?.key === sampleKey ? sample.selection : emptySample}
           select={selection => setSample({ key: sampleKey, selection })}

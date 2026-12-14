@@ -88,7 +88,7 @@ export function ChartReadout({ chart, data, dateLabels, instrument, interval }: 
       <IconButton size="sm" aria-label="前一根" title="前一根（←）" aria-disabled={!index || !chart} onClick={() => step(index - 1)}><ChevronLeft /></IconButton>
       <span>{index + 1} / {data.length}</span>
       <IconButton size="sm" aria-label="后一根" title="后一根（→）" aria-disabled={index === last || !chart} onClick={() => step(index + 1)}><ChevronRight /></IconButton>
-      <IconButton size="sm" aria-label="回到末根" title="回到末根（End）" disabled={!chart} onClick={() => step(last)}><ChevronsRight /></IconButton>
+      <IconButton size="sm" aria-label="回到最新一根 K 线" title="回到最新一根 K 线（End）" disabled={!chart} onClick={() => step(last)}><ChevronsRight /></IconButton>
     </div>
   </div>;
 }

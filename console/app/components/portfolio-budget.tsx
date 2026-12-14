@@ -91,11 +91,11 @@ export function PortfolioBudget() {
       <Button disabled={loading} onClick={() => { void loadAccounts(); }}>{loading ? "正在读取…" : accounts.length ? "重新读取预算账户" : "读取预算账户"}</Button>
       <p>留空读取最新快照。指定截止日后，重新读取并选择相应快照。重读保留当前选择，切换快照后需重新测算。</p>
       <FormField label="预算账户快照" required><Select required value={snapshot} aria-invalid={attempted && !account} aria-describedby={attempted && !account ? `${uid}-account-error` : undefined} onChange={event => { contextRequest.current += 1; setLoading(false); invalidate(); setSnapshot(event.target.value); }}>
-        <option value="">请选择账户快照</option>{accounts.map(item => <option key={item.snapshot_id} value={item.snapshot_id}>{item.provider} · 环境：{item.environment} · {item.account_ref} · {item.currency} · {item.account_as_of}</option>)}
+        <option value="">请选择账户快照</option>{accounts.map(item => <option key={item.snapshot_id} value={item.snapshot_id}>{displayCode(item.provider)} · {displayCode(item.environment)} · {item.account_ref} · {item.currency} · {item.account_as_of}</option>)}
       </Select></FormField>
       {attempted && !account && <div id={`${uid}-account-error`}><ErrorNote role="alert">请读取并选择一个确切账户快照。</ErrorNote></div>}
       {account && <DescriptionList columns={2} items={[
-        { label: "账户 / 环境", value: `${account.provider} / ${account.environment} / ${account.account_ref}` },
+        { label: "账户 / 环境", value: `${displayCode(account.provider)} / ${displayCode(account.environment)} / ${account.account_ref}` },
         { label: "快照 / 币种", value: `${account.snapshot_id} / ${account.currency}` },
         { label: "账户截至 / 读取时间", value: `${account.account_as_of} / ${account.fetched_at}` },
         { label: "快照净资产 / 账面现金", value: `${previewValue(account.net_assets)} / ${previewValue(account.cash)}` },

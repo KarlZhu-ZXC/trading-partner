@@ -1,4 +1,5 @@
 /** Presentation of durable Journal metrics; never a source of investment facts. */
+import { displayCode } from "./display-code.ts";
 import { asObject as asDict, textTrimmed } from "./coerce.ts";
 import { decimalText, formatMoney, nativeCurrency } from "./financial-format.ts";
 
@@ -11,10 +12,10 @@ function upper(value: unknown, fallback = "UNKNOWN"): string {
 export const BEHAVIOR_PRIMARY_METRICS = [
   { name: "closed_active_trade_cycles", label: "已平仓的主动交易周期", kind: "count" },
   { name: "win_rate", label: "胜率", kind: "rate" },
-  { name: "payoff_ratio", label: "收益比 · 金额", kind: "payoff_amount" },
-  { name: "return_payoff_ratio", label: "收益比率 · 收益率 %", kind: "payoff_return" },
-  { name: "plan_coverage", label: "交易计划覆盖范围", kind: "rate" },
-  { name: "pre_fill_decision_coverage", label: "成交决策覆盖范围", kind: "rate" },
+  { name: "payoff_ratio", label: "盈亏比（按金额）", kind: "payoff_amount" },
+  { name: "return_payoff_ratio", label: "盈亏比（按收益率）", kind: "payoff_return" },
+  { name: "plan_coverage", label: "交易计划覆盖率", kind: "rate" },
+  { name: "pre_fill_decision_coverage", label: "成交前决策覆盖率", kind: "rate" },
 ] as const;
 
 export const BEHAVIOR_SECONDARY_METRICS = [
@@ -55,8 +56,20 @@ export function metricInteger(value: unknown): string {
   return parsed == null ? "—" : new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(parsed);
 }
 
+const metricNames = new Map<string, string>([
+  ...BEHAVIOR_PRIMARY_METRICS.map(({ name, label }): [string, string] => [name, label]),
+  ["wins", "盈利次数"], ["losses", "亏损次数"], ["flat", "持平次数"], ["avg_win", "平均盈利金额"],
+  ["avg_loss", "平均亏损金额"], ["avg_win_return", "盈利交易平均收益率"], ["avg_loss_return", "亏损交易平均收益率"],
+  ["average_holding_duration", "平均持仓时长"], ["median_holding_duration", "持仓时长中位数"], ["turnover", "换手率"],
+  ["recorded_pre_fill_decision_coverage", "成交前已记录决策的占比"], ["pre_fill_invalidation_proxy", "成交前失效条件记录情况"],
+  ["invalidation_adherence", "失效条件执行率"], ["same_day_reentry", "当日再入场比例"], ["entry_attempt_count", "入场尝试次数"],
+  ["same_entry_logic_attempt_count", "按同一逻辑入场的次数"], ["third_attempt_without_new_plan", "无新计划时第三次入场的比例"],
+  ["add_confirmation_risk_control", "加仓确认与风控"], ["planned_holding_period_mismatch", "持仓期限偏离计划的比例"],
+  ["no_action_count", "不行动决策数"], ["no_action_review_completion", "不行动决策复核完成率"],
+]);
+
 export function metricLabel(name: string): string {
-  return name.replaceAll(":", " · ").split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return metricNames.get(name) ?? displayCode(name);
 }
 
 export function exclusionLabel(code: string): string {
@@ -64,7 +77,7 @@ export function exclusionLabel(code: string): string {
     FEES_UNAVAILABLE: "费用未知",
     CYCLE_INCOMPLETE: "交易周期不完整",
     CLASSIFICATION_EXCLUDED: "分类被排除",
-    MISSING_PLAN: "无符合条件的前期交易计划",
+    MISSING_PLAN: "无符合条件的事前交易计划",
     MISSING_DECISION: "没有符合条件的成交前决策",
   };
   return known[code] ?? metricLabel(code);

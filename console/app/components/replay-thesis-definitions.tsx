@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code";
 import { listOf } from "../lib/api";
 import { textDash as text } from "../lib/coerce";
 import { historicalTime } from "../lib/historical-trade-plan";
@@ -27,7 +28,7 @@ export function ReplayThesisDefinitions({ revision, cutoff }: { revision: Row; c
       {invalidations.map(item => <DescriptionList key={text(item.invalidation_id)} items={[
         { label: "条件", value: text(item.description) },
         { label: "可观测", value: text(item.observable) },
-        { label: "严重程度", value: text(item.severity).toUpperCase() },
+        { label: "严重程度", value: displayCode(item.severity) },
         { label: "已确认", value: formatDate(item.confirmed_at) },
       ]} />)}
     </Disclosure>}

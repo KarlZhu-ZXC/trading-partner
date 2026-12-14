@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { ActionGroup, Badge, Button, Card, Disclosure, ErrorNote, LinkButton, formatDate } from "./ui";
 import { useApi } from "../lib/api";
 
@@ -32,7 +33,7 @@ export function WeeklyReview() {
         {digest.confirmed_views.map((view) => <article key={view.revision_id}>
           <h4>{view.subject_title}</h4><Badge value={view.kind} /><p>{view.after_statement}</p>
           <p>{formatDate(view.confirmed_at)} · {view.thesis_id} · {view.revision_id} (v{view.revision_no})</p>
-          <Disclosure title="精确修订差异"><p>之前： {view.before_statement ?? "无前序可查"}</p><p>之后： {view.after_statement}</p><p>变更字段： {view.changed_fields.join(", ") || "暂无字段差异可用"}</p></Disclosure>
+          <Disclosure title="精确修订差异"><p>之前： {view.before_statement ?? "无前序可查"}</p><p>之后： {view.after_statement}</p><p>变更字段： {view.changed_fields.map(code => displayCode(code)).join("、") || "暂无字段差异可用"}</p></Disclosure>
           <LinkButton href={view.href}>打开已确认修订</LinkButton>
         </article>)}
       </section>
@@ -44,7 +45,7 @@ export function WeeklyReview() {
       <Disclosure title={`已记录决策 · ${digest.decisions.length}`}>
         {digest.decisions.map((decision) => <article key={decision.decision_id}><h4>{decision.subject_title} · {decision.title}</h4><Badge value={decision.decision_type} /><p>{decision.rationale}</p><p>{formatDate(decision.recorded_at)} · {decision.decision_id}{decision.review_due_at ? ` · 复核待办 ${formatDate(decision.review_due_at)}` : ""}</p><LinkButton href={decision.href}>开放决策回放</LinkButton></article>)}
       </Disclosure>
-      <Disclosure title="数据来源 覆盖范围"><p>{Object.entries(digest.coverage).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p><p>{digest.warnings.join(" · ")}</p></Disclosure>
+      <Disclosure title="数据覆盖范围"><p>{Object.entries(digest.coverage).map(([key, value]) => `${displayCode(key)}：${displayCode(value)}`).join(" · ")}</p><p>{digest.warnings.map(code => displayCode(code)).join(" · ")}</p></Disclosure>
     </>}
   </Card>;
 }

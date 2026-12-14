@@ -1,8 +1,9 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { getJson } from "../lib/api";
-import { previewValue, samePositionAccount, type PositionAccount } from "../lib/note-position-preview";
+import { samePositionAccount, type PositionAccount } from "../lib/note-position-preview";
 import { Button, FormActions, FormField, Input, Select } from "./ui";
 
 export function useNotePositionAccounts(
@@ -70,7 +71,7 @@ export function NotePositionAccountSelect({ label, descriptionId, accounts, snap
     <Select required aria-describedby={descriptionId} value={snapshot} onChange={event => onChange(event.target.value)}>
       <option value="">请选择账户</option>
       {accounts.map(item => <option key={item.snapshot_id} value={item.snapshot_id}>
-        {item.provider} · 环境：{previewValue(item.environment)} · {item.account_ref} · {item.currency} · {item.account_as_of}
+        {displayCode(item.provider)} · {displayCode(item.environment, "未知")} · {item.account_ref} · {item.currency} · {item.account_as_of}
       </option>)}
     </Select>
   </FormField>;

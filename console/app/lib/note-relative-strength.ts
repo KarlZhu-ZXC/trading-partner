@@ -1,4 +1,5 @@
 /** Server-calculated values remain decimal strings; this view never computes returns. */
+import { displayCode } from "./display-code.ts";
 import { historicalTime } from "./historical-trade-plan.ts";
 export type RelativeInstrument = {
   instrument_id: string; symbol: string; name: string; market: string; currency: string;
@@ -96,8 +97,8 @@ function sideSummary(label: string, side: RelativeSide): string {
     `${label}：${side.instrument_id} · ${side.status === "AVAILABLE" ? "可用" : "不可用"}`,
     `完整窗口内收盘价数量：${side.observations ?? "未知"}；标的资料版本：${side.metadata_version ?? "未知"}`,
     `复权收盘价：${value(side.start_close)} → ${value(side.end_close)}；变化：${value(side.change_percent)}${side.change_percent == null ? "" : "%"}`,
-    `来源：${value(side.source)}；角色：${value(side.source_role)}；新鲜度：${value(side.freshness)}；取数时间：${value(side.fetched_at)}`,
-    `来源截止：${value(side.as_of)}；复权：${value(side.adjustment)}；延迟秒数：${side.data_delay_seconds ?? "未知"}；缓存：${value(side.cache_disposition)}`,
+    `来源：${displayCode(side.source, "未知")}；角色：${displayCode(side.source_role, "未知")}；数据时效：${displayCode(side.freshness, "未知")}；取数时间：${value(side.fetched_at)}`,
+    `来源截止：${value(side.as_of)}；复权：${displayCode(side.adjustment, "未知")}；延迟秒数：${side.data_delay_seconds ?? "未知"}；缓存：${displayCode(side.cache_disposition, "未知")}`,
     side.missing_dates?.length ? `缺失交易日：${side.missing_dates.join("、")}` : "",
     ...[...(side.warning_codes ?? []), ...(side.source_warning_codes ?? [])].map(code => `提示：${warnings[code] ?? code}`),
   ].filter(Boolean).join("\n");
@@ -111,7 +112,7 @@ export function relativeStrengthSummary(result: RelativeStrengthResult | null): 
     `状态：${result.status === "AVAILABLE" ? "可比较" : "不可比较"}；标的减比较对象：${value(result.difference_percentage_points)}${result.difference_percentage_points == null ? "" : " 个百分点"}`,
     sideSummary("笔记标的", result.subject), sideSummary("比较对象", result.benchmark),
     `截止：${result.window_anchor === "NOTE_OBSERVED_AT" ? "笔记版本收录时点 " : ""}${result.as_of}；最近完整收盘：${value(result.end_close_at)}；币种：${result.currency}；日历：${result.calendar}`,
-    `复权：${result.adjustment}；算法：${result.algorithm_version}；口径：${result.basis}`,
+    `复权：${displayCode(result.adjustment)}；算法：${result.algorithm_version}；口径：${displayCode(result.basis)}`,
     ...result.warning_codes.map(code => `提示：${warnings[code] ?? code}`),
   ].join("\n");
 }

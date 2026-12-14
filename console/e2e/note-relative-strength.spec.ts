@@ -84,7 +84,7 @@ test("comparison is explicit, shares one complete window and carries source basi
   await choose(page); expect(state.comparisons).toEqual([]);
   await page.getByRole("button", { name: "读取相对价格表现", exact: true }).click();
   const summary = page.locator("[data-note-relative-strength]").getByRole("status");
-  for (const value of ["10.000000 个百分点", "21 个收盘价", "100.000000000001", "SYNTHETIC_MARKET_SOURCE", "stale", "split_and_dividend_adjusted", "不代表实际持仓收益"]) await expect(summary).toContainText(value);
+  for (const value of ["10.000000 个百分点", "21 个收盘价", "100.000000000001", "SYNTHETIC_MARKET_SOURCE", "数据过旧", "拆股及分红复权", "不代表实际持仓收益"]) await expect(summary).toContainText(value);
   await expect(price).toHaveValue(originalPrice);
   await page.getByRole("combobox", { name: "比较截止时点", exact: true }).selectOption("note");
   await expect(summary).toHaveCount(0);

@@ -164,7 +164,7 @@ export function FormField({
  * directly instead of conditional JSX. */
 export function ErrorNote({ children, role }: { children: ReactNode; role?: string }) {
   if (!children) return null;
-  return <div className="inline-error" role={role}>{children}</div>;
+  return <div className="inline-error" role={role}>{children === "Failed to fetch" ? "无法连接本机服务，请检查服务是否正在运行。" : children}</div>;
 }
 
 /** Reading tools stay with their content; form submissions use the footer variant. */

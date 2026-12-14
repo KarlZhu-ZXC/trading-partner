@@ -1,3 +1,4 @@
+import { displayCode } from "./display-code.ts";
 import { monitorAnchorId } from "../components/ui";
 import { monitorRunTargets } from "./monitor-runs";
 
@@ -207,7 +208,7 @@ function qualityNotice(
   return {
     key: `quality-${code}-${subject}`,
     severity: String(issue.severity ?? "ATTENTION").toUpperCase(),
-    title: code.replaceAll("_", " "),
+    title: displayCode(code),
     detail: `${observedAt} · ${String(issue.detail ?? "查看详情")}`,
     href,
   };

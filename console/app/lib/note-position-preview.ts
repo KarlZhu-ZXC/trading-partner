@@ -1,3 +1,4 @@
+import { displayCode } from "./display-code.ts";
 import { historicalTime } from "./historical-trade-plan.ts";
 
 export type PositionAccount = {
@@ -130,15 +131,15 @@ export function positionSummary(result: PositionPreview) {
   return [
     "A1 仓位调整预览（个人可编辑记录）",
     `笔记版本：${result.note_revision_id}；标的：${result.instrument_id}`,
-    `账户：${result.account.account_ref} / ${result.account.provider} / ${result.account.currency}；环境：${previewValue(result.account.environment)}`,
+    `账户：${result.account.account_ref} / ${displayCode(result.account.provider)} / ${result.account.currency}；环境：${displayCode(result.account.environment, "未知")}`,
     `快照：${result.snapshot_id}；账户截至：${result.account.account_as_of}；读取时间：${result.account.fetched_at}`,
-    `持仓覆盖：${result.account.positions_coverage}；快照净资产：${previewValue(result.account.net_assets)}；快照市值：${previewValue(result.account.market_value)}`,
+    `持仓覆盖：${displayCode(result.account.positions_coverage)}；快照净资产：${previewValue(result.account.net_assets)}；快照市值：${previewValue(result.account.market_value)}`,
     `用户假设成交价：${result.inputs.price}；目标净资产比例：${result.inputs.target_percent}%；压力价：${result.inputs.stress_price ?? "未填写"}`,
     `重估净资产：${previewValue(result.revalued_nav)}；交易单位：${previewValue(result.trade_unit)}；单位依据：${result.trade_unit_basis ?? "未知"}`,
     `理论目标股数：${previewValue(result.theoretical_target_quantity)}；理论调整股数：${previewValue(result.theoretical_delta_quantity)}；理论调整金额：${previewValue(result.theoretical_delta_value)}`,
     ...positionRows(result).map(([label, before, after]) => `${label}：维持现状 ${before} → 本次调整 ${after}`),
     `压力损失增量：${result.inputs.stress_price === null ? "未计算" : previewValue(result.stress_loss_delta)}`,
-    `计算状态：${result.status}；缺口与限制：${result.warning_codes.map(positionWarning).join("；") || "无额外数据警告"}`,
+    `计算状态：${displayCode(result.status)}；缺口与限制：${result.warning_codes.map(positionWarning).join("；") || "无额外数据警告"}`,
     POSITION_LIMITS,
   ].join("\n");
 }

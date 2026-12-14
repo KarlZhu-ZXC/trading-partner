@@ -93,8 +93,8 @@ export function NoteAccountContext({ context: saved, cursor: contextCursor, load
         const option = asObject(entry.option);
         return <article className={styles.row} key={`${text(context.cursor, "first")}-${i}`}>
           <div className={styles.identity}><strong>{text(row.instrument_id)} · {entry.kind === "POSITION" ? "持仓" : "已记录的交易"}</strong></div>
-          <div className={styles.account}><strong>{text(entry.provider ?? row.provider)} · {text(entry.account_ref ?? row.account_ref)}</strong></div>
-          <div className={styles.amount}><strong>数量 {text(row.quantity)}</strong><span>{entry.kind === "POSITION" ? "持有数量" : text(row.side)} · {text(row.currency)}</span></div>
+          <div className={styles.account}><strong>{displayCode(entry.provider ?? row.provider)} · {text(entry.account_ref ?? row.account_ref)}</strong></div>
+          <div className={styles.amount}><strong>数量 {text(row.quantity)}</strong><span>{entry.kind === "POSITION" ? "持有数量" : displayCode(row.side)} · {text(row.currency)}</span></div>
           {entry.kind === "POSITION" ? <p className={styles.facts}>券商平均成本 {text(row.average_cost, "不可用")} · 市值 {text(row.market_value, "不可用")}<br />快照时间 {formatDate(entry.fetched_at)}</p> : <p className={styles.facts}>价格： {text(row.price, "不可用")} · 手续费： {text(row.fees, "不可用")}<br />{formatDate(row.occurred_at)}</p>}
           {entry.option != null && <NoteOptionFacts option={option} />}
           {entry.kind === "TRANSACTION" && row.kind === "trade" && (entry.provider == null || entry.provider === row.provider)
@@ -106,17 +106,17 @@ export function NoteAccountContext({ context: saved, cursor: contextCursor, load
       <Disclosure title="交易流水覆盖情况">
         <p>已存回执仅覆盖所列区间，无法证明整个账户历史完整。</p>
         {listOf<Dict>(coverage, "receipts").map(receipt => <article key={text(receipt.receipt_id)}>
-          <strong>{text(receipt.provider)} · {text(receipt.account_ref)}</strong>
+          <strong>{displayCode(receipt.provider)} · {text(receipt.account_ref)}</strong>
           <p>记录时间窗： {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · {displayCode(text(receipt.status))}</p>
           <p>请求的视图范围： {formatDate(receipt.requested_start)} – {formatDate(receipt.requested_end)} · 获取时间 {formatDate(receipt.fetched_at)}</p>
           {listOf<string>(receipt, "gap_codes").map(code => <p key={code}>{noteWarningText(code)}</p>)}
-          {listOf<string>(receipt, "unavailable_kinds").length > 0 && <p>不可用的活动类型： {listOf<string>(receipt, "unavailable_kinds").join(", ")}</p>}
+          {listOf<string>(receipt, "unavailable_kinds").length > 0 && <p>不可用的活动类型： {listOf<string>(receipt, "unavailable_kinds").map(kind => displayCode(kind)).join("、")}</p>}
         </article>)}
         {saved && listOf<Dict>(coverage, "receipts").length === 0 && <p>这些账户无可用的保存来源窗口回执。</p>}
         {coverage.has_more === true && <p>本视图外可能存在更多回执。</p>}
         {listOf<string>(coverage, "warning_codes").map(code => <p key={code}>{noteWarningText(code)}</p>)}
       </Disclosure>
-      {contextCursor && <Button onClick={() => onCursorChange(null)}>首个账户上下文页面</Button>}
+      {contextCursor && <Button onClick={() => onCursorChange(null)}>返回账户记录首页</Button>}
       {contextCurrent && typeof context.next_cursor === "string" && <Button disabled={loading} onClick={() => onCursorChange(text(context.next_cursor))}>更多持仓与流水</Button>}
     </Disclosure>
   </section>;

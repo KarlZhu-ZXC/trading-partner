@@ -333,7 +333,7 @@ test("adjusted option distinguishes recorded series and multiplier from unverifi
   await page.goto("/");
   await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect(page.getByText(/已保存的标的关联 · 记录的乘数 25/)).toBeVisible();
-  await expect(page.getByText(/类别 SYNM1 · call · 到期 2026-12-18 · 行权价 120/)).toBeVisible();
+  await expect(page.getByText(/类别 SYNM1 · 看涨期权 · 到期 2026-12-18 · 行权价 120/)).toBeVisible();
   await expect(page.getByText(/股份和现金交割、行权、结算及希腊值需单独来源/)).toBeVisible();
   expect(state.writes).toEqual([]);
 });
@@ -350,7 +350,7 @@ test(`saved receipt windows retain gaps and full-history uncertainty at 390px`, 
   await expect(page.getByText("已存回执仅覆盖所列区间，无法证明整个账户历史完整。")).toBeVisible();
   await expect(page.getByText(/记录时间窗：.*不完整/)).toBeVisible();
   await expect(page.getByText(/请求的视图范围：/)).toBeVisible();
-  await expect(page.getByText("不可用的活动类型： dividend")).toBeVisible();
+  await expect(page.getByText("不可用的活动类型： 股息")).toBeVisible();
   await expect(page.getByText(/历史覆盖范围： 未核实/)).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   await expect.poll(() => state.contentReads.length).toBe(1);
@@ -413,7 +413,7 @@ for (const clipboardWorks of [true, false]) {
       ? await page.locator("html").getAttribute("data-copied-request")
       : await page.getByRole("textbox", { name: "Codex 请求", exact: true }).inputValue();
     expect(copied).toContain(revision);
-    expect(copied).toContain("Record a conclusion only if I explicitly ask");
+    expect(copied).toContain("只有在我明确要求时才记录结论");
     expect(copied).not.toMatch(/My Moomoo thinking|synthetic-one|SYNM|Synthetic private thought/);
     await expect.poll(() => state.contentReads.length).toBe(1);
     expect(state.writes).toEqual([]);
@@ -539,8 +539,8 @@ test("summary-only handoff requests cached text without claiming complete conten
   await expect(page.getByRole("link", { name: "在日志中复盘" })).toHaveCount(0);
   await page.getByText("相关讨论", { exact: true }).click();
   await page.getByRole("button", { name: "复制 Codex 请求" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-copied-request", /read the available cached original text/);
-  await expect(page.locator("html")).toHaveAttribute("data-copied-request", /not verified as the complete note/);
+  await expect(page.locator("html")).toHaveAttribute("data-copied-request", /读取本地缓存的原文/);
+  await expect(page.locator("html")).toHaveAttribute("data-copied-request", /缓存内容尚未核实为完整笔记/);
   await expect.poll(() => state.contentReads.length).toBe(1);
   expect(state.writes).toEqual([]);
 });

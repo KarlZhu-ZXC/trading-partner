@@ -292,7 +292,7 @@ test("bank valuation uses a dedicated SEC source and explicit common-share confi
   const api = await mock(page);
   const panel = await openValuation(page);
   await panel.getByLabel("估值方法").selectOption("bank");
-  await panel.getByRole("button", { name: "获取 SEC 通用持股簿" }).click();
+  await panel.getByRole("button", { name: "获取 SEC 披露的普通股权益" }).click();
   await expect(panel.getByText("优先股账面价值", { exact: true })).toBeVisible();
   await panel.getByLabel("商业模式").selectOption("bank");
   await panel.getByLabel("市净率倍数").fill("1.5");
@@ -307,7 +307,7 @@ test("bank valuation uses a dedicated SEC source and explicit common-share confi
   expect(api.posts[1].body).toMatchObject({ source_token: "source_bank", assumptions: { common_share_basis_confirmed: true, pb_multiple: "1.5" } });
   await panel.getByLabel("估值方法").selectOption("insurance");
   await expect(panel.getByText("优先股账面价值", { exact: true })).toHaveCount(0);
-  await panel.getByRole("button", { name: "获取 SEC 通用持股簿" }).click();
+  await panel.getByRole("button", { name: "获取 SEC 披露的普通股权益" }).click();
   await expect(panel.getByText("累计其他综合收益（损失）", { exact: true })).toBeVisible();
   expect(api.posts[2].body).toEqual({ purpose: "insurance_book" });
   await panel.getByLabel("估值方法").selectOption("insurance_ex_aoci");
@@ -414,7 +414,7 @@ test("discounted cash flow uses a matched filing and explicit equity assumptions
   await panel.getByLabel("商业模式").selectOption("operating_company");
   await panel.getByLabel("年增长率（%）").fill("0");
   await panel.getByLabel("权益成本（%）").fill("10");
-  await panel.getByLabel("终端增长率（%）").fill("0");
+  await panel.getByLabel("永续增长率（%）").fill("0");
   await panel.getByLabel("假设理由").fill("Synthetic stable cash flow");
   const calculate = panel.getByRole("button", { name: "计算情景" });
   await expect(calculate).toBeDisabled();
@@ -440,6 +440,6 @@ test("the insurance book source links the matched SEC preferred-share exhibit", 
   } } }));
   const panel = await openValuation(page);
   await panel.getByLabel("估值方法").selectOption("insurance_ex_aoci");
-  await panel.getByRole("button", { name: "获取 SEC 通用持股簿" }).click();
+  await panel.getByRole("button", { name: "获取 SEC 披露的普通股权益" }).click();
   await expect(panel.getByRole("link", { name: /No preferential shares/ })).toHaveAttribute("href", url);
 });

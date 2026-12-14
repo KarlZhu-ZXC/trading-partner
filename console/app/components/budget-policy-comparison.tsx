@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { budgetPolicyStageLabel, budgetPolicyWarning, readBudgetPolicy, type BudgetPolicyCheck, type BudgetPolicyStage, type BudgetPolicyInput, type BudgetPolicyScope } from "../lib/budget-policy";
 import { previewValue } from "../lib/note-position-preview";
 import { Badge, DescriptionList, ErrorNote, Table } from "./ui";
@@ -26,7 +27,7 @@ export function BudgetPolicyComparison({ result, currency, scope = "SINGLE_ACCOU
         ...(policyCutoff ? [{ label: "政策读取截止", value: policyCutoff }] : []),
         { label: "政策版本", value: comparison.policy ? `${comparison.policy.policy_id} · v${comparison.policy.version}` : policyCutoff ? "截至快照时点未取得有效政策" : "未取得有效政策" },
         { label: "政策保存时间", value: comparison.policy?.created_at ?? "未知" },
-        { label: "政策确认状态", value: comparison.policy ? <Badge value={comparison.policy.is_system_default ? "系统默认 · 未确认" : `已确认 · ${comparison.policy.confirmed_by}`} /> : "未知" },
+        { label: "政策确认状态", value: comparison.policy ? <Badge value={comparison.policy.is_system_default ? "系统默认 · 未确认" : `已确认 · ${displayCode(comparison.policy.confirmed_by)}`} /> : "未知" },
       ]} />
       {comparison.policy?.is_system_default && <ErrorNote role="status">当前使用系统默认政策，尚未由你确认。默认阈值对照不代表你的个人风险要求已经确定。</ErrorNote>}
       <p>阈值判断使用未舍入的精确数值；显示比例可能已四舍五入，因此看起来相等的数值仍可能略微超过阈值。</p>

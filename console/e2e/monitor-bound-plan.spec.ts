@@ -53,7 +53,7 @@ test("explicit Monitor review reads its original Plan and distinguishes current 
   await expect(panel).toContainText("100.123456789123456789 USD");
   await expect(panel).toContainText("equity:US:REFERENCE");
   await expect(panel).toContainText("equity:US:EXECUTION");
-  await panel.getByText("REVIEW · REVIEW · MANUAL", { exact: true }).click();
+  await panel.getByText("待复核 · 复核 · 手动", { exact: true }).click();
   await expect(panel.getByText("Synthetic original review condition", { exact: true })).toBeVisible();
   await expect(panel.getByRole("link", { name: "复核当前研究" })).toHaveAttribute("href", "/research?subject_id=case_synthetic_bound&section=trade-plan");
   const requested = new URL(state.reads[0], "http://synthetic.local");

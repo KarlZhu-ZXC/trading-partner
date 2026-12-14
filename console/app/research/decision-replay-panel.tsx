@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { InvestmentProcessEntry } from "../components/investment-process-entry";
 import { HistoricalTradePlan } from "../components/historical-trade-plan";
@@ -138,9 +139,9 @@ export function DecisionReplayPanel({ subjectId, linksRead, linkedDecisionId = "
         })}
       </section>
       <Disclosure title="回放覆盖范围及排除项">
-        <DescriptionList items={Object.entries(coverage).map(([label, value]) => ({ label, value: text(value) }))} />
-        <DescriptionList items={rows(replay.excluded_references).map((item) => ({label: text(item.reference_id), value: text(item.reason)}))} />
-        {Array.isArray(replay.warnings) && replay.warnings.length > 0 && <p>{replay.warnings.map((warning) => text(warning)).join(" · ")}</p>}
+        <DescriptionList items={Object.entries(coverage).map(([label, value]) => ({ label: displayCode(label), value: displayCode(value) }))} />
+        <DescriptionList items={rows(replay.excluded_references).map((item) => ({label: text(item.reference_id), value: displayCode(item.reason)}))} />
+        {Array.isArray(replay.warnings) && replay.warnings.length > 0 && <p>{replay.warnings.map((warning) => displayCode(warning)).join(" · ")}</p>}
       </Disclosure>
       {cutoff !== null && recorded !== null && <InvestmentProcessEntry key={requested}
         expectedDecision={{ decidedAt: cutoff, recordedAt: recorded }}

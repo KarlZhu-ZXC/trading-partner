@@ -265,8 +265,8 @@ function extractSubjects(payload: unknown): Dict[] {
 function scopeLabel(item: Dict): string {
   const scopes = asStringList(item.scope_reasons);
   if (scopes.length > 0) return scopes[0];
-  if (text(item.subject_id, "") !== "—") return "SUBJECT";
-  if (text(item.instrument_id, "") !== "—") return "INSTRUMENT";
+  if (text(item.subject_id, "")) return "SUBJECT";
+  if (text(item.instrument_id, "")) return "INSTRUMENT";
   return "GLOBAL";
 }
 
@@ -726,7 +726,7 @@ export default function CatalystAgendaPage() {
         const first = listOf<Dict>(result, "errors")[0];
         throw new Error(text(first?.message, "议程变更失败。"));
       }
-      setMessage(`事件日历 ${action} 已提交。`);
+      setMessage(`已提交${displayCode(action)}日历事项的请求。`);
       setFormVisible(false);
       setForm(EMPTY_FORM);
       agendaApi.refresh();
@@ -844,7 +844,7 @@ export default function CatalystAgendaPage() {
     return receipt.provider_results
       .filter((result) => result.status.toUpperCase() === "FAILED")
       .map((result) =>
-        `${result.scope_ref} (${result.vendor})` + (result.error_code ? `: ${result.error_code}` : ""),
+        `${result.scope_ref}（${displayCode(result.vendor)}）` + (result.error_code ? `：${displayCode(result.error_code)}` : ""),
       );
   };
 
@@ -960,12 +960,12 @@ export default function CatalystAgendaPage() {
                 <div><span>日期漂移</span><strong>{String(lastSync.date_drift_count)}</strong></div>
                 <div><span>失败记录</span><strong>{String(lastSync.failed_scope_count)}</strong></div>
               </div>
-              <p><strong>已核查信息来源与范围</strong>{" "}{lastSync.provider_results.map((result) => `${result.vendor} / ${result.scope_ref}: ${result.status} (${result.candidate_count} （日期已返回）`).join(" ; ") || "未返回符合条件的范围。"}</p>
+              <p><strong>已核查信息来源与范围</strong>{" "}{lastSync.provider_results.map((result) => `${displayCode(result.vendor)} · ${result.scope_ref} · ${displayCode(result.status)}，返回 ${result.candidate_count} 条候选记录`).join("；") || "未返回符合条件的范围。"}</p>
               {syncProviderFailures(lastSync).length > 0 && (
                 <p>
                   <strong>服务商故障</strong>
                   {" "}
-                  <span>{syncProviderFailures(lastSync).join(" ; ")}</span>
+                  <span>{syncProviderFailures(lastSync).join("；")}</span>
                 </p>
               )}
               {syncWarnings(lastSync).length > 0 && (
@@ -1263,7 +1263,7 @@ export default function CatalystAgendaPage() {
                 const limitations = asStringList(latest.limitation_codes);
                 const sourceVendor = text(latest.source_vendor, text(latest.source_type, "USER_CONFIRMED"));
                 const sourceType = text(latest.source_type, "");
-                const sourceText = sourceType ? `${sourceType}/${sourceVendor}` : sourceVendor;
+                const sourceText = sourceType && sourceType !== sourceVendor ? `${displayCode(sourceType)} · ${displayCode(sourceVendor)}` : displayCode(sourceVendor);
                 const isCninfo = sourceVendor.toLowerCase() === "cninfo";
                 const badge = classify(latest, nowMs);
                 const scope = group.scope;
@@ -1302,24 +1302,24 @@ export default function CatalystAgendaPage() {
 
                     <div className="agenda-item-grid">
                       <div><span>研究标的/合约</span><strong>{shortId(latest.subject_id)} / {shortId(latest.instrument_id)}</strong></div>
-                      <div><span>{isCninfo ? "预约日期/确定性" : "窗口 / 确信"}</span><strong>{windowText}</strong><small>{text(latest.date_certainty, "UNKNOWN")}</small></div>
-                      <div><span>范围</span><strong>{scope}</strong></div>
+                      <div><span>{isCninfo ? "预约披露日期" : "预计时间及确定性"}</span><strong>{windowText}</strong><small>{displayCode(latest.date_certainty, "未知")}</small></div>
+                      <div><span>范围</span><strong>{displayCode(scope)}</strong></div>
                       <div><span>预期问题</span><strong>{text(latest.expected_question, "—")}</strong></div>
-                      <div><span>注意事项</span><strong>{warnings.length > 0 ? warnings.join(", ") : "无"}</strong></div>
+                      <div><span>注意事项</span><strong>{warnings.length > 0 ? warnings.map(code => displayCode(code)).join("、") : "无"}</strong></div>
                       <div><span>限制条件</span><strong>{limitations.length > 0 ? limitations.map(agendaLimitationLabel).join(" ") : isCninfo ? "当前预约页面，详情见下文覆盖范围。" : "无"}</strong></div>
-                      <div><span>财政周期/时区</span><strong>{text(latest.fiscal_period, "—")} / {text(latest.timezone, "UTC")}</strong></div>
+                      <div><span>财报期 / 时区</span><strong>{text(latest.fiscal_period, "—")} / {text(latest.timezone, "UTC")}</strong></div>
                       <div><span>已记录</span><strong>{formatDate(latest.recorded_at)}</strong></div>
                     </div>
 
                     <DescriptionList columns={4} items={[
                       { label: "来源", value: sourceText },
-                      { label: "状态", value: status },
+                      { label: "状态", value: displayCode(status) },
                       { label: "修订说明", value: text(latest.revision_note, "—") },
                       { label: "来源引用", value: text(latest.source_reference, "—") },
                       ...(isCninfo ? [
                         { label: "首次本地观测", value: text(latest.source_visible_at, "—"), detail: "此保存版本，并非原始发布时间。" },
                         { label: "最后验证时间", value: text(latest.last_verified_at, "—") },
-                        { label: "数据来源 覆盖范围", value: "当前页面 · 最近四期报告周期", detail: "无历史版本或完整的会议修订历史。本地版本仅保留观察到的变更。" },
+                        { label: "数据覆盖范围", value: "当前页面 · 最近四期报告周期", detail: "无历史版本或完整的会议修订历史。本地版本仅保留观察到的变更。" },
                       ] : []),
                     ]} />
                     {canReviewMeeting && <MeetingNoticeReview

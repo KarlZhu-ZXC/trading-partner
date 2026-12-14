@@ -46,7 +46,7 @@ test("source reading is explicit, exactly paged and leaves association drafts un
   expect(api.reads).toHaveLength(0);
   await api.draft.getByRole("button", { name: "读取来源", exact: true }).click();
   await expect(api.draft.getByText(PRIVATE_PASSAGE, { exact: true })).toBeVisible();
-  await expect(api.draft.getByText("NAMED_PERSON · Synthetic quoted speaker", { exact: true })).toBeVisible();
+  await expect(api.draft.getByText("提及的人物 · Synthetic quoted speaker", { exact: true })).toBeVisible();
   await api.draft.getByRole("button", { name: "下一段内容" }).click();
   await expect(api.draft.getByText("Exact continuation", { exact: true })).toBeVisible();
   expect(api.reads[1].searchParams.get("text_offset")).toBe("6000");

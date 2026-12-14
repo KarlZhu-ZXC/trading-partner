@@ -486,7 +486,7 @@ export function ObservationInbox({
                       {shortId(identity.primary_instrument_id)} · v{number(revision.version) || 1} · <time>{formatDate(revision.observed_at)}</time>
                     </small>
                     <span className="notes-cell-badges">
-                      {review.status ? <Badge value={`复核 · ${displayCode(review.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(review.status)) ? "good" : "warn"} /> : <Badge value={`ANALYSIS · ${status}`} tone={status === "FAILED" ? "bad" : status === "SUCCEEDED" ? "good" : "neutral"} />}
+                      {review.status ? <Badge value={`复核 · ${displayCode(review.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(review.status)) ? "good" : "warn"} /> : <Badge value={`分析 · ${displayCode(status)}`} tone={status === "FAILED" ? "bad" : status === "SUCCEEDED" ? "good" : "neutral"} />}
                     </span>
                   </SelectableRow>
                 );
@@ -508,7 +508,7 @@ export function ObservationInbox({
                   <div>
                     <h3>{text(selectedIdentity.title, "未命名笔记")}</h3>
                     <p>
-                      {text(selectedIdentity.source, "EXTERNAL")} ·{" "}
+                      {displayCode(selectedIdentity.source, "外部")} ·{" "}
                       {shortId(selectedIdentity.primary_instrument_id)} · v
                       {number(selectedRevision.version) || 1} · 观测于{" "}
                       {formatDate(selectedRevision.observed_at)}
@@ -520,7 +520,7 @@ export function ObservationInbox({
                       reveal(option ?? trigger.current, "center");
                     }}>返回笔记目录</Button>
                     <Badge value={`TEXT · ${selectedCoverage}`} />
-                    <Badge value={`ANALYSIS · ${selectedInterpretationStatus}`} tone={selectedInterpretationStatus === "FAILED" ? "bad" : selectedInterpretationStatus === "SUCCEEDED" ? "good" : "neutral"} />
+                    <Badge value={`分析 · ${displayCode(selectedInterpretationStatus)}`} tone={selectedInterpretationStatus === "FAILED" ? "bad" : selectedInterpretationStatus === "SUCCEEDED" ? "good" : "neutral"} />
                     {selectedReview.status ? <Badge value={`复核 · ${displayCode(selectedReview.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? "good" : "warn"} /> : null}
                   </ActionGroup>
                 </header>
@@ -549,7 +549,7 @@ export function ObservationInbox({
 
                 {(selectedMatchingSubjects.length > 1 || (selectedHasFullText && manualSubjectReady && onManualDecision)) &&
                   <ActionGroup className="portfolio-form-actions notes-actions">
-                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>研究档案</span><Select required aria-label="本篇笔记的研究档案" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">选择对应研究档案</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "无标题的研究标的")} · {upper(candidate.status)}</option>; })}</Select><small>多个研究标的使用了该标的。需进行选择，系统不会自动推断。</small></label> : null}
+                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>研究档案</span><Select required aria-label="本篇笔记的研究档案" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">选择对应研究档案</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "无标题的研究标的")} · {displayCode(candidate.status)}</option>; })}</Select><small>多个研究标的使用了该标的。需进行选择，系统不会自动推断。</small></label> : null}
                     {selectedHasFullText && manualSubjectReady && onManualDecision && (
                       <ActionButton disabled={manualDecisionDisabled}
                         onClick={() => { void onManualDecision(selected, selectedMatchingSubjectId); }}>
@@ -615,7 +615,7 @@ export function ObservationInbox({
                         return (
                           <article className="notes-scenario-card" key={scenario}>
                             <header>
-                              <strong>{scenario}</strong>
+                              <strong>{displayCode(scenario)}</strong>
                               <Badge value={upper(value?.action, "REVIEW")} />
                             </header>
                             <p>{text(value?.condition, "无条件记录。")}</p>

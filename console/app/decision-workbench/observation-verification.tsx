@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Disclosure, ErrorNote, formatDate } from "../components/ui";
 import { NoteAccountContext, useNoteAccountContext } from "../components/note-account-context";
@@ -28,15 +29,15 @@ function CurrentTheses({ subjectId, instrumentId }: { subjectId: string; instrum
         const revision = exactThesisRevision(thesis, state);
         return <article className={styles.thesisEntry} key={text(thesis.thesis_id, String(index))}>
           <h5>{text(thesis.title)}</h5>
-          <p><Badge value={text(thesis.status).toUpperCase()} /> · {text(thesis.role).toUpperCase()} · v{text(thesis.current_revision_no)}</p>
+          <p><Badge value={text(thesis.status).toUpperCase()} /> · {displayCode(thesis.role)} · v{text(thesis.current_revision_no)}</p>
           {revision ? <>
             <p className={styles.passage}>{text(revision.statement)}</p>
-            <Disclosure title="投资判断的依据与无效化" variant="compact">
+            <Disclosure title="判断依据与失效条件" variant="compact">
               <p className={styles.passage}>{text(revision.rationale)}</p>
               <p className={styles.passage}>{text(revision.invalidation_check_note)}</p>
               <p>已确认 {formatDate(revision.confirmed_at)}</p>
             </Disclosure>
-          </> : <ErrorNote>投资判断的精确修订不可用。未替代其他修订。</ErrorNote>}
+          </> : <ErrorNote>无法读取对应版本的投资判断，其他版本未用于替代。</ErrorNote>}
         </article>;
       })}
     </>}
@@ -69,7 +70,7 @@ export function ObservationVerification({ revision, interpretation, instrumentId
       <p className={styles.context}>笔记版本{text(revision.version)} · 观测到 {formatDate(revision.observed_at)}. 比较不同来源段落、草稿和当前保存的判断。正式复核仍为独立操作。</p>
       <div className={styles.comparison}>
         <section aria-label="草拟与引用来源" className={styles.sourcesAndDrafts}>
-          <div className={styles.headings}><header className={styles.columnHeading}><h4>原文段落</h4><span>笔记精确修订</span></header><header className={styles.columnHeading}><h4>解读</h4><span>草稿 · 等待您的复核</span></header></div>
+          <div className={styles.headings}><header className={styles.columnHeading}><h4>原文段落</h4><span>对应的笔记版本</span></header><header className={styles.columnHeading}><h4>解读</h4><span>草稿 · 等待您的复核</span></header></div>
           {comparisons === null || comparisons.length === 0 ? <p className={styles.empty}>目前没有与来源关联的解读可供此版本参考。完整来源内容仍保留在下方可阅读。</p> : comparisons.map(({ viewpoint, sources, gaps }, index) => <article className={styles.viewpoint} key={index} aria-label={`观点 ${index + 1}`}>
             <div className={styles.source}>
               <span className={styles.mobileLabel}>原文段落</span>
@@ -81,7 +82,7 @@ export function ObservationVerification({ revision, interpretation, instrumentId
             </div>
             <div className={styles.draft}>
               <span className={styles.mobileLabel}>解读草稿</span>
-              <Badge value={viewpoint.speaker_kind === "USER" ? "负责人草稿" : "引用观点"} />
+              <Badge value={viewpoint.speaker_kind === "USER" ? "本人观点草稿" : "引用观点"} />
               <h5>{text(viewpoint.speaker_label)} · {text(viewpoint.holding_horizon, "时间范围不可用")}</h5>
               <p className={styles.passage}>{text(viewpoint.summary)}</p>
               <p className={styles.passage}>{text(viewpoint.structure, "")}</p>

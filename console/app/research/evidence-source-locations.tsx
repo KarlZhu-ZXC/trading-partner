@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode, sourceAuthorLabel } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { ActionGroup, Button, DescriptionList, ErrorNote, formatDate } from "../components/ui";
 import { sendJsonMethod } from "../lib/api";
@@ -43,12 +44,12 @@ function ExactLocationReader({ scope, selection }: { scope: SourceReadScope; sel
       {(page || busy || error) && <Button type="button" onClick={close}>关闭字段</Button>}
       {error && <Button type="button" onClick={() => void read(pending.current.offset, pending.current.history)}>重试字段读取</Button>}
     </ActionGroup>
-    {busy && <p role="status">正在读取精确保存的字段…</p>}
+    {busy && <p role="status">正在读取已保存的对应字段…</p>}
     {error && <ErrorNote role="alert">该字段不可用，或其指纹已不匹配。您的选择、草稿和已保存链接将被保留。</ErrorNote>}
     {page && <>
-      <DescriptionList columns={2} items={[{ label: "路径", value: page.label }, { label: "读取截止时间", value: formatDate(scope.asOf) }, { label: "作者/演讲人", value: page.author ?? "不可用" }, ...(page.recordedBy ? [{ label: "记录来源（非原始作者）", value: page.recordedBy }] : [])]} />
+      <DescriptionList columns={2} items={[{ label: "路径", value: page.label }, { label: "读取截止时间", value: formatDate(scope.asOf) }, { label: "作者 / 发言人", value: sourceAuthorLabel(page.author) }, ...(page.recordedBy ? [{ label: "记录来源（非原始作者）", value: displayCode(page.recordedBy) }] : [])]} />
       <pre className={styles.text}>{page.text || "此存储字段为空。"}</pre>
-      <p className="muted">阅读不会选择或确认链接。页码偏移指的是被红字遮蔽的显示文本，而非保存位置。</p>
+      <p className="muted">查看内容不会选中或确认关联。分页位置按脱敏后的文本计算，与原文保存位置可能不同。</p>
       {page.redacted && <p role="status">敏感信息和网址已在分页前隐藏。</p>}
       {page.warnings.length > 0 && <ul>{page.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
       <ActionGroup className={styles.actions}><Button type="button" disabled={!history.length} onClick={() => void read(history[history.length - 1], history.slice(0, -1))}>上一段字段内容</Button><Button type="button" disabled={page.nextOffset === null} onClick={() => page.nextOffset !== null && void read(page.nextOffset, [...history, page.offset])}>下一段字段内容</Button></ActionGroup>
@@ -83,11 +84,11 @@ function LocationCatalog({ onSelectLocation, disabled, ...scope }: SourceReadSco
     {busy && <p role="status">正在读取可用字段…</p>}
     {error && <ErrorNote role="alert">在此具体范围内无法读取源字段。您的现有选择和草稿已保留。</ErrorNote>}
     {page && <>
-      <p className="muted">此受限目录列出了可用的原始区块或字段 {formatDate(scope.asOf)}仅阅读不会选中字段。完整源引用仍可获取。</p>
+      <p className="muted">下方列出截至 {formatDate(scope.asOf)} 可读取的部分原文段落和字段。查看内容不会选中字段，仍可引用完整来源。</p>
       {!page.items.length && <p>此数据源目录中无可用的可选字段。</p>}
       {page.items.map((item) => <article className={styles.reader} key={sourceLocatorKey(item.locator)} aria-label={item.label}>
         <strong>{item.label}</strong><pre className={styles.text}>{item.preview || "空字段"}</pre>
-        <DescriptionList columns={2} items={[{ label: "作者/演讲人", value: item.author ?? "不可用" }, ...(item.recordedBy ? [{ label: "记录来源（非原始作者）", value: item.recordedBy }] : [])]} />
+        <DescriptionList columns={2} items={[{ label: "作者 / 发言人", value: sourceAuthorLabel(item.author) }, ...(item.recordedBy ? [{ label: "记录来源（非原始作者）", value: displayCode(item.recordedBy) }] : [])]} />
         {item.warnings.length > 0 && <ul>{item.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
         <ExactLocationReader scope={scope} selection={{ locator: item.locator, asOf: scope.asOf }} />
         {onSelectLocation && <Button type="button" disabled={disabled} onClick={() => onSelectLocation({ locator: item.locator, asOf: scope.asOf })}>使用此字段</Button>}

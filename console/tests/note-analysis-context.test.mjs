@@ -13,7 +13,7 @@ test("technical projection keeps independent periods, zero, missing metrics and 
   assert.equal(matchingAnalysisResult(result, "equity:US:OTHER"), false);
   assert.equal(matchingAnalysisResult(result, "equity:US:SYNTH"), true);
   const text = technicalSummary(result, "");
-  for (const value of ["日线：趋势 UP", "周线：趋势 DOWN", "未知 / 不可用", "样本 0", "延迟秒 0", "adjusted", "synthetic pivots", "synthetic-v1", "STALE", "Insufficient history", "未确认已完成交易周"]) assert.ok(text.includes(value), value);
+  for (const value of ["日线：趋势 上涨", "周线：趋势 下跌", "未知 / 不可用", "样本 0", "延迟秒 0", "已复权", "synthetic pivots", "synthetic-v1", "数据过旧", "Insufficient history", "未确认已完成交易周"]) assert.ok(text.includes(value), value);
 });
 
 test("missing weekly data and failed reads are not manufactured into conclusions", () => {

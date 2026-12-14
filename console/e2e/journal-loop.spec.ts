@@ -418,13 +418,13 @@ test("Journal timeline keeps identical transaction references separate by broker
   await page.goto("/decision-workbench#timeline");
   const timeline = page.getByRole("region", { name: "日志时间线", exact: true });
   await expect(timeline.getByRole("listitem")).toHaveCount(2);
-  const schwab = timeline.getByRole("article").filter({ hasText: "schwab · shared-reference" });
-  const futu = timeline.getByRole("article").filter({ hasText: "futu · shared-reference" });
+  const schwab = timeline.getByRole("article").filter({ hasText: "嘉信理财 · shared-reference" });
+  const futu = timeline.getByRole("article").filter({ hasText: "富途 · shared-reference" });
   await expect(schwab).toContainText("1 @ 101 USD");
   await expect(schwab).not.toContainText("HKD");
   await expect(futu).toContainText("2 @ 702 HKD");
   await expect(futu).not.toContainText("USD");
-  await expect(schwab).toContainText("精确订单链接");
+  await expect(schwab).toContainText("对应订单关联");
   await expect(futu).toContainText("未关联");
   expect(reads).toEqual([]);
   await schwab.getByRole("button", { name: "打开已保存成交" }).click();
@@ -690,15 +690,15 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   await expect(page.getByText("胜率", { exact: true })).toHaveCount(1);
   const winRateCard = page.getByRole("article").filter({ hasText: "胜率" });
   await expect(winRateCard.getByText("1 ÷ 2 = 50.0%", { exact: true })).toBeVisible();
-  const amountPayoffCard = page.getByRole("article").filter({ hasText: "收益比 · 金额" });
+  const amountPayoffCard = page.getByRole("article").filter({ hasText: "盈亏比（按金额）" });
   await expect(amountPayoffCard.getByText("2.00x", { exact: true })).toBeVisible();
   await expect(amountPayoffCard.getByText(/金额： \$100\.00 平均盈利（1 个盈利周期） ÷ \$50\.00 平均亏损绝对值（1 个亏损周期） = 2\.00x/)).toBeVisible();
-  const returnPayoffCard = page.getByRole("article").filter({ hasText: "收益比率 · 收益率 %" });
+  const returnPayoffCard = page.getByRole("article").filter({ hasText: "盈亏比（按收益率）" });
   await expect(returnPayoffCard.getByText("4.00x", { exact: true })).toBeVisible();
   await expect(returnPayoffCard.getByText(/收益率： 20\.0% 平均盈利收益率（1 个盈利周期） ÷ 5\.0% 平均亏损收益率绝对值（1 个亏损周期） = 4\.00x/)).toBeVisible();
   await page.getByText("其他指标及审计详情", { exact: true }).click();
-  await expect(page.getByRole("row").filter({ hasText: "Avg Win Return" })).toContainText("20.0%");
-  await expect(page.getByRole("row").filter({ hasText: "Avg Loss Return" })).toContainText("-5.0%");
+  await expect(page.getByRole("row").filter({ hasText: "盈利交易平均收益率" })).toContainText("20.0%");
+  await expect(page.getByRole("row").filter({ hasText: "亏损交易平均收益率" })).toContainText("-5.0%");
 
   await page.getByRole("tab", { name: /笔记审阅/ }).click();
   await expect(page.getByRole("heading", { name: "笔记与判断" })).toBeVisible();
@@ -753,15 +753,15 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   await cycleSort.selectOption("LATEST_DESC");
   await page.getByRole("button", { name: "更多筛选" }).click();
   const statusFilter = page.getByRole("combobox", { name: "周期状态", exact: true });
-  await statusFilter.fill("进行中");
-  await page.getByRole("option", { name: /^进行中 持仓数量/ }).click();
+  await statusFilter.fill("尚未平仓");
+  await page.getByRole("option", { name: /^尚未平仓 持仓数量/ }).click();
   await expect(cycleList.getByRole("listitem")).toHaveCount(1);
   await statusFilter.fill("待核对");
   await page.getByRole("option", { name: /^待核对/ }).click();
   await expect(cycleList.getByRole("listitem")).toHaveCount(2);
   await page.getByRole("combobox", { name: "完整性", exact: true }).selectOption("INCOMPLETE");
   await expect(cycleList.getByRole("listitem")).toHaveCount(1);
-  await page.getByRole("button", { name: "移除 进行中" }).click();
+  await page.getByRole("button", { name: "移除 尚未平仓" }).click();
   await page.getByRole("button", { name: "移除 待核对" }).click();
   await page.getByRole("combobox", { name: "完整性", exact: true }).selectOption("ALL");
   await expect(cycleList.getByRole("listitem")).toHaveCount(8);
@@ -821,13 +821,13 @@ test("Behavior rejects inconsistent rates and counts the supplied numerator", as
 test("Behavior marks the return payoff unavailable when percent facts are absent", async ({ page }) => {
   await mockApi(page, false);
   await page.goto("/decision-workbench#behavior");
-  const returnPayoffCard = page.getByRole("article").filter({ hasText: "收益比率 · 收益率 %" });
+  const returnPayoffCard = page.getByRole("article").filter({ hasText: "盈亏比（按收益率）" });
   await expect(returnPayoffCard).toContainText("不可用");
   await expect(returnPayoffCard.getByText("—", { exact: true })).toBeVisible();
   await expect(returnPayoffCard).toContainText("收益率： — 平均盈利收益率");
   await page.getByText("其他指标及审计详情", { exact: true }).click();
-  await expect(page.getByRole("row").filter({ hasText: "Avg Win Return" })).toContainText("—");
-  await expect(page.getByRole("row").filter({ hasText: "Avg Loss Return" })).toContainText("—");
+  await expect(page.getByRole("row").filter({ hasText: "盈利交易平均收益率" })).toContainText("—");
+  await expect(page.getByRole("row").filter({ hasText: "亏损交易平均收益率" })).toContainText("—");
 });
 
 test("Behavior traces each side of return payoff to its exact cycles and capital", async ({ page }) => {
@@ -865,8 +865,8 @@ test("Behavior traces each side of return payoff to its exact cycles and capital
 test("Behavior keeps valid legacy values despite a stale sample gate", async ({ page }) => {
   await mockApi(page, true, true);
   await page.goto("/decision-workbench#behavior");
-  const amountPayoffCard = page.getByRole("article").filter({ hasText: "收益比 · 金额" });
-  const returnPayoffCard = page.getByRole("article").filter({ hasText: "收益比率 · 收益率 %" });
+  const amountPayoffCard = page.getByRole("article").filter({ hasText: "盈亏比（按金额）" });
+  const returnPayoffCard = page.getByRole("article").filter({ hasText: "盈亏比（按收益率）" });
   await expect(amountPayoffCard.getByText("2.00x", { exact: true })).toBeVisible();
   await expect(returnPayoffCard.getByText("4.00x", { exact: true })).toBeVisible();
   await expect(amountPayoffCard).toContainText("可用");
@@ -949,7 +949,7 @@ for (const edit of ["note", "operation", "scope"] as const) {
     await page.getByRole("button", { name: "预览影响", exact: true }).click();
     await expect.poll(() => previewReceived).toBe(true);
     if (edit === "note") await page.getByLabel("修订说明").fill("Changed without a preview");
-    else if (edit === "operation") await page.getByRole("tab", { name: "Merge", exact: true }).click();
+    else if (edit === "operation") await page.getByRole("tab", { name: "合并", exact: true }).click();
     else {
       contextChanged = true;
       await page.evaluate(() => window.dispatchEvent(new Event("tp-observation-data-changed")));
@@ -962,7 +962,7 @@ for (const edit of ["note", "operation", "scope"] as const) {
     await expect(page.getByRole("button", { name: "应用修订", exact: true })).toBeDisabled();
     await expect(page.getByText("建议生效预测", { exact: true })).toHaveCount(0);
     if (edit === "note") await expect(page.getByLabel("修订说明")).toHaveValue("Changed without a preview");
-    if (edit === "operation") await expect(page.getByRole("tab", { name: "Merge", exact: true })).toHaveAttribute("aria-selected", "true");
+    if (edit === "operation") await expect(page.getByRole("tab", { name: "合并", exact: true })).toHaveAttribute("aria-selected", "true");
   });
 }
 
@@ -1492,7 +1492,7 @@ test("a prior accepted action enters only the explicitly chosen Decision draft w
   await dialog.getByRole("button", { name: "查找以往复查行动" }).click();
   await dialog.locator("summary").filter({ hasText: "原始复核及示例" }).click();
   await expect(dialog).toContainText("retro_review_synthetic_period v2");
-  await expect(dialog).toContainText("最新跟进情况： resolved");
+  await expect(dialog).toContainText("最新跟进情况：已解决");
   await expect(dialog).toContainText("已清除到期日");
   await expect(dialog).toContainText("The filing was checked.");
   await expect(dialog.getByRole("button", { name: "添加到决策草稿" })).toBeDisabled();
@@ -1650,7 +1650,7 @@ test("a selected Cycle reads excursions on request and identifies daily, minute,
   expect(calls).toBe(0);
   const read = page.getByRole("button", { name: "阅读价格路径" });
   await read.click();
-  await expect(page.getByText("2 to 7 USD", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 至 7 USD", { exact: true })).toBeVisible();
   await expect(page.getByText("101 USD", { exact: true })).toBeVisible();
   await expect(page.getByText(/cycle_excursions_v2/)).toBeVisible();
   await expect(page.getByText(/TIME_SERIES_DAILY · SPLITS · DIVIDENDS/)).toBeVisible();

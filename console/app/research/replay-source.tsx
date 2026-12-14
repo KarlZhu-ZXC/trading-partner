@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { DescriptionList, Disclosure } from "../components/ui";
 import { asObject, textDash as text } from "../lib/coerce";
 import { historicalTime } from "../lib/historical-trade-plan";
@@ -42,8 +43,8 @@ export function ReplaySource({ row, subjectId, cutoff }: {
   if (!visible || !source) return null;
   return <Disclosure title={text(row.title)} variant="compact">
     <DescriptionList items={[
-      { label: "精确来源", value: replaySourceIdentity(row.source) },
-      { label: "来源", value: text(row.origin) },
+      { label: "对应来源", value: replaySourceIdentity(row.source) },
+      { label: "来源", value: displayCode(row.origin) },
       { label: "事实时间", value: text(row.fact_at) },
       { label: "记录时间", value: text(row.recorded_at) },
     ]} />

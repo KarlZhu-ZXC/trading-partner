@@ -1,3 +1,4 @@
+import { displayCode } from "./display-code.ts";
 import { positionRows, positionSummary, previewValue, samePositionAccount, type PositionPreview } from "./note-position-preview.ts";
 
 export type PositionScenario = { id: string; name: string; result: PositionPreview };
@@ -19,7 +20,7 @@ export function positionComparisonRows(scenarios: PositionScenario[]): string[][
     ["目标仓位", ...scenarios.map(item => `${item.result.inputs.target_percent}%`)],
     ["压力价", ...scenarios.map(item => item.result.inputs.stress_price ?? "未填写")],
     ["重估账户净资产", ...scenarios.map(item => previewValue(item.result.revalued_nav))],
-    ["计算状态", ...scenarios.map(item => item.result.status)],
+    ["计算状态", ...scenarios.map(item => displayCode(item.result.status))],
     ...positionRows(scenarios[0].result).map(([label], index) => [label, ...scenarios.map(item => {
       const [, before, after] = positionRows(item.result)[index];
       return `${before} → ${after}`;

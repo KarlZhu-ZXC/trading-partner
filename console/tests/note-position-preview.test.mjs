@@ -47,12 +47,12 @@ test("saved text keeps exact sources, input basis, displayed values and missing 
 
 test("saved account identity distinguishes environments and retains unknown environment", () => {
   const result = fixture();
-  const summaries = ["real", "manual", undefined].map(environment => {
+  const summaries = [["real", "实盘"], ["manual", "手动"], [undefined, "未知"]].map(([environment, label]) => {
     result.account.environment = environment;
     const summary = positionSummary(result);
     assert.ok(summary.includes(result.account.account_ref));
     assert.ok(summary.includes(result.account.provider));
-    assert.ok(summary.includes(`环境：${environment ?? "未知"}`));
+    assert.ok(summary.includes(`环境：${label}`));
     return summary;
   });
   assert.equal(new Set(summaries).size, 3);

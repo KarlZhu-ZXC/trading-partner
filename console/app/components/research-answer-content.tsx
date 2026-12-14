@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useMemo } from "react";
 import { Disclosure } from "./ui";
 import { AgentMessageContent } from "./agent-message-content";
@@ -50,7 +51,7 @@ function ResearchEvidenceFieldView({ field }: { field: ResearchEvidenceField }) 
         <p className={styles.context} aria-label="证据上下文">
           {context.map(([key, value]) => (
             <span className={contextClassName(key)} key={key}>
-              <span className={styles.contextLabel}>{humanizeContextKey(key)}: </span>{value}
+              <span className={styles.contextLabel}>{humanizeContextKey(key)}：</span>{contextValue(key, value)}
             </span>
           ))}
         </p>
@@ -101,6 +102,13 @@ const CONTEXT_LABELS: Record<string, string> = {
   url: "URL",
   source_url: "源 URL",
 };
+
+function contextValue(key: string, value: string): string {
+  if (["price_basis", "freshness", "adjustment", "degraded", "confirmed", "status", "direction", "warnings"].includes(key)) {
+    return displayCode(value);
+  }
+  return value;
+}
 
 function humanizeContextKey(key: string): string {
   return CONTEXT_LABELS[key]

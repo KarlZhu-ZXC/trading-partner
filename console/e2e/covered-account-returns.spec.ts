@@ -226,7 +226,7 @@ test("shows a supported subperiod beside unavailable full-period returns and tra
   await expect(evidence.getByText("synthetic-deposit-20", { exact: true })).toBeVisible();
   await expect(evidence.getByRole("listitem").filter({ hasText: "synthetic-cash-action" })).toContainText("1.25 USD · synthetic-cash-action · 涉及现金的公司行动");
   await expect(evidence.getByRole("listitem").filter({ hasText: "synthetic-sweep" })).toContainText("账户内现金移动 · 日志 · schwab_bank_sweep_v1");
-  await expect(evidence.getByRole("listitem").filter({ hasText: "synthetic-receipt" })).toContainText("资金归属待核实 · CASH_RECEIPT");
+  await expect(evidence.getByRole("listitem").filter({ hasText: "synthetic-receipt" })).toContainText("资金归属待核实 · 现金入账");
   await expect(evidence.getByRole("listitem").filter({ hasText: "synthetic-security" }))
     .toContainText(/0 USD.*证券归属待核实.*equity:US:SYN.*股数 2/);
   await interval.getByRole("button", { name: "前 20 条" }).click();
@@ -289,7 +289,7 @@ test("shows a supported subperiod beside unavailable full-period returns and tra
   const blocking = combined.getByRole("listitem").filter({ hasText: "synthetic-blocker-0" });
   await expect(blocking).toContainText("未解决的现金活动");
   await expect(blocking).toContainText("-25 USD");
-  await expect(blocking).toContainText("CASH_RECEIPT · synthetic_v1");
+  await expect(blocking).toContainText("现金入账 · synthetic_v1");
   await expect(blocking).toContainText(`中断的间隔 · ${opening} → ${closing}`);
   await combined.getByRole("button", { name: "后 20 条" }).click();
   await expect(combined.getByRole("button", { name: "重试现金页面" })).toBeVisible();

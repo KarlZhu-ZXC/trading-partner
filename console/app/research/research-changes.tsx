@@ -115,9 +115,9 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
     {error && <ErrorNote>{error}</ErrorNote>}
     {current && !loading && <>
       {error && <p role="status">前次结果来自 {formatDate(current.as_of)}. 以下覆盖范围属于已保存的读取内容，尚未刷新。</p>}
-      <DescriptionList columns={3} items={Object.entries(current.coverage).map(([source, status]) => ({ label: `${source.replaceAll("_", " ")} 覆盖范围`, value: <Badge value={status} /> }))} />
+      <DescriptionList columns={3} items={Object.entries(current.coverage).map(([source, status]) => ({ label: `${displayCode(source)}覆盖情况`, value: <Badge value={status} /> }))} />
       {incomplete && <p role="status">覆盖范围不完整。以下列出可用的变更，不可用的来源可能包含更多变更。刷新变更将重新尝试这些读取。</p>}
-      {current.warning_codes.length > 0 && <p role="status">{current.warning_codes.join(" · ")}</p>}
+      {current.warning_codes.length > 0 && <p role="status">{current.warning_codes.map(code => displayCode(code)).join(" · ")}</p>}
       <div className={styles.columns}>
         <section aria-label="置顶复核" className={styles.baseline}>
           <h3>置顶复核</h3>
@@ -132,7 +132,7 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
             }
           }}>{impactsOnly ? "查看本页全部变化" : "仅看已核实关联原假设的变化 · " + relevant.length}</Button>
           {impactsOnly && !relevant.length && <p role="status">本页没有已核实的关联，不代表没有新证据。</p>}
-          {current.items.length === 0 ? <Empty>{incomplete ? "无法从现有来源中显示任何变更。" : "本复核周期内无记录变更。"}</Empty> : (impactsOnly ? relevant : current.items).map((item) => <SelectableRow key={item.change_id} selected={selection === item.change_id} aria-pressed={selection === item.change_id} className={styles.row} onClick={() => { setSelection(item.change_id); updateLocation(baseline.current, item.change_id); }}><strong>{item.title}</strong>{item.reviewed_impacts?.some(impact => impact.baseline_match) && <small>关联原假设 · {item.reviewed_impacts.filter(impact => impact.baseline_match).map(impact => impact.stance).join(" / ")}</small>}<span>{displayCode(item.kind)} · {formatDate(item.occurred_at)}</span><small>{item.relation.replaceAll("_", " ")}</small></SelectableRow>)}
+          {current.items.length === 0 ? <Empty>{incomplete ? "无法从现有来源中显示任何变更。" : "本复核周期内无记录变更。"}</Empty> : (impactsOnly ? relevant : current.items).map((item) => <SelectableRow key={item.change_id} selected={selection === item.change_id} aria-pressed={selection === item.change_id} className={styles.row} onClick={() => { setSelection(item.change_id); updateLocation(baseline.current, item.change_id); }}><strong>{item.title}</strong>{item.reviewed_impacts?.some(impact => impact.baseline_match) && <small>关联原假设 · {item.reviewed_impacts.filter(impact => impact.baseline_match).map(impact => impact.stance).join(" / ")}</small>}<span>{displayCode(item.kind)} · {formatDate(item.occurred_at)}</span><small>{displayCode(item.relation)}</small></SelectableRow>)}
           <ActionGroup className={styles.actions}><Button disabled={current.offset === 0} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: Math.max(0, current.offset - current.limit), nonce: request.nonce + 1, latest: false }); }}>之前变更</Button><span>{current.total === 0 ? "0" : `${current.offset + 1}–${current.offset + current.items.length}`} 共 {current.total}</span><Button disabled={!current.has_more} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: current.offset + current.limit, nonce: request.nonce + 1, latest: false }); }}>下次变更</Button></ActionGroup>
         </section>
       </div>
@@ -143,14 +143,14 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
           <h4>用户复核的假设链接</h4>
           <p>这些是该来源的记录性解读，而非对投资判断的自动修改。</p>
           <ul>{selected.reviewed_impacts?.map((impact) => <li key={`${impact.impact_id}:${impact.version}`}>
-            <strong>{impact.stance.toUpperCase()}</strong><p>{impact.rationale}</p>
+            <strong>{displayCode(impact.stance)}</strong><p>{impact.rationale}</p>
             <small>假设 {impact.assumption_id} · 投资判断修订 {impact.thesis_revision_id} · 确认 {formatDate(impact.confirmed_at)}</small>
             <p>{impact.baseline_match ? "符合此已复核的基准。" : current.baseline ? "目标为不同的固定投资判断修订版。" : "已固定链接，未选择已复核的决策基准。"}</p>
           </li>)}</ul>
         </section>}
-        <div className={styles.columns}><div><h4>前值</h4><small>{selected.previous_occurred_at ? formatDate(selected.previous_occurred_at) : "之前事实时间不可用"} · {selected.previous_source_id ?? "前源不可用"}</small><pre>{readable(selected.old_value)}</pre></div><div><h4>新值</h4><small>{formatDate(selected.occurred_at)} · {(selected.source_names ?? []).join(", ") || "来源溯源信息不可用"}</small><pre>{readable(selected.new_value)}</pre></div></div>
-        <DescriptionList columns={3} items={[{ label: "来源", value: `${selected.kind} · ${selected.source_id}${selected.source_version === null ? "" : ` · v${selected.source_version}`}` }, { label: "发生时间", value: formatDate(selected.occurred_at) }, { label: "已记录", value: formatDate(selected.recorded_at) }, { label: "标的", value: selected.instrument_id ?? "未关联" }, { label: "投资判断", value: selected.thesis_id ?? "无确切的投资判断链接" }, { label: "交易计划", value: selected.plan_id ? `${selected.plan_id} · v${selected.plan_version}` : "无确切计划链接" }]} />
-        {selected.warning_codes.length > 0 && <p role="status">{selected.warning_codes.join(" · ")}</p>}
+        <div className={styles.columns}><div><h4>前值</h4><small>{selected.previous_occurred_at ? formatDate(selected.previous_occurred_at) : "之前事实时间不可用"} · {selected.previous_source_id ?? "原始来源不可用"}</small><pre>{readable(selected.old_value)}</pre></div><div><h4>新值</h4><small>{formatDate(selected.occurred_at)} · {(selected.source_names ?? []).join(", ") || "来源溯源信息不可用"}</small><pre>{readable(selected.new_value)}</pre></div></div>
+        <DescriptionList columns={3} items={[{ label: "来源", value: `${displayCode(selected.kind)} · ${selected.source_id}${selected.source_version === null ? "" : ` · v${selected.source_version}`}` }, { label: "发生时间", value: formatDate(selected.occurred_at) }, { label: "已记录", value: formatDate(selected.recorded_at) }, { label: "标的", value: selected.instrument_id ?? "未关联" }, { label: "投资判断", value: selected.thesis_id ?? "无确切的投资判断链接" }, { label: "交易计划", value: selected.plan_id ? `${selected.plan_id} · v${selected.plan_version}` : "无确切计划链接" }]} />
+        {selected.warning_codes.length > 0 && <p role="status">{selected.warning_codes.map(code => displayCode(code)).join(" · ")}</p>}
         <ActionGroup className={styles.actions}><LinkButton href={`/decision-workbench?${reviewParams}#${selected.note_revision_id ? "notes" : "overview"}`}>复核此变更</LinkButton>{selected.monitor_id && <LinkButton href={`/monitors#monitor-${encodeURIComponent(selected.monitor_id)}`}>查看监控</LinkButton>}{selected.agenda_item_id && <LinkButton href={`/agenda?agenda_item_id=${encodeURIComponent(selected.agenda_item_id)}`}>查看日历事项</LinkButton>}</ActionGroup>
         <p>“复核”将打开现有的日志工作流。选择变更不会采纳草稿或确认判断。</p>
       </section>}

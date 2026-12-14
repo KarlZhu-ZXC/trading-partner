@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { listOf, useApi } from "../lib/api";
 import { asObject, textStringified as text } from "../lib/coerce";
@@ -58,7 +59,7 @@ export function OriginalNotePassage({ reader, coverage, reading = false, resumab
     setResume(null);
     if (block === index) setOffset(start); else select(index, start);
   }
-  const authors: Record<string, string> = { USER: "本人", QUOTED: "引用", OTHER: "他人", UNKNOWN: "归属待核实" };
+  const authors: Record<string, string> = { USER: "本人", QUOTED: "引用", QUOTED_AUTHOR: "被引用的作者", NAMED_PERSON: "提及的人物", UNATTRIBUTED: "归属不明", OTHER: "他人", UNKNOWN: "归属待核实" };
   const author = (value: unknown) => authors[String(value)] || text(value, "归属待核实");
   return <>
     {reading && <div className={styles.attribution} ref={ref} tabIndex={-1}>
@@ -77,7 +78,7 @@ export function OriginalNotePassage({ reader, coverage, reading = false, resumab
     {block > 0 && <Button wrap onClick={() => jump(block - 1)}>上一段</Button>}
     {blocks.length > (reading ? 1 : 0) && <FormField label={reading ? "选择段落" : coverage === "FULL" ? "归属章节" : "缓存原始文本"}>
       <Select value={block} onChange={event => jump(Number(event.target.value))}>
-        {blocks.map(row => <option key={String(row.index)} value={Number(row.index)}>{reading ? ["第 " + (Number(row.index) + 1) + " 段", text(row.section_date, "日期未标明"), author(row.speaker_label), author(row.speaker_kind)].filter((v, i, a) => a.indexOf(v) === i).join(" · ") : [text(row.section_date, "无日期"), text(row.speaker_label), text(row.speaker_kind)].join(" · ")}</option>)}
+        {blocks.map(row => <option key={String(row.index)} value={Number(row.index)}>{reading ? ["第 " + (Number(row.index) + 1) + " 段", text(row.section_date, "日期未标明"), author(row.speaker_label), author(row.speaker_kind)].filter((v, i, a) => a.indexOf(v) === i).join(" · ") : [text(row.section_date, "无日期"), text(row.speaker_label), displayCode(row.speaker_kind)].join(" · ")}</option>)}
       </Select>
     </FormField>}
     {passage && <>

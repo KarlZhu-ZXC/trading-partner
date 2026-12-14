@@ -107,7 +107,7 @@ export function useApi<T>(
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError")) return;
-        setError(cause instanceof Error ? cause.message : "无法连接到本地 API");
+        setError(cause instanceof Error && cause.message !== "Failed to fetch" ? cause.message : "无法连接本机服务，请检查服务是否正在运行。");
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();

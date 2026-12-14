@@ -55,7 +55,8 @@ export function displayDate(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",

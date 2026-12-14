@@ -170,7 +170,7 @@ test("Research load and evidence inspection do not write", async ({ page }) => {
   const evidence = page.getByRole("region", { name: "支持证据", exact: true });
   await expect(evidence.getByRole("strong").filter({ hasText: /^Synthetic revenue guidance$/ })).toBeVisible();
   await evidence.getByText("来源详情", { exact: true }).click();
-  await expect(evidence.getByText(`EVIDENCE · ${SOURCE_ID}`, { exact: true })).toBeVisible();
+  await expect(evidence.getByText(`证据 · ${SOURCE_ID}`, { exact: true })).toBeVisible();
   expect(api.writes).toEqual([]);
 });
 
@@ -181,7 +181,7 @@ test("probability calibration exposes cohort denominators, unknown bins and exac
   await expect(panel.getByRole("row", { name: /60–80%/ })).toContainText("100.00%");
   await expect(panel.getByRole("row", { name: /0–20%/ })).toContainText("不可用");
   await panel.locator("summary").filter({ hasText: "预测记录及排除项" }).click();
-  const cohort = panel.getByRole("combobox", { name: "预测群体", exact: true });
+  const cohort = panel.getByRole("combobox", { name: "预测样本", exact: true });
   await cohort.selectOption("60");
   await expect(panel.getByText("Synthetic confirmed forecast", { exact: true })).toBeVisible();
   await expect(panel.getByText("Synthetic non-occurrence forecast", { exact: true })).toHaveCount(0);
@@ -357,8 +357,8 @@ test("creating an evidence impact proposes one exact Candidate and never confirm
   await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const panel = page.locator("#research-section-evidence-impact");
   await panel.getByRole("button", { name: "将证据关联到投资判断" }).click();
-  await panel.getByLabel("投资判断修订与假设").selectOption({ label: "Demand remains resilient · v4 · current · Gross margin remains above the planning threshold." });
-  await panel.getByLabel("证据来源").selectOption({ label: "Synthetic revenue guidance · EVIDENCE · evidence_019ff000-0000-7000-8000-000000000107" });
+  await panel.getByLabel("投资判断修订与假设").selectOption({ label: "Demand remains resilient · v4 · 当前版本 · Gross margin remains above the planning threshold." });
+  await panel.getByLabel("证据来源").selectOption({ label: "Synthetic revenue guidance · 证据 · evidence_019ff000-0000-7000-8000-000000000107" });
   await panel.getByLabel("判断依据").fill("The reported margin supports the assumption.");
   await panel.getByRole("button", { name: "提交提议" }).click();
   await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
@@ -388,11 +388,11 @@ test("pending evidence Candidate shows exact source, pinned revision, assumption
   await mockResearch(page);
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   const candidate = page.locator(".research-candidate").first();
-  await expect(candidate).toContainText("证据影响 · CREATE");
+  await expect(candidate).toContainText("证据影响 · 创建");
   await expect(candidate).toContainText(SOURCE_ID);
   await expect(candidate).toContainText(REVISION_ID);
   await expect(candidate).toContainText(ASSUMPTION_ID);
-  await expect(candidate).toContainText("SUPPORTS");
+  await expect(candidate).toContainText("支持");
 });
 
 test("answering a tracked question requires criteria and source, while source failure blocks submit", async ({ page }) => {
@@ -416,9 +416,9 @@ test("answering a tracked question requires criteria and source, while source fa
   await failedPage.goto(`/research#subject-${SUBJECT_ID}`);
   await failedPage.getByRole("tab", { name: "研究判断", exact: true }).click();
   const failedPanel = failedPage.locator("#research-section-questions");
-  await expect(failedPanel.getByRole("alert")).toContainText("源和决策选项无法读取。问题撰写将被阻塞，直到该范围可用");
+  await expect(failedPanel.getByRole("alert")).toContainText("暂时无法读取来源和决策选项。数据恢复后可继续编写问题");
   await failedPanel.getByRole("button", { name: "回答", exact: true }).click();
-  await expect(failedPanel.getByText("问题撰写将被阻塞", { exact: false })).toBeVisible();
+  await expect(failedPanel.getByText("数据恢复后可继续编写问题", { exact: false })).toBeVisible();
   await expect(failedPanel.getByRole("button", { name: "提交提议" })).toBeDisabled();
   await failedPage.close();
 });

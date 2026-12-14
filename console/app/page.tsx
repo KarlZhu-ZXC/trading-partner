@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "./lib/display-code";
 import { BookOpen, CalendarRange, History, Radar } from "lucide-react";
 import dynamic from "next/dynamic";
 import { NoteDesk } from "./components/note-desk";
@@ -201,7 +202,7 @@ export default function OverviewPage() {
         <div className="summary-strip">
           <div>
             <span>系统</span>
-            <strong>{String(health?.status ?? "—")}</strong>
+            <strong>{displayCode(health?.status)}</strong>
           </div>
           <div>
             <span>公开工具</span>
@@ -225,10 +226,10 @@ export default function OverviewPage() {
             {reviewCoverage?.materialization_required === true ? <p className="card-note">有新的跟进事项可用。请更新复核队列以跟踪这些事项。</p> : null}
             <p className="card-note">最近发现的待办 {formatDate(reviewCoverage?.materialized_at)}</p>
             {scanReceipt && <Disclosure title="上次队列刷新">
-              <p>来源扫描 {String(scanReceipt.status ?? "UNAVAILABLE")} · 完成时间 {formatDate(scanWindow?.completed_at)}</p>
+              <p>来源扫描 {displayCode(scanReceipt.status, "不可用")} · 完成时间 {formatDate(scanWindow?.completed_at)}</p>
               <p>已扫描至 {formatDate(scanReceipt.cutoff_at)}. 源数据已独立核查，这并非同一时刻的数据库快照或用户复核的确认。</p>
-              {(scanReceipt.persistence as Dict | undefined)?.status === "UNAVAILABLE" && <p>此回执仅显示当前会话，因持久性不可用。</p>}
-              <Table><thead><tr><th>来源</th><th>扫描状态</th><th>记录数</th><th>页数</th></tr></thead><tbody>{scanSources.map(([name, source]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td><Badge value={String(source.status ?? "UNAVAILABLE")} /></td><td>{source.status === "UNAVAILABLE" ? "不可用" : String(source.row_count ?? "—")}</td><td>{String(source.pages ?? "—")}</td></tr>)}</tbody></Table>
+              {(scanReceipt.persistence as Dict | undefined)?.status === "UNAVAILABLE" && <p>回执未能保存，仅在本次会话中显示。</p>}
+              <Table><thead><tr><th>来源</th><th>扫描状态</th><th>记录数</th><th>页数</th></tr></thead><tbody>{scanSources.map(([name, source]) => <tr key={name}><td>{displayCode(name)}</td><td><Badge value={String(source.status ?? "UNAVAILABLE")} /></td><td>{source.status === "UNAVAILABLE" ? "不可用" : String(source.row_count ?? "—")}</td><td>{String(source.pages ?? "—")}</td></tr>)}</tbody></Table>
             </Disclosure>}
             {result.data?.recent_refresh_receipt_status === "UNAVAILABLE" && !scanReceipt && <p>最后的队列刷新回执不可用。可用的复核项目仍可见。</p>}
             {operationalActions.length > 0 && <div className="attention-queue" aria-label="运维操作">{operationalActions.map((item) => <Link href={item.href} key={item.key}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div></Link>)}</div>}
@@ -256,7 +257,7 @@ export default function OverviewPage() {
             kicker="数据质量"
             id="data-quality"
             title="数据质量中心"
-            subtitle="已存事实的新鲜度和完整性"
+            subtitle="已存数据的时效和完整性"
             action={<Badge value={String(quality?.status ?? "UNKNOWN")} />}
           >
             <div className="quality-center-grid">

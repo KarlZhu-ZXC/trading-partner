@@ -527,7 +527,7 @@ test("explicit Research budget stops visibly and restores exact report without r
   await expect(progress.getByText("部分", { exact: true })).toBeVisible();
   await expect(progress.getByText("精确字段匹配", { exact: true })).toBeVisible();
   await expect(progress).toContainText("而非模型解释的含义");
-  await expect(progress.getByText("被阻塞的区块", { exact: true })).toBeVisible();
+  await expect(progress.getByText("未通过核查的陈述数", { exact: true })).toBeVisible();
   await expect(progress.getByRole("list", { name: "研究重点" }).getByRole("listitem")).toHaveCount(3);
   expect(posts[0].body).toMatchObject({ research_mode: "research", research_max_seconds: 60, research_max_model_calls: 2, research_max_tool_calls: 3 });
   await page.getByRole("link", { name: "request_synthetic/result/last" }).click();
@@ -549,7 +549,7 @@ test("failed Research reload reconstructs saved steps without inventing usage", 
   await expect(page.getByText(/恢复后无法获取进度和模型使用情况。以下保存的工具回执显示已完成步骤，原始预算仍保留/)).toBeVisible();
   await expect(page.getByRole("region", { name: "研究进展" }).getByText("精确字段匹配", { exact: true })).toHaveCount(0);
   await page.getByText("已保存的工具步骤 · 1", { exact: true }).click();
-  await expect(page.getByRole("region", { name: "研究进展" })).toContainText("market_data_get");
+  await expect(page.getByRole("region", { name: "研究进展" })).toContainText("读取市场数据");
   expect(posts).toHaveLength(1);
 });
 
@@ -593,7 +593,7 @@ for (const width of [390, 1440]) {
     await expect(fields.nth(1)).toContainText("equity:CN:600000");
     await expect(fields.nth(1)).toContainText("CNY");
     await expect(fields.nth(1)).toContainText("2026-09-14T03:00:00Z");
-    await expect(fields.nth(1)).toContainText("QUOTE_STALE");
+    await expect(fields.nth(1)).toContainText("行情已过时");
     await expect(page.getByRole("heading", { name: "推断", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "事实", exact: true })).toHaveCount(0);
     await expect(page.getByText("，币种与时点不同，不能合并判断。", { exact: true })).toBeVisible();

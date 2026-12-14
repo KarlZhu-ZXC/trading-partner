@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code";
 import { previewValue } from "../lib/note-position-preview";
 import { observedBuyDetails, observedBuyOverlap, type BudgetAccount, type BudgetResult } from "../lib/portfolio-budget";
 import { DescriptionList, Disclosure, Table } from "./ui";
@@ -27,7 +28,7 @@ export function BudgetFundingFacts(props: Props) {
         { label: "账户报告的购买力", value: previewValue(account.buying_power, currency) },
         { label: "已用融资", value: previewValue(account.margin_used, currency) },
         { label: "账户冻结资金", value: previewValue(funds?.cash_on_hold, currency) },
-        { label: "资金所属账户", value: `${account.provider} · ${account.environment} · ${account.account_ref}` },
+        { label: "资金所属账户", value: `${displayCode(account.provider)} · ${displayCode(account.environment, "未知")} · ${account.account_ref}` },
         { label: "账户截至 / 读取时间", value: `${account.account_as_of} / ${account.fetched_at}` },
       ]} />
       {funds && account.provider === "moomoo" && <p>冻结资金和原币资金来自该快照的 Moomoo OpenD 资金报告。</p>}

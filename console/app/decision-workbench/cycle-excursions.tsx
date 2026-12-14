@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { scaleDecimals } from "../lib/decimal-sums";
 import { historicalTime } from "../lib/historical-trade-plan";
@@ -112,7 +113,7 @@ function verifyDividends(result: Result, provider: unknown, readAt: bigint, befo
 
 function rangeText(range: Range, currency: string) {
   return range.exact ? `${range.observed} ${currency}`
-    : `${range.observed} to ${range.upper_bound} ${currency}`;
+    : `${range.observed} 至 ${range.upper_bound} ${currency}`;
 }
 
 function ExcursionGap({ message, evidence, scope }: { message: string; evidence?: GapEvidence; scope: Row }) {
@@ -155,7 +156,7 @@ function ExcursionGap({ message, evidence, scope }: { message: string; evidence?
     {Array.isArray(codes) && codes.length > 0 && <p>账目核对 · {codes.join(" · ")}</p>}
     {activity?.provider_transaction_id && <DescriptionList items={[
       { label: "保存收入活动", value: activity.provider_transaction_id },
-      { label: "记录的活动", value: `${activity.kind} · ${activity.source_type} · ${formatDate(activity.occurred_at)}` },
+      { label: "记录的活动", value: `${displayCode(activity.kind)} · ${displayCode(activity.source_type)} · ${formatDate(activity.occurred_at)}` },
     ]} />}
     {security && <DescriptionList items={[
       { label: "当前待核实的证券流水", value: security.provider_transaction_id },

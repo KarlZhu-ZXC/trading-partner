@@ -167,7 +167,7 @@ export default function OperationsPage() {
 
   return (
     <ConsoleShell active="operations" pageActions={<PageActionMenu ariaLabel="系统页操作" items={[
-      { id: "refresh", label: result.loading ? "刷新中…" : "刷新", description: "重新加载本地运营状态", icon: <RefreshCw aria-hidden="true" className={result.loading ? "spin" : undefined} />, disabled: result.loading, onSelect: () => { result.refresh(); oauthResult.refresh(); } },
+      { id: "refresh", label: result.loading ? "刷新中…" : "刷新", description: "刷新本机运行状态", icon: <RefreshCw aria-hidden="true" className={result.loading ? "spin" : undefined} />, disabled: result.loading, onSelect: () => { result.refresh(); oauthResult.refresh(); } },
     ]} />}>
       <ObservationRefreshStatus />
       <DataBoundary loading={result.loading} error={result.error}>
@@ -195,8 +195,8 @@ export default function OperationsPage() {
         </Card>
         <div className="dashboard-grid">
           <Card className="span-6" kicker="盘后同步" title="盘后同步">
-            <div className="operation-hero"><Badge value={String(sync?.health ?? "—")} /><strong>{String(sync?.run_status ?? "无回执")}</strong><span>{String(sync?.receipt_session_date ?? "—")}</span></div>
-            <dl className="detail-list"><div><dt>账户</dt><dd>{String(sync?.portfolio_status ?? "—")}</dd></div><div><dt>自选列表</dt><dd>{String(sync?.watchlist_status ?? "—")}</dd></div><div><dt>尝试次数</dt><dd>{String(sync?.attempt_count ?? 0)}</dd></div><div><dt>计划时间</dt><dd>{formatDate(sync?.expected_scheduled_for)}</dd></div></dl>
+            <div className="operation-hero"><Badge value={String(sync?.health ?? "—")} /><strong>{displayCode(sync?.run_status, "无回执")}</strong><span>{String(sync?.receipt_session_date ?? "—")}</span></div>
+            <dl className="detail-list"><div><dt>账户</dt><dd>{displayCode(sync?.portfolio_status)}</dd></div><div><dt>自选列表</dt><dd>{displayCode(sync?.watchlist_status)}</dd></div><div><dt>尝试次数</dt><dd>{String(sync?.attempt_count ?? 0)}</dd></div><div><dt>计划时间</dt><dd>{formatDate(sync?.expected_scheduled_for)}</dd></div></dl>
           </Card>
           <Card className="span-3" kicker="Schwab 授权" title="授权健康状态">
             <div className="operation-hero compact"><Badge value={String(oauthHealthState ?? "—")} /><strong>{oauthHealthLabel}</strong><span>重新授权由 {formatDate(oauth?.reauthorization_due_at)}</span></div>
@@ -222,11 +222,11 @@ export default function OperationsPage() {
               )}
             </div>
           </Card>
-          <Card className="span-3" kicker="OUTBOX" title="Telegram 通知">
+          <Card className="span-3" kicker="通知发送队列" title="Telegram 通知">
             <div className="operation-hero compact"><Badge value={notification?.configured === true ? Number(notification.dead_letter) > 0 ? "ATTENTION" : "CONFIGURED" : notification?.configured === false ? "未配置" : "UNKNOWN"} /><strong>{String(notification?.pending ?? "—")} 待处理</strong><span>{String(notification?.delivered ?? "—")} 已交付 · {String(notification?.dead_letter ?? "—")} 投递失败</span></div>
           </Card>
           <Card className="span-12" kicker="投资判断输入" title="观察复核健康状况">
-            <div className="metric-pairs"><MetricTile label="待处理" value={String(observationReviews?.pending ?? "—")} detail={<>最旧 {durationLabel(observationReviews?.oldest_unresolved_age_seconds)}</>} /><MetricTile label="已暂缓" value={String(observationReviews?.deferred ?? "—")} detail="Explicitly postponed" /><MetricTile label="已采纳" value={String(observationReviews?.adopted ?? "—")} detail="Confirmed Decisions" /><MetricTile label="无操作" value={String(observationReviews?.no_action ?? "—")} detail="Confirmed Decisions" /><MetricTile label="精确溯源" value={`${String(observationReviews?.terminal_with_exact_decision ?? "—")} / ${typeof observationReviews?.adopted === "number" && typeof observationReviews?.no_action === "number" ? observationReviews.adopted + observationReviews.no_action : "—"}`} detail={observationReviews?.truncated === true ? "有界读取" : observationReviews?.truncated === false ? "完成本地读取" : "覆盖范围未知"} /></div>
+            <div className="metric-pairs"><MetricTile label="待处理" value={String(observationReviews?.pending ?? "—")} detail={<>最早 {durationLabel(observationReviews?.oldest_unresolved_age_seconds)}</>} /><MetricTile label="已暂缓" value={String(observationReviews?.deferred ?? "—")} detail="Explicitly postponed" /><MetricTile label="已采纳" value={String(observationReviews?.adopted ?? "—")} detail="Confirmed Decisions" /><MetricTile label="无操作" value={String(observationReviews?.no_action ?? "—")} detail="Confirmed Decisions" /><MetricTile label="精确溯源" value={`${String(observationReviews?.terminal_with_exact_decision ?? "—")} / ${typeof observationReviews?.adopted === "number" && typeof observationReviews?.no_action === "number" ? observationReviews.adopted + observationReviews.no_action : "—"}`} detail={observationReviews?.truncated === true ? "有界读取" : observationReviews?.truncated === false ? "完成本地读取" : "覆盖范围未知"} /></div>
           </Card>
           <Card className="span-4" kicker="数据库" title="本地数据">
             <div className="big-number">{formatBytes(maintenance?.database_bytes)}</div><p className="mono muted">{String(maintenance?.database_filename ?? "—")}</p>
@@ -246,9 +246,9 @@ export default function OperationsPage() {
             <code className="command-block">uv run trading-partner-maintenance backup</code>
           </Card>
           <Card className="span-4" kicker="持仓管理" title="保留策略">
-            <div className="retention-list">{retention.map((rule) => <div key={String(rule.area)}><span>{String(rule.area)}</span><strong>{String(rule.policy).replaceAll("_", " ")}</strong><small>{rule.days ? `${String(rule.days)} 天` : "从未自动删除"}</small></div>)}</div>
+            <div className="retention-list">{retention.map((rule) => <div key={String(rule.area)}><span>{displayCode(rule.area)}</span><strong>{displayCode(rule.policy)}</strong><small>{rule.days ? `${String(rule.days)} 天` : "从未自动删除"}</small></div>)}</div>
           </Card>
-          <Card className="span-12" kicker="表格库存" title="已存数据量" action={<Badge value={`${tableCounts.length} TABLES`} />}>
+          <Card className="span-12" kicker="表格库存" title="已存数据量" action={<Badge value={`${tableCounts.length} 张表`} />}>
             <Disclosure title="查看表级行数" variant="compact"><div className="table-inventory">{tableCounts.map((item) => <div key={String(item.table)}><span className="mono">{String(item.table)}</span><strong>{String(item.rows)}</strong></div>)}</div></Disclosure>
           </Card>
           <Card className="span-12" kicker="同步回执" title="盘后同步历史">
@@ -259,18 +259,18 @@ export default function OperationsPage() {
             <div className="table-wrap"><Table><thead><tr><th>通知</th><th>来源</th><th>已创建</th><th>最后一次尝试/已送达</th><th>尝试次数</th><th>错误</th><th>状态</th></tr></thead><tbody>{outboxEntries.map((entry) => <tr key={String(entry.notification_id)}><td><strong>{String(entry.title)}</strong><small className="mono">{String(entry.notification_id)}</small></td><td><strong>{displayCode(String(entry.source_type))}</strong><small className="mono">{String(entry.source_id)}</small></td><td>{formatDate(entry.created_at)}</td><td>{formatDate(entry.delivered_at ?? entry.last_attempt_at)}</td><td>{String(entry.attempt_count ?? 0)}</td><td className="mono">{String(entry.last_error_code ?? "—")}</td><td><Badge value={String(entry.status)} /></td></tr>)}</tbody></Table></div>
           </Card>
           <Card className="span-6" kicker="调度器" title="监控计划及下次到期时间" action={<Badge value={!Array.isArray(monitorDashboard?.items) || maintenance?.monitor_scheduler_loaded == null ? "UNKNOWN" : !maintenance.monitor_scheduler_loaded || monitorSchedules.some(({ item }) => item.schedule_health !== "OK") ? "ATTENTION" : "READY"} />}>
-            <p className="card-note">此显示为定义级别的时间安排健康状况及下次到期时间。launchd 安装仍为明确的本地命令，页面加载不会更改系统配置。</p>
+            <p className="card-note">此处显示各监控的调度状态和下次运行时间。安装 launchd 任务需要手动执行本机命令，打开本页不会更改系统配置。</p>
             <dl className="detail-list"><div><dt>启动配置文件</dt><dd><Badge value={maintenance?.monitor_scheduler_plist_present === true ? "INSTALLED" : maintenance?.monitor_scheduler_plist_present === false ? "MISSING" : "UNKNOWN"} /></dd></div><div><dt>launchd 已加载</dt><dd><Badge value={maintenance?.monitor_scheduler_loaded === true ? "LOADED" : maintenance?.monitor_scheduler_loaded === false ? "未加载" : "UNKNOWN"} /></dd></div><div><dt>最近退出</dt><dd>{String(maintenance?.monitor_scheduler_last_exit_code ?? "—")}</dd></div></dl>
             <div className="operations-detail-list">{!Array.isArray(monitorDashboard?.items) ? <span className="muted">监控状态不可用。</span> : monitorSchedules.length === 0 ? <span className="muted">无活跃监控。</span> : monitorSchedules.map(({ monitor, item }) => <div key={String(monitor.monitor_id)}><div><strong>{String(monitor.name ?? "未命名监控")}</strong><small className="mono">{String(monitor.primary_instrument_id ?? "portfolio")}</small></div><div><Badge value={String(item.schedule_health ?? "UNKNOWN")} /><small>下一页 {formatDate(item.next_due_at)}</small></div></div>)}</div>
             <code className="command-block">uv run trading-partner-monitor-scheduler status</code>
             <code className="command-block">uv run trading-partner-monitor-scheduler install</code>
           </Card>
           <Card className="span-6" kicker="配置就绪" title="组件就绪矩阵" action={<Badge value={String(health?.status ?? "UNKNOWN")} />}>
-            <p className="card-note">配置表示仅配置就绪，只有标记为 live_probe 的检查代表实际可达性。</p>
-            <div className="configuration-matrix">{healthComponents.map(([name, raw]) => { const component = raw as Dict; return <div key={name}><strong>{name.replaceAll("_", " ")}</strong><Badge value={String(component.state ?? "UNKNOWN")} /><span>{String(component.check_kind ?? "configuration")}</span><small>{String(component.detail ?? component.message ?? "—")}</small></div>; })}</div>
+            <p className="card-note">配置就绪仅表示已完成设置。请查看实时探测结果，确认服务是否可用。</p>
+            <div className="configuration-matrix">{healthComponents.map(([name, raw]) => { const component = raw as Dict; return <div key={name}><strong>{displayCode(name)}</strong><Badge value={String(component.state ?? "UNKNOWN")} /><span>{displayCode(component.check_kind, "配置检查")}</span><small>{String(component.detail ?? component.message ?? "—")}</small></div>; })}</div>
           </Card>
           <Card className="span-12" kicker="服务商路由 · 近24小时" title="路由与准入结果">
-            <div className="provider-route-table table-wrap"><Table><thead><tr><th>市场/分类</th><th>最新</th><th>已选</th><th>调用次数</th><th>备用方案</th><th>失败记录</th><th>最新错误</th></tr></thead><tbody>{providerRoutes.length === 0 ? <tr><td colSpan={7}>过去24小时内无持久服务商路由回执。</td></tr> : providerRoutes.map((route) => <tr key={`${String(route.market)}-${String(route.category)}`}><td><strong>{String(route.market)}</strong><small>{String(route.category)}</small></td><td>{formatDate(route.latest_at)}</td><td>{String(route.latest_selected_vendor ?? "—")}</td><td>{String(route.execution_count ?? 0)}</td><td className={Number(route.fallback_count ?? 0) > 0 ? "text-amber" : ""}>{String(route.fallback_count ?? 0)}</td><td className={Number(route.failure_count ?? 0) > 0 ? "text-red" : ""}>{String(route.failure_count ?? 0)}</td><td className="mono">{String(route.latest_error_code ?? "—")}</td></tr>)}</tbody></Table></div>
+            <div className="provider-route-table table-wrap"><Table><thead><tr><th>市场/分类</th><th>最新</th><th>已选</th><th>调用次数</th><th>备用方案</th><th>失败记录</th><th>最新错误</th></tr></thead><tbody>{providerRoutes.length === 0 ? <tr><td colSpan={7}>过去24小时内无持久服务商路由回执。</td></tr> : providerRoutes.map((route) => <tr key={`${displayCode(route.market)}-${displayCode(route.category)}`}><td><strong>{displayCode(route.market)}</strong><small>{displayCode(route.category)}</small></td><td>{formatDate(route.latest_at)}</td><td>{String(route.latest_selected_vendor ?? "—")}</td><td>{String(route.execution_count ?? 0)}</td><td className={Number(route.fallback_count ?? 0) > 0 ? "text-amber" : ""}>{String(route.fallback_count ?? 0)}</td><td className={Number(route.failure_count ?? 0) > 0 ? "text-red" : ""}>{String(route.failure_count ?? 0)}</td><td className="mono">{String(route.latest_error_code ?? "—")}</td></tr>)}</tbody></Table></div>
             {quality?.provider_route_window_truncated === true && <p className="card-note text-amber">持久读取限制已达到，此视图并非完整历史记录。</p>}
           </Card>
         </div>

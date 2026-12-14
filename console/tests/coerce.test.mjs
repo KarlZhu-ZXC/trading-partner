@@ -38,7 +38,8 @@ test("Agent dates preserve unavailable and invalid values and use viewer timezon
   for (const input of [null, undefined, ""]) assert.equal(displayDate(input), "—");
   assert.equal(displayDate("invalid source date"), "invalid source date");
   const value = "2026-09-16T00:10:00Z";
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
     month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
   }).format(new Date(value));
   assert.equal(displayDate(value), parts);

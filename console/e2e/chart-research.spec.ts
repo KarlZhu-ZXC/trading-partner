@@ -82,11 +82,11 @@ test("chart confirmation cutoff and explicit handoff preserve source metadata wi
   await page.getByRole("button", { name: "读取行情", exact: true }).click();
   await expect(page.getByRole("img", { name: /交互价格图/ })).toBeVisible();
   const inspector = page.getByRole("combobox", { name: /检查图表结构/ });
-  await expect(inspector.getByRole("option", { name: /equal_high/ })).toHaveCount(1);
+  await expect(inspector.getByRole("option", { name: /等高点/ })).toHaveCount(1);
   const cutoff = scene().bars[220].timestamp.slice(0, 16);
   await page.getByRole("button", { name: "回看", exact: true }).click();
   await page.getByLabel("历史截止时间 (UTC)").fill(cutoff);
-  await expect(inspector.getByRole("option", { name: /equal_high/ })).toHaveCount(0);
+  await expect(inspector.getByRole("option", { name: /等高点/ })).toHaveCount(0);
   await inspector.selectOption("event-0");
   await expect(page.getByText(`发生 ${scene().bars[210].timestamp} · 确认 ${scene().bars[210].timestamp}`)).toBeVisible();
   await expect(page.getByText(/算法 tp_technical_v3 · SMC tp_smc_v1/)).toBeVisible();
@@ -221,7 +221,7 @@ test("long weekly chart exposes SMC limitations and source warnings with ATR200 
   await expect(notes.getByText(/首尾两周可能不完整/)).toBeVisible();
   await expect(notes.getByText(/交易所交易时段之外/)).toBeVisible();
   await expect(notes.getByText("Only part of the requested history is available.")).toBeVisible();
-  await expect(page.getByText("split and dividend adjusted daily close", { exact: true })).toBeVisible();
+  await expect(page.getByText("拆股及分红复权日收盘价", { exact: true })).toBeVisible();
   expect(api.chartReads[0]).toMatchObject({ interval: "1w" });
   expect(api.writes).toEqual([]);
   await page.getByRole("textbox", { name: /标的代码/ }).fill("equity:US:OTHER");

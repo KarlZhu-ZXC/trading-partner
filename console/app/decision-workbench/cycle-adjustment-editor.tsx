@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { asObject as asDict, textStringified as text, numberOrZero as number } from "../lib/coerce";
 
 import { Button, Input, Textarea } from "../components/ui/controls";
@@ -129,7 +130,7 @@ export function CycleAdjustmentEditor({
     const activity = activityById.get(activityId);
     if (!activity) return { title: shortId(activityId), detail: "持久活动参考" };
     return {
-      title: `${text(activity.side, text(activity.kind, "ACTIVITY")).toUpperCase()} · ${text(activity.quantity)} @ ${text(activity.price)} ${text(activity.currency, "")}`,
+      title: `${displayCode(activity.side ?? activity.kind, "交易活动")} · ${text(activity.quantity)} @ ${text(activity.price)} ${text(activity.currency, "")}`,
       detail: `${shortId(activity.instrument_id)} · ${formatDate(activity.occurred_at)} · ${accountLabel(activity)}`,
     };
   }
@@ -253,11 +254,11 @@ export function CycleAdjustmentEditor({
     className="cycle-adjustment-disclosure"
     title="周期调整"
     description="拆分一个周期，合并相似周期，或重新连接完全相同的活动。预览是强制性的。"
-    meta={preview ? <Badge value="PREVIEW READY" tone="good" /> : <Badge value="APPEND ONLY" tone="neutral" />}
+    meta={preview ? <Badge value="PREVIEW READY" tone="good" /> : <Badge value="APPEND_ONLY" tone="neutral" />}
   >
     <div className="cycle-adjustment-editor">
       <div className="cycle-adjustment-operations" role="tablist" aria-label="交易周期调整操作">
-        {(["SPLIT", "MERGE", "RELINK"] as Operation[]).map((item) => <Button variant={operation === item ? "primary" : "secondary"} type="button" role="tab" aria-selected={operation === item} className={operation === item ? "selected" : ""} key={item} onClick={() => changeOperation(item)}>{item.charAt(0) + item.slice(1).toLowerCase()}</Button>)}
+        {(["SPLIT", "MERGE", "RELINK"] as Operation[]).map((item) => <Button variant={operation === item ? "primary" : "secondary"} type="button" role="tab" aria-selected={operation === item} className={operation === item ? "selected" : ""} key={item} onClick={() => changeOperation(item)}>{displayCode(item)}</Button>)}
       </div>
 
       <section className="cycle-adjustment-step">
@@ -266,13 +267,13 @@ export function CycleAdjustmentEditor({
       </section>
 
       {operation === "SPLIT" && rootCycleId ? <section className="cycle-adjustment-step">
-        <header><span>2</span><div><strong>将每项活动进行分区</strong><small>请同时命名两个目的地，然后分配每笔成交。未分配的活动将阻止预览。</small></div><div className="cycle-adjustment-counts"><Badge value={`${groupA.length} ${splitNames.A}`} /><Badge value={`${groupB.length} ${splitNames.B}`} /><Badge value={`${unassigned.length} UNASSIGNED`} tone={unassigned.length ? "warn" : "good"} /></div></header>
+        <header><span>2</span><div><strong>将每项活动进行分区</strong><small>请同时命名两个目的地，然后分配每笔成交。未分配的活动将阻止预览。</small></div><div className="cycle-adjustment-counts"><Badge value={`${groupA.length} ${splitNames.A}`} /><Badge value={`${groupB.length} ${splitNames.B}`} /><Badge value={`${unassigned.length} 笔未分配`} tone={unassigned.length ? "warn" : "good"} /></div></header>
         <div className="cycle-split-destinations"><label><span>A组目标地点</span><Input value={splitNames.A} onChange={(event) => { setSplitNames((current) => ({ ...current, A: event.target.value })); invalidatePreview(); }} /></label><label><span>B组目标地点</span><Input value={splitNames.B} onChange={(event) => { setSplitNames((current) => ({ ...current, B: event.target.value })); invalidatePreview(); }} /></label><ActionGroup className="page-actions"><Button type="button" onClick={assignChronologicalHalves}>按时间顺序拆分</Button><Button type="button" onClick={() => { setSplitAssignments({}); invalidatePreview(); }}>重置分配</Button></ActionGroup></div>
         <div className="cycle-activity-assignment-list">{sourceActivityIds.map((activityId) => { const presentation = activityPresentation(activityId); const assignment = splitAssignments[activityId]; return <article key={activityId}><div><strong>{presentation.title}</strong><small>{presentation.detail}</small></div><div className="cycle-assignment-buttons" role="group" aria-label={`分配 ${presentation.title}`}><Button variant={assignment === "A" ? "primary" : "secondary"} aria-pressed={assignment === "A"} type="button" className={assignment === "A" ? "selected" : ""} onClick={() => { setSplitAssignments((current) => ({ ...current, [activityId]: "A" })); invalidatePreview(); }}>{splitNames.A || "A组"}</Button><Button variant={assignment === "B" ? "primary" : "secondary"} aria-pressed={assignment === "B"} type="button" className={assignment === "B" ? "selected" : ""} onClick={() => { setSplitAssignments((current) => ({ ...current, [activityId]: "B" })); invalidatePreview(); }}>{splitNames.B || "B组"}</Button></div></article>; })}</div>
       </section> : null}
 
       {operation === "RELINK" && selectedCycleIds.length > 0 ? <section className="cycle-adjustment-step">
-        <header><span>2</span><div><strong>选择要移动的活动</strong><small>仅选定来源交易周期中的精确活动符合资格。</small></div></header>
+        <header><span>2</span><div><strong>选择要移动的活动</strong><small>仅选定来源交易周期中的交易流水编号符合资格。</small></div></header>
         <div className="cycle-activity-checklist">{sourceActivityIds.map((activityId) => { const presentation = activityPresentation(activityId); const checked = relinkActivityIds.includes(activityId); return <label key={activityId}><Input type="checkbox" checked={checked} onChange={() => { setRelinkActivityIds((current) => checked ? current.filter((item) => item !== activityId) : [...current, activityId]); invalidatePreview(); }} /><span><strong>{presentation.title}</strong><small>{presentation.detail}</small></span></label>; })}</div>
         <MultiSelectAutosuggest label="目标周期" placeholder="搜索目标交易周期" options={targetOptions} value={targetCycleId ? [targetCycleId] : []} onChange={(values) => { setTargetCycleId(values.at(-1) ?? ""); invalidatePreview(); }} maxSuggestions={8} closeOnSelect />
       </section> : null}
@@ -280,12 +281,12 @@ export function CycleAdjustmentEditor({
       <section className="cycle-adjustment-step cycle-adjustment-review">
         <header><span>{operation === "MERGE" ? "2" : "3"}</span><div><strong>复核与预览</strong><small>算法预测仍被保留。应用会附加一个不可变的手动修订。</small></div></header>
         <label className="cycle-adjustment-note"><span>修订说明</span><Textarea rows={3} value={note} onChange={(event) => { setNote(event.target.value); invalidatePreview(); }} placeholder="为何需要此项结构修正？" /></label>
-        {preview ? <div className="cycle-adjustment-preview"><header><strong>建议生效预测</strong><Badge value={`${previewImpacts.length} IMPACT${previewImpacts.length === 1 ? "" : "S"}`} /></header>{previewImpacts.map((impact, index) => { const resultIds = listOf<string>(impact, "result_cycle_ids"); const effectiveCycles = listOf<Dict>(asDict(preview.effective_projection), "cycles").filter((cycle) => resultIds.includes(text(cycle.cycle_id, ""))); return <div key={`${text(impact.operation)}-${index}`}><span>{text(impact.operation)} · {text(impact.before_activity_count, "0")} → {text(impact.after_activity_count, "0")} 活动</span><small>来源： {listOf<string>(impact, "source_cycle_ids").map(shortId).join(", ")} · 结果： {resultIds.map(shortId).join(", ")}</small>{effectiveCycles.map((cycle, cycleIndex) => <article key={text(cycle.cycle_id)}><strong>{operation === "SPLIT" ? (cycleIndex === 0 ? splitNames.A : splitNames.B) : shortId(cycle.cycle_id)}</strong><span>{formatDate(cycle.opened_at)} → {cycle.closed_at ? formatDate(cycle.closed_at) : "打开"} · {listOf<string>(cycle, "activity_ids").length} 活动</span><small>{listOf<string>(cycle, "activity_ids").map((activityId) => activityPresentation(activityId).title).join(" · ")}</small><em>盈亏和数量在此次结构修订后需重新确定性计算。</em></article>)}<small>{listOf<string>(impact, "warning_codes").join(" · ") || "无额外警告代码。"}</small></div>; })}</div> : null}
+        {preview ? <div className="cycle-adjustment-preview"><header><strong>建议生效预测</strong><Badge value={`${previewImpacts.length} 项影响`} /></header>{previewImpacts.map((impact, index) => { const resultIds = listOf<string>(impact, "result_cycle_ids"); const effectiveCycles = listOf<Dict>(asDict(preview.effective_projection), "cycles").filter((cycle) => resultIds.includes(text(cycle.cycle_id, ""))); return <div key={`${displayCode(impact.operation)}-${index}`}><span>{displayCode(impact.operation)} · {text(impact.before_activity_count, "0")} → {text(impact.after_activity_count, "0")} 活动</span><small>来源： {listOf<string>(impact, "source_cycle_ids").map(shortId).join(", ")} · 结果： {resultIds.map(shortId).join(", ")}</small>{effectiveCycles.map((cycle, cycleIndex) => <article key={text(cycle.cycle_id)}><strong>{operation === "SPLIT" ? (cycleIndex === 0 ? splitNames.A : splitNames.B) : shortId(cycle.cycle_id)}</strong><span>{formatDate(cycle.opened_at)} → {cycle.closed_at ? formatDate(cycle.closed_at) : "打开"} · {listOf<string>(cycle, "activity_ids").length} 活动</span><small>{listOf<string>(cycle, "activity_ids").map((activityId) => activityPresentation(activityId).title).join(" · ")}</small><em>盈亏和数量在此次结构修订后需重新确定性计算。</em></article>)}<small>{listOf<string>(impact, "warning_codes").join(" · ") || "无额外警告代码。"}</small></div>; })}</div> : null}
         <ErrorNote>{error}</ErrorNote>
         {unconfirmed && <div role="alert" aria-label="应用未确认的结果">
           <strong>应用未确认的结果</strong>
           <p>原始应用结果尚未确认。它可能已被记录。您当前的草稿已保留，在预览其他更正之前，需先解决此原始请求。</p>
-          <p>{unconfirmed.request.body.operation} · {shortId(unconfirmed.request.body.root_cycle_id)} · 预期版本 {unconfirmed.request.body.expected_version}</p>
+          <p>{displayCode(unconfirmed.request.body.operation)} · {shortId(unconfirmed.request.body.root_cycle_id)} · 预期版本 {unconfirmed.request.body.expected_version}</p>
           <p>原修订说明： {unconfirmed.request.body.note ?? "无笔记"}</p>
           <p>原始请求键： <code>{unconfirmed.request.body.idempotency_key}</code></p>
           {unconfirmed.request.scope !== scopeSignature

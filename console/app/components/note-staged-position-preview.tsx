@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useId, useRef, useState } from "react";
 import { postApi } from "../lib/api";
 import { useNoteDraftGuard } from "../lib/note-draft-guard";
@@ -91,7 +92,7 @@ function Editor({ revision, instrumentId, onSummaryChange, onDirtyChange }: Prop
             { label: "原始截至 / 读取时间", value: `${account.account_as_of} / ${account.fetched_at}` },
             { label: "原始净资产 / 市值", value: `${previewValue(account.net_assets)} / ${previewValue(account.market_value)}` },
             { label: "原始股数 / 现金 / 可卖量", value: `${previewValue(account.quantity)} / ${previewValue(account.cash)} / ${previewValue(account.sellable_quantity)}` },
-            { label: "原始持仓覆盖", value: account.positions_coverage },
+            { label: "原始持仓覆盖", value: displayCode(account.positions_coverage) },
           ]} />}
           {stages.map((stage, index) => <section key={index} aria-label={`阶段 ${index + 1} 输入`}>
             <h4>阶段 {index + 1}</h4><div className={styles.fields}>
@@ -117,9 +118,9 @@ function Editor({ revision, instrumentId, onSummaryChange, onDirtyChange }: Prop
       {invalid && <p role="status">分阶段输入尚未完成测算；请重新测算或明确省略，再附到结论。</p>}
       {omitted && <p role="status">摘要将省略本次分阶段假设，输入仍在本页保留。</p>}
       {result && <section aria-label="分阶段测算结果">
-        <p>整体状态：{result.status}；原始快照保持不变，下方均是假设阶段状态。</p>
+        <p>整体状态：{displayCode(result.status)}；原始快照保持不变，下方均是假设阶段状态。</p>
         {result.stages.map(stage => <section key={stage.index} aria-label={`阶段 ${stage.index} 结果`}>
-          <h4>阶段 {stage.index} · {stage.status}</h4><p>用户条件：{stage.inputs.condition || "未填写"}；假设价：{stage.inputs.price}；目标：{stage.inputs.target_percent}%；压力价：{stage.inputs.stress_price ?? "未填写"}</p>
+          <h4>阶段 {stage.index} · {displayCode(stage.status)}</h4><p>用户条件：{stage.inputs.condition || "未填写"}；假设价：{stage.inputs.price}；目标：{stage.inputs.target_percent}%；压力价：{stage.inputs.stress_price ?? "未填写"}</p>
           <p>本阶段重估净资产：{previewValue(stage.revalued_nav)} {result.account.currency}</p>
           <div className={styles.comparison} role="region" aria-label={`阶段 ${stage.index} 前后对比`} tabIndex={0}><Table><thead><tr><th scope="col">项目</th><th scope="col">阶段前</th><th scope="col">阶段后</th></tr></thead><tbody>{stagedRows(stage, result.account.currency).map(([label, before, after]) => <tr key={label}><th scope="row">{label}</th><td>{before}</td><td>{after}</td></tr>)}</tbody></Table></div>
           <DescriptionList columns={2} items={[

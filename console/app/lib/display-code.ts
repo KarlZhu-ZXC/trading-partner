@@ -63,7 +63,7 @@ const labels: Readonly<Record<string, string>> = {
   SUPPORTS: "支持", CONTRADICTS: "反驳", NEUTRAL: "中性", UNCERTAIN: "不确定",
   CONSISTENT: "一致", INCONSISTENT: "不一致", CONFLICT: "冲突", INSUFFICIENT_EVIDENCE: "证据不足",
   TECHNICAL: "技术面", FUNDAMENTAL: "基本面", SENTIMENT: "市场情绪", FACT_COMPARISON: "事实对比",
-  SOURCE_UNAVAILABLE: "来源不可用", SOURCE_DISAGREEMENT: "来源不一致", PRICE_UNAVAILABLE: "缺少价格",
+  UPSTREAM_UNAVAILABLE: "上游数据源暂不可用", SOURCE_UNAVAILABLE: "来源不可用", SOURCE_DISAGREEMENT: "来源不一致", PRICE_UNAVAILABLE: "缺少价格",
   ALL: "全部", ANY: "任一", NONE: "无", DEFAULT: "默认", CUSTOM: "自定义", GLOBAL: "全局",
   USER: "用户", USER_DEFINED: "用户自定义", USER_CONFIRMED: "用户已确认", MANUAL: "手动",
   AUTO: "自动", SYSTEM: "系统", SUMMARY_ONLY: "仅摘要", EXACT_TIMESTAMP: "精确时间",
@@ -71,11 +71,114 @@ const labels: Readonly<Record<string, string>> = {
   CURRENT: "当前", FUTURE: "未来", HISTORICAL: "历史", PRIMARY: "主要", SECONDARY: "次要",
   US: "美股", A_SHARE: "A 股", KR: "韩股", HK: "港股", US_POST_MARKET: "美股盘后",
   KR_POST_MARKET: "韩股盘后", A_SHARE_POST_MARKET: "A 股盘后", EXCLUDES_FEES: "未计费用",
+  TRUE: "是", FALSE: "否", VALID: "有效", INVALID: "无效", SUPERSEDED: "已被替代",
+  MANUAL_ENTRY: "手工录入", SCHWAB: "嘉信理财", MOOMOO: "Moomoo", CNINFO: "巨潮资讯",
+  YFINANCE: "雅虎财经", OPEND: "OpenD", ETF: "ETF", CALL: "看涨期权", PUT: "看跌期权",
+  CASH_RECEIPT: "现金入账", SPLIT_AND_DIVIDEND_ADJUSTED: "拆股及分红复权",
+  SPLIT_AND_DIVIDEND_ADJUSTED_DAILY_CLOSE: "拆股及分红复权日收盘价",
+  OPEND_FORWARD_ADJUSTED_DAILY_CLOSE: "OpenD 前复权日收盘价", OPEND_FORWARD_ADJUSTED: "OpenD 前复权",
+  UNADJUSTED_FRONT_MONTH_CONTINUOUS_FUTURES_CLOSE: "近月期货连续合约日收盘价（未复权）",
+  UNADJUSTED: "未复权", FORWARD_ADJUSTED: "前复权", BACKWARD_ADJUSTED: "后复权",
+  UPTREND: "上涨趋势", DOWNTREND: "下跌趋势", MIXED: "趋势分化", INSUFFICIENT_DATA: "数据不足",
+  BULLISH: "看涨", BEARISH: "看跌", OBSERVED: "已观测", INVALIDATED: "已失效", SWEPT: "流动性已被扫过",
+  REVISE: "修订", CANCEL: "取消", LINK_OUTCOME: "关联结果", REFERENCE: "参考", ON_DEMAND: "按需",
+  SAVED_DISCUSSION: "已保存的讨论", NOTE_REVISION: "笔记修订", QUOTED_AUTHOR: "被引用的作者",
+  NAMED_PERSON: "提及的人物", EXTERNAL_FACT: "外部事实", HARD: "硬性约束", LONG_TERM: "长期",
+  DECISION_REVIEW_DUE: "决策到期复核", OBSERVATION_REVIEW_DUE: "笔记到期复核", APPLIED: "已应用",
+  NO_PRETRADE_PLAN: "缺少事前交易计划快照", NO_ELIGIBLE_PREPERIOD_SNAPSHOT: "缺少符合条件的期初快照",
+  ACTIVE_TRADE: "主动交易", EXTERNAL: "外部", COMPANY: "公司", ORDER: "订单", SUBMITTED: "已提交",
+  RECORD_INVALIDATION: "记录失效条件", SOURCE_READ_FAILED: "读取来源失败", APPEND_ONLY: "仅可追加",
+  SUBJECT_SCOPE: "研究范围", OTHER_VERSION: "其他版本", EXACT: "完全匹配", PLAN: "计划",
+  SCALE: "仓位规模", THESIS_STATE: "投资判断状态", OBSERVATIONS: "观察记录", MONITORS: "监控",
+  AGENDA: "事件日历", IMPACT_LINKS: "影响关联", DECISIONS: "决策", ANNOTATIONS: "批注",
+  ACTIVITIES: "活动", REVIEWS: "复核", THESIS_ACTIVATION: "启用投资判断", CONFIDENCE_INCREASE: "上调确信度",
+  INVALIDATION_RELAXATION: "放宽失效条件", POSITION_INTENT: "持仓意向", CONTRARY_EVIDENCE: "反向证据",
+  POSITION_THESIS_CONFLICT: "持仓与投资判断冲突", STALE_REVIEW: "复核已过期",
+  CONFIDENCE_WITHOUT_EVIDENCE: "缺少支持确信度的证据", QUOTE: "行情", QUOTE_STALE: "行情已过时",
+  MODEL_BUDGET: "模型调用限额", IDLE: "空闲", OUTBOX: "待发送队列", STALE_FACTS: "事实数据已过期",
+  PAPER: "模拟盘", FUTU: "富途", RELINK: "重新关联", INDEX: "指数", SHORT_TERM: "短期",
+  ENTRY: "入场", ENTRY_PRICE: "入场价", REVIEW_EVENT: "复核事件", INVALIDATION_MANUAL: "手动检查失效条件",
+  "PRICE.CLOSE": "收盘价", "EVENT.EARNINGS": "财报发布", REVISIONS: "修订记录", SOURCES: "来源",
+  IMPACTS: "证据影响", QUESTIONS: "研究问题", ANSWERED: "已回答", ORDER_SUBMITTED: "订单已提交",
+  STRICT_REVIEW: "严格复核", REVIEW_THESIS_IMPACT: "复核对投资判断的影响", EXACT_PLAN: "对应版本的交易计划",
+  EVIDENCE_ASSESSMENT: "证据评估", EVIDENCE_IMPACT: "证据影响", THESIS_REVISION: "投资判断修订",
+  TRADE_RETRO: "交易复盘", OPEN_QUESTION: "研究问题", SOFT: "提醒", STATEMENT: "判断陈述",
+  RATIONALE: "理由", RATING: "评级", TITLE: "标题", ROLE: "角色", STATUS: "状态", CONFIDENCE: "确信度",
+  BASIS: "依据", SEVERITY: "严重程度", INVALIDATION_CHECK_NOTE: "失效条件检查说明",
+  THESIS_HINT: "判断提示", SELECTION_REASON: "选择理由", PROPOSAL: "提案", ACCEPT: "接受", DEFER: "暂缓",
+  REJECT: "拒绝", WITHDRAW: "撤回", UPDATE: "更新", RESOLVE: "标记为已解决", CHANGED: "已变更",
+  CALCULATED: "已计算", NOTES_UNAVAILABLE: "笔记不可用", LAST: "最新价", NOT_CHECKED: "尚未核查",
+  HIT: "缓存命中", MISS: "未命中缓存", SUPPORT: "支撑位", RESISTANCE: "阻力位", RANGE_BOUND: "区间震荡",
+  IMPLICIT: "隐含", IMPACT_CONFIRMED_AFTER_CUTOFF: "影响关联在截止时间后才确认",
+  NO_MATCHING_SCORECARD: "没有与当前版本匹配的评分卡", MARKET_DATA_GET: "读取市场数据",
+  RESEARCH_MEMORY_APPEND: "追加研究记录", EXECUTION: "执行", SUBMIT: "提交", STATE: "当前状态",
+  OPEN_CYCLE: "尚未平仓的交易周期", FIFO: "先进先出", LIFO: "后进先出", AVERAGE_COST: "平均成本",
+  UP: "上涨", DOWN: "下跌", ADJUSTED: "已复权", RELATIVE_STRENGTH: "相对强弱",
+  CONFIRMED_VIEWS: "已确认观点", TODAY: "今日复核", CONFIRMED_VIEWS_SOURCE_UNAVAILABLE: "无法读取已确认观点",
+  INTERPRET: "解读", ESCALATED_REVIEW: "深入复核", UNATTRIBUTED: "归属不明", OWNER: "本人", DID_NOT_OCCUR: "未发生",
+  QUESTION_STATE_HISTORY_UNAVAILABLE: "缺少研究问题的历史状态", MONITOR_READ_FAILED: "监控记录读取失败",
+  RESEARCH_SUBJECTS: "研究标的", BEHAVIOR_REVIEWS: "行为复盘", ACTIVITY_ANNOTATIONS: "交易标注",
+  BOUND: "已绑定", REPLACES_REVISION_NO: "被替代的版本号", PARENT_THESIS_ID: "上级判断编号",
+  CONFIDENCE_BAND: "确信度", THESIS_ROLE: "判断角色", THESIS_STATUS: "判断状态", COMPETITOR: "竞争性判断",
+  SUB: "子判断", COUNTER: "反向判断", SPECULATIVE_BUY: "试探性买入", AVOID: "回避",
+  NET_CYCLE_RETURN_ON_PEAK_COST: "周期净盈亏与最高持仓成本之比", NET_PNL_OVER_MAXIMUM_DEPLOYED_CAPITAL: "净盈亏与最大投入资金之比",
+  MANUAL_OVERRIDE: "人工调整", CYCLE: "交易周期", SWING: "波段", JOURNAL_RECEIPT: "日志回执",
+  PREPARE_TO_BUY: "准备买入", BUY_SMALL: "小仓位买入", BUY_AGGRESSIVELY: "积极买入", PAUSE_BUYING: "暂停买入",
+  INVALIDATE: "判断失效", JUDGMENT_CHANGED: "综合判断已变更", JUDGMENT_UNAVAILABLE: "综合判断不可用",
+  RISK_OVERALL_AT_LEAST: "整体风险等级达到或高于阈值", CONFIGURATION: "配置检查", LIVE_PROBE: "实时探测",
+  MARKET: "市价单", LIMIT: "限价单", ORDER_FILLED: "订单已成交", ORDER_CANCELLED: "订单已撤销",
+  CAPTURE: "采集", ASSUMPTIONS: "假设", INVALIDATIONS: "失效条件", EXTERNAL_AGENT: "外部助手",
+  COVERAGE_INCOMPLETE: "记录覆盖不完整", AMBIGUOUS_PRETRADE_PLAN: "成交前有多份计划", PLAN_NOT_ACTIVE: "成交时计划未生效",
+  NO_PRETRADE_PLAN_SNAPSHOT: "缺少事前交易计划快照", MISSING_INVALIDATION: "缺少失效条件", ACTION_RECORD_MISMATCH: "成交与事前决策不匹配",
+  ROUND_TRIP: "期内双向交易", SAME_DAY_REENTRY: "当日再入场", THEME: "主题", CATALYST: "催化事件", PORTFOLIO_CONCERN: "组合关注事项",
+  STRENGTHENED: "判断增强", WEAKENED: "判断减弱", BEAR: "看空判断",
 };
+
+// A trading cycle stays open while shares remain. A review item has a different lifecycle.
+export function cycleStatusLabel(status: unknown): string {
+  switch (String(status).toUpperCase()) {
+    case "OPEN": return "尚未平仓";
+    case "CLOSED": return "已平仓";
+    case "UNRESOLVED": return "待核对";
+    default: return displayCode(status, "未知");
+  }
+}
+
+export function planPhaseLabel(phase: unknown): string {
+  switch (phase) {
+    case "SCALE": return "调整仓位";
+    case "EXIT": return "离场";
+    case "INVALIDATION": return "判断失效";
+    case "REVIEW": return "复核";
+    default: return displayCode(phase);
+  }
+}
+
+// Personal names may coincide with unrelated status or trading codes.
+export function sourceAuthorLabel(author: string | null): string {
+  if (!author) return "不可用";
+  return ["USER", "QUOTED_AUTHOR", "NAMED_PERSON", "UNATTRIBUTED", "UNKNOWN"].includes(author)
+    ? displayCode(author) : author;
+}
+
+const structures: Readonly<Record<string, string>> = {
+  internal: "内部结构", swing: "波段", hh: "高点抬高", hl: "低点抬高", ll: "低点下移", lh: "高点下移",
+  bos: "结构突破", choch: "结构转变", bullish: "看涨", bearish: "看跌",
+  order_block: "订单块", fair_value_gap: "公允价值缺口", breaker_block: "反转订单块",
+  premium: "溢价区", discount: "折价区", equilibrium: "均衡区",
+  equal_high: "等高点", equal_low: "等低点", wick_reclaim: "影线刺穿后收回",
+  close_break: "收盘突破", break_retest: "突破回测",
+};
+
+// Structure names concatenate scope, pattern and optional direction or event.
+export function displayChartStructure(kind: string): string {
+  const parts = kind.split(" ").map(token => structures[token.toLowerCase()]);
+  return parts.every(part => typeof part === "string") ? parts.join(" · ") : kind;
+}
 
 export function displayCode(value: unknown, fallback = "—"): string {
   if (value == null || value === "") return fallback;
   const original = String(value);
-  const code = original.toUpperCase();
+  const code = original.toUpperCase().replaceAll(" ", "_");
   return Object.hasOwn(labels, code) ? labels[code] : original;
 }

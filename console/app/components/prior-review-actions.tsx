@@ -52,7 +52,7 @@ function LessonAction({ item, cutoff, target, draft, locked, onAppend }: { item:
   const follow = item.latest_follow_up, deadline = item.latest_deadline;
   return <article><strong>{displayCode(item.action)}</strong>
     <p>业主复核期操作 · {formatDate(item.reviewed_at)}</p>
-    {(follow || deadline) && <p>{follow && `最新跟进情况： ${follow.status.toLowerCase()}`}{follow && deadline && " · "}
+    {(follow || deadline) && <p>{follow && `最新跟进情况：${displayCode(follow.status)}`}{follow && deadline && " · "}
       {deadline && (deadline.due_on ? `到期 ${deadline.due_on} (UTC)` : "已清除到期日")}</p>}
     <Disclosure title="原始复核及示例" variant="compact">
       <p>{reference} · {formatDate(item.period_start)} → {formatDate(item.period_end)}</p>

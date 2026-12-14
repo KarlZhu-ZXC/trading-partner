@@ -10,14 +10,23 @@ const INSURANCE_METHOD = "insurance_common_book_price_to_book_v1";
 const INSURANCE_EX_AOCI_METHOD = "insurance_common_book_excluding_aoci_price_to_book_v1";
 const REIT_METHOD = "reit_reported_diluted_ffo_multiple_v1";
 const METHODS = {
-  eps: { code: "normalized_diluted_eps_pe_v1", title: "归一化每股收益 × 市盈率", model: "operating_company", modelLabel: "运营公司", purpose: null, sourceLabel: "获取 SEC 年度每股收益" },
-  dcf: { code: DCF_METHOD, title: "五年折现股权现金流", model: "operating_company", modelLabel: "运营公司", purpose: null, sourceLabel: "获取 SEC 年度每股收益" },
-  bank: { code: BANK_METHOD, title: "银行通用账簿 × 市净率", model: "bank", modelLabel: "银行", purpose: "bank_book", sourceLabel: "获取 SEC 通用持股簿" },
-  insurance: { code: INSURANCE_METHOD, title: "保险通用账簿 × P/B", model: "insurance", modelLabel: "保险", purpose: "insurance_book", sourceLabel: "获取 SEC 通用持股簿" },
-  insurance_ex_aoci: { code: INSURANCE_EX_AOCI_METHOD, title: "排除 AOCI 的保险通用账簿 × P/B", model: "insurance", modelLabel: "保险", purpose: "insurance_book", sourceLabel: "获取 SEC 通用持股簿" },
-  reit: { code: REIT_METHOD, title: "REIT 每股 FFO × 市价与 FFO 比率", model: "reit", modelLabel: "REIT", purpose: "reit_ffo", sourceLabel: "获取 SEC 年度 FFO" },
+  eps: { code: "normalized_diluted_eps_pe_v1", title: "正常化稀释每股收益 × 市盈率", model: "operating_company", modelLabel: "运营公司", purpose: null, sourceLabel: "获取 SEC 年度每股收益" },
+  dcf: { code: DCF_METHOD, title: "五年期股权现金流折现", model: "operating_company", modelLabel: "运营公司", purpose: null, sourceLabel: "获取 SEC 年度每股收益" },
+  bank: { code: BANK_METHOD, title: "银行每股净资产 × 市净率", model: "bank", modelLabel: "银行", purpose: "bank_book", sourceLabel: "获取 SEC 披露的普通股权益" },
+  insurance: { code: INSURANCE_METHOD, title: "保险每股净资产 × 市净率", model: "insurance", modelLabel: "保险", purpose: "insurance_book", sourceLabel: "获取 SEC 披露的普通股权益" },
+  insurance_ex_aoci: { code: INSURANCE_EX_AOCI_METHOD, title: "保险每股净资产（剔除 AOCI）× 市净率", model: "insurance", modelLabel: "保险", purpose: "insurance_book", sourceLabel: "获取 SEC 披露的普通股权益" },
+  reit: { code: REIT_METHOD, title: "REIT 每股 FFO × P/FFO 倍数", model: "reit", modelLabel: "REIT", purpose: "reit_ffo", sourceLabel: "获取 SEC 年度 FFO" },
 } as const;
 type Method = keyof typeof METHODS;
+const valuationBases = new Map([
+  ["USD per diluted share; as-reported annual EPS basis", "美元 / 股，按年报披露的稀释每股收益计算"],
+  ["USD per fiscal year-end common share; reported common book", "美元 / 股，按财年末普通股股数及披露的普通股净资产计算"],
+  ["USD per fiscal year-end common share; common book excluding all reported AOCI", "美元 / 股，按财年末普通股股数计算，已剔除全部累计其他综合收益（AOCI）"],
+  ["USD per fiscal year-end common share; constant share-count scenario", "美元 / 股，假设股数维持财年末普通股股数不变"],
+  ["USD per diluted common share; issuer-reported annual FFO", "美元 / 股，按发行人披露的年度 FFO 和稀释后普通股股数计算"],
+  ["USD per diluted common share and operating unit · issuer-reported annual FFO", "美元 / 股或单位，按发行人披露的年度 FFO 和稀释后普通股及经营单位数计算"],
+]);
+const methodTitle = (code: string) => Object.values(METHODS).find(method => method.code === code)?.title ?? code;
 const supportedMethod = (code: string) => Object.values(METHODS).some(method => method.code === code);
 type FfoSource = {
   ffo_per_diluted_common_share: string;
@@ -66,7 +75,7 @@ type Snapshot = { method: string; normalized_eps?: string; cash_source?: CashSou
 type SavedVersion = { version_id: string; created_at: string; supersedes_version_id: string | null; snapshot: Snapshot };
 type History = { items: SavedVersion[]; version_identity: unknown };
 const emptyAssumptions = (): Assumptions => ({ normalization_factor: "", normalization_step: "", pe_multiple: "", pe_step: "", business_model: "", rationale: "" });
-const dcfFields = [["growth_percent", "年增长率（%）"], ["discount_percent", "权益成本（%）"], ["terminal_percent", "终端增长率（%）"]] as const;
+const dcfFields = [["growth_percent", "年增长率（%）"], ["discount_percent", "权益成本（%）"], ["terminal_percent", "永续增长率（%）"]] as const;
 const emptyDcf = () => ({ growth_percent: "", discount_percent: "", terminal_percent: "", equity_cash_flow_assumptions_confirmed: false });
 const emptyBook = () => ({ pb_multiple: "", pb_step: "", common_share_basis_confirmed: false });
 const bookFields = [["pb_multiple", "市净率倍数"], ["pb_step", "多情景敏感性分析"]] as const;
@@ -197,7 +206,7 @@ function CompareReportedPrices({ comparison }: { comparison: PriceComparison }) 
   const price = (value: string | null) => value === null ? "不可用" : `${formatDecimal(value, 6)} ${comparison.currency}`;
   return <section aria-label="历史价格对比">
     {comparison.status === "SOURCE_DISAGREEMENT" && <p>该区间内的拆分报告存在分歧。转换后的收盘价不可用。</p>}
-    {comparison.status === "PRICE_UNAVAILABLE" && <p>至少一个原始会场收盘数据不可用。</p>}
+    {comparison.status === "PRICE_UNAVAILABLE" && <p>至少有一个交易日缺少交易所原始收盘价。</p>}
     <DescriptionList columns={2} items={[
       { label: "更早的原始收盘价", value: price(comparison.original_close), detail: comparison.start_session },
       { label: "后期原始收盘价", value: price(comparison.comparison_close), detail: comparison.end_session },
@@ -208,7 +217,7 @@ function CompareReportedPrices({ comparison }: { comparison: PriceComparison }) 
       <thead><tr><th scope="col">交易日期</th><th scope="col">OpenD 股数单位</th><th scope="col">Alpha Vantage 因子</th><th scope="col">证据</th></tr></thead>
       <tbody>{comparison.events.map(event => <tr key={event.session}>
         <th scope="row">{event.session}</th>
-        <td>{event.shares_after === null ? "不可用" : `${event.shares_after}-for-${event.shares_before}`}</td>
+        <td>{event.shares_after === null ? "不可用" : `每 ${event.shares_before} 股变为 ${event.shares_after} 股`}</td>
         <td>{event.independent_factor ?? "不可用"}</td>
         <td>{event.verified ? "一致" : "未核实"}</td>
       </tr>)}</tbody>
@@ -223,19 +232,19 @@ function ScenarioResult({ snapshot }: { snapshot: Snapshot }) {
   const excludesAoci = snapshot.method === INSURANCE_EX_AOCI_METHOD;
   const book = snapshot.method === BANK_METHOD || snapshot.method === INSURANCE_METHOD || excludesAoci;
   const ffo = snapshot.method === REIT_METHOD;
-  const ffoUnit = hasShareAndUnitBasis(snapshot.source) ? "份额和单位" : "普通股";
+  const ffoUnit = hasShareAndUnitBasis(snapshot.source) ? "每股及每单位" : "每股";
   const singleMultiple = book || ffo;
   return <>
     <DescriptionList columns={2} items={[
-      { label: "方法", value: snapshot.method },
-      { label: ffo ? `稀释后每股 FFO ${ffoUnit}` : excludesAoci ? "每股普通股账面价值（不含 AOCI）" : book ? "每股普通股账面价值" : dcf ? "每股起始现金流" : "归一化每股收益", value: `${ffo ? snapshot.reported_ffo_per_share : book ? snapshot.common_book_per_share : dcf ? snapshot.starting_cash_per_share : snapshot.normalized_eps} ${snapshot.source.currency}` },
-      { label: "每股情景价值", value: `${snapshot.per_share_value} ${snapshot.source.currency}`, detail: snapshot.value_basis },
+      { label: "方法", value: methodTitle(snapshot.method) },
+      { label: ffo ? `稀释后${ffoUnit} FFO` : excludesAoci ? "每股普通股账面价值（不含 AOCI）" : book ? "每股普通股账面价值" : dcf ? "每股起始现金流" : "正常化每股收益", value: `${ffo ? snapshot.reported_ffo_per_share : book ? snapshot.common_book_per_share : dcf ? snapshot.starting_cash_per_share : snapshot.normalized_eps} ${snapshot.source.currency}` },
+      { label: "情景估值（每股）", value: `${snapshot.per_share_value} ${snapshot.source.currency}`, detail: valuationBases.get(snapshot.value_basis) ?? snapshot.value_basis },
       { label: "企业/总股权价值", value: "未计算" },
     ]} />
-    {singleMultiple ? <p>{ffo ? `发行人报告的稀释后自由现金流每 ${ffoUnit.toLowerCase()} 乘以您选定的P/FFO 倍数。` : "每股市价账面价值乘以您选择的市账率倍数。"}</p>
-      : dcf ? <>{snapshot.cash_source && <CashFlowFacts source={snapshot.cash_source} />}<p>每股五个预测年度现金流： {snapshot.annual_cash_per_share?.join(" · ")} 第五年以后的终端价值有所增长。敏感性分析通过调整折现率和终端增长率各一个百分点进行变动。</p></>
-      : <p>每股收益（稀释后）× 你的调整因子 × 你的市盈率。以已报告股本为基础，无当前股本调整或投资建议。</p>}
-    <Table><thead><tr>{!singleMultiple && <th scope="col">{dcf ? "权益成本（%）" : "标准化"}</th>}<th scope="col">{ffo ? "P/FFO" : book ? "P/B" : dcf ? "终端增长率（%）" : "P/E"}</th><th scope="col">每股价值（）{snapshot.source.currency})</th></tr></thead>
+    {singleMultiple ? <p>{ffo ? `按发行人披露的稀释后${ffoUnit}运营资金（FFO）乘以所选的 P/FFO 倍数估值。` : "按普通股每股净资产乘以所选市净率估值。"}</p>
+      : dcf ? <>{snapshot.cash_source && <CashFlowFacts source={snapshot.cash_source} />}<p>未来五年的每股现金流预测： {snapshot.annual_cash_per_share?.join(" · ")} 。第五年后按永续增长率计算终值。敏感性分析分别将折现率和永续增长率上下调整 1 个百分点。</p></>
+      : <p>稀释每股收益 × 调整系数 × 市盈率。采用报告期股本，未按当前股本调整。估值仅供参考。</p>}
+    <Table><thead><tr>{!singleMultiple && <th scope="col">{dcf ? "权益成本（%）" : "调整系数"}</th>}<th scope="col">{ffo ? "P/FFO" : book ? "P/B" : dcf ? "永续增长率（%）" : "P/E"}</th><th scope="col">每股价值（{snapshot.source.currency}）</th></tr></thead>
       <tbody>{snapshot.sensitivity.map((row, index) => <tr key={index}>{!singleMultiple && <td>{dcf ? row.discount_percent : row.normalization_factor}</td>}<td>{ffo ? row.pffo_multiple : book ? row.pb_multiple : dcf ? row.terminal_percent : row.pe_multiple}</td><td>{row.per_share_value}</td></tr>)}</tbody></Table>
     {snapshot.warnings.length > 0 && <p>{snapshot.warnings.join(" · ")}</p>}
   </>;
@@ -245,12 +254,12 @@ function ArchivedScenario({ snapshot }: { snapshot: Snapshot }) {
   const { method, per_share_value, value_basis, source, assumptions, sensitivity, warnings } = snapshot;
   return <>
     <DescriptionList columns={2} items={[
-      { label: "方法", value: method },
-      { label: "每股保存价值", value: `${per_share_value} ${source.currency}`, detail: value_basis },
+      { label: "方法", value: methodTitle(method) },
+      { label: "已保存的每股估值", value: `${per_share_value} ${source.currency}`, detail: valuationBases.get(value_basis) ?? value_basis },
       { label: "标的", value: source.instrument_id },
       { label: "已保存申报", value: source.accession ?? "不可用" },
     ]} />
-    <p>本版本仅支持阅读。其计算方法在本版本中不可用。</p>
+    <p>该历史版本仅供查阅，当前版本不支持按原方法重新计算。</p>
     <Disclosure title="已保存的来源、假设及敏感性分析" variant="code">
       <pre>{displayJson({ source, assumptions, sensitivity, warnings })}</pre>
     </Disclosure>
@@ -456,10 +465,10 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
       <FormField label="商业模式" required><Select required value={assumptions.business_model} disabled={busy !== null} onChange={(event) => edit("business_model", event.target.value)}>
         <option value="">选择商业模式</option><option value="operating_company">运营公司</option><option value="bank">银行</option><option value="insurance">保险</option><option value="reit">REIT</option><option value="other">其他</option>
       </Select></FormField>
-      {business_model && !supported && <p role="status">选择 {methodSpec.modelLabel} 针对该方法。</p>}
+      {business_model && !supported && <p role="status">使用该估值方法时，请将商业模式设为“{methodSpec.modelLabel}”。</p>}
       {method === "eps" && numericFields.map(([key, label]) => <FormField key={key} label={label} required><Input required inputMode="decimal" value={assumptions[key]} disabled={busy !== null} onChange={(event) => edit(key, event.target.value)} /></FormField>)}
       {method === "dcf" && <>
-        {source && !source.cash_source && <ErrorNote>扣除资本支出及年度末股份调整后，需提供相同美元申报文件中的正向经营现金流。</ErrorNote>}
+        {source && !source.cash_source && <ErrorNote>需使用同一份以美元披露的年报中的经营活动现金流、资本支出和期末股数。经营活动现金流扣除资本支出后须为正。</ErrorNote>}
         {source?.cash_source && <CashFlowFacts source={source.cash_source} />}
         {dcfFields.map(([key, label]) => <FormField key={key} label={label} required><Input required disabled={busy !== null} inputMode="decimal" value={dcf[key]} onChange={e => { setDcf({ ...dcf, [key]: e.target.value }); clearApproval(); }} /></FormField>)}
         <FormField label="股权现金流假设" required><Input required type="checkbox" disabled={busy !== null} checked={dcf.equity_cash_flow_assumptions_confirmed} onChange={e => { setDcf({ ...dcf, equity_cash_flow_assumptions_confirmed: e.target.checked }); clearApproval(); }} />

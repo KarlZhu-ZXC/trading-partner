@@ -97,7 +97,7 @@ test("manual assumptions retain attributed sources and drafts across collapse an
   await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
   const body = await page.getByRole("region", { name: "个人结论" }).getByLabel("我的结论").inputValue();
-  for (const text of ["Synthetic demand hypothesis", "QUOTED_AUTHOR", "Synthetic quoted researcher", revision, "文本偏移 0", "Synthetic opposition remains unknown", "未读取 / 已跳过"]) expect(body).toContain(text);
+  for (const text of ["Synthetic demand hypothesis", "被引用的作者", "Synthetic quoted researcher", revision, "文本偏移 0", "Synthetic opposition remains unknown", "未读取 / 已跳过"]) expect(body).toContain(text);
   expect(state.writes).toEqual([]);
   expect(state.privateReads).toEqual([revision]);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -110,10 +110,10 @@ test("explicit technical reads retain conflicting periods, missing values and ad
   const initialPrice = await executionPrice.inputValue();
   await page.getByRole("button", { name: "读取技术摘要", exact: true }).click();
   const summary = page.locator('[data-note-analysis-revision]').getByRole("status");
-  await expect(summary).toContainText("日线：趋势 UP");
-  await expect(summary).toContainText("周线：趋势 DOWN");
+  await expect(summary).toContainText("日线：趋势 上涨");
+  await expect(summary).toContainText("周线：趋势 下跌");
   await expect(summary).toContainText("动量 未知 / 不可用");
-  for (const text of ["synthetic split-adjusted daily close", "SYNTHETIC_SOURCE", "2026-10-21T20:00:00Z", "synthetic-v1", "STALE", "Synthetic indicator history is insufficient", "未确认已完成交易周"]) await expect(summary).toContainText(text);
+  for (const text of ["synthetic split-adjusted daily close", "SYNTHETIC_SOURCE", "2026-10-21T20:00:00Z", "synthetic-v1", "数据过旧", "Synthetic indicator history is insufficient", "未确认已完成交易周"]) await expect(summary).toContainText(text);
   await expect(executionPrice).toHaveValue(initialPrice);
   await page.getByText("查看详细指标", { exact: true }).click();
   await expect(page.getByText(/rsi_14：未知 \/ 不可用/)).toBeVisible();
@@ -132,7 +132,7 @@ test("technical failures do not block assumptions and late responses do not cros
   await page.getByText("分析与仓位", { exact: true }).click();
   state.release();
   await expect(page.locator('[data-note-analysis-revision]')).toHaveAttribute("data-note-analysis-revision", secondRevision);
-  await expect(page.getByText("日线：趋势 UP", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("日线：趋势 上涨", { exact: false })).toHaveCount(0);
   await expect(page.locator('[data-note-analysis-revision]').getByRole("status")).toContainText("未读取 / 已跳过");
   await page.route("**/api/console/api/tools/invoke", route => route.fulfill({ status: 503, json: { detail: "Synthetic provider unavailable" } }));
   await page.getByRole("button", { name: "读取技术摘要", exact: true }).click();
@@ -144,5 +144,5 @@ test("technical failures do not block assumptions and late responses do not cros
   const conclusion = page.getByRole("region", { name: "个人结论" }).getByLabel("我的结论");
   await expect(conclusion).toHaveValue(/Synthetic reasoning survives technical failure/);
   expect(await conclusion.inputValue()).toContain("读取失败");
-  expect(await conclusion.inputValue()).not.toContain("日线：趋势 UP");
+  expect(await conclusion.inputValue()).not.toContain("日线：趋势 上涨");
 });

@@ -96,12 +96,12 @@ test("same-name accounts in different environments remain distinguishable when s
   await page.getByText("分析与仓位", { exact: true }).click();
   await page.getByRole("button", { name: "读取已保存账户", exact: true }).click();
   const account = page.getByRole("combobox", { name: "账户快照", exact: true });
-  await expect(account.getByRole("option").filter({ hasText: "synthetic-shared-name" }).filter({ hasText: "real" })).toHaveCount(1);
-  await expect(account.getByRole("option").filter({ hasText: "synthetic-shared-name" }).filter({ hasText: "manual" })).toHaveCount(1);
+  await expect(account.getByRole("option").filter({ hasText: "synthetic-shared-name" }).filter({ hasText: "实盘" })).toHaveCount(1);
+  await expect(account.getByRole("option").filter({ hasText: "synthetic-shared-name" }).filter({ hasText: "手动" })).toHaveCount(1);
   await account.selectOption("snapshot_synthetic_manual");
   await expect(account).toHaveValue("snapshot_synthetic_manual");
   const preview = page.getByRole("region", { name: "仓位调整预览", exact: true });
-  await expect(preview.getByRole("definition").filter({ hasText: "manual" })).toContainText("snapshot_synthetic_manual");
+  await expect(preview.getByRole("definition").filter({ hasText: "手动" })).toContainText("snapshot_synthetic_manual");
   expect(state.writes).toEqual([]);
 });
 

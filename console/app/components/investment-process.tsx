@@ -139,7 +139,7 @@ function OriginalDecision({ decision, activities, complete, window, reviews, rea
       { label: "决策时间", value: decision.decided_at },
       { label: "记录时间", value: decision.recorded_at },
       { label: "研究标的", value: decision.subject_id },
-      { label: "已保存操作", value: visibleRecord ? decision.decision_type : "稍后记录" },
+      { label: "已保存操作", value: visibleRecord ? displayCode(decision.decision_type) : "稍后记录" },
       ...(visibleRecord ? [{
         label: "原始复核截止日期",
         value: historicalTime(decision.review_due_at) !== null ? formatDate(decision.review_due_at) : "未记录",
@@ -158,12 +158,12 @@ function OriginalDecision({ decision, activities, complete, window, reviews, rea
         <CitedReviewActions rationale={replay.rationale} cutoff={decision.recorded_at} />
       </>}
       <Disclosure title="原始投资判断及来源" variant="compact">
-        {listOf<Row>(replay, "revisions").map(row => <article key={text(row.revision_id)}><p className={styles.prose}>{text(row.statement)}</p><small>{text(row.revision_id)} · 已确认 {formatDate(row.confirmed_at)} 由 {text(row.confirmed_by)}</small>
+        {listOf<Row>(replay, "revisions").map(row => <article key={text(row.revision_id)}><p className={styles.prose}>{text(row.statement)}</p><small>{text(row.revision_id)} · 已确认 {formatDate(row.confirmed_at)} · 确认人 {displayCode(row.confirmed_by)}</small>
           <ReplayThesisDefinitions revision={row} cutoff={replay.cutoff} /></article>)}
         {listOf<Row>(replay, "sources").map(row => <ReplaySource key={replaySourceIdentity(row.source)}
           row={row} subjectId={decision.subject_id} cutoff={replay.cutoff} />)}
-        {listOf<Row>(replay, "impacts").map(row => <p key={text(row.impact_id)}>{displayCode(text(row.stance))} · {text(row.rationale)} · {text(row.assumption_id)} · {text(row.confirmed_by)} · {formatDate(row.confirmed_at)}</p>)}
-        <DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label, value: text(value) }))} />
+        {listOf<Row>(replay, "impacts").map(row => <p key={text(row.impact_id)}>{displayCode(text(row.stance))} · {text(row.rationale)} · {text(row.assumption_id)} · {displayCode(row.confirmed_by)} · {formatDate(row.confirmed_at)}</p>)}
+        <DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label: displayCode(label), value: displayCode(value) }))} />
         <p>历史数据源仍不可用。后续信息无法还原当时已知的内容。</p>
       </Disclosure>
       {!planConflict && asObject(replay.coverage).trade_plan === "COMPLETE" ? <Disclosure title="历史交易计划" meta={`v${decision.trade_plan_version}`} variant="compact">{planDetail}</Disclosure> : planDetail}
@@ -251,7 +251,7 @@ function BrokerExecutionTime({ anchor, fill, marketConfigured }: {
     </ActionGroup>
     {error && <ErrorNote>{error}{data && " 显示最后已验证的券商时间。"}</ErrorNote>}
     {data && <DescriptionList columns={2} items={[
-      { label: "Schwab 执行腿时间", value: data.executed_at, detail: data.fractional_digits ? `${data.fractional_digits} 报告小数位数` : "已报告至第二级" },
+      { label: "嘉信理财逐笔成交时间", value: data.executed_at, detail: data.fractional_digits ? `${data.fractional_digits} 位小数` : "时间精确到秒" },
       { label: "匹配至已保存成交", value: data.matched_by === "EXACT_TIMESTAMP" ? "相同时间戳" : "同一秒", detail: `读取订单详情 ${formatDate(data.observed_at)}` },
     ]} />}
     {data?.market_quote_unavailable && <ErrorNote>SIP 报价窗口无法验证。</ErrorNote>}
@@ -358,15 +358,15 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
         return <article className={styles.activity} key={processAnchorKey(row.identity)}>
           {detail.anchor.kind === "activity" && processAnchorKey(row.identity) === anchorKey && <strong>已选成交</strong>}
           <DescriptionList columns={2} items={[
-            { label: "账户 / 服务商", value: `${accountLabel(row.identity)} · ${row.identity.provider}` },
-            { label: "精确活动", value: row.identity.provider_transaction_id },
+            { label: "账户 / 服务商", value: `${accountLabel(row.identity)} · ${displayCode(row.identity.provider)}` },
+            { label: "交易流水编号", value: row.identity.provider_transaction_id },
             ...(tx?.kind === "trade" ? [{ label: "来源订单", value: row.provider_order_id ?? "不可用" }] : []),
             { label: "标的", value: tx ? text(tx.instrument_id) : "不可用" },
             { label: "执行", value: tx ? `${displayCode(tx.side ?? tx.kind)} ${text(tx.quantity)} @ ${text(tx.price)} ${text(tx.currency)}` : "已无法获取保存的活动" },
             { label: "发生时间", value: filled === null ? "不可用" : text(tx?.occurred_at) },
             { label: "费用", value: tx?.fees == null ? "不可用" : `${text(tx.fees)} ${text(tx.currency)}` },
             { label: "来源", value: tx ? text(tx.source_type) : "不可用" },
-            { label: "关系", value: annotation ? `${text(annotation.status)} · v${text(annotation.version)}` : detail.coverage.annotations === "COMPLETE" ? "未记录" : "未核实" },
+            { label: "关系", value: annotation ? `${displayCode(annotation.status)} · v${text(annotation.version)}` : detail.coverage.annotations === "COMPLETE" ? "未记录" : "未核实" },
           ]} />
           {hasOrder && <Disclosure variant="compact" title="保存订单时间线">
             <DescriptionList items={[
@@ -416,9 +416,9 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
     </section>
     </>}
     {!cutoffOnly && <Disclosure title="数据覆盖范围" defaultOpen={incomplete}>
-      <DescriptionList items={Object.entries(detail.coverage).map(([label, value]) => ({ label, value: <Badge value={value} /> }))} />
-      <p>本本地读取包含最多20个决策、100个关联活动和50个相关时期复核。每笔成交保留其记录的货币单位。</p>
-      {detail.warnings.map(code => <p key={code}>{code.replaceAll("_", " ")}</p>)}
+      <DescriptionList items={Object.entries(detail.coverage).map(([label, value]) => ({ label: displayCode(label), value: <Badge value={value} /> }))} />
+      <p>本次最多读取 20 条决策、100 条关联活动和 50 条周期复盘记录。每笔成交按原币种展示。</p>
+      {detail.warnings.map(code => <p key={code}>{displayCode(code)}</p>)}
     </Disclosure>}
   </>;
 }

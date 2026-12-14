@@ -1,6 +1,6 @@
 "use client";
 
-import { displayCode } from "../lib/display-code";
+import { displayCode, displayChartStructure } from "../lib/display-code";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChartCandlestick, Download, Eraser, History, PencilRuler, RotateCcw } from "lucide-react";
 import { ChartBarTable, ChartReadout, type DisplayBar } from "./chart-readout";
@@ -356,7 +356,7 @@ function addDerivedOverlays(chart: Chart, timeframe: TechnicalChartTimeframe, fi
       lock: true,
       points: [{ timestamp: from, value: price }, { timestamp: to, value: price }],
       onClick: () => { onSelect(event ? `liquidity-event-${index}-${eventIndex}` : `liquidity-${index}`); return true; },
-      extendData: { color: colors.amber, dashed: true, label: `${level.kind === "equal_high" ? "EQH" : "EQL"}${event ? ` · ${event.kind.replaceAll("_", " ")}` : ""}` },
+      extendData: { color: colors.amber, dashed: true, label: `${level.kind === "equal_high" ? "EQH" : "EQL"}${event ? ` · ${displayChartStructure(event.kind)}` : ""}` },
     });
   }
   const zones = chartZones(timeframe);
@@ -775,9 +775,9 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
       <div className={styles.status} aria-live="polite">
         <span>{data.length} 根 K 线</span>
         <span>{scene.bars_interval.toUpperCase()}</span>
-        <span>{scene.price_basis.replaceAll("_", " ")}</span>
-        <span>快照趋势 {timeframe?.trend_state ?? "未知"}</span>
-        <span>快照 SMC {smartMoney?.trend ?? "暂无"}</span>
+        <span>{displayCode(scene.price_basis)}</span>
+        <span>趋势 {displayCode(timeframe?.trend_state, "未知")}</span>
+        <span>SMC 方向 {displayCode(smartMoney?.trend, "暂无")}</span>
         {!cutoff && typeof signedBody === "string" && <span>末根实体 / 前期 ATR(14) {signedBody}×</span>}
         <span>{drawingCount} 个图形</span>
       </div>
@@ -797,9 +797,9 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
       {savedEvents && !archivedMarkers && !dateLabelTimes && scene.bars_interval === "1d" && scene.as_of &&
         <SavedChartEvents key={[scene.instrument_id, scene.as_of, scene.price_basis, cutoff].join("|")} scene={scene} cutoff={cutoff} ready={Boolean(ready)} locate={locateEvent} />}
       <div className={styles.inspector}>
-        <label><span>检查图表结构</span><Select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">选择图层或结构</option>{structures.map((row) => <option key={row.id} value={row.id}>{displayCode(row.kind)} · {row.occurred_at}</option>)}</Select></label>
+        <label><span>检查图表结构</span><Select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">选择图层或结构</option>{structures.map((row) => <option key={row.id} value={row.id}>{displayChartStructure(row.kind)} · {row.occurred_at}</option>)}</Select></label>
         {selected && <div>
-          <p>{displayCode(selected.kind)} · {selected.values}</p>
+          <p>{displayChartStructure(selected.kind)} · {selected.values}</p>
           <p>{dateLabelTimes ? "发生日期标签" : "发生"} {selected.occurred_at} · {dateLabelTimes ? "确认日期标签" : "确认"} {selected.confirmed_at}</p>
           <p>快照状态 {displayCode(selected.status)}</p>
           {onSelectStructure && <Button onClick={() => onSelectStructure(selected, cutoff || null)}>带入研究草稿</Button>}

@@ -31,14 +31,14 @@ const joined = (value: unknown, key: string) => historyIds(value, key).join(", "
 
 function Cohort({ value }: { value: Dict }) {
   return <DescriptionList columns={2} items={[
-    { label: "周期", value: `${text(value.period_kind)} · ${text(value.period_start)} → ${text(value.period_end)}` },
+    { label: "周期", value: `${displayCode(value.period_kind)} · ${text(value.period_start)} → ${text(value.period_end)}` },
     { label: "研究标的", value: joined(value, "subject_ids") },
     { label: "标的", value: joined(value, "instrument_ids") },
     { label: "策略/版本", value: `${text(value.strategy_code, "未指定")} / ${text(value.strategy_version, "未指定")}` },
-    { label: "期限/货币", value: `${text(value.horizon, "未指定")} / ${text(value.currency, "未指定")}` },
+    { label: "期限/货币", value: `${displayCode(value.horizon, "未指定")} / ${text(value.currency, "未指定")}` },
     { label: "交易周期", value: joined(value, "cycle_ids") },
     { label: "决策", value: joined(value, "decision_ids") },
-    { label: "回溯运行", value: joined(value, "retro_run_ids") },
+    { label: "复盘记录", value: joined(value, "retro_run_ids") },
     { label: "回顾性复核", value: joined(value, "retro_review_ids") },
     { label: "复核项目来源键", value: joined(value, "review_item_source_keys") },
   ]} />;
@@ -66,11 +66,11 @@ function DecisionSource({ subjectId, decisionId, observedAt }: { subjectId: stri
   }, [attempt, subjectId, decisionId, observedAt]);
   return <section aria-label={`决策来源 ${decisionId}`}>
     <p>决策 {decisionId} · 研究标的 {subjectId}</p>
-    <Button disabled={busy} onClick={() => setAttempt(value => value + 1)}>{busy ? "阅读决策…" : attempt ? "重新加载精确决策" : "阅读确切决策"}</Button>
+    <Button disabled={busy} onClick={() => setAttempt(value => value + 1)}>{busy ? "阅读决策…" : attempt ? "重新加载对应决策" : "查看对应决策"}</Button>
     {failed ? <ErrorNote>指定的决策来源不可用。重试此读取操作，不会替换为更新的决策。</ErrorNote> : data ? <>
       <h5>{text(data.title)}</h5><p>{text(data.rationale)}</p>
       <p>决策截止时间： {text(data.cutoff)} · 已记录： {text(data.recorded_at)}</p>
-      <p>历史覆盖范围： {Object.entries(historyRecord(data.coverage)).map(([key, value]) => `${key}: ${text(value)}`).join("; ") || "不可用"}</p>
+      <p>历史覆盖范围： {Object.entries(historyRecord(data.coverage)).map(([key, value]) => `${displayCode(key)}：${displayCode(value)}`).join("；") || "不可用"}</p>
       {historyIds(data, "warnings").length > 0 && <p>覆盖范围警告： {joined(data, "warnings")}</p>}
     </> : null}
   </section>;
@@ -107,14 +107,14 @@ function RetroReviewSource({ id, cutoff, saved }: { id: string; cutoff: string; 
   const fetched = read.dataRoute === path ? historyRecord(read.data?.data) : {};
   const review = saved ?? (matchesRetroReview(fetched, id, cutoff) ? fetched : null);
   const summary = review && <>
-    <p>运行 {text(review.run_id)} · 保存 v{text(review.version)} · {text(review.created_at)} · {text(review.reviewed_by)}</p>
+    <p>运行 {text(review.run_id)} · 保存 v{text(review.version)} · {text(review.created_at)} · {displayCode(review.reviewed_by)}</p>
     <Badge value={text(review.status)} /><p>{text(review.note_markdown, "无复核笔记")}</p>
     <ul>{historyIds(review, "action_items").map((action, index) => <li key={index}>{action}</li>)}</ul>
   </>;
   return <section><h5>交易复盘 · {id}</h5>{saved ? summary :
     <Disclosure title="阅读精确交易复盘" variant="compact" onToggle={setOpen}>
       {open && (summary ?? (read.loading ? <p role="status">正在阅读回顾复核…</p> : <>
-        <ErrorNote>精确交易复盘在观察时刻不可用。</ErrorNote>
+        <ErrorNote>截至观测时点，无法读取对应的交易复盘。</ErrorNote>
         <Button onClick={read.refresh}>重试交易复盘</Button>
       </>))}
     </Disclosure>}
@@ -159,7 +159,7 @@ function ActionSources({ item, context }: { item: Dict; context: HistoryProps })
       <DescriptionList columns={2} items={[
         { label: "观察记录", value: text(item.observation_id) },
         { label: "稳定行动身份", value: text(item.stable_key) },
-        { label: "操作代码", value: text(item.action_code, "未指定") },
+        { label: "操作代码", value: displayCode(item.action_code, "未指定") },
         { label: "观察时间", value: text(item.observed_at) },
         { label: "周期关键点", value: text(item.period_key) },
         { label: "群体关键指标", value: text(item.cohort_key) },
@@ -189,14 +189,14 @@ export function BehaviorActionHistory(props: HistoryProps) {
     <h3>行为操作历史</h3>
     <p>其原始范围内的最近保存历史记录： {props.runs.length} 条运行记录，最多展示 50 条。这里仅展示部分历史，不能据此计算当前筛选条件下的复发率。</p>
     <p>操作次数统计的是某动作身份的出现次数，而非错误或独立交易周期。当存在操作码时，身份使用操作码，否则进行大小写和空格规范化，它不会对语义上相似的操作进行归类。</p>
-    {props.readFailed ? <><ErrorNote>行为历史读取失败。这并不意味着没有复核记录。</ErrorNote><Button onClick={props.retry}>重试行为历史记录读取</Button></> : props.runs.length === 0 ? <Empty>无周期行为复核已记录在返回的历史中。</Empty> : <>
+    {props.readFailed ? <><ErrorNote>行为历史读取失败。这并不意味着没有复核记录。</ErrorNote><Button onClick={props.retry}>重试行为历史记录读取</Button></> : props.runs.length === 0 ? <Empty>当前记录中暂无周期行为复盘。</Empty> : <>
       <div className="journal-review-list">{props.runs.slice(safeOffset, safeOffset + PAGE_SIZE).map(run => {
         const cohort = historyRecord(run.cohort), actions = historyRows(run, "action_observations");
         const complete = run.source_read_complete === true && run.status === "COMPLETE";
-        return <article className="journal-review-run" key={text(run.run_id)} aria-label={`行为执行 ${text(run.run_id)}`}>
+        return <article className="journal-review-run" key={text(run.run_id)} aria-label={`行为复盘 ${text(run.run_id)}`}>
           <header><div><strong>{displayCode(text(cohort.period_kind))} · {text(cohort.period_start).slice(0, 10)} → {text(cohort.period_end).slice(0, 10)}</strong><small>已记录 {formatDate(run.generated_at)} · {text(run.run_id)}</small></div><Badge value={text(run.status)} /></header>
           <Disclosure title="查看已保存的分组" variant="compact"><Cohort value={cohort} /><p>算法： {text(run.algorithm_version)}</p></Disclosure>
-          {!complete && <ErrorNote>来源读取不完整。本次运行无法确认任何操作已消失或改善。 {text(run.source_error_code, "")}</ErrorNote>}
+          {!complete && <ErrorNote>来源读取不完整。本次运行无法确认任何操作已消失或改善。 {displayCode(run.source_error_code, "")}</ErrorNote>}
           {historyIds(run, "warning_codes").length > 0 && <p>警告： {joined(run, "warning_codes")}</p>}
           {actions.length === 0 ? <p>{complete ? "本次运行中未记录任何操作观察。" : "此不完整运行暂无操作生命周期结论。"}</p> : actions.map(item => <section key={text(item.observation_id)} aria-label={`操作观察 ${text(item.observation_id)}`}>
             <h4>{text(item.action_text)}</h4><Badge value={text(item.status)} />

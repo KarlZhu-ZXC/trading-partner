@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code";
 import type { ReferenceHoldings } from "../lib/combined-budget";
 import { previewValue } from "../lib/note-position-preview";
 import { referenceGapLabels, type ReferenceRate } from "../lib/reference-returns";
@@ -34,7 +35,7 @@ export function PortfolioReferenceHoldings({ result }: { result: ReferenceHoldin
         <th scope="col">参考净资产</th><th scope="col">汇率依据</th></tr></thead>
       <tbody>{result.accounts.map(row => {
         const { account, rate } = row;
-        return <tr key={account.snapshot_id}><th scope="row">{account.provider} · {account.account_ref}
+        return <tr key={account.snapshot_id}><th scope="row">{displayCode(account.provider)} · {account.account_ref}
           <br />{account.account_as_of}<br />{account.snapshot_id}</th>
           <td>{previewValue(account.net_assets, ` ${account.currency}`)}</td><td>{amount(row.reference_nav)}</td>
           <td><ReferenceRateEvidence rate={rate} source={account.currency} target={currency} status={row.status} /></td>
@@ -55,7 +56,7 @@ export function PortfolioReferenceHoldings({ result }: { result: ReferenceHoldin
           <th scope="row">{asset.instrument_id}</th><td>{asset.market_value} {row.account.currency}</td>
         </tr>)}</tbody>
       </Table> : <p>{row.holdings_status === "AVAILABLE" ? "快照未记录证券持仓。" : "此快照的持仓覆盖或市值币种未核实。"}</p>}
-      {row.warning_codes.length > 0 && <ul>{row.warning_codes.map(code => <li key={code}>{code.replaceAll("_", " ")}</li>)}</ul>}
+      {row.warning_codes.length > 0 && <ul>{row.warning_codes.map(code => <li key={code}>{displayCode(code)}</li>)}</ul>}
     </Disclosure>)}
   </section>;
 }

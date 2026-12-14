@@ -1,3 +1,4 @@
+import { cycleStatusLabel } from "../lib/display-code";
 import { textTrimmed as text, numberOrZero as number } from "../lib/coerce";
 import { type AutosuggestOption } from "../components/multi-select-autosuggest";
 import { endOfDayIsoOrNull } from "../lib/review-due-date.mjs";
@@ -25,9 +26,9 @@ export const CLASSIFICATION_OPTIONS: AutosuggestOption[] = [
   { value: "UNCLASSIFIED", label: "未分类" },
 ];
 export const CYCLE_STATUS_OPTIONS: AutosuggestOption[] = [
-  { value: "OPEN", label: "进行中", description: "持仓数量仍大于零。" },
-  { value: "CLOSED", label: "已结束", description: "匹配的交易使数量归零。" },
-  { value: "UNRESOLVED", label: "待核对", description: "现有记录不足以重建有效的多头周期。" },
+  { value: "OPEN", label: cycleStatusLabel("OPEN"), description: "持仓数量仍大于零。" },
+  { value: "CLOSED", label: cycleStatusLabel("CLOSED"), description: "匹配的交易使数量归零。" },
+  { value: "UNRESOLVED", label: cycleStatusLabel("UNRESOLVED"), description: "现有记录不足以重建有效的多头周期。" },
 ];
 
 export function upper(value: unknown, fallback = "UNKNOWN"): string {

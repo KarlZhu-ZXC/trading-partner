@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useId, useRef, useState } from "react";
 import { postApi } from "../lib/api";
 import { useNoteDraftGuard } from "../lib/note-draft-guard";
@@ -137,9 +138,9 @@ function PositionPreviewEditor({ revision, instrumentId, onSummaryChange, onDirt
         {account && <>
           <DescriptionList columns={2} items={[
             { label: "账户 / 币种", value: `${account.account_ref} / ${account.currency}` },
-            { label: "来源 / 环境 / 快照", value: `${account.provider} / ${previewValue(account.environment)} / ${account.snapshot_id}` },
+            { label: "来源 / 环境 / 快照", value: `${displayCode(account.provider)} / ${displayCode(account.environment, "未知")} / ${account.snapshot_id}` },
             { label: "账户截至 / 读取时间", value: `${account.account_as_of} / ${account.fetched_at}` },
-            { label: "持仓覆盖", value: account.positions_coverage },
+            { label: "持仓覆盖", value: displayCode(account.positions_coverage) },
             { label: "快照净资产 / 现金", value: `${previewValue(account.net_assets)} / ${previewValue(account.cash)}` },
             { label: "快照股数 / 可卖量", value: `${previewValue(account.quantity)} / ${previewValue(account.sellable_quantity)}` },
             { label: "快照市值", value: previewValue(account.market_value) },
@@ -156,7 +157,7 @@ function PositionPreviewEditor({ revision, instrumentId, onSummaryChange, onDirt
     {invalid && <p role="status">当前输入尚未完成测算。请重新测算，或明确省略 A1 后附入其余思考。</p>}
     {omitted && <p role="status">本次摘要将省略仓位预览；输入仍在本页保留。</p>}
     {result && <>
-      <p>计算状态：{result.status}；重估账户净资产：{previewValue(result.revalued_nav, ` ${result.account.currency}`)}</p>
+      <p>计算状态：{displayCode(result.status)}；重估账户净资产：{previewValue(result.revalued_nav, ` ${result.account.currency}`)}</p>
       <div className={styles.comparison} role="region" aria-label="仓位前后对比" tabIndex={0}><Table><thead><tr><th scope="col">项目</th><th scope="col">维持现状</th><th scope="col">本次调整</th></tr></thead><tbody>{positionRows(result).map(([label, before, after]) => <tr key={label}><th scope="row">{label}</th><td>{before}</td><td>{after}</td></tr>)}</tbody></Table></div>
       <DescriptionList columns={2} items={[
         { label: "理论目标股数", value: previewValue(result.theoretical_target_quantity) },

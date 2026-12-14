@@ -1,6 +1,6 @@
 "use client";
 
-import { displayCode } from "../lib/display-code";
+import { displayCode, cycleStatusLabel } from "../lib/display-code";
 import { useJournalFilters } from "./use-journal-filters";
 import { metricLabel } from "../lib/journal-behavior";
 import { accountReturnAvailability } from "../lib/covered-return-window";
@@ -506,7 +506,7 @@ function DecisionWorkbench() {
   const subjectAutosuggestOptions: AutosuggestOption[] = activeSubjects.map((item) => ({
     value: text(item.subject?.subject_id, ""),
     label: text(item.subject?.title, "无标题的研究标的"),
-    description: `${upper(item.subject?.subject_type, "研究标的")} · ${shortId(item.subject?.primary_instrument_id)}`,
+    description: `${displayCode(item.subject?.subject_type, "研究标的")} · ${shortId(item.subject?.primary_instrument_id)}`,
   })).filter((option) => option.value);
   // A deep link or a saved list owns its scope even when the catalogue is partial.
   for (const value of subjectFilters) {
@@ -631,12 +631,12 @@ function DecisionWorkbench() {
       const annotation = key ? annotationByTransaction.get(key) : undefined;
       const annotationDetail = partialFailures.includes("activity_annotations") || workbenchApi.data?.activity_annotations_complete === false
         ? "活动链接不可用"
-        : `${text(annotation?.status, "未关联")} · ${text(annotation?.classification, "未分类")} · ${annotation?.order_intent_id ? "精确订单链接" : "无订单链接"}`;
+        : `${displayCode(annotation?.status, "未关联")} · ${displayCode(annotation?.classification, "未分类")} · ${annotation?.order_intent_id ? "对应订单关联" : "无订单链接"}`;
       return {
         key: JSON.stringify([item.provider, item.account_ref, item.provider_transaction_id]),
         kind,
-        title: `${upper(item.side, upper(item.kind))} · ${shortId(item.instrument_id)}`,
-        detail: `${text(item.provider)} · ${text(item.account_ref)} · ${text(item.quantity, "—")} @ ${text(item.price, "—")} ${text(item.currency, "")} · ${annotationDetail}`,
+        title: `${displayCode(item.side ?? item.kind)} · ${shortId(item.instrument_id)}`,
+        detail: `${displayCode(item.provider)} · ${text(item.account_ref)} · ${text(item.quantity, "—")} @ ${text(item.price, "—")} ${text(item.currency, "")} · ${annotationDetail}`,
         occurredAt: text(item.occurred_at, ""),
         anchor: kind === "TRADE" && key ? {
           kind: "activity", provider: text(item.provider), account_ref: text(item.account_ref),
@@ -647,8 +647,8 @@ function DecisionWorkbench() {
     ...relatedOrderIntents.map((item) => ({
       key: text(item.order_intent_id),
       kind: `ORDER ${upper(item.status)}`,
-      title: `${upper(item.instruction)} · ${shortId(item.instrument_id)}`,
-      detail: `${text(item.quantity)} · ${text(item.order_type)}${item.limit_price == null ? "" : ` @ ${text(item.limit_price)}`} · ${item.broker_order_id ? "券商已接受" : "无券商订单号"} · ${item.decision_id || item.trade_plan_id ? "研究标的精确链接" : "意图未关联"}`,
+      title: `${displayCode(item.instruction)} · ${shortId(item.instrument_id)}`,
+      detail: `${text(item.quantity)} · ${displayCode(item.order_type)}${item.limit_price == null ? "" : ` @ ${text(item.limit_price)}`} · ${item.broker_order_id ? "券商已接受" : "无券商订单号"} · ${item.decision_id || item.trade_plan_id ? "研究标的精确链接" : "意图未关联"}`,
       occurredAt: text(item.submitted_at, text(item.updated_at, text(item.created_at, ""))),
       anchor: null,
     })),
@@ -867,13 +867,13 @@ function DecisionWorkbench() {
 
   const nextSteps: NextStep[] = [];
   if (!researchUnavailable && upper(subject.status) === "ACTIVE" && liveTheses.length === 0) {
-    nextSteps.push({ key: "thesis", severity: "ACTION", title: "创建或激活可验证的投资判断", detail: "研究标的被追踪，但无实时投资判断。", href: `/research#subject-${subjectId}` });
+    nextSteps.push({ key: "thesis", severity: "ACTION", title: "创建或激活可验证的投资判断", detail: "正在跟踪该标的，尚无生效的投资判断。", href: `/research#subject-${subjectId}` });
   }
   if (pendingCandidates.length > 0) {
     nextSteps.push({ key: "candidates", severity: "REVIEW", title: `${pendingCandidates.length} 候选标的待复核`, detail: "确认、拒绝或撤回每一条具体提案。", href: `/research#subject-${subjectId}` });
   }
   if (liveTheses.length > 0 && !plan) {
-    nextSteps.push({ key: "plan", severity: "GAP", title: "将实时投资判断翻译为交易计划", detail: "执行意图和复核条件尚不稳固。", href: `/research#subject-${subjectId}` });
+    nextSteps.push({ key: "plan", severity: "GAP", title: "根据当前投资判断制定交易计划", detail: "尚未明确操作意向和复核条件。", href: `/research#subject-${subjectId}` });
   }
   if (!monitorsUnavailable && plan && activeMonitors.length === 0) {
     nextSteps.push({ key: "monitor", severity: "GAP", title: "目前无活跃监控覆盖此交易计划", detail: "在不更改交易计划或持仓的情况下，绑定可监控条件。", href: "/monitors" });
@@ -882,7 +882,7 @@ function DecisionWorkbench() {
     nextSteps.push({ key: "catalyst", severity: "ATTENTION", title: `${overdueCatalysts.length} 催化事件结果逾期未完成`, detail: "关联一个已保存的事件、报告或证据事实，或修改预期时间窗口。", href: "/agenda#agenda-detail" });
   }
   if (reviewItemsUnavailable && latestRetro && ["UNREVIEWED", "OPEN", "DISPUTED"].includes(retroReviewStatus)) {
-    nextSteps.push({ key: "retro", severity: "REVIEW", title: `周期复核是 ${retroReviewStatus.toLowerCase()}`, detail: "复核确定性发现并记录后续行动。", href: "#reviews" });
+    nextSteps.push({ key: "retro", severity: "REVIEW", title: `周期复核状态为${displayCode(retroReviewStatus)}`, detail: "复核规则检查结果并记录后续行动。", href: "#reviews" });
   }
   if (reviewItemsUnavailable && latestScorecard && scorecardGaps.length > 0) {
     nextSteps.push({ key: "scorecard", severity: "GAP", title: `${scorecardGaps.length} 评分卡维度存在缺失`, detail: "在修改判断前，请先检查证据质量及重复出现的纪律缺陷。", href: `/scorecards?subject_id=${encodeURIComponent(subjectId)}` });
@@ -892,13 +892,13 @@ function DecisionWorkbench() {
       key: text(item.source_key, text(item.review_item_id)),
       severity: text(item.severity, "ATTENTION"),
       title: journalReviewTitle(item.title),
-      detail: `${text(item.detail, "检查持久源。")} · ${upper(item.status)}`,
+      detail: `${text(item.detail, "请核对已保存的来源。")} · ${displayCode(item.status)}`,
       href: text(item.href, "/"),
       reviewItem: item,
     })));
   }
   if (partialFailures.length > 0) {
-    nextSteps.unshift({ key: "incomplete-context", severity: "UNAVAILABLE", title: "决策上下文不完整", detail: `在解读缺失部分前重试： ${partialFailures.join(", ")}.`, href: "#decision-context-status" });
+    nextSteps.unshift({ key: "incomplete-context", severity: "UNAVAILABLE", title: "决策上下文不完整", detail: `在解读缺失部分前重试： ${partialFailures.map(code => displayCode(code)).join("、")}.`, href: "#decision-context-status" });
   }
   const compactNextSteps = Array.from(
     nextSteps.reduce((groups, item) => {
@@ -1163,7 +1163,7 @@ function DecisionWorkbench() {
       decisionRequest.current = null; setDecisionPending(false);
       closeDecision();
       setDecisionReceipt({
-        message: reviewClosureWarning ?? `${decisionScenario} · ${selectedAction.replaceAll("_", " ")} 已记录。`,
+        message: reviewClosureWarning ?? `已记录${displayCode(decisionScenario)}情景下的操作「${displayCode(selectedAction)}」。`,
         decision: { id: decisionId, subjectId: savedSubject },
         execution: saved.execution ?? null,
       });
@@ -1537,7 +1537,7 @@ function DecisionWorkbench() {
           <span>未解决<strong>{allTradeCycles.filter((cycle) => upper(cycle.status) === "UNRESOLVED").length}</strong><small>未计入结果</small></span>
           <span>账户收益<strong>{accountReturnAvailability(performanceSeries.filter(item => !accountFilters.length || accountFilters.includes(text(item.account_ref))))}</strong><LinkButton href="/portfolio#performance" size="sm">查看账户收益</LinkButton></span>
         </div>
-        {partialFailures.length || transactionWindowLimited || tradeCycleProjectionIncomplete ? <div className="journal-remediation"><strong>查看数据缺口</strong><ul>{partialFailures.map((failure) => <li key={failure}>{metricLabel(failure)} 读取失败，操作前请先重试持久上下文。</li>)}{transactionWindowLimited ? <li>交易历史已达到500行的本地读取边界。</li> : null}{tradeCycleProjectionIncomplete ? <li>{incompleteCycleCount} 部分交易周期缺少完整的价格、费用或重建覆盖。</li> : null}</ul><ActionGroup className="page-actions"><ActionButton onClick={workbenchApi.refresh}>重新读取本地记录</ActionButton><QuickLink href="/#data-quality">打开数据质量中心</QuickLink></ActionGroup></div> : null}
+        {partialFailures.length || transactionWindowLimited || tradeCycleProjectionIncomplete ? <div className="journal-remediation"><strong>查看数据缺口</strong><ul>{partialFailures.map((failure) => <li key={failure}>{metricLabel(failure)} 读取失败。请重新加载已存记录后再操作。</li>)}{transactionWindowLimited ? <li>交易历史已达到500行的本地读取边界。</li> : null}{tradeCycleProjectionIncomplete ? <li>{incompleteCycleCount} 部分交易周期缺少完整的价格、费用或重建覆盖。</li> : null}</ul><ActionGroup className="page-actions"><ActionButton onClick={workbenchApi.refresh}>重新读取本地记录</ActionButton><QuickLink href="/#data-quality">打开数据质量中心</QuickLink></ActionGroup></div> : null}
       </Card>
 
       <div className="journal-overview-grid">
@@ -1561,7 +1561,7 @@ function DecisionWorkbench() {
         </Card>
       </div>
 
-      <Card className="journal-instrument-card" title="已交易标的" action={<Badge value={transactionWindowLimited ? "BOUNDED" : `${tradedInstrumentRows.length} INSTRUMENTS`} />}>
+      <Card className="journal-instrument-card" title="已交易标的" action={<Badge value={transactionWindowLimited ? "BOUNDED" : `${tradedInstrumentRows.length} 个标的`} />}>
         <div className="journal-instrument-toolbar">
           <MultiSelectAutosuggest label="筛选标的" placeholder="搜索已交易的标的" options={instrumentTableOptions} value={instrumentTableFilters} onChange={setInstrumentTableFilters} closeOnSelect />
           <span><strong>{filteredInstrumentRows.length}</strong> 共 {tradedInstrumentRows.length} 标的 · <strong>{visibleInstrumentFillCount}</strong> 成交数</span>
@@ -1590,29 +1590,29 @@ function DecisionWorkbench() {
         </>}
       </Card>
 
-      <Card className="decision-next-card" title="待复查" action={<Badge value={partialFailures.length ? "INCOMPLETE" : compactNextSteps.length ? `${compactNextSteps.length} GROUPS` : "READY"} />}><StepList items={compactNextSteps.slice(0, 4)} busy={reviewBusy} onFollowUp={openReviewFollowUp} onTransition={(item, status) => { void transitionReviewItem(item, status); }} /><ErrorNote>{reviewError}</ErrorNote>{decisionMessage ? <div className="inline-success">{decisionMessage}</div> : null}</Card>
+      <Card className="decision-next-card" title="待复查" action={<Badge value={partialFailures.length ? "INCOMPLETE" : compactNextSteps.length ? `${compactNextSteps.length} 组` : "READY"} />}><StepList items={compactNextSteps.slice(0, 4)} busy={reviewBusy} onFollowUp={openReviewFollowUp} onTransition={(item, status) => { void transitionReviewItem(item, status); }} /><ErrorNote>{reviewError}</ErrorNote>{decisionMessage ? <div className="inline-success">{decisionMessage}</div> : null}</Card>
 
       {selected ? <div className="decision-stage-grid journal-research-context">
         <Card kicker="01 · 判断" title="判断与计划" action={<QuickLink href={`/research#subject-${subjectId}`}>查看研究档案</QuickLink>}>
-          <div className="decision-stage-lead"><Badge value={researchUnavailable || timelineUnavailable ? "INCOMPLETE" : latestDecision ? "DECISION" : primaryThesis ? upper(primaryThesis.status) : "MISSING"} /><strong>{researchUnavailable ? "研究状态读取不可用" : timelineUnavailable ? "决策时间线不可用" : text(latestDecision?.title, text(primaryThesis?.title, "无实时投资判断"))}</strong><ScenarioDigest value={researchUnavailable || timelineUnavailable ? "在解读决策链之前，先重试缺失的持久读取。" : text(latestDecision?.summary, text(primaryRevision?.statement, "在定义执行意图前，先提出一个可被证伪的投资判断。"))} /></div>
+          <div className="decision-stage-lead"><Badge value={researchUnavailable || timelineUnavailable ? "INCOMPLETE" : latestDecision ? "DECISION" : primaryThesis ? upper(primaryThesis.status) : "MISSING"} /><strong>{researchUnavailable ? "研究状态读取不可用" : timelineUnavailable ? "决策时间线不可用" : text(latestDecision?.title, text(primaryThesis?.title, "暂无生效的投资判断"))}</strong><ScenarioDigest value={researchUnavailable || timelineUnavailable ? "在解读决策链之前，先重试缺失的持久读取。" : text(latestDecision?.summary, text(primaryRevision?.statement, "在定义执行意图前，先提出一个可被证伪的投资判断。"))} /></div>
           <div className="workflow-support-line"><span>交易计划</span><Badge value={researchUnavailable ? "UNAVAILABLE" : plan ? upper(plan.status) : "MISSING"} /><strong>{plan ? `${shortId(plan.instrument_id)} · v${number(plan.version) || "—"}` : "无当前计划"}</strong></div>
           <div className="decision-metrics"><span>近期决策<strong>{decisionItems.length}</strong></span><span>计划条件<strong>{listOf<Dict>(plan, "conditions").length}</strong></span><span>待复查<strong>{pendingCandidates.length + openQuestions.length}</strong></span></div>
         </Card>
 
         <Card kicker="02 · 观察" title="证据与触发条件" action={<QuickLink href="/monitors">查看监控</QuickLink>}>
-          <div className="decision-stage-lead"><Badge value={monitorsUnavailable ? "UNAVAILABLE" : activeMonitors.length ? "ACTIVE" : "UNCOVERED"} /><strong>{monitorsUnavailable ? "监控仪表盘无法读取" : `${linkedMonitors.length} 项已关联 · ${activeMonitors.length} 项生效中`}</strong><p>{monitorsUnavailable ? "覆盖范围未知，缺失不能被解释为无监控。" : latestMonitorRun ? `最新运行 ${upper(latestMonitorRun.status)} · ${formatDate(latestMonitorRun.completed_at ?? latestMonitorRun.started_at)}` : "未记录任何关联的监控运行。"}</p></div>
+          <div className="decision-stage-lead"><Badge value={monitorsUnavailable ? "UNAVAILABLE" : activeMonitors.length ? "ACTIVE" : "UNCOVERED"} /><strong>{monitorsUnavailable ? "监控仪表盘无法读取" : `${linkedMonitors.length} 项已关联 · ${activeMonitors.length} 项生效中`}</strong><p>{monitorsUnavailable ? "覆盖范围未知，缺失不能被解释为无监控。" : latestMonitorRun ? `最近一次运行${displayCode(latestMonitorRun.status)} · ${formatDate(latestMonitorRun.completed_at ?? latestMonitorRun.started_at)}` : "未记录任何关联的监控运行。"}</p></div>
           <div className="workflow-support-line"><span>下一催化事件</span><Badge value={agendaUnavailable ? "UNAVAILABLE" : overdueCatalysts.length ? "OVERDUE" : "TRACKING"} /><strong>{agendaUnavailable ? "日程不可用" : upcomingCatalysts[0] ? `${text(upcomingCatalysts[0].title)} · ${formatDate(upcomingCatalysts[0].window_start)}` : "无即将发生的催化事件"}</strong></div>
           <div className="decision-metrics"><span>已触发规则<strong>{triggeredRules.length}</strong></span><span>近期事件<strong>{upcomingCatalysts.length}</strong></span><span>逾期待回顾<strong>{overdueCatalysts.length}</strong></span></div>
         </Card>
 
         <Card kicker="03 · 执行" title="持仓与交易周期" action={<QuickLink href="#execution">核对成交</QuickLink>}>
-          <div className="decision-stage-lead"><Badge value={accountsUnavailable || transactionsUnavailable || tradeCyclesUnavailable ? "INCOMPLETE" : transactionWindowLimited || tradeCycleProjectionIncomplete ? "PARTIAL" : relatedPositions.length ? "HELD" : relatedTransactions.length ? "CLOSED / ACTIVITY" : "无活动"} /><strong>{instrumentId ? shortId(instrumentId) : "无执行标的"}</strong><p>{transactionsUnavailable ? "交易记录不可用，不要将空状态解释为无交易。" : latestTransaction ? `${upper(latestTransaction.side, upper(latestTransaction.kind))} · ${formatDate(latestTransaction.occurred_at)} · ${text(latestTransaction.quantity, "—")} @ ${text(latestTransaction.price, "—")}` : "该执行标的未关联任何持久性活动。"}</p></div>
+          <div className="decision-stage-lead"><Badge value={accountsUnavailable || transactionsUnavailable || tradeCyclesUnavailable ? "INCOMPLETE" : transactionWindowLimited || tradeCycleProjectionIncomplete ? "PARTIAL" : relatedPositions.length ? "HELD" : relatedTransactions.length ? "有交易记录" : "无活动"} /><strong>{instrumentId ? shortId(instrumentId) : "无执行标的"}</strong><p>{transactionsUnavailable ? "交易记录不可用，不要将空状态解释为无交易。" : latestTransaction ? `${displayCode(latestTransaction.side ?? latestTransaction.kind)} · ${formatDate(latestTransaction.occurred_at)} · ${text(latestTransaction.quantity, "—")} @ ${text(latestTransaction.price, "—")}` : "该执行标的未关联任何持久性活动。"}</p></div>
           <div className="workflow-support-line"><span>最近交易周期</span><Badge value={tradeCyclesUnavailable ? "UNAVAILABLE" : upper(latestTradeCycle?.status, "暂未就绪")} /><strong>{tradeCyclesUnavailable ? "交易周期预测不可用" : latestTradeCycle && latestCyclePnl ? `${formatDate(latestTradeCycle.opened_at)} → ${latestTradeCycle.closed_at ? formatDate(latestTradeCycle.closed_at) : "打开"} · ${latestCyclePnl.label} ${latestCyclePnl.value}${latestCyclePnl.detail ? ` · ${latestCyclePnl.detail}` : ""}${tradeCycleProjectionIncomplete ? " · 覆盖不完整" : ""}` : relatedTransactions.length ? "无可解决的纯多头交易周期，请检查持续性活动的覆盖情况" : "必须有成交才能开启交易周期"}</strong></div>
           <div className="decision-metrics"><span>持仓数量<strong>{heldQuantity || "—"}</strong></span><span>交易周期<strong>{subjectTradeCycles.length}</strong></span><span>当前交易记录<strong>{relatedTransactions.length}</strong></span></div>
         </Card>
 
         <Card kicker="04 · 回顾" title="表现与行为" action={<ActionGroup className="workflow-card-actions" align="end"><QuickLink href="/portfolio">表现</QuickLink><ActionButton onClick={() => selectJournalTab("reviews")}>复查详情</ActionButton></ActionGroup>}>
-          <div className="decision-stage-lead"><Badge value={retroUnavailable ? "UNAVAILABLE" : latestRetro ? retroReviewStatus : "无运行"} /><strong>{retroUnavailable ? "无法获取历史复核记录" : latestRetro ? `${text(latestRetro.period_start).slice(0, 10)} → ${text(latestRetro.period_end).slice(0, 10)}` : "无相关复核"}</strong><p>{retroUnavailable ? "直到持久读取恢复，复核状态和发现均未知。" : latestRetro ? `${listOf<Dict>(latestRetro, "findings").length} 确定性发现（s）· 生成中 ${formatDate(latestRetro.generated_at)}` : "绩效仍处于投资组合中，在持久化交易和预周期计划快照存在后，将开始行为复核。"}</p></div>
+          <div className="decision-stage-lead"><Badge value={retroUnavailable ? "UNAVAILABLE" : latestRetro ? retroReviewStatus : "无运行"} /><strong>{retroUnavailable ? "无法获取历史复核记录" : latestRetro ? `${text(latestRetro.period_start).slice(0, 10)} → ${text(latestRetro.period_end).slice(0, 10)}` : "无相关复核"}</strong><p>{retroUnavailable ? "直到持久读取恢复，复核状态和发现均未知。" : latestRetro ? `${listOf<Dict>(latestRetro, "findings").length} 规则检查结果（s）· 生成中 ${formatDate(latestRetro.generated_at)}` : "收益表现在投资组合页查看。保存交易记录和期初计划快照后，即可复盘交易行为。"}</p></div>
           <div className="workflow-support-line"><span>判断校准</span><Badge value={scorecardsUnavailable ? "UNAVAILABLE" : scorecardGaps.length ? "GAPS" : latestScorecard ? "AVAILABLE" : "无运行"} /><strong>{latestScorecard ? `${scorecardGaps.length} 项缺口，涉及 ${listOf<Dict>(latestScorecard, "dimensions").length} 个维度` : "尚无校准证据"}</strong></div>
           <div className="decision-metrics"><span>复查发现<strong>{listOf<Dict>(latestRetro, "findings").length}</strong></span><span>后续行动<strong>{listOf<string>(retroReview, "action_items").length}</strong></span><span>校准缺口<strong>{scorecardGaps.length}</strong></span></div>
         </Card>
@@ -1620,8 +1620,8 @@ function DecisionWorkbench() {
       </section>
 
       <section id="journal-panel-timeline" role="tabpanel" aria-labelledby="journal-tab-timeline" hidden={journalTab !== "timeline"} className="journal-panel-stack">
-        <Card kicker="决策与交易" title="时间线" action={<Badge value={`${journalTimelineRows.length} ITEMS`} />}>
-          <p className="card-note">研究决策、交易伙伴订单意图/结果，以及持久性券商活动共享一个时间顺序视图。缺少服务商历史记录或缺乏精确链接仍属覆盖范围缺口，该页面从未刷新券商活动。</p>
+        <Card kicker="决策与交易" title="时间线" action={<Badge value={`${journalTimelineRows.length} 条记录`} />}>
+          <p className="card-note">按时间查看研究决策、订单意向与结果，以及已保存的券商流水。缺少历史记录或关联时，时间线可能不完整。打开本页不会刷新券商数据。</p>
           {journalTimelineRows.length === 0 ? <Empty>此研究标的暂无决策或持久活动。</Empty> : <>
             <ActivityTimeline entries={visibleTimelineRows.map(item => ({
               key: `${item.kind}-${item.key}`, kind: item.kind, title: item.title, occurredAt: item.occurredAt,
@@ -1635,21 +1635,21 @@ function DecisionWorkbench() {
       </section>
 
       <section id="journal-panel-cycles" role="tabpanel" aria-labelledby="journal-tab-cycles" hidden={journalTab !== "cycles"} className="journal-panel-stack">
-        <Card kicker="仅多头 · 按成交重建" title="交易周期" action={<div className="cycle-header-actions"><div className={`cycle-quality-indicator ${overallCycleQuality === "COMPLETE" ? "complete" : "incomplete"}`}><span>数据质量</span><strong>{overallCycleQuality === "COMPLETE" ? "完整" : overallCycleQuality === "INCOMPLETE" ? "不完整" : "未知"}</strong><small>{overallCycleQuality === "COMPLETE" ? `${allTradeCycles.length} 个周期可完整重建` : `${incompleteCycleCount} 个不完整 · ${unresolvedCycleCount} 个待核对`}</small></div>{tradeCycleOverrides.length > 0 ? <Badge value={`${tradeCycleOverrides.length} OVERRIDES`} /> : null}<QuickLink href="/portfolio#activity">查看投资组合</QuickLink></div>}>
+        <Card kicker="仅多头 · 按成交重建" title="交易周期" action={<div className="cycle-header-actions"><div className={`cycle-quality-indicator ${overallCycleQuality === "COMPLETE" ? "complete" : "incomplete"}`}><span>数据质量</span><strong>{overallCycleQuality === "COMPLETE" ? "完整" : overallCycleQuality === "INCOMPLETE" ? "不完整" : "未知"}</strong><small>{overallCycleQuality === "COMPLETE" ? `${allTradeCycles.length} 个周期可完整重建` : `${incompleteCycleCount} 个不完整 · ${unresolvedCycleCount} 个待核对`}</small></div>{tradeCycleOverrides.length > 0 ? <Badge value={`${tradeCycleOverrides.length} 条人工调整`} /> : null}<QuickLink href="/portfolio#activity">查看投资组合</QuickLink></div>}>
           <p className="card-note">按账户、标的和原币重建。拆分、合并或重新关联会保留原始周期。</p>
           <div className="cycle-sort-toolbar"><span>按最近成交排序。区间外使用周期结束或开始时间。</span><label><span>周期排序</span><Select value={cycleSortMode} onChange={(event) => setCycleSortMode(event.target.value as CycleSortMode)}><option value="LATEST_DESC">最近交易 · 新到旧</option><option value="LATEST_ASC">最近交易 · 旧到新</option><option value="OPENED_DESC">开始时间 · 新到旧</option><option value="OPENED_ASC">开始时间 · 旧到新</option><option value="INSTRUMENT_ASC">标的 · A到Z</option><option value="INSTRUMENT_DESC">标的 · Z 到 A</option></Select></label></div>
-          <div className="cycle-status-guide" aria-label="交易周期状态与质量指南"><span><Badge value="OPEN" tone="good" /><strong>{cycleStatusCounts.OPEN}</strong><small>持仓数量仍高于零。</small></span><span><Badge value="CLOSED" tone="neutral" /><strong>{cycleStatusCounts.CLOSED}</strong><small>匹配活动返回的数量为零。</small></span><span><Badge value="UNRESOLVED" tone="bad" /><strong>{cycleStatusCounts.UNRESOLVED}</strong><small>历史数据无法重建有效的纯多头交易周期。</small></span><span><Badge value="INCOMPLETE" tone="warn" /><strong>{cycleIncompleteCount}</strong><small>周期存在，但费用、价格或覆盖范围缺失。</small></span></div>
+          <div className="cycle-status-guide" aria-label="交易周期状态与质量指南"><span><Badge value="OPEN" display={cycleStatusLabel("OPEN")} tone="good" /><strong>{cycleStatusCounts.OPEN}</strong><small>持仓数量仍高于零。</small></span><span><Badge value="CLOSED" display={cycleStatusLabel("CLOSED")} tone="neutral" /><strong>{cycleStatusCounts.CLOSED}</strong><small>相关交易完成后，持仓数量已归零。</small></span><span><Badge value="UNRESOLVED" display={cycleStatusLabel("UNRESOLVED")} tone="bad" /><strong>{cycleStatusCounts.UNRESOLVED}</strong><small>历史数据无法重建有效的纯多头交易周期。</small></span><span><Badge value="INCOMPLETE" tone="warn" /><strong>{cycleIncompleteCount}</strong><small>周期存在，但费用、价格或覆盖范围缺失。</small></span></div>
           {tradeCycles.length === 0 ? <Empty>当前范围内没有可还原的交易周期。</Empty> : <>
             <div className={`日志-交易周期-浏览器行数-${cyclePageSize}`}>
               <div className="journal-cycle-browser-list" role="list" aria-label="交易周期">
                 {visibleTradeCycles.map((cycle) => { const pnl = cyclePnlPresentation(cycle); const latestActivityTime = cycleLatestActivityTime(cycle); return <SelectableRow selected={text(selectedCycle?.cycle_id) === text(cycle.cycle_id)} type="button" role="listitem" className={text(selectedCycle?.cycle_id) === text(cycle.cycle_id) ? "selected" : ""} key={text(cycle.cycle_id)} onClick={() => setSelectedCycleId(text(cycle.cycle_id))}>
                   <span><strong>{shortId(cycle.instrument_id)}</strong><small>{accountLabel(cycle)}</small><small>{formatDate(cycle.opened_at)} → {cycle.closed_at ? formatDate(cycle.closed_at) : "打开"}</small><small>最新活动 {latestActivityTime > 0 ? formatDate(new Date(latestActivityTime).toISOString()) : "不可用"}</small></span>
-                  <span><Badge value={text(cycle.status, "UNKNOWN")} tone={cycleStatusTone(cycle.status)} /><strong className={pnl.tone}>{pnl.label} {pnl.value}</strong>{pnl.detail ? <small>{pnl.detail}</small> : null}</span>
+                  <span><Badge value={text(cycle.status, "UNKNOWN")} display={cycleStatusLabel(cycle.status)} tone={cycleStatusTone(cycle.status)} /><strong className={pnl.tone}>{pnl.label} {pnl.value}</strong>{pnl.detail ? <small>{pnl.detail}</small> : null}</span>
                 </SelectableRow>; })}
                 <Paginator step={cyclePageSize} offset={cycleOffset} hasMore={cycleOffset + cyclePageSize < tradeCycles.length} onOffsetChange={(value) => { setCycleOffset(value); setSelectedCycleId(""); }} summary={<small>{cycleOffset + 1}–{Math.min(cycleOffset + cyclePageSize, tradeCycles.length)} 共 {tradeCycles.length}</small>} />
               </div>
               {selectedCycle ? <article className="journal-cycle-detail">
-                <header><div><span>交易周期</span><h3>{shortId(selectedCycle.instrument_id)}</h3><p>{accountLabel(selectedCycle)} · {formatDate(selectedCycle.opened_at)} → {selectedCycle.closed_at ? formatDate(selectedCycle.closed_at) : "打开"}</p></div><ActionGroup className="page-actions"><Tag>{displayCode(text(selectedCycle.classification, "UNCLASSIFIED"))}</Tag><Badge value={text(selectedCycle.status, "UNKNOWN")} tone={cycleStatusTone(selectedCycle.status)} /><Badge value={text(selectedCycle.quality, "UNKNOWN")} tone={cycleQualityTone(selectedCycle.quality)} /></ActionGroup></header>
+                <header><div><span>交易周期</span><h3>{shortId(selectedCycle.instrument_id)}</h3><p>{accountLabel(selectedCycle)} · {formatDate(selectedCycle.opened_at)} → {selectedCycle.closed_at ? formatDate(selectedCycle.closed_at) : "打开"}</p></div><ActionGroup className="page-actions"><Tag>{displayCode(text(selectedCycle.classification, "UNCLASSIFIED"))}</Tag><Badge value={text(selectedCycle.status, "UNKNOWN")} display={cycleStatusLabel(selectedCycle.status)} tone={cycleStatusTone(selectedCycle.status)} /><Badge value={text(selectedCycle.quality, "UNKNOWN")} tone={cycleQualityTone(selectedCycle.quality)} /></ActionGroup></header>
                 <div className="journal-result-grid compact cycle-metrics"><span>{selectedCyclePnl?.label ?? "P/L"}<strong className={selectedCyclePnl?.tone}>{selectedCyclePnl?.value ?? "不可用"}</strong>{selectedCyclePnl?.detail ? <small>{selectedCyclePnl.detail}</small> : null}</span><span>最大投入<strong>{selectedCycle.maximum_deployed_capital == null ? "—" : formatMoney(selectedCycle.maximum_deployed_capital, selectedCycle.currency)}</strong></span><span>当前平均成本<strong>{selectedCycle.current_average_cost == null ? "—" : `${formatDecimal(selectedCycle.current_average_cost, 4)} ${text(selectedCycle.currency, "")}`}</strong></span><span>期末数量<strong>{formatDecimal(selectedCycle.ending_quantity)}</strong></span><span title={CYCLE_ACTIVITY_COUNTS_HELP}>加仓 / 减仓<strong>{cycleActivityCounts(selectedCycle)}</strong><small>交易记录</small></span></div><small className="muted">当前平均成本：剩余 FIFO 批次 · 不包含交易费用。</small>
                 <CycleExcursions cycle={selectedCycle} />
                 <section aria-label="交易周期活动路径"><h4>活动路径</h4>{selectedCycleTransactions.length === 0 ? <Empty>当前持久窗口中无法获取指定的活动详情。</Empty> : <div className="journal-timeline-list">{selectedCycleTransactions.map(transaction => <article key={activityKey(transaction)}>
@@ -1687,7 +1687,7 @@ function DecisionWorkbench() {
           reviewBusyId={noteReviewBusyId}
           onAnalyzeRevision={(revisionId) => { void analyzeObservation(revisionId); }}
           positionContext={(noteInstrumentId) => { if (accountsUnavailable) return <div><strong>不可用</strong><small>无法读取已保存的持仓</small></div>; if (!noteInstrumentId) return <div><strong>未核实</strong><small>尚未匹配到标准标的</small></div>; const matches = allPositions.filter((position) => text(position.instrument_id, "") === noteInstrumentId); const quantity = matches.reduce((total, position) => total + number(position.quantity), 0); return <div><strong>{matches.length ? quantity : "无持仓"}</strong><small>{matches.length ? `${matches.length} 账户持仓${matches.length === 1 ? "" : "s"}` : "当前快照中无持久持仓"}</small></div>; }}
-          cyclesContext={(noteInstrumentId) => { if (workbenchScope === "notes") return <div><strong>未加载</strong><LinkButton href="#cycles">开放交易周期</LinkButton></div>; if (!noteInstrumentId) return <div><strong>未核实</strong><small>尚未匹配到标准标的</small></div>; const matches = allTradeCycles.filter((cycle) => text(cycle.instrument_id, "") === noteInstrumentId); const latest = [...matches].sort((left, right) => cycleReviewTime(right) - cycleReviewTime(left))[0]; const pnl = latest ? cyclePnlPresentation(latest) : null; return <div><strong>{matches.length} 交易周期{matches.length === 1 ? "" : "s"}</strong><small>{latest && pnl ? `${upper(latest.status)} · ${pnl.label} ${pnl.value}${pnl.detail ? ` · ${pnl.detail}` : ""}` : "无持久交易周期"}</small></div>; }}
+          cyclesContext={(noteInstrumentId) => { if (workbenchScope === "notes") return <div><strong>未加载</strong><LinkButton href="#cycles">开放交易周期</LinkButton></div>; if (!noteInstrumentId) return <div><strong>未核实</strong><small>尚未匹配到标准标的</small></div>; const matches = allTradeCycles.filter((cycle) => text(cycle.instrument_id, "") === noteInstrumentId); const latest = [...matches].sort((left, right) => cycleReviewTime(right) - cycleReviewTime(left))[0]; const pnl = latest ? cyclePnlPresentation(latest) : null; return <div><strong>{matches.length} 交易周期{matches.length === 1 ? "" : "s"}</strong><small>{latest && pnl ? `${cycleStatusLabel(latest.status)} · ${pnl.label} ${pnl.value}${pnl.detail ? ` · ${pnl.detail}` : ""}` : "无持久交易周期"}</small></div>; }}
         />
       </section>
 
@@ -1699,7 +1699,7 @@ function DecisionWorkbench() {
           <ErrorNote>{behaviorReviewError}</ErrorNote>
           <BehaviorActionHistory key={workbenchQuery} runs={behaviorReviewRuns} readFailed={partialFailures.includes("behavior_reviews") || Boolean(workbenchApi.error)} retry={workbenchApi.refresh} retroRuns={allRetroRuns} subjects={subjects} partialFailures={partialFailures} />
         </Card>
-        <Card title="阶段复查记录" action={<Badge value={`${relatedRetro.length} RUNS`} />}>
+        <Card title="阶段复查记录" action={<Badge value={`${relatedRetro.length} 次复盘`} />}>
           <RetroActionPeriodSummary />
           <RetroReviewList runs={relatedRetro} onUpdated={workbenchApi.refresh} />
         </Card>
@@ -1740,13 +1740,13 @@ function DecisionWorkbench() {
       <ConfirmationDialog
         open={weeklyReviewPreview !== null}
         title="创建周度复核"
-        description="此确认工作流对以下所示的精确规范时间窗口执行三次持久写入。"
+        description="确认后，系统会按下方列出的时间范围分三步写入记录。"
         confirmLabel="执行三步复核"
         busy={behaviorReviewBusy}
         onConfirm={() => { void createWeeklyReview(); }}
         onCancel={() => { if (!behaviorReviewBusy) setWeeklyReviewPreview(null); }}
       >
-        {weeklyReviewPreview ? <div className="confirmation-facts"><span>1 · 生成不可变的交易回溯<strong>{weeklyReviewPreview.start.slice(0, 10)} → {weeklyReviewPreview.end.slice(0, 10)}</strong></span><span>2 · 附注行为复核<strong>{subjectId ? shortId(subjectId) : "全局群体"}</strong><small>{tradeCycles.length} 加载了交易周期引用 · {decisionItems.length} 决策引用 · {reviewItems.length} 查看引用</small></span><span>3 · 准备下一周期<strong>{weeklyReviewPreview.nextStart.slice(0, 10)} → {weeklyReviewPreview.nextEnd.slice(0, 10)}</strong></span><p>{retroUnavailable || reviewItemsUnavailable ? "数据源读取不完整，行为复核将保留此限制。" : "当前可读取交易复盘和复核队列。"}</p></div> : null}
+        {weeklyReviewPreview ? <div className="confirmation-facts"><span>1 · 生成不可变的交易回溯<strong>{weeklyReviewPreview.start.slice(0, 10)} → {weeklyReviewPreview.end.slice(0, 10)}</strong></span><span>2 · 附注行为复核<strong>{subjectId ? shortId(subjectId) : "全部样本"}</strong><small>{tradeCycles.length} 加载了交易周期引用 · {decisionItems.length} 决策引用 · {reviewItems.length} 查看引用</small></span><span>3 · 准备下一周期<strong>{weeklyReviewPreview.nextStart.slice(0, 10)} → {weeklyReviewPreview.nextEnd.slice(0, 10)}</strong></span><p>{retroUnavailable || reviewItemsUnavailable ? "数据源读取不完整，行为复核将保留此限制。" : "当前可读取交易复盘和复核队列。"}</p></div> : null}
         <ErrorNote>{behaviorReviewError}</ErrorNote>
       </ConfirmationDialog>
       <ConfirmationDialog
@@ -1783,7 +1783,7 @@ function DecisionWorkbench() {
         }}
       >
         <div className="journal-capture-form">
-          <div className="confirmation-facts journal-capture-wide"><span>研究档案<strong>{text(subject.title, "未选择档案")}</strong><small>{upper(subject.status, "UNKNOWN")}</small></span><span>交易计划<strong>{linkedDecisionPlan ? `${shortId(decisionInstrumentId)} · v${linkedDecisionPlan.version}` : "未关联确切版本"}</strong></span><span>笔记版本<strong>{decisionSourceNote || "无"}</strong></span><span>当前持仓<strong>{decisionPositions.length ? `${decisionQuantity} · ${decisionPositions.length} 条账户快照` : "当前快照中没有已存持仓记录"}</strong></span></div>
+          <div className="confirmation-facts journal-capture-wide"><span>研究档案<strong>{text(subject.title, "未选择档案")}</strong><small>{displayCode(subject.status, "未知")}</small></span><span>交易计划<strong>{linkedDecisionPlan ? `${shortId(decisionInstrumentId)} · v${linkedDecisionPlan.version}` : "未关联确切版本"}</strong></span><span>笔记版本<strong>{decisionSourceNote || "无"}</strong></span><span>当前持仓<strong>{decisionPositions.length ? `${decisionQuantity} · ${decisionPositions.length} 条账户快照` : "当前快照中没有已存持仓记录"}</strong></span></div>
           {decisionOpen && priorDecision && priorDecision.subjectId === subjectId && <div className="journal-capture-wide">
             <FollowUpDecisionSource subjectId={priorDecision.subjectId} decisionId={priorDecision.id} firstSeenAt={priorDecision.firstSeenAt} />
           </div>}
@@ -1791,7 +1791,7 @@ function DecisionWorkbench() {
             revision={decisionSourceRevisionId} scope={{ instrumentId: text(subject.primary_instrument_id, "") }}
             className="journal-capture-wide" />}
           {decisionSourceRevisionId ? <Disclosure className="journal-capture-wide" variant="code" title="核对原始版本标识"><pre>{JSON.stringify({ subject_id: subjectId, trade_plan_id: linkedDecisionPlan?.id ?? null, trade_plan_version: linkedDecisionPlan?.version ?? null, note_revision_id: decisionSourceRevisionId, supersedes_decision_id: priorDecision?.id ?? null }, null, 2)}</pre></Disclosure> : null}
-          {decisionReviewPackage ? <div className="journal-capture-wide notes-review-baseline"><span className="card-kicker">与已确认观点对照</span><div className="confirmation-facts"><span>本次变化<strong>{text(decisionReviewPackage.material_change_summary, "无变更摘要可用")}</strong></span><span>当前判断<strong>{text(asDict(decisionReviewPackage.thesis).statement, "无实时投资判断")}</strong></span><span>此前决策<strong>{text(asDict(decisionReviewPackage.latest_decision).title, "无前期决策")}</strong></span><span>深入复查<strong>{text(asDict(decisionReviewPackage.deep_review).status, "未配置")}</strong><small>{text(asDict(decisionReviewPackage.deep_review).model, "草稿仍可查看")}</small></span><span>规则检查<strong>{listOf<string>(decisionReviewPackage, "deterministic_flags").map((item) => item.replaceAll("_", " ")).join(" · ") || "未检测到结构冲突"}</strong></span></div><small>Flash 和 Max 的文字均为草稿。判断、计划、持仓、监控与覆盖范围来自本地记录。</small></div> : null}
+          {decisionReviewPackage ? <div className="journal-capture-wide notes-review-baseline"><span className="card-kicker">与已确认观点对照</span><div className="confirmation-facts"><span>本次变化<strong>{text(decisionReviewPackage.material_change_summary, "无变更摘要可用")}</strong></span><span>当前判断<strong>{text(asDict(decisionReviewPackage.thesis).statement, "暂无生效的投资判断")}</strong></span><span>此前决策<strong>{text(asDict(decisionReviewPackage.latest_decision).title, "无前期决策")}</strong></span><span>深入复查<strong>{displayCode(asDict(decisionReviewPackage.deep_review).status, "未配置")}</strong><small>{text(asDict(decisionReviewPackage.deep_review).model, "草稿仍可查看")}</small></span><span>规则检查<strong>{listOf<string>(decisionReviewPackage, "deterministic_flags").map((item) => displayCode(item)).join(" · ") || "未检测到结构冲突"}</strong></span></div><small>Flash 和 Max 的文字均为草稿。判断、计划、持仓、监控与覆盖范围来自本地记录。</small></div> : null}
           {manualSourceReview && decisionSourceRevisionId && decisionSourceRevisionId === pinnedRevisionId && conclusionId && <NoteDecisionConclusion key={`${decisionSourceRevisionId}:${conclusionId}`} revision={decisionSourceRevisionId} journalId={conclusionId} disabled={decisionBusy || decisionPending} occupied={Boolean(decisionReason.trim())} onUse={setDecisionReason} />}
           {explicitDecisionPlan && manualPlanAvailable && !decisionPending && <label className="journal-capture-wide journal-plan-link">
             <Input type="checkbox" disabled={decisionBusy || decisionPending}
@@ -1808,7 +1808,7 @@ function DecisionWorkbench() {
           </div>}
           {manualSourceSubjectId && <PriorDecisionPicker subjectId={manualSourceSubjectId} prior={priorDecision} locked={decisionBusy || decisionPending} onChange={setPriorDecision} />}
           <FormField label="决策行动" required><Select required disabled={decisionBusy || decisionPending} value={decisionAction} onChange={(event) => setDecisionAction(event.target.value as DecisionAction)}>{DECISION_ACTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></FormField>
-          <FormField label="当前情景" required><Select required disabled={decisionBusy || decisionPending} value={decisionScenario} onChange={(event) => setDecisionScenario(event.target.value as DecisionScenario)}>{DECISION_SCENARIOS.map((scenario) => <option key={scenario} value={scenario}>{{ UPSIDE: "上涨", SIDEWAYS: "横盘", PULLBACK: "回调", INVALIDATION: "失效" }[scenario]} · {scenario}</option>)}</Select></FormField>
+          <FormField label="当前情景" required><Select required disabled={decisionBusy || decisionPending} value={decisionScenario} onChange={(event) => setDecisionScenario(event.target.value as DecisionScenario)}>{DECISION_SCENARIOS.map((scenario) => <option key={scenario} value={scenario}>{{ UPSIDE: "上涨", SIDEWAYS: "横盘", PULLBACK: "回调", INVALIDATION: "失效" }[scenario]}</option>)}</Select></FormField>
           {decisionAction === "no_action" && <div className="journal-capture-wide">
             <p>可在理由中写下继续等待的依据、重新判断的条件，并按需设置复查日期。</p>
             <Button size="sm" disabled={decisionBusy || decisionPending || decisionReason.includes("重新判断条件")}
@@ -1836,7 +1836,7 @@ function DecisionWorkbench() {
             setDecisionMethod(null);
           }} />}
           {decisionMethod && <p className="card-note journal-capture-wide">已选方法 {decisionMethod.version.title} · {decisionMethod.version.version_id}</p>}
-          {decisionDraftScenarios.length ? <div className="notes-scenario-grid journal-capture-wide" aria-label="笔记情景草稿">{DECISION_SCENARIOS.map((scenario) => { const draft = decisionDraftScenarios.find((item) => upper(item.scenario) === scenario); return <article className="notes-scenario-card" key={scenario}><header><strong>{scenario}</strong><Badge value={upper(draft?.action, "REVIEW")} /></header><p>{text(draft?.condition, "无导入条件。")}</p></article>; })}</div> : null}
+          {decisionDraftScenarios.length ? <div className="notes-scenario-grid journal-capture-wide" aria-label="笔记情景草稿">{DECISION_SCENARIOS.map((scenario) => { const draft = decisionDraftScenarios.find((item) => upper(item.scenario) === scenario); return <article className="notes-scenario-card" key={scenario}><header><strong>{displayCode(scenario)}</strong><Badge value={upper(draft?.action, "REVIEW")} /></header><p>{text(draft?.condition, "无导入条件。")}</p></article>; })}</div> : null}
           <FormField label="复查日期" className="journal-capture-wide"><Input type="date" disabled={decisionBusy || decisionPending} value={decisionReviewDate} onChange={(event) => setDecisionReviewDate(event.target.value)} /></FormField>
           <p className="card-note journal-capture-wide">{decisionMethod ? "本次决策将固定已选经验手册版本。BossMo 情景检查仍可用于过程复查。" : decisionDialogNote(manualSourceReview, Boolean(linkedDecisionPlan), linkedDecisionPlan?.version ?? 0, decisionSourceNote)}</p>
           <ErrorNote role="alert">{decisionError}</ErrorNote>
@@ -1892,7 +1892,7 @@ function DecisionWorkbench() {
         {captureContextError ? <div className="inline-error" role="alert">{captureContextError}</div> : null}
 
         {selected ? <section className="decision-subject-hero journal-subject-context">
-            <div><span>{upper(subject.subject_type, "研究标的")}</span><h2>{text(subject.title, "无名研究标的")}</h2><p>{text(subject.summary, "未记录稳定的研究范围。")}</p></div>
+            <div><span>{displayCode(subject.subject_type, "研究标的")}</span><h2>{text(subject.title, "无名研究标的")}</h2><p>{text(subject.summary, "未记录稳定的研究范围。")}</p></div>
             <div className="decision-subject-meta"><Badge value={upper(subject.status)} /><strong>{shortId(subject.primary_instrument_id)}</strong></div>
           </section> : null}
 
@@ -1934,7 +1934,7 @@ function DecisionWorkbench() {
             : "暂时无法读取这部分日志，请重试。"}</ErrorNote><ActionButton onClick={workbenchApi.refresh}>重新读取日志</ActionButton></> : <DataBoundary loading={loading || (needsSubjectChoices && !error)} error={workbenchApi.data && !needsSubjectChoices ? null : error}>
       {error && workbenchApi.data && <ErrorNote>{error} · 显示最后加载的上下文，在记录决策前请重新尝试。</ErrorNote>}
           {renderJournalPanels()}
-        {partialFailures.length ? <div id="decision-context-status" className="inline-error">持久上下文不完整： {partialFailures.join(", ")}. 可用部分仍可阅读，在操作前请重新尝试以获取缺失的上下文。</div> : null}
+        {partialFailures.length ? <div id="decision-context-status" className="inline-error">已存记录不完整： {partialFailures.map(code => displayCode(code)).join("、")}. 可用部分仍可阅读，在操作前请重新尝试以获取缺失的上下文。</div> : null}
         {renderReviewDialogs()}
       </DataBoundary>}
     </div>

@@ -28,23 +28,23 @@ export function CopilotResearchProgress({ research, recoveredStatus, receipts = 
       { label: "已用时间", value: `${progressUnknown ? "不可用" : `${(research.elapsed_ms / 1000).toFixed(1)}s`} / ${research.max_seconds}s` },
       { label: "成本", value: "不可用" },
       { label: "已报告的输入令牌", value: inputTokens ?? "不可用" },
-      { label: "报告输出令牌", value: outputTokens ?? "不可用" },
-      { label: "使用覆盖范围", value: usageCoverage },
+      { label: "已报告的输出令牌", value: outputTokens ?? "不可用" },
+      { label: "用量统计完整性", value: usageCoverage },
       { label: "已完成阅读", value: recovered ? "查看已保存的回执" : research.completed_reads },
-      { label: "现场证据", value: recovered ? "不可用" : research.evidence_status.replaceAll("_", " ") },
+      { label: "字段证据", value: recovered ? "不可用" : displayCode(research.evidence_status) },
     ]} />
-    {!recovered && research.phase === "FINISHED" && research.evidence_status !== "NOT_CHECKED" && <DescriptionList columns={2} items={[{ label: "精确字段匹配", value: research.verified_claims }, { label: "被阻塞的区块", value: research.blocked_claims }]} />}
+    {!recovered && research.phase === "FINISHED" && research.evidence_status !== "NOT_CHECKED" && <DescriptionList columns={2} items={[{ label: "精确字段匹配", value: research.verified_claims }, { label: "未通过核查的陈述数", value: research.blocked_claims }]} />}
     <p>字段检查验证源值和上下文，而非模型解释的含义。引用的解读仍可能误读范围。令牌值仅包含已报告的使用情况，服务商内部尝试和成本信息不可获得。</p>
     {(research.stop_reason || recovered) && <div aria-label="研究结果"><strong>{researchOutcome(recoveredStatus ?? research.stop_reason, research.verified_claims, recovered ? [...research.gaps, "MODEL_PROGRESS_UNAVAILABLE"] : research.gaps).title}</strong><p>{researchOutcome(recoveredStatus ?? research.stop_reason, research.verified_claims, recovered ? [...research.gaps, "MODEL_PROGRESS_UNAVAILABLE"] : research.gaps).next}</p><p>已保存的问题和判断未发生变更。</p></div>}
-    {research.question_context && <div><p>问题v{research.question_context.question_version} · 证据截止 {research.question_context.evidence_cutoff} · 已准备的来源 {research.question_context.source_coverage}</p><LinkButton href={questionHref} onClick={(event) => navigateQuestionResearch(event, questionHref)}>返回研究问题</LinkButton>{conversationId && messageId && !recovered && research.phase === "FINISHED" && <LinkButton href={sourcesHref} onClick={(event) => navigateQuestionResearch(event, sourcesHref)}>复核准备的来源</LinkButton>}</div>}
+    {research.question_context && <div><p>问题v{research.question_context.question_version} · 证据截止 {research.question_context.evidence_cutoff} · 已准备的来源 {displayCode(research.question_context.source_coverage)}</p><LinkButton href={questionHref} onClick={(event) => navigateQuestionResearch(event, questionHref)}>返回研究问题</LinkButton>{conversationId && messageId && !recovered && research.phase === "FINISHED" && <LinkButton href={sourcesHref} onClick={(event) => navigateQuestionResearch(event, sourcesHref)}>复核准备的来源</LinkButton>}</div>}
     {research.stop_reason && !recovered && <p role="status"><strong>{labels[research.stop_reason]}</strong></p>}
-    {research.gaps.length > 0 && !recovered && <p>证据缺口： {research.gaps.join(" · ")}</p>}
-    {recovered && receipts.length > 0 && <Disclosure title={`已保存的工具步骤 · ${receipts.length}`} variant="compact"><ol>{receipts.map((receipt) => <li key={receipt.receipt_id}>{receipt.capability} · {receipt.operation} · {receipt.error_codes.length ? receipt.error_codes.join(" · ") : "已记录"}</li>)}</ol></Disclosure>}
+    {research.gaps.length > 0 && !recovered && <p>证据缺口： {research.gaps.map(code => displayCode(code)).join(" · ")}</p>}
+    {recovered && receipts.length > 0 && <Disclosure title={`已保存的工具步骤 · ${receipts.length}`} variant="compact"><ol>{receipts.map((receipt) => <li key={receipt.receipt_id}>{displayCode(receipt.capability)} · {displayCode(receipt.operation)} · {receipt.error_codes.length ? receipt.error_codes.join(" · ") : "已记录"}</li>)}</ol></Disclosure>}
   </section>;
 }
 
 
 export function CopilotResearchProfiles({ profiles }: { profiles: CopilotResearchProfile[] }) {
   if (profiles.length === 0) return null;
-  return <Disclosure title="研究使用概况" variant="compact"><p>不同提示词的描述性样本和证据需求，而非模型排名。令牌总数仅包含已报告的使用量，成本仍不可用。</p>{profiles.slice(0, 20).map((profile, index) => <section key={index} className={styles.progress}><strong>{profile.provider ?? "未知服务商"} · {profile.model ?? "未知模型"} · {profile.reasoning_effort ?? "服务商默认值"} · {displayCode(profile.mode)}</strong><p>预算： {profile.max_seconds}s · {profile.max_model_calls} 模型调用 · {profile.max_tool_calls} 工具调用</p><DescriptionList columns={2} items={[{ label: "样本 / 已完成", value: `${profile.sample_count} / ${profile.completed_count}` }, { label: "已用时 P50 / P95", value: `${(profile.p50_elapsed_ms / 1000).toFixed(1)}s / ${(profile.p95_elapsed_ms / 1000).toFixed(1)}s` }, { label: "已报告的输入令牌", value: profile.input_tokens ?? "不可用" }, { label: "报告输出令牌", value: profile.output_tokens ?? "不可用" }, { label: "使用覆盖范围", value: profile.usage_complete ? "完整" : "部分" }, { label: "成本", value: "不可用" }]} /></section>)}</Disclosure>;
+  return <Disclosure title="研究使用概况" variant="compact"><p>不同提示词的描述性样本和证据需求，而非模型排名。令牌总数仅包含已报告的使用量，成本仍不可用。</p>{profiles.slice(0, 20).map((profile, index) => <section key={index} className={styles.progress}><strong>{profile.provider ?? "未知服务商"} · {profile.model ?? "未知模型"} · {profile.reasoning_effort ?? "服务商默认值"} · {displayCode(profile.mode)}</strong><p>预算： {profile.max_seconds}s · {profile.max_model_calls} 模型调用 · {profile.max_tool_calls} 工具调用</p><DescriptionList columns={2} items={[{ label: "样本 / 已完成", value: `${profile.sample_count} / ${profile.completed_count}` }, { label: "已用时 P50 / P95", value: `${(profile.p50_elapsed_ms / 1000).toFixed(1)}s / ${(profile.p95_elapsed_ms / 1000).toFixed(1)}s` }, { label: "已报告的输入令牌", value: profile.input_tokens ?? "不可用" }, { label: "已报告的输出令牌", value: profile.output_tokens ?? "不可用" }, { label: "用量统计完整性", value: profile.usage_complete ? "完整" : "部分" }, { label: "成本", value: "不可用" }]} /></section>)}</Disclosure>;
 }

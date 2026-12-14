@@ -1,3 +1,4 @@
+import { displayCode } from "./display-code.ts";
 import { matchesPreviewInputs, positionWarning, previewValue, samePositionAccount, type PositionAccount, type PositionPreview } from "./note-position-preview.ts";
 
 export type StageInput = PositionPreview["inputs"] & { condition: string };
@@ -54,18 +55,18 @@ export function stagedSummary(result: StagedPositionPreview): string {
   return [
     "A3 顺序分阶段仓位假设（个人可编辑记录，未执行）",
     `笔记版本：${result.note_revision_id}；标的：${result.instrument_id}`,
-    `原始账户：${account.provider} / 环境：${previewValue(account.environment)} / ${account.account_ref} / ${account.currency}`,
-    `原始快照：${result.snapshot_id}；截至：${account.account_as_of}；读取时间：${account.fetched_at}；持仓覆盖：${account.positions_coverage}`,
+    `原始账户：${displayCode(account.provider)} / 环境：${displayCode(account.environment, "未知")} / ${account.account_ref} / ${account.currency}`,
+    `原始快照：${result.snapshot_id}；截至：${account.account_as_of}；读取时间：${account.fetched_at}；持仓覆盖：${displayCode(account.positions_coverage)}`,
     `原始净资产：${previewValue(account.net_assets)}；市值：${previewValue(account.market_value)}；股数：${previewValue(account.quantity)}；现金：${previewValue(account.cash)}；可卖量：${previewValue(account.sellable_quantity)}`,
     ...result.stages.map(stage => [
-      `阶段 ${stage.index}：${stage.status}；用户条件：${stage.inputs.condition || "未填写"}`,
+      `阶段 ${stage.index}：${displayCode(stage.status)}；用户条件：${stage.inputs.condition || "未填写"}`,
       `假设价：${stage.inputs.price}；目标占净资产：${stage.inputs.target_percent}%；压力价：${stage.inputs.stress_price ?? "未填写"}；本阶段净资产：${previewValue(stage.revalued_nav)}`,
       ...stagedRows(stage, account.currency).map(([label, before, after]) => `${label}：阶段前 ${before} → 阶段后 ${after}`),
       `理论股数调整：${previewValue(stage.theoretical_delta_quantity)}；理论金额：${previewValue(stage.theoretical_delta_value)}；取整股数调整：${previewValue(stage.delta_quantity)}；本次资金占用（正为占用）：${previewValue(stage.delta_value)}`,
       `累计资金占用（相对原快照）：${previewValue(stage.total_delta_value)}；现金缺口：${previewValue(stage.cash_deficit)}；剩余原快照可卖量：${previewValue(stage.original_sellable_remaining)}；交易单位：${previewValue(stage.trade_unit)} / ${stage.trade_unit_basis}`,
       `阶段限制：${stage.warning_codes.map(stagedWarning).join("；") || "无额外数据警告"}`,
     ].join("\n")),
-    `整体状态：${result.status}；最终股数：${previewValue(result.final_quantity)}；最终假设现金：${previewValue(result.final_cash)}；累计资金占用：${previewValue(result.total_delta_value)}`,
+    `整体状态：${displayCode(result.status)}；最终股数：${previewValue(result.final_quantity)}；最终假设现金：${previewValue(result.final_cash)}；累计资金占用：${previewValue(result.total_delta_value)}`,
     `共同限制：${result.warning_codes.map(stagedWarning).join("；")}`, STAGED_LIMITS,
   ].join("\n\n");
 }

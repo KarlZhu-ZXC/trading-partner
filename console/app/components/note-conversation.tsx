@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useState } from "react";
 import { useApi, listOf } from "../lib/api";
 import { asObject, textStringified as text } from "../lib/coerce";
@@ -45,14 +46,14 @@ function SavedPositionSnapshot({ revision, journalId, source, scope }: {
     {open && (read.loading ? <p role="status">正在读取原快照…</p> : read.error || !exact ? <>
       <ErrorNote>无法核对这份结论引用的账户快照。</ErrorNote><Button onClick={read.refresh}>重试读取原快照</Button>
     </> : <DescriptionList columns={2} items={[
-      { label: "账户", value: `${label(account)} · ${text(account.provider)} · ${text(account.environment)}` },
+      { label: "账户", value: `${label(account)} · ${displayCode(account.provider)} · ${displayCode(account.environment, "未知")}` },
       { label: "标的", value: text(data.instrument_id) },
       { label: "快照", value: text(account.snapshot_id) },
       { label: "账户截至 / 读取时间", value: `${text(account.account_as_of)} / ${text(account.fetched_at)}` },
       { label: "快照净资产", value: amount(account.net_assets) },
       { label: "账面现金", value: amount(account.cash) },
       { label: "标的股数 / 市值", value: `${text(account.quantity, "未知")} / ${amount(account.market_value)}` },
-      { label: "持仓覆盖", value: text(account.positions_coverage, "未知") },
+      { label: "持仓覆盖", value: displayCode(account.positions_coverage, "未知") },
     ]} />)}
   </Disclosure>;
 }
@@ -111,8 +112,8 @@ export function NoteConversation({ revision, coverage }: {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
   const [selectedJournal, setSelectedJournal] = useState<string | null>(null);
   const prompt = coverage === "FULL"
-    ? `Use Trading Partner to read the private Moomoo note at exact revision ${JSON.stringify(revision)}, keeping my words separate from quoted viewpoints. Compare it with available saved discussions, cross-account holdings and related transactions, preserving source times and coverage gaps. Discuss the changes with me. Record a conclusion only if I explicitly ask; this request does not authorize a broker refresh, model analysis workflow, formal judgment update or order.`
-    : `Use Trading Partner to read the available cached original text for the Moomoo note at exact revision ${JSON.stringify(revision)} and its available saved account context. The cached text is not verified as the complete note; preserve that limitation and do not invent missing text or speaker attribution. Discuss the available context with me; this request does not authorize a sync, model analysis workflow, saved conclusion, formal judgment update or order.`;
+    ? `请使用 Trading Partner 读取这篇私人 Moomoo 笔记的指定版本 ${JSON.stringify(revision)}，区分我本人的观点和引用的观点。请与已保存的讨论、跨账户持仓及相关交易对照，注明来源时间和记录缺口，和我讨论发生了哪些变化。只有在我明确要求时才记录结论。本次请求不授权刷新券商数据、启动模型分析流程、更新正式判断或下单。`
+    : `请使用 Trading Partner 针对 Moomoo 笔记的指定版本 ${JSON.stringify(revision)} 读取本地缓存的原文和已保存的相关账户信息。缓存内容尚未核实为完整笔记，请保留这一限制，不要补写缺失内容或猜测发言人。请和我讨论现有资料。本次请求不授权同步、启动模型分析流程、保存结论、更新正式判断或下单。`;
   async function copyRequest() {
     try {
       await navigator.clipboard.writeText(prompt);

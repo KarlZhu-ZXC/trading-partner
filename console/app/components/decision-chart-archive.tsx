@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { authenticatedFetch } from "../lib/api";
@@ -25,7 +26,7 @@ function validReceipt(row: Receipt, bound: string) {
 function ArchivedScene({ version, decision, fills, window }: { version: Saved; decision: ProcessDecision; fills: ProcessActivity[]; window: ReplayWindow }) {
   const { markers, rows } = useMemo(() => archiveEvents(version.snapshot, decision, fills, window, version.cutoff), [version, decision, fills, window]);
   return <>
-    <p>已保存 {formatDate(version.created_at)} · 数据源快照 {formatDate(version.snapshot_as_of)} · {version.price_basis} · {version.interval}</p>
+    <p>已保存 {formatDate(version.created_at)} · 数据源快照 {formatDate(version.snapshot_as_of)} · {displayCode(version.price_basis)} · {version.interval}</p>
     <p>来源 {(version.snapshot.sources ?? []).map(source => source.name).join(", ") || "不可用"} · 获取时间 {formatDate(version.snapshot.fetched_at)} · 保存的显示截止 {version.cutoff ? formatDate(version.cutoff) : "完整快照"}</p>
     <Chart scene={version.snapshot} initialDrawings={version.drawings} initialCutoff={version.cutoff} archivedMarkers={markers} />
     <p>标签标注了交易所交易日。列表显示了原始货币的成交价格记录。日线图表无法建立日内订单或相应的成交价尺度。</p>
@@ -77,7 +78,7 @@ function ArchiveRead({ scope, decision, fills, pick, page }: {
     {failed ? <><ErrorNote>该决策及期间的归档无法验证。</ErrorNote><Button onClick={() => setRetry(value => value + 1)}>重试归档读取</Button></>
       : !result ? <p>正在读取保存的图表…</p> : "version" in result ? <ArchivedScene version={result.version} decision={decision} fills={fills} window={scope.window} /> : <>
         {result.items.length === 0 && <Empty>所选期间此页面无已验证的保存版本。</Empty>}
-        {result.items.map(item => <p key={item.journal_id}><Button wrap onClick={() => pick(item.journal_id)}>打开 {item.interval} 图表 · {formatDate(item.created_at)}</Button> · {item.price_basis} · {item.journal_id}</p>)}
+        {result.items.map(item => <p key={item.journal_id}><Button wrap onClick={() => pick(item.journal_id)}>打开 {item.interval} 图表 · {formatDate(item.created_at)}</Button> · {displayCode(item.price_basis)} · {item.journal_id}</p>)}
         {result.partial && <p>部分存储版本无法验证。</p>}
         {(scope.offset > 0 || result.has_more) && <Paginator offset={scope.offset} step={10} hasMore={result.has_more && scope.offset < 10000} onOffsetChange={page} />}
       </>}

@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code";
 import { useState } from "react";
 import { coveredReturnWindow, windowValuations } from "../lib/covered-return-window";
 import { historicalTime } from "../lib/historical-trade-plan";
@@ -65,7 +66,7 @@ export function CoveredAccountReturns({ series, percent }: {
       {window.warning_codes.includes("XIRR_NON_CONVERGENT") && <p>无法数值验证唯一的 XIRR。</p>}
       <Disclosure title="逐期核对净值与转账" variant="compact" onToggle={setOpenLedger}>
         {openLedger && <>
-          <p>{String(series.provider)} · {String(series.account_ref)} · {String(series.currency)}。各期从上个估值之后算起，含本期末。</p>
+          <p>{displayCode(series.provider)} · {String(series.account_ref)} · {String(series.currency)}。各期从上个估值之后算起，含本期末。</p>
           <ol start={offset + 1}>{points.slice(offset, offset + 20).map((point, i) => <li key={point.source_snapshot_id}>
             {point.valuation_at} · 净值 {point.equity_value} · {point.source_snapshot_id}
             {offset + i > 0 ? <> · 自上期转账 {point.net_external_cash_flow_since_previous ?? "未知"}

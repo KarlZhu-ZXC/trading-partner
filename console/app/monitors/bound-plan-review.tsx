@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode, planPhaseLabel } from "../lib/display-code";
 import { useState } from "react";
 import { useApi, listOf } from "../lib/api";
 import { asRecord, textStringified as display } from "../lib/coerce";
@@ -24,7 +25,7 @@ export function BoundPlanReview({ binding }: { binding: MonitorPlanBinding }) {
     </Button>
     {opened && <>
       <Button onClick={() => setOpened(false)}>关闭计划复核</Button>
-      {failed ? <ErrorNote role="alert">此精确匹配的计划不可用或与当前监控不匹配。请重新加载以尝试，监控绑定保持不变。</ErrorNote> : query.loading ? <p role="status">正在读取已保存的计划版本…</p> : data ? <Card kicker="已保存意图" title={`绑定计划 · v${binding.planVersion}`}>
+      {failed ? <ErrorNote role="alert">无法读取绑定的计划版本，或该版本与当前监控不匹配。可重新加载，原有绑定会保留。</ErrorNote> : query.loading ? <p role="status">正在读取已保存的计划版本…</p> : data ? <Card kicker="已保存意图" title={`绑定计划 · v${binding.planVersion}`}>
         <p>阅读用于监控 {binding.monitorId} · v{binding.monitorVersion} 在 {formatDate(data.as_of)}.</p>
         {data.is_current === true ? <p>这是当前的计划版本。</p> : data.current_plan === null ? <ErrorNote>当前无可用交易计划。以下显示已保存的版本。</ErrorNote> : <ErrorNote>当前计划为 {display(current.plan_id)} · v{display(current.version)}. 该监控仍使用以下所示的绑定版本。</ErrorNote>}
         <DescriptionList columns={2} items={[
@@ -39,18 +40,18 @@ export function BoundPlanReview({ binding }: { binding: MonitorPlanBinding }) {
           { label: "有效日期", value: formatDate(plan.valid_from) },
           { label: "有效截止时间", value: plan.valid_until == null ? "无结束时间指定" : formatDate(plan.valid_until) },
           { label: "确认时间", value: formatDate(plan.created_at) },
-          { label: "已确认人", value: display(plan.confirmed_by) },
+          { label: "确认人", value: displayCode(plan.confirmed_by) },
         ]} />
         <h4>计划备注</h4><p>{display(plan.notes)}</p>
         <h4>已保存的条件</h4>
-        {listOf<Dict>(plan, "conditions").length === 0 ? <p>无已保存条件。</p> : listOf<Dict>(plan, "conditions").map(condition => <Disclosure key={display(condition.condition_code)} title={`${display(condition.condition_code)} · ${display(condition.phase)} · ${display(condition.mode)}`}>
+        {listOf<Dict>(plan, "conditions").length === 0 ? <p>无已保存条件。</p> : listOf<Dict>(plan, "conditions").map(condition => <Disclosure key={display(condition.condition_code)} title={`${displayCode(condition.condition_code)} · ${planPhaseLabel(condition.phase)} · ${displayCode(condition.mode)}`}>
           <p>{display(condition.description)}</p>
           <DescriptionList columns={2} items={[
-            { label: "严重程度", value: display(condition.severity) },
-            { label: "事实标的", value: condition.instrument_id == null ? "未指定" : display(condition.instrument_id) },
-            { label: "事实/指标", value: `${display(condition.fact_type)} / ${display(condition.metric_key)}` },
-            { label: "对比", value: `${display(condition.comparator)} ${display(condition.threshold)} ${display(condition.unit, "")}` },
-            { label: "最大事实年龄（秒）", value: display(condition.max_fact_age_seconds) },
+            { label: "严重程度", value: displayCode(condition.severity) },
+            { label: "数据对应标的", value: condition.instrument_id == null ? "未指定" : display(condition.instrument_id) },
+            { label: "事实/指标", value: `${displayCode(condition.fact_type)} / ${displayCode(condition.metric_key)}` },
+            { label: "对比", value: `${displayCode(condition.comparator)} ${display(condition.threshold)} ${display(condition.unit, "")}` },
+            { label: "数据最长有效期（秒）", value: display(condition.max_fact_age_seconds) },
             { label: "事件之后", value: formatDate(condition.event_after) },
           ]} />
         </Disclosure>)}

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useState } from "react";
 import { useAccountLabel } from "../components/account-aliases";
 import {
@@ -163,7 +164,7 @@ function CashHistory({ result, internal = false }: { result: Result; internal?: 
       {row.instrument_id && <> · {row.instrument_id}</>}
       {row.quantity && <> · 数量 {row.quantity}</>}
       <br />{accountLabel(result.accounts.find(account => account.snapshot_id === row.account_snapshot_id)!)}
-      <br /><small>{[row.provider_transaction_id, row.source_type, row.mapping_version].filter(Boolean).join(" · ")}</small>
+      <br /><small>{[row.provider_transaction_id, displayCode(row.source_type, ""), row.mapping_version].filter(Boolean).join(" · ")}</small>
       {row.counterpart_search && !comparableEntries(row, result.accounts) && <p>对手方证据无法验证。</p>}
       {row.counterpart_search && comparableEntries(row, result.accounts) && <Disclosure title="比较其他账户记录" variant="compact">
         <p>{row.counterpart_search.candidate_count} 七天内相同原生金额和货币的相反交易记录。费用可能影响金额。每笔转账将在收到双方记账凭证之前保留在账本中。</p>

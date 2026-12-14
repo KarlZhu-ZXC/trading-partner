@@ -93,7 +93,7 @@ test("partial coverage remains explicit and refresh retries failed sources", asy
   await page.goto(`/research#subject-${A}`);
   const panel = page.locator("#research-changes");
   await expect(panel.getByText(/覆盖范围不完整。以下列出可用的变更，不可用的来源可能包含更多变更。刷新变更将重新尝试这些读取/)).toBeVisible();
-  await expect(panel.getByText("MONITOR_READ_FAILED", { exact: true })).toBeVisible();
+  await expect(panel.getByText("监控记录读取失败", { exact: true })).toBeVisible();
   api.recover();
   await panel.getByRole("button", { name: "刷新变更" }).click();
   await expect(panel.getByText(/覆盖范围不完整。以下列出可用的变更，不可用的来源可能包含更多变更。刷新变更将重新尝试这些读取/)).toHaveCount(0);

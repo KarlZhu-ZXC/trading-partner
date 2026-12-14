@@ -42,7 +42,7 @@ test("observed usage combines retained daily rows without invoking capabilities"
     return route.fulfill({ json: {} });
   });
   await page.goto("/capabilities");
-  await page.getByText("最常观察到的操作", { exact: true }).click();
+  await page.getByText("常用操作", { exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "research_get" });
   await expect(row).toHaveCount(1);
   await expect(row.getByRole("cell").last()).toHaveText("10");

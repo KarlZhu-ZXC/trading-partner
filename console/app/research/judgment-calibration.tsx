@@ -1,5 +1,7 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
+import { scorecardLabel, scorecardSummary } from "../lib/scorecard-display";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, DescriptionList, Disclosure, Empty, ErrorNote, LinkButton, formatDate } from "../components/ui";
 import { getJson } from "../lib/api";
@@ -15,7 +17,7 @@ type Calibration = {
 };
 
 function provenance(refs: SourceRef[]) {
-  return refs.map((ref) => `${ref.kind}: ${ref.entity_id}${ref.version == null ? "" : ` v${ref.version}`}`).join(" · ");
+  return refs.map((ref) => `${displayCode(ref.kind)}： ${ref.entity_id}${ref.version == null ? "" : ` v${ref.version}`}`).join(" · ");
 }
 
 export function JudgmentCalibration({ subjectId, decisionId }: { subjectId: string; decisionId?: string }) {
@@ -48,28 +50,28 @@ export function JudgmentCalibration({ subjectId, decisionId }: { subjectId: stri
       {!current.baseline ? <Empty>尚未有用户复核的决策。请在完成判断复核（包括“无操作”）后返回。</Empty> : <DescriptionList columns={2} items={[
         { label: "已复核决策", value: `${current.baseline.title} · ${current.baseline.decision_type}`, detail: current.baseline.decision_id },
         { label: "复盘时间范围", value: <Badge value={current.review_status} />, detail: current.baseline.review_due_at ? formatDate(current.baseline.review_due_at) : "未设置复核日期" },
-        { label: "精确投资判断修订", value: current.baseline.thesis_revision_ids.join(" · ") || "未引用任何投资判断修订" },
-        { label: "精确交易计划", value: current.baseline.trade_plan_id ? `${current.baseline.trade_plan_id} v${current.baseline.trade_plan_version}` : "未引用交易计划" },
+        { label: "对应的投资判断版本", value: current.baseline.thesis_revision_ids.join(" · ") || "未引用任何投资判断修订" },
+        { label: "对应的交易计划版本", value: current.baseline.trade_plan_id ? `${current.baseline.trade_plan_id} v${current.baseline.trade_plan_version}` : "未引用交易计划" },
       ]} />}
-      <p>截至 {formatDate(current.as_of)} · {Object.entries(current.coverage).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p>
-      {current.warning_codes.length > 0 && <p>{current.warning_codes.join(" · ")}</p>}
+      <p>截至 {formatDate(current.as_of)} · {Object.entries(current.coverage).map(([key, value]) => `${displayCode(key)}：${displayCode(value)}`).join(" · ")}</p>
+      {current.warning_codes.length > 0 && <p>{current.warning_codes.map(scorecardLabel).join(" · ")}</p>}
       {current.warning_codes.includes("NO_MATCHING_SCORECARD") && <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}`}>打开评分卡</LinkButton>}
       {current.dimensions.map((dimension) => <Disclosure key={dimension.code} title={dimension.title}>
         <Badge value={dimension.status} /><p>{dimension.summary}</p>
-        {dimension.limitation_codes.length > 0 && <p>{dimension.limitation_codes.join(" · ")}</p>}
+        {dimension.limitation_codes.length > 0 && <p>{dimension.limitation_codes.map(scorecardLabel).join(" · ")}</p>}
         {dimension.cards.map((card) => <article key={`${card.scorecard_id}-${card.dimension.code}`}>
-          <h4>{card.dimension.title}</h4><Badge value={card.dimension.status} />
-          {card.dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>评估与复核的冲击群体在评分卡截止点仍保持分离。旧运行中缺失的冲击数量表示未知。</p>}
-          <p>{card.dimension.summary}</p><p>{card.dimension.result_code}</p>
-          <DescriptionList columns={2} items={card.dimension.facts.map(([label, value]) => ({ label, value }))} />
+          <h4>{scorecardLabel(card.dimension.title)}</h4><Badge value={card.dimension.status} />
+          {card.dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>证据评估与已复核的影响关联分开统计，旧版缺失的计数按未知处理。</p>}
+          <p>{scorecardSummary(card.dimension.summary)}</p><p>{scorecardLabel(card.dimension.result_code)}</p>
+          <DescriptionList columns={2} items={card.dimension.facts.map(([label, value]) => ({ label: scorecardLabel(label), value: displayCode(value) }))} />
           <p>{formatDate(card.generated_at)} · {card.thesis_revision_id}</p>
-          <p>{provenance(card.dimension.source_refs)}</p><p>{[...card.warning_codes, ...card.dimension.limitation_codes].join(" · ")}</p>
+          <p>{provenance(card.dimension.source_refs)}</p><p>{[...card.warning_codes, ...card.dimension.limitation_codes].map(scorecardLabel).join(" · ")}</p>
           <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}#scorecard-${encodeURIComponent(card.scorecard_id)}`}>打开源评分卡</LinkButton>
         </article>)}
         {dimension.observations.map((observation, index) => <article key={`${observation.source_id}-${index}`}>
           <h4>{observation.title}</h4><Badge value={observation.status} /><p>{observation.summary}</p>
           <p>已记录 {formatDate(observation.observed_at)} · 发生 {observation.occurred_at ? formatDate(observation.occurred_at) : "未知"} · {provenance(observation.source_refs)}</p>
-          <p>{observation.limitation_codes.join(" · ")}</p>
+          <p>{observation.limitation_codes.map(scorecardLabel).join(" · ")}</p>
         </article>)}
       </Disclosure>)}
     </>}

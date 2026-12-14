@@ -120,10 +120,10 @@ export function PortfolioOpportunities() {
       <FormField label="比较账户快照" required><Select required value={snapshot} aria-invalid={attempted && !account} aria-describedby={attempted && !account ? `${uid}-account` : undefined} onChange={event => {
         if (hasDraft && account && !window.confirm("切换比较账户后，数值结果与倾向会清除，候选及其判断依据会保留。继续吗？")) return;
         contextRequest.current += 1; setLoading(false); invalidate(); setSnapshot(event.target.value);
-      }}><option value="">请选择账户快照</option>{accounts.map(item => <option key={item.snapshot_id} value={item.snapshot_id}>{item.provider} · 环境：{item.environment} · {item.account_ref} · {item.currency} · {item.account_as_of}</option>)}</Select></FormField>
+      }}><option value="">请选择账户快照</option>{accounts.map(item => <option key={item.snapshot_id} value={item.snapshot_id}>{displayCode(item.provider)} · {displayCode(item.environment)} · {item.account_ref} · {item.currency} · {item.account_as_of}</option>)}</Select></FormField>
       {attempted && !account && <div id={`${uid}-account`}><ErrorNote role="alert">请读取并选择一个确切账户快照。</ErrorNote></div>}
       {account && <DescriptionList columns={2} items={[
-        { label: "账户 / 环境", value: `${account.provider} / ${account.environment} / ${account.account_ref}` },
+        { label: "账户 / 环境", value: `${displayCode(account.provider)} / ${displayCode(account.environment)} / ${account.account_ref}` },
         { label: "快照 / 币种", value: `${account.snapshot_id} / ${account.currency}` },
         { label: "账户截至 / 读取时间", value: `${account.account_as_of} / ${account.fetched_at}` },
         { label: "快照净资产 / 账面现金", value: `${previewValue(account.net_assets)} / ${previewValue(account.cash)}` },

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode, sourceAuthorLabel } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { ActionGroup, Button, DescriptionList, ErrorNote, formatDate } from "../components/ui";
 import { getJson } from "../lib/api";
@@ -46,24 +47,24 @@ function ExactSourceReader(scope: SourceReadScope) {
     setPage(null); setError(false); setBusy(false); setHistory([]);
   }
 
-  return <section className={styles.reader} aria-label="精确源读取器">
+  return <section className={styles.reader} aria-label="原始来源详情">
     <ActionGroup className={styles.actions}>
       {!page && !busy && !error && <Button type="button" disabled={!scope.asOf} onClick={() => void read({ block: 0, offset: 0 }, [])}>读取来源</Button>}
       {(page || busy || error) && <Button type="button" onClick={close}>关闭来源</Button>}
       {error && <Button type="button" onClick={() => void read(pending.current.position, pending.current.history)}>重试 源数据读取</Button>}
     </ActionGroup>
-    {busy && <p role="status">正在阅读存储的原始内容片段…</p>}
+    {busy && <p role="status">正在读取已保存的原文片段…</p>}
     {error && <ErrorNote role="alert">此段内容不可用或范围已变更。您的草稿和保存链接仍被保留。可重新读取或刷新源列表。</ErrorNote>}
     {page && <>
       <DescriptionList columns={2} items={[
-        { label: "来源", value: page.title }, { label: "来源", value: page.origin },
-        { label: "作者/演讲人", value: [page.author ?? "不可用", page.speakerLabel].filter(Boolean).join(" · ") },
-        ...(page.recordedBy ? [{ label: "记录来源（非原始作者）", value: page.recordedBy }] : []),
+        { label: "来源标题", value: page.title }, { label: "来源", value: displayCode(page.origin) },
+        { label: "作者 / 发言人", value: [sourceAuthorLabel(page.author), page.speakerLabel].filter(Boolean).join(" · ") },
+        ...(page.recordedBy ? [{ label: "记录来源（非原始作者）", value: displayCode(page.recordedBy) }] : []),
         { label: "事实时间", value: formatDate(page.factAt) }, { label: "记录时间", value: formatDate(page.recordedAt) },
         { label: "读取截止时间", value: formatDate(scope.asOf) },
-        { label: "精确来源", value: [scope.source.kind, scope.source.source_id, scope.source.monitor_id, scope.source.rule_code].filter(Boolean).join(" · ") },
+        { label: "对应来源", value: [displayCode(scope.source.kind), scope.source.source_id, scope.source.monitor_id, scope.source.rule_code].filter(Boolean).join(" · ") },
         { label: "路径", value: `${page.label} · 段落 ${page.position.block + 1}/${page.blockCount} · 偏移 ${page.position.offset}` },
-        ...(page.sectionDate ? [{ label: "源部分日期", value: page.sectionDate }] : []),
+        ...(page.sectionDate ? [{ label: "原文段落日期", value: page.sectionDate }] : []),
       ]} />
       <pre className={styles.text}>{page.text || "此存储内容为空。"}</pre>
       <p className="muted">抵消指红标后显示的文本。阅读会保留您的草稿，不会确认关联关系。</p>

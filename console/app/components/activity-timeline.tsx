@@ -20,11 +20,11 @@ export function ActivityTimeline({ entries, label = "日志时间线" }: { entri
           <Icon aria-hidden="true" className={styles.marker} />
           <article>{entry.onToggle ? <>
             <CardTrigger aria-label={entry.actionLabel ?? entry.title} aria-expanded={Boolean(entry.expanded)} aria-controls={`${id}-${entry.key}`} onClick={entry.onToggle}>
-              <Badge value={entry.kind.replaceAll("_", " ")} /><strong>{entry.title}</strong>
+              <Badge value={entry.kind} /><strong>{entry.title}</strong>
               <small>{validDate ? formatDate(entry.occurredAt) : "时间不可用"}</small>{entry.summary}
             </CardTrigger>
             <div id={`${id}-${entry.key}`} className={styles.content} hidden={!entry.expanded}>{entry.content}</div>
-          </> : <><header><div><Badge value={entry.kind.replaceAll("_", " ")} /><h4>{entry.title}</h4></div><time dateTime={validDate ? String(entry.occurredAt) : undefined}>{validDate ? formatDate(entry.occurredAt) : "时间不可用"}</time></header><div className={styles.content}>{entry.content}</div></>}</article>
+          </> : <><header><div><Badge value={entry.kind} /><h4>{entry.title}</h4></div><time dateTime={validDate ? String(entry.occurredAt) : undefined}>{validDate ? formatDate(entry.occurredAt) : "时间不可用"}</time></header><div className={styles.content}>{entry.content}</div></>}</article>
         </li>;
       })}</ol>
     </section>)}

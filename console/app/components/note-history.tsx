@@ -34,7 +34,7 @@ function HistoryTrades({ revision, start, end }: { revision: string; start: stri
       const row = asObject(entry.transaction), option = asObject(entry.option);
       return <article key={index}>
         <strong>{text(row.instrument_id)} · {displayCode(row.side ?? row.kind)}</strong>
-        <p>{formatDate(row.occurred_at)} · {text(row.provider)} · {text(row.account_ref)}</p>
+        <p>{formatDate(row.occurred_at)} · {displayCode(row.provider)} · {text(row.account_ref)}</p>
         <p>数量 {text(row.quantity, "不可用")} · 价格 {text(row.price, "不可用")} · 手续费 {text(row.fees, "不可用")} · {text(row.currency)}</p>
         <p>来源： {displayCode(text(row.source_type, "不可用"))}</p>
         {entry.option != null && <NoteOptionFacts option={option} />}
@@ -42,11 +42,11 @@ function HistoryTrades({ revision, start, end }: { revision: string; start: stri
     })}
     {current && <>
       <p>历史覆盖 · {displayCode(data.history_coverage, "未知")}。各币种分开显示。</p>
-      {listOf<string>(data, "warning_codes").map(code => <p key={code}>{code.replaceAll("_", " ").toLowerCase()}.</p>)}
+      {listOf<string>(data, "warning_codes").map(code => <p key={code}>{displayCode(code)}</p>)}
       <Disclosure title="来源窗口">
         {listOf<Dict>(coverage, "receipts").map(receipt => <p key={text(receipt.receipt_id)}>
-          {text(receipt.provider)} · {text(receipt.account_ref)} · {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · 获取时间 {formatDate(receipt.fetched_at)} · {displayCode(text(receipt.status))}
-          {listOf<string>(receipt, "gap_codes").concat(listOf<string>(receipt, "unavailable_kinds")).join(", ")}
+          {displayCode(receipt.provider)} · {text(receipt.account_ref)} · {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · 获取时间 {formatDate(receipt.fetched_at)} · {displayCode(text(receipt.status))}
+          {listOf<string>(receipt, "gap_codes").concat(listOf<string>(receipt, "unavailable_kinds")).map(kind => displayCode(kind)).join("、")}
         </p>)}
         {listOf<Dict>(coverage, "receipts").length === 0 && <p>当前时段没有可用的来源回执。</p>}
         {coverage.has_more === true && <p>还有其他来源时段未在本页展示。</p>}
@@ -80,7 +80,7 @@ export function NoteHistory({ revision, renderReader, onSource }: { revision: st
         actionLabel: `${selected === id ? "关闭历史记录" : note ? "打开笔记版本" : "阅读已保存记录"} · ${text(row.title)}`,
         onToggle: () => { if (confirmNoteDraftDiscard(draftScope.current)) setSelected(selected === id ? null : id); },
         summary: <><strong>{note ? `笔记 · 版本 ${text(row.version)}` : personal ? "个人结论" : "已保存的讨论"}</strong>
-          <small>{note ? `同步修订 · ${text(row.coverage)} · 数据时间 ${formatDate(row.source_timestamp)}` : "明确保存记录"}</small>
+          <small>{note ? `同步修订 · ${displayCode(row.coverage)} · 数据时间 ${formatDate(row.source_timestamp)}` : "明确保存记录"}</small>
           {row.supersedes_journal_id != null && <small>取代了之前的保存记录。</small>}</>,
         content: selected === id && <NoteDraftScope.Provider value={draftScope.current}>{note ? renderReader(row) : <SavedNoteEntry key={id} revision={text(row.note_revision_id)} journal={row} label={personal ? "Conclusion" : "Discussion"} onSource={onSource} />}</NoteDraftScope.Provider>,
       };

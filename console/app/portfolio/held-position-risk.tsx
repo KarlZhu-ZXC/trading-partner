@@ -112,7 +112,7 @@ export function HeldPairRisk({ accounts }: { accounts: Row[] }) {
         { label: "对齐日收益率", value: result.aligned_observations === null ? "不可用" : String(result.aligned_observations) },
         { label: "时间范围", value: result.market_evidence.start_date ? `${result.market_evidence.start_date} – ${result.market_evidence.end_date} · ${result.market_evidence.calendar}` : "不可用" },
         { label: "政策限制（绝对值）", value: result.policy ? `${result.policy.max_absolute} · v${result.policy.version}${result.policy.system_default ? " · 系统默认" : ""}${result.policy.above_limit === null ? "" : result.policy.above_limit ? " · 超过限额" : " · 在限额内"}` : "不可用" },
-        { label: "调整", value: result.market_evidence.adjustment },
+        { label: "调整", value: displayCode(result.market_evidence.adjustment) },
         { label: "快照时间", value: formatDate(result.snapshot_as_of) },
         { label: `${shortId(first)} 来源`, value: sourceText(result.market_evidence.subject) },
         { label: `${shortId(second)} 来源`, value: sourceText(result.market_evidence.benchmark) },
@@ -211,7 +211,7 @@ export function HeldPortfolioRisk({ accounts }: { accounts: Row[] }) {
         { label: "配对权重评估", value: metric(result.evaluated_pair_weight_percent, "%") },
         { label: "政策限制（绝对值）", value: result.policy ? `${result.policy.max_absolute} · v${result.policy.version}${result.policy.system_default ? " · 系统默认" : ""}` : "不可用" },
         { label: "已保存快照", value: result.accounts.map(row => sourceAccount(row.snapshot_id)).join(" / ") },
-        { label: "时间范围", value: dates?.length ? `${dates[0]} – ${dates.at(-1)} · ${result.market_evidence.calendar} · ${result.market_evidence.adjustment}` : "不可用" },
+        { label: "时间范围", value: dates?.length ? `${dates[0]} – ${dates.at(-1)} · ${result.market_evidence.calendar} · ${displayCode(result.market_evidence.adjustment)}` : "不可用" },
       ]} />
       <Disclosure title="持仓配对" variant="compact"><div className="table-wrap">
         <Table><thead><tr><th scope="col">持仓</th><th scope="col">相关性</th><th scope="col">策略</th></tr></thead>

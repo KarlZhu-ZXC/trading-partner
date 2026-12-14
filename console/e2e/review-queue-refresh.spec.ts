@@ -49,10 +49,10 @@ test("Overview reads are passive and queue updates require an explicit click", a
   await expect.poll(() => overviewReads).toBeGreaterThan(priorReads);
   await page.getByText("上次队列刷新", { exact: true }).click();
   await expect(page.getByText(/源数据已独立核查/)).toBeVisible();
-  await expect(page.getByRole("row").filter({ hasText: "DECISION REVIEW DUE" })).toContainText("102");
+  await expect(page.getByRole("row").filter({ hasText: "决策到期复核" })).toContainText("102");
   await page.reload();
   await page.getByText("查看后台状态与待办", { exact: true }).click();
   await page.getByText("上次队列刷新", { exact: true }).click();
-  await expect(page.getByRole("row").filter({ hasText: "DECISION REVIEW DUE" })).toContainText("102");
+  await expect(page.getByRole("row").filter({ hasText: "决策到期复核" })).toContainText("102");
   expect(writes).toHaveLength(1);
 });

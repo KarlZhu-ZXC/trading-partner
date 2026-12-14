@@ -47,7 +47,7 @@ test("history preserves all lifecycle states, original scopes and exact sources 
   await expect(history.getByRole("article")).toHaveCount(2);
   await expect(history).toContainText("Additional saved action 9");
   await history.getByRole("button", { name: "前 8 条", exact: true }).click();
-  const latest = history.getByRole("article", { name: "行为执行 behavior_run_0", exact: true });
+  const latest = history.getByRole("article", { name: "行为复盘 behavior_run_0", exact: true });
   await latest.getByText("查看已保存的分组", { exact: true }).click();
   await expect(latest).toContainText("equity:US:CURRENT");
   expect(activity.reads).toEqual([]);
@@ -58,9 +58,9 @@ test("history preserves all lifecycle states, original scopes and exact sources 
   await expect(latest).toContainText("case_prior_scope");
   await expect(latest).toContainText("equity:US:PRIOR");
   expect(activity.reads).toEqual([]);
-  await latest.getByRole("button", { name: "阅读确切决策", exact: true }).click();
+  await latest.getByRole("button", { name: "查看对应决策", exact: true }).click();
   await expect(latest).toContainText("Exact historical decision");
-  await expect(latest).toContainText("revisions: PARTIAL");
+  await expect(latest).toContainText("修订记录：部分可用");
   expect(activity.reads).toHaveLength(1); expect(activity.writes).toEqual([]);
 });
 test("incomplete runs and missing source mappings remain unavailable", async ({ page }) => {
@@ -76,7 +76,7 @@ test("incomplete runs and missing source mappings remain unavailable", async ({ 
   await history.getByText("查看先前观察结果", { exact: true }).click();
   await history.getByText("阅读精确交易复盘", { exact: true }).click();
   await history.getByText("阅读已保存的复核项", { exact: true }).click();
-  for (const text of ["精确交易复盘在观察时刻不可用", "已保存的复核项目来源不可用", "研究标的精确映射不可用", "之前的观察不可用。其保存的引用版本仍被保留"]) await expect(history).toContainText(text);
+  for (const text of ["截至观测时点，无法读取对应的交易复盘", "已保存的复核项目来源不可用", "研究标的精确映射不可用", "之前的观察不可用。其保存的引用版本仍被保留"]) await expect(history).toContainText(text);
   expect(activity.reads).toEqual([]); expect(activity.writes).toEqual([]);
 });
 test("a Review Item outside the queue slice is read by its saved observation position", async ({ page }) => {
@@ -124,7 +124,7 @@ test("an older Retro review can be read at the saved observation cutoff", async 
   await history.getByRole("button", { name: "检查操作来源", exact: true }).click();
   expect(cutoffs).toEqual([]);
   await history.getByText("阅读精确交易复盘", { exact: true }).click();
-  await expect(history).toContainText("精确交易复盘在观察时刻不可用");
+  await expect(history).toContainText("截至观测时点，无法读取对应的交易复盘");
   await expect(history.getByText("Original review from an earlier run")).toHaveCount(0);
   await history.getByRole("button", { name: "重试交易复盘" }).click();
   await expect(history).toContainText("Original review from an earlier run");
@@ -159,12 +159,12 @@ test("a Decision recorded after the observation stays unreadable until the exact
   await page.goto("/decision-workbench#reviews");
   const history = page.getByRole("region", { name: "行为操作历史", exact: true });
   await history.getByRole("button", { name: "检查操作来源", exact: true }).click();
-  await history.getByRole("button", { name: "阅读确切决策", exact: true }).click();
+  await history.getByRole("button", { name: "查看对应决策", exact: true }).click();
   await expect(history).toContainText("指定的决策来源不可用。重试此读取操作，不会替换为更新的决策");
   await expect(history).toContainText("Record the invalidation condition before acting");
   await expect(history.getByText("Exact historical decision")).toHaveCount(0);
   recordedAt = "2026-10-22T20:00:00-04:00";
-  await history.getByRole("button", { name: "重新加载精确决策", exact: true }).click();
+  await history.getByRole("button", { name: "重新加载对应决策", exact: true }).click();
   await expect(history).toContainText("Exact historical decision");
   expect(activity.reads).toHaveLength(2); expect(new Set(activity.reads).size).toBe(1); expect(activity.writes).toEqual([]);
 });
@@ -174,10 +174,10 @@ test("history read failure is distinct from a successful empty read", async ({ p
   await page.goto("/decision-workbench#reviews");
   const history = page.getByRole("region", { name: "行为操作历史", exact: true });
   await expect(history).toContainText("行为历史读取失败。这并不意味着没有复核记录");
-  await expect(history).not.toContainText("无周期行为复核已记录在返回的历史中");
+  await expect(history).not.toContainText("当前记录中暂无周期行为复盘");
   failed = false;
   await history.getByRole("button", { name: "重试行为历史记录读取", exact: true }).click();
-  await expect(history).toContainText("无周期行为复核已记录在返回的历史中");
+  await expect(history).toContainText("当前记录中暂无周期行为复盘");
   await expect(history).not.toContainText("行为历史读取失败。这并不意味着没有复核记录");
   expect(activity.writes).toEqual([]);
 });

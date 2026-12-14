@@ -256,7 +256,7 @@ export function MonitorEditor({
     if (compilePlanConditions && !tradePlanId.trim()) return "编译交易计划条件需要交易计划 ID 和版本。";
     for (const [index, rule] of rules.entries()) {
       if (!rule.rule_code.trim()) return `条件 ${index + 1} 缺少规则代码。`;
-      if (!rule.description.trim()) return `条件 ${index + 1} 缺少人类可读的含义。`;
+      if (!rule.description.trim()) return `条件 ${index + 1} 缺少条件说明。`;
       if (!Number.isInteger(Number(rule.max_fact_age_seconds)) || Number(rule.max_fact_age_seconds) <= 0) return `条件 ${index + 1} 事实年龄必须是正整数秒数。`;
       if ((rule.rule_type === "PRICE_ABOVE" || rule.rule_type === "PRICE_BELOW") && (!rule.instrument_id.trim() || !(Number(rule.price_threshold) > 0))) return `价格条件 ${index + 1} 需要一个标的和一个正阈值。`;
       if (rule.rule_type === "FACT_COMPARISON" && !rule.metric_key.trim()) return `事实条件 ${index + 1} 需要一个指标键。`;
@@ -350,7 +350,7 @@ export function MonitorEditor({
 
       <div className="judgment-editor">
         <label className="judgment-toggle"><Input type="checkbox" checked={judgmentEnabled} onChange={(event) => setJudgmentEnabled(event.target.checked)} /><span>启用复合大语言模型判断</span></label>
-        <p>确定性规则仍为坚固的门槛。大语言模型仅解读已验证的特征，无法更改已确认的位置、阶段或订单。</p>
+        <p>监控仍按已设规则触发。模型只解读经核实的数据，无法更改已确认的持仓、阶段或订单。</p>
         {judgmentEnabled && <div className="judgment-editor-grid">
           <label className="wide"><FieldLabel required>经验手册</FieldLabel><Textarea required rows={10} value={judgmentPlaybook} onChange={(event) => setJudgmentPlaybook(event.target.value)} placeholder="描述跨资产的关系、阶段、触发条件及通知要求。" /></label>
           <label><FieldLabel required>参考标的（每行一个标的 ID）</FieldLabel><Textarea required rows={7} value={judgmentInstruments} onChange={(event) => setJudgmentInstruments(event.target.value)} placeholder={"commodity_spot:OTC:XAUUSD\netf:US:GDX\netf:US:GLD"} /></label>
@@ -369,7 +369,7 @@ export function MonitorEditor({
               <label className="rule-description-input"><FieldLabel required>人类含义</FieldLabel><Input required value={rule.description} onChange={(event) => updateRule(index, { description: event.target.value })} placeholder="示例：首个支撑位失败" maxLength={500} /></label>
               <label><FieldLabel required>类型</FieldLabel><Select required value={rule.rule_type} onChange={(event) => updateRule(index, { rule_type: event.target.value as RuleType })}><option value="PRICE_ABOVE">价格高于</option><option value="PRICE_BELOW">价格低于</option><option value="FACT_COMPARISON">事实对比</option><option value="RISK_OVERALL_AT_LEAST">组合风险至少</option></Select></label>
               <label><FieldLabel required>严重程度</FieldLabel><Select required value={rule.severity} onChange={(event) => updateRule(index, { severity: event.target.value as RuleDraft["severity"] })}><option value="INFO">提示</option><option value="MEDIUM">中</option><option value="HIGH">高</option></Select></label>
-              <label><FieldLabel required>最大事实年龄（秒）</FieldLabel><Input required type="number" min="1" value={rule.max_fact_age_seconds} onChange={(event) => updateRule(index, { max_fact_age_seconds: event.target.value })} /></label>
+              <label><FieldLabel required>数据最长有效期（秒）</FieldLabel><Input required type="number" min="1" value={rule.max_fact_age_seconds} onChange={(event) => updateRule(index, { max_fact_age_seconds: event.target.value })} /></label>
               {(rule.rule_type === "PRICE_ABOVE" || rule.rule_type === "PRICE_BELOW") && <><label><FieldLabel required>标的</FieldLabel><Input required value={rule.instrument_id} onChange={(event) => updateRule(index, { instrument_id: event.target.value })} placeholder={primaryInstrumentId || "equity:US:TTWO"} /></label><label><FieldLabel required>价格阈值</FieldLabel><Input required inputMode="decimal" value={rule.price_threshold} onChange={(event) => updateRule(index, { price_threshold: event.target.value })} placeholder="250.00" /></label></>}
               {rule.rule_type === "RISK_OVERALL_AT_LEAST" && <label><FieldLabel required>风险阈值</FieldLabel><Select required value={rule.risk_status_threshold} onChange={(event) => updateRule(index, { risk_status_threshold: event.target.value as RuleDraft["risk_status_threshold"] })}><option value="WARN">注意</option><option value="BREACH">超限</option></Select></label>}
               {rule.rule_type === "FACT_COMPARISON" && <>

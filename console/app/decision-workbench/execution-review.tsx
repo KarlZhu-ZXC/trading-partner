@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { useAccountLabel } from "../components/account-aliases";
 import { HistoricalTradePlan } from "../components/historical-trade-plan";
@@ -198,7 +199,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
         const annotation = latestActivityAnnotation(annotations, activity);
         return <article key={activityKey(activity)!} tabIndex={-1} data-review-fill={activityKey(activity)}>
           <DescriptionList columns={3} items={[
-            { label: "成交方向与数量", value: `${text(activity.side)} ${text(activity.quantity)} · ${text(activity.instrument_id)}` },
+            { label: "成交方向与数量", value: `${displayCode(activity.side)} ${text(activity.quantity)} · ${text(activity.instrument_id)}` },
             { label: "账户与来源", value: `${accountLabel(activity)} · ${text(activity.provider)}` },
             { label: "价格与时间", value: `${text(activity.price)} ${text(activity.currency)} · ${formatDate(activity.occurred_at)}` },
           ]} />
@@ -212,8 +213,8 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
     {draft && <section aria-label="复核选定成交">
       <h3>复核选定成交</h3>
       <DescriptionList columns={2} items={[
-        { label: "精确活动", value: `${text(draft.activity.provider)} · ${accountLabel(draft.activity)} · ${text(draft.activity.provider_transaction_id)}` },
-        { label: "价格与时间", value: `${text(draft.activity.side)} ${text(draft.activity.quantity)} @ ${text(draft.activity.price)} ${text(draft.activity.currency)} · ${formatDate(draft.activity.occurred_at)}` },
+        { label: "交易流水编号", value: `${text(draft.activity.provider)} · ${accountLabel(draft.activity)} · ${text(draft.activity.provider_transaction_id)}` },
+        { label: "价格与时间", value: `${displayCode(draft.activity.side)} ${text(draft.activity.quantity)} @ ${text(draft.activity.price)} ${text(draft.activity.currency)} · ${formatDate(draft.activity.occurred_at)}` },
         ...(savedLink ? [{ label: "关联研究标的", value: text(savedLink.subject_id) }] : []),
         ...(savedLink?.trade_plan_id ? [{ label: "关联交易计划", value: `${text(savedLink.trade_plan_id)} · v${text(savedLink.trade_plan_version)}` }] : []),
       ]} />
@@ -224,7 +225,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
         <ErrorNote>已保存的复核内容已更改。您的草稿笔记仍在此处。</ErrorNote>
         {newerAnnotation && available ? <>
           <DescriptionList columns={2} items={[
-            { label: "已保存版本", value: `v${text(newerAnnotation.version)} · ${text(newerAnnotation.status)}` },
+            { label: "已保存版本", value: `v${text(newerAnnotation.version)} · ${displayCode(newerAnnotation.status)}` },
             { label: "已保存决策", value: text(newerAnnotation.decision_id) },
             { label: "已保存的交易计划", value: newerAnnotation.trade_plan_id ? `${text(newerAnnotation.trade_plan_id)} · v${text(newerAnnotation.trade_plan_version)}` : "无" },
             { label: "已保存笔记", value: text(newerAnnotation.note) },
@@ -267,7 +268,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
                 plan_version: savedLink.trade_plan_version, subject_id: savedLink.subject_id,
                 annotation_version: savedLink.version, recorded_at: savedLink.created_at }} />
           </Disclosure>}
-          <Disclosure title="历史覆盖范围" variant="compact"><DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label, value: text(value) }))} /></Disclosure>
+          <Disclosure title="历史覆盖范围" variant="compact"><DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label: displayCode(label), value: displayCode(value) }))} /></Disclosure>
         </>}
       </>}
       <FormField label="执行笔记"><Textarea maxLength={2000} value={draft.note} disabled={busy || Boolean(pending) || !sameScope} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="与计划相符，或执行为何存在差异？" /></FormField>

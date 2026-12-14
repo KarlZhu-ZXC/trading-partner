@@ -111,12 +111,12 @@ test("one comparison keeps cited note, Thesis and paged broker facts together wi
   await expect(comparison.getByRole("region", { name: "当前投资判断对比" })).toContainText("Wait for sustained margin improvement.");
   const accounts = comparison.getByRole("region", { name: "已保存的交易和持仓" });
   await expect(accounts.getByRole("article")).toHaveCount(2);
-  await expect(accounts.getByRole("article").nth(0)).toContainText("SCHWAB · Shared Reference");
-  await expect(accounts.getByRole("article").nth(1)).toContainText("FUTU · Shared Reference");
+  await expect(accounts.getByRole("article").nth(0)).toContainText("嘉信理财 · Shared Reference");
+  await expect(accounts.getByRole("article").nth(1)).toContainText("富途 · Shared Reference");
   await expect(accounts.getByRole("article").nth(1)).toContainText("HKD");
   await accounts.getByRole("button", { name: "更多持仓与流水" }).click();
   await expect(accounts).toContainText("101.50");
-  await expect(accounts).not.toContainText("FUTU · Shared Reference");
+  await expect(accounts).not.toContainText("富途 · Shared Reference");
   expect(api.writes).toEqual([]);
   await testInfo.attach("workflow-acceptance", { contentType: "application/json", body: JSON.stringify({
     schema_version: 1, journey: "note_interpretation_thesis_trades", fixture: "synthetic_mocked_api",

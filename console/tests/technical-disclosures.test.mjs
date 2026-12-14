@@ -66,8 +66,8 @@ test("long weekly chart renders every limitation even when ATR200 is ready", () 
 test("daily chart without limitations keeps its disclosed price basis and no extra limitation notice", () => {
   const scene = syntheticTechnicalChartScene();
   const html = renderToStaticMarkup(React.createElement(InteractiveTechnicalChart, { scene }));
-  assert.match(html, /split and dividend adjusted daily close/);
-  assert.match(html, /快照 SMC bullish/);
+  assert.match(html, /拆股及分红复权日收盘价/);
+  assert.match(html, /SMC 方向 看涨/);
   assert.doesNotMatch(html, /aria-label="SMC 使用限制"/);
 });
 

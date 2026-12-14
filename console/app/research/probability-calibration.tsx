@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useState, type MouseEvent } from "react";
 import { useApi } from "../lib/api";
 import { EvidenceSourceReader } from "./evidence-source-reader";
@@ -92,18 +93,18 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
       ]} />
       <p>截至 {formatDate(report.as_of)} · {report.coverage} · {report.question_count} 已检查此研究标的的保存问题。</p>
       {report.coverage !== "COMPLETE" && <p role="status">{report.omitted_forecast_count
-        ? `显示最近的 ${report.forecast_count} 此前的预测已省略： ${report.omitted_forecast_count}.`
+        ? `仅显示最近 ${report.forecast_count} 条预测，已省略更早的 ${report.omitted_forecast_count} 条。`
         : "仅包含最近500个问题。"}</p>}
-      {report.eligible_count === 0 && <Empty>无成熟预测带有合格的复核结果。</Empty>}
-      <Table><thead><tr><th scope="col">先验概率</th><th scope="col">结果</th><th scope="col">发生时间</th><th scope="col">先验均值</th><th scope="col">观察频率</th></tr></thead>
+      {report.eligible_count === 0 && <Empty>已到期的预测中，暂无可纳入统计的复核结果。</Empty>}
+      <Table><thead><tr><th scope="col">先验概率</th><th scope="col">样本数</th><th scope="col">发生次数</th><th scope="col">先验均值</th><th scope="col">观察频率</th></tr></thead>
         <tbody>{report.bins.map(bin => <tr key={bin.lower_percent}>
-          <td>{bin.lower_percent}–{bin.upper_percent}%{bin.upper_inclusive ? " inclusive" : " 上界排除"}</td>
+          <td>{bin.lower_percent}–{bin.upper_percent}%{bin.upper_inclusive ? "（含上限）" : "（不含上限）"}</td>
           <td>{bin.count}</td><td>{bin.occurred_count}</td>
           <td>{bin.mean_probability_percent === null ? "不可用" : `${bin.mean_probability_percent}%`}</td>
           <td>{bin.observed_frequency_percent === null ? "不可用" : `${bin.observed_frequency_percent}%`}</td>
         </tr>)}</tbody></Table>
       <Disclosure title="预测记录及排除项">
-        <FormField label="预测群体"><Select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
+        <FormField label="预测样本"><Select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
           <option value="all">所有预测记录</option>
           {report.bins.map(item => <option key={item.lower_percent} value={item.lower_percent}>
             {item.lower_percent}–{item.upper_percent}% · {item.count} 已包含
@@ -118,11 +119,11 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
             { label: "原始前置", value: `${forecast.probability_percent}%` },
             { label: "已记录", value: formatDate(forecast.asked_at) },
             { label: "窗口结束时间（UTC，不包含）", value: forecast.deadline_exclusive },
-            { label: "复核结果", value: forecast.outcome ?? "未知" },
+            { label: "复核结果", value: displayCode(forecast.outcome, "未知") },
             { label: "观察时间", value: forecast.observed_at ?? "不可用" },
             { label: "确认回答时间", value: forecast.answered_at ?? "不可用" },
-            { label: "群体状态", value: forecast.exclusion ? reasons[forecast.exclusion] ?? forecast.exclusion : "已计入" },
-            { label: "精确问题", value: forecast.question_version == null
+            { label: "样本状态", value: forecast.exclusion ? reasons[forecast.exclusion] ?? forecast.exclusion : "已计入" },
+            { label: "对应问题版本", value: forecast.question_version == null
               ? `${forecast.question_id} · 版本不可用`
               : `${forecast.question_id} · v${forecast.question_version}` },
             { label: "原始规则", value: forecast.rule },
@@ -146,6 +147,6 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
         {forecasts.length > 10 && <Paginator offset={start} step={10} hasMore={start + 10 < forecasts.length} onOffsetChange={setOffset} />}
       </Disclosure>
     </>}
-    <LinkButton href={questionsUrl} onClick={openQuestion}>开放的研究问题</LinkButton>
+    <LinkButton href={questionsUrl} onClick={openQuestion}>待解决的研究问题</LinkButton>
   </Card>;
 }

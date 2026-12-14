@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { postApi } from "../lib/api";
 import { activityCoverageLabels, coverageReasons, fillAnchor, fillCycleReview, fillReviewPrompt, type FillReview } from "../lib/fill-cycle-review";
@@ -69,7 +70,7 @@ function CurrentFillCycleReview({ fill, anchor, fromNote }: { fill: Record<strin
         !data ? <p role="status">正在核对已保存的成交…</p> : <>
           {data.cycle_id && <>
             <h4>{data.cycle_status === "CLOSED" ? "已平仓周期" : data.cycle_status === "OPEN" ? "持仓中的周期" : "待核对的周期"}</h4>
-            <p>{data.transaction.instrument_id} · {data.transaction.provider} · {data.transaction.account_ref}
+            <p>{data.transaction.instrument_id} · {displayCode(data.transaction.provider)} · {data.transaction.account_ref}
               <br />{data.opened_at ? formatDate(data.opened_at) : "开仓时间未知"} → {data.closed_at ? formatDate(data.closed_at) : "尚无已核实的平仓时间"}</p>
             <DescriptionList items={[
               { label: "逐笔记录的成交费用合计", value: money(data.recorded_fees) },

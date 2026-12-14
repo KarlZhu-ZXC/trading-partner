@@ -19,14 +19,14 @@ const LABELS: Record<string, string> = {
   unmatched_snapshot_trade_count: "期初前没有有效计划匹配的交易",
   ambiguous_snapshot_trade_count: "期初前有多份有效计划匹配的交易",
   currently_unlinked_trade_count: "当前无决策/计划关联的交易",
-  new_plan_versions_during_period: "该期间内创建的交易计划版本（分组独立）",
+  new_plan_versions_during_period: "期内新建的交易计划版本（单独统计）",
 };
 export function RetroCoverage({ data }: { data: Dict }) {
   const metrics = asObject(data.metrics);
   return <section aria-label="回顾覆盖基础"><FollowupProgress data={asObject(data.followup_progress)} /><Disclosure title="覆盖范围和时间安排">
-    <p>原始运行： {displayCode(text(data.original_run_status))}此阅读时间预测使用原始交易参考和预周期快照。标的匹配不能证明归属或合规性。后期创建的计划永远不会增加预周期的覆盖范围。</p>
+    <p>原始运行： {displayCode(text(data.original_run_status))}。本次核对使用原复盘引用的交易和期初快照。标的相同无法证明交易归属或计划执行情况。事后补建的计划不计入期初覆盖率。</p>
     <Table><thead><tr><th>队列/指标</th><th>数量</th></tr></thead><tbody>{Object.entries(LABELS).map(([key, label]) => <tr key={key}><td>{label}</td><td>{metrics[key] == null ? "未知" : String(metrics[key])}</td></tr>)}</tbody></Table>
-    <p>交易数量共享原始运行的参考群体，计划版本数量有独立的分母。当前链接可能是回溯性的。数量不代表质量评分，也不能证明完整券商历史。</p>
+    <p>按原复盘样本统计交易笔数，计划版本数单独统计。部分关联可能在事后补录。这些数量不能用于判断交易质量或券商记录是否完整。</p>
     {listOf<string>(data, "warning_codes").map(code => <Badge key={code} value={code} />)}
   </Disclosure></section>;
 }

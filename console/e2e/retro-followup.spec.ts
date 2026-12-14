@@ -164,7 +164,7 @@ test("exact follow-up keeps its cited action and appends against the latest revi
   } } });
   expect(requests).not.toContain("/api/console/api/decision-workbench");
   await page.goto("/retro?" + new URLSearchParams({ run_id: RUN, review_id: reviewId, version: "1", cutoff: AT }));
-  await page.locator("summary").filter({ hasText: "读取精确周期复核" })
+  await page.locator("summary").filter({ hasText: "查看对应的周期复盘" })
     .filter({ has: page.getByText("v1", { exact: true }) }).click();
   expect(summaryReads).toEqual([]);
   await page.getByRole("button", { name: "阅读操作结果" }).click();
@@ -306,7 +306,7 @@ test("Retro coverage stays unknown and linking a question needs an explicit revi
   const coverage = page.getByRole("region", { name: "回顾覆盖基础" });
   await coverage.getByText("覆盖范围和时间安排", { exact: true }).click();
   await expect(coverage.getByRole("row", { name: "仅匹配一份期初前有效计划的交易 未知" })).toBeVisible();
-  await page.getByLabel("NO_PRETRADE_PLAN 处理结果").selectOption("ACCEPTED");
+  await page.getByLabel("缺少事前交易计划快照 处理结果").selectOption("ACCEPTED");
   await page.getByLabel("跟进选择").selectOption("QUESTION");
   await page.getByLabel("已确认后续问题", { exact: true }).selectOption(`${question.question_id}|1`);
   expect(writes).toEqual([]);
@@ -325,7 +325,7 @@ test("no-follow-up requires rationale and source handoff only opens an editable 
   const writes = await mock(page);
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
   await page.getByRole("button", { name: "复查发现", exact: true }).click();
-  await page.getByLabel("NO_PRETRADE_PLAN 处理结果").selectOption("ACCEPTED");
+  await page.getByLabel("缺少事前交易计划快照 处理结果").selectOption("ACCEPTED");
   await page.getByLabel("跟进选择").selectOption("NO_FOLLOWUP");
   await page.getByRole("button", { name: "附注复核修订" }).click();
   await expect(page.getByText("请选择发现的处理方式，并完成其后续跟进或理由说明。")).toBeVisible();
@@ -362,14 +362,14 @@ test("lost save response opens the original saved review even after a newer vers
   await page.goto(`/decision-workbench?subject_id=${RESEARCH_SAMPLE}#reviews`);
   await page.getByRole("button", { name: "复查发现", exact: true }).click();
   await page.getByLabel("复核笔记").fill("Synthetic recovery rationale");
-  await page.getByLabel("NO_PRETRADE_PLAN 处理结果").selectOption("DISPUTED");
-  await page.getByLabel("NO_PRETRADE_PLAN 备注").fill("Original disposition rationale");
+  await page.getByLabel("缺少事前交易计划快照 处理结果").selectOption("DISPUTED");
+  await page.getByLabel("缺少事前交易计划快照 备注").fill("Original disposition rationale");
   await page.getByRole("button", { name: "附注复核修订" }).click();
   await expect(page.getByRole("region", { name: "复核保存恢复" })).toBeVisible();
   await expect(page.getByText("保存尚未确认。请再次检查，或使用相同的请求键重新提交原复核。", { exact: false })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("status").filter({ hasText: "恢复了原始回执" })).toBeVisible();
-  await expect(page.getByText("读取精确周期复核", { exact: true })).toBeVisible();
+  await expect(page.getByText("查看对应的周期复盘", { exact: true })).toBeVisible();
   const original = page.waitForRequest(request => new URL(request.url()).pathname.endsWith(`/retro/${RUN}/review-versions/1`));
   await page.getByText("阅读已保存的复核", { exact: true }).click();
   const query = new URL((await original).url()).searchParams;

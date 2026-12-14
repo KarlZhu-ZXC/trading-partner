@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Play, Plus, RefreshCw } from "lucide-react";
@@ -149,19 +150,19 @@ function judgmentFeatureLabel(featureId: string): string {
   const quoteReturn = featureId.match(
     /:([^:.]+)\.(?:quote_return_pct|return_from_previous_regular_session_close_pct)$/,
   );
-  if (quoteReturn) return `${quoteReturn[1]} · 会话扩展变更`;
+  if (quoteReturn) return `${quoteReturn[1]} · 较上一常规交易时段收盘价涨跌幅`;
   const relativeStrength = featureId.match(
     /^relative_strength\.([^.]+)\.(quote_return|return_from_previous_regular_session_close|return_1h|return_4h|return_1d)_spread_pct$/,
   );
   if (relativeStrength) {
     const windowLabel: Record<string, string> = {
-      quote_return: "Extended-session",
-      return_from_previous_regular_session_close: "Extended-session",
-      return_1h: "1H",
-      return_4h: "4H",
-      return_1d: "1D",
+      quote_return: "较上一常规交易时段收盘价",
+      return_from_previous_regular_session_close: "较上一常规交易时段收盘价",
+      return_1h: "1 小时",
+      return_4h: "4 小时",
+      return_1d: "1 日",
     };
-    return `${relativeStrength[1].replaceAll("_", "/")} · ${windowLabel[relativeStrength[2]]} 相对价差`;
+    return `${relativeStrength[1].replaceAll("_", "/")} · ${windowLabel[relativeStrength[2]]} 涨跌幅之差`;
   }
   if (featureId === "quote_sessions_aligned") return "最新报价 · 时间对齐";
   if (featureId === "hourly_returns_aligned") return "按小时收益 · 窗口对齐";
@@ -182,7 +183,7 @@ function CompositeJudgmentCard({ judgment }: { judgment: Dict }) {
       <header className="monitor-judgment-header">
         <div>
           <span className="monitor-judgment-kicker">综合判断</span>
-          <strong>{conclusion}</strong>
+          <strong>{displayCode(conclusion)}</strong>
         </div>
         <div className="monitor-judgment-header-meta">
           <Badge value={urgency} />
@@ -191,8 +192,8 @@ function CompositeJudgmentCard({ judgment }: { judgment: Dict }) {
       </header>
 
       <div className="monitor-judgment-current">
-        <span>当前阅读</span>
-        <p>{String(judgment.market_state ?? judgment.summary ?? "无当前投资判断摘要。")}</p>
+        <span>当前解读</span>
+        <p>{String(judgment.market_state ?? judgment.summary ?? "暂无当前投资判断摘要。")}</p>
       </div>
 
       <dl className="monitor-judgment-metrics">
@@ -481,8 +482,8 @@ export default function MonitorsPage() {
     const monitorId = String(monitor.monitor_id ?? "");
     if (!monitorId) return;
     const action = status === "ACTIVE"
-      ? String(monitor.status ?? "").toUpperCase() === "ARCHIVED" ? "恢复并激活" : "reactivate"
-      : "pause";
+      ? String(monitor.status ?? "").toUpperCase() === "ARCHIVED" ? "恢复并启用" : "重新启用"
+      : "暂停";
     setLifecycleId(monitorId);
     setRunError(null);
     try {
@@ -493,12 +494,12 @@ export default function MonitorsPage() {
       });
       const envelope = response.result as Dict | undefined;
       if (envelope?.ok === false) {
-        throw new Error(displayJson(envelope.errors ?? `无法 ${action} 监控`));
+        throw new Error(displayJson(envelope.errors ?? `无法${action}监控`));
       }
       setRunReceipt(response);
       await result.refresh();
     } catch (error) {
-      setRunError(error instanceof Error ? error.message : `无法 ${action} 监控`);
+      setRunError(error instanceof Error ? error.message : `无法${action}监控`);
     } finally {
       setLifecycleId(null);
     }
@@ -509,12 +510,12 @@ export default function MonitorsPage() {
     if (!monitorId) return;
     const name = String(monitor.name ?? "未命名监控");
     const action = status === "ACTIVE"
-      ? String(monitor.status ?? "").toUpperCase() === "ARCHIVED" ? "恢复并激活" : "reactivate"
-      : "pause";
+      ? String(monitor.status ?? "").toUpperCase() === "ARCHIVED" ? "恢复并启用" : "重新启用"
+      : "暂停";
     setConfirmation({
-      title: `${action[0].toUpperCase()}${action.slice(1)} 监控`,
+      title: `${action}监控`,
       description: `确认${action}“${name}”？将追加一个新版本，保留全部历史记录。`,
-      confirmLabel: `${action[0].toUpperCase()}${action.slice(1)}`,
+      confirmLabel: action,
       tone: status === "PAUSED" ? "warning" : "default",
       onConfirm: () => { setConfirmation(null); void executeChangeMonitorStatus(monitor, status); },
     });
@@ -562,16 +563,16 @@ export default function MonitorsPage() {
     if (!resolutionDraft) return;
     const note = resolutionDraft.note.trim();
     if (!note) {
-      setResolutionError("输入一个分辨率备注。它将作为不可变审计记录的一部分。");
+      setResolutionError("输入一个处理说明。它将作为不可变审计记录的一部分。");
       return;
     }
-    const actionLabel = resolutionDraft.action === "RESOLVE" ? "resolved" : "acknowledged";
+    const actionLabel = resolutionDraft.action === "RESOLVE" ? "标记为已解决" : "标记为已读";
     const draft = resolutionDraft;
     setConfirmation({
-      title: `确认事件 ${actionLabel[0].toUpperCase()}${actionLabel.slice(1)}`,
-      description: `将事件“${draft.eventId}” as ${actionLabel}？ 此操作会追加一个不可变的监控事件处理记录。`,
-      confirmLabel: `确认 ${actionLabel[0].toUpperCase()}${actionLabel.slice(1)}`,
-      tone: actionLabel === "resolved" ? "warning" : "default",
+      title: `确认将事件${actionLabel}`,
+      description: `将事件“${draft.eventId}”${actionLabel}？系统会追加一条不可修改的处理记录。`,
+      confirmLabel: actionLabel,
+      tone: resolutionDraft.action === "RESOLVE" ? "warning" : "default",
       onConfirm: () => { setConfirmation(null); void executeResolution(draft, note); },
     });
   }
@@ -622,17 +623,17 @@ export default function MonitorsPage() {
               onSelect={selectMonitor}
               onClearSelection={() => setSelectedMonitorId(null)}
               hashToId={(hash) => hash.match(/^#monitor-(.+)$/)?.[1] ?? null}
-              search={{ value: instrumentFilter, onChange: setInstrumentFilter, label: "目标过滤", placeholder: "TTWO、TSLA、股票：US:TTWO", ariaLabel: "按目标符号筛选监控器" }}
-              status={{ value: statusFilter, onChange: (value) => setStatusFilter(value as (typeof MONITOR_STATUSES)[number]), label: "状态", ariaLabel: "按监控状态过滤", options: MONITOR_STATUSES.map((value) => ({ value, label: value === "ALL" ? "全部（包括归档）" : value })) }}
+              search={{ value: instrumentFilter, onChange: setInstrumentFilter, label: "目标过滤", placeholder: "TTWO、TSLA、equity:US:TTWO", ariaLabel: "按标的代码筛选监控" }}
+              status={{ value: statusFilter, onChange: (value) => setStatusFilter(value as (typeof MONITOR_STATUSES)[number]), label: "状态", ariaLabel: "按监控状态过滤", options: MONITOR_STATUSES.map((value) => ({ value, label: value === "ALL" ? "全部（包括归档）" : displayCode(value) })) }}
               onClearFilters={clearMonitorFilters}
               clearDisabled={!instrumentFilter && statusFilter === "ALL"}
               filteredNotice={<div className="entity-filter-notice" role="status"><span>当前监控处于该过滤器之外。</span><Button type="button" onClick={clearMonitorFilters}>显示当前</Button></div>}
               emptyMessage={<Empty>尚无监控定义。</Empty>}
-              noMatchesMessage={<Empty>没有监控器匹配当前筛选条件。</Empty>}
+              noMatchesMessage={<Empty>没有监控匹配当前筛选条件。</Empty>}
               listAriaLabel="筛选后的监控"
               previousAriaLabel="显示之前的监控"
               nextAriaLabel="显示下一个监控"
-              rangeAriaLabel={(start, end, total) => `显示监控任务 ${start} 至 ${end} of ${total}`}
+              rangeAriaLabel={(start, end, total) => `显示监控任务第 ${start} 至 ${end} 项，共 ${total} 项`}
               responsivePageSize={MONITOR_PAGE_SIZE}
               hashKey="monitor"
               renderItem={(item, isSelected, select) => {
@@ -671,18 +672,18 @@ export default function MonitorsPage() {
                     {planBinding ? <BoundPlanReview key={JSON.stringify(planBinding)} binding={planBinding} /> : selectedDefinition.trade_plan_id != null && <ErrorNote>已保存的计划绑定不完整。请在打开计划前先复核监控定义。</ErrorNote>}
                     <div className="monitor-runtime-strip">
                       {selectedPrice && <section className={`monitor-price-observation ${selectedPrice.kind}`} aria-label="最新运行价格"><div className="monitor-price-value"><span>最新价格</span><strong>{selectedPrice.kind === "available" ? formatDecimal(selectedPrice.value, 4) : "—"}</strong></div><div className="monitor-price-time"><span>{selectedPrice.kind === "mixed" ? "观测状态" : "事实时间"}</span><strong>{selectedPrice.kind === "mixed" ? "多个价格观测值" : formatDate(selectedPrice.factAsOf)}</strong><small>{selectedPrice.kind === "unavailable" ? "无可用价格" : selectedPrice.kind === "mixed" ? "检查单个价格规则" : selectedPrice.extendedHours ? "盘前/盘后市场" : "关闭观测"}</small></div></section>}
-                      <div className="monitor-facts"><span>节奏 <strong>{String(selectedDefinition.cadence ?? "—")}</strong></span><span>已创建 <strong>{formatDate(selectedMonitor.monitor_created_at ?? selectedDefinition.created_at)}</strong></span><span>最后编辑时间 <strong>{formatDate(selectedMonitor.monitor_updated_at ?? selectedDefinition.created_at)}</strong></span><span>最新运行 <strong>{formatDate(selectedLatestRun.completed_at)}</strong></span></div>
+                      <div className="monitor-facts"><span>监控频率 <strong>{displayCode(selectedDefinition.cadence)}</strong></span><span>已创建 <strong>{formatDate(selectedMonitor.monitor_created_at ?? selectedDefinition.created_at)}</strong></span><span>最后编辑时间 <strong>{formatDate(selectedMonitor.monitor_updated_at ?? selectedDefinition.created_at)}</strong></span><span>最新运行 <strong>{formatDate(selectedLatestRun.completed_at)}</strong></span></div>
                     </div>
                     <div className="monitor-overview-metrics"><div><span>规则</span><strong>{selectedRules.length}</strong><small>持久定义</small></div><div><span>已触发</span><strong>{selectedTriggeredCount}</strong><small>激活提醒</small></div><div><span>不可用</span><strong>{selectedUnavailableCount}</strong><small>需数据复核</small></div><div><span>事件</span><strong>{visibleEvents.length}</strong><small>过渡历史</small></div></div>
-                    {selectedAttentionRules.length > 0 ? <div className="monitor-attention-list">{selectedAttentionRules.map(({ rule, state }) => <Button type="button" key={String(rule.rule_code)} onClick={() => setActiveModule("rules")}><Badge value={String(state.state ?? "NOT_EVALUATED")} /><div><strong>{String(rule.description ?? rule.rule_code)}</strong><span>{ruleCondition(rule)} · 当前状态 {String(state.observed_value ?? "N/A")}</span></div><span aria-hidden="true">→</span></Button>)}</div> : <p className="monitor-judgment-note">最新已知状态下，所有确定性规则均已静默。</p>}
-                    {selectedJudgment.judgment_id ? <CompositeJudgmentCard judgment={selectedJudgment} /> : <p className="monitor-judgment-note">目前没有复合判断可用，确定性规则依然具有权威性。</p>}
+                    {selectedAttentionRules.length > 0 ? <div className="monitor-attention-list">{selectedAttentionRules.map(({ rule, state }) => <Button type="button" key={String(rule.rule_code)} onClick={() => setActiveModule("rules")}><Badge value={String(state.state ?? "NOT_EVALUATED")} /><div><strong>{String(rule.description ?? rule.rule_code)}</strong><span>{ruleCondition(rule)} · 当前状态 {String(state.observed_value ?? "N/A")}</span></div><span aria-hidden="true">→</span></Button>)}</div> : <p className="monitor-judgment-note">截至最近一次检查，所有规则均未触发。</p>}
+                    {selectedJudgment.judgment_id ? <CompositeJudgmentCard judgment={selectedJudgment} /> : <p className="monitor-judgment-note">暂无综合判断，请以规则检查结果为准。</p>}
                   </section>
 
-                  <section id="monitor-panel-rules" className="monitor-module-panel" role="tabpanel" aria-labelledby="monitor-tab-rules" hidden={activeModule !== "rules"}><div className="rule-grid">{selectedRules.map((rule) => { const state = selectedStatesByCode.get(String(rule.rule_code)) ?? { rule_code: rule.rule_code, state: "NOT_EVALUATED" }; const showIndividualObservation = !isPriceRule(rule) || selectedPrice?.kind === "mixed"; return <article className={`rule-card ${String(state.state ?? "").toLowerCase()}`} key={String(state.rule_code)}><div className="rule-card-head"><span className="mono">{String(state.rule_code)}</span><div className="rule-card-meta"><span className={`rule-state ${String(state.state ?? "").toLowerCase()}`}>{String(state.state ?? "—")}</span><span className={`rule-severity ${String(rule.severity ?? "").toLowerCase()}`}>{String(rule.severity ?? "—")}</span></div></div><strong className="rule-description">{String(rule.description ?? "旧版本没有可读的人类含义")}</strong><small className="rule-condition">{ruleCondition(rule)}</small>{showIndividualObservation && <span className="rule-observed">当前 {String(state.observed_value ?? "N/A")}</span>}{showIndividualObservation && <time>{formatDate(state.fact_as_of)}</time>}</article>; })}</div></section>
+                  <section id="monitor-panel-rules" className="monitor-module-panel" role="tabpanel" aria-labelledby="monitor-tab-rules" hidden={activeModule !== "rules"}><div className="rule-grid">{selectedRules.map((rule) => { const state = selectedStatesByCode.get(String(rule.rule_code)) ?? { rule_code: rule.rule_code, state: "NOT_EVALUATED" }; const showIndividualObservation = !isPriceRule(rule) || selectedPrice?.kind === "mixed"; return <article className={`rule-card ${String(state.state ?? "").toLowerCase()}`} key={String(state.rule_code)}><div className="rule-card-head"><span className="mono">{String(state.rule_code)}</span><div className="rule-card-meta"><span className={`rule-state ${String(state.state ?? "").toLowerCase()}`}>{String(state.state ?? "—")}</span><span className={`rule-severity ${String(rule.severity ?? "").toLowerCase()}`}>{displayCode(rule.severity)}</span></div></div><strong className="rule-description">{String(rule.description ?? "旧版本没有可读的人类含义")}</strong><small className="rule-condition">{ruleCondition(rule)}</small>{showIndividualObservation && <span className="rule-observed">当前 {String(state.observed_value ?? "N/A")}</span>}{showIndividualObservation && <time>{formatDate(state.fact_as_of)}</time>}</article>; })}</div></section>
 
-                  <section id="monitor-panel-runs" className="monitor-module-panel" role="tabpanel" aria-labelledby="monitor-tab-runs" hidden={activeModule !== "runs"}><Card kicker="不可变观察" title={`最近运行 · ${visibleRuns.length}`}>{visibleRuns.length === 0 ? <Empty>无运行匹配此监控。</Empty> : <div className="timeline-list">{visibleRuns.slice(0, 20).map((run) => { const identity = monitorRunPresentation(run, dashboardItems); const observations = listOf<Dict>(run, "observations").filter((observation) => String(observation.monitor_id ?? "") === selectedMonitorId); const warningCodes = listOf<string>(run, "warning_codes"); const errorCodes = listOf<string>(run, "error_codes"); return <article className="monitor-run-detail-row" key={String(run.run_id)}><i className={`timeline-dot ${String(run.status ?? "").toLowerCase()}`} /><div className="run-identity">{identity.targets.length === 1 ? <Link className="monitor-run-link" href={`#${monitorAnchorId(identity.targets[0].monitorId)}`} onClick={() => selectMonitor(identity.targets[0].monitorId)}>{identity.symbolLabel} · {identity.nameLabel}</Link> : <strong>{identity.symbolLabel} · {identity.nameLabel}</strong>}<span>{String(run.cadence ?? "MANUAL")} · {formatDate(run.completed_at)} · {String(run.rules_evaluated ?? 0)} 规则</span><Disclosure className="run-error-drilldown" title={`运行回执 · ${String(run.run_id)}`} variant="code" onToggle={(open) => { const runId = String(run.run_id ?? ""); if (open) setSelectedRunId(runId || null); else setSelectedRunId((current) => current === runId ? null : current); }}><div className="run-code-groups">{warningCodes.length > 0 && <div><strong>注意事项</strong><span>{warningCodes.join(" · ")}</span></div>}{errorCodes.length > 0 && <div><strong>错误</strong><span>{errorCodes.join(" · ")}</span></div>}{warningCodes.length === 0 && errorCodes.length === 0 && <span>没有运行级别警告或错误代码。</span>}</div><div className="run-observations">{observations.map((observation) => <div key={`${String(observation.monitor_id)}-${String(observation.rule_code)}`}><header><strong>{String(observation.rule_code)}</strong><Badge value={String(observation.state ?? "—")} /></header><span>{String(observation.message ?? "")}</span><small>事实 {formatDate(observation.fact_as_of)} · 观测到 {String(observation.observed_value ?? "N/A")} · 阈值 {String(observation.threshold_value ?? "N/A")}</small>{listOf<string>(observation, "warning_codes").length > 0 && <code>{listOf<string>(observation, "warning_codes").join(" · ")}</code>}{listOf<string>(observation, "error_codes").length > 0 && <code className="text-red">{listOf<string>(observation, "error_codes").join(" · ")}</code>}{listOf<Dict>(observation, "diagnostics").map((diagnostic, index) => <section className="provider-diagnostic" key={`${String(diagnostic.provider)}-${String(diagnostic.stage)}-${index}`}><header><strong>{String(diagnostic.provider).toUpperCase()}</strong><span>{diagnosticStage(diagnostic.stage)}</span></header><dl><div><dt>失败</dt><dd>{String(diagnostic.error_code)}</dd></div><div><dt>类型</dt><dd>{String(diagnostic.error_type ?? "unknown")}</dd></div><div><dt>状态</dt><dd>{diagnosticStatus(diagnostic)}</dd></div><div><dt>尝试次数</dt><dd>{String(diagnostic.attempt_count)}</dd></div><div><dt>可重试</dt><dd>{diagnostic.retryable ? "是" : "否"}</dd></div></dl></section>)}</div>)}</div></Disclosure></div><Badge value={String(run.status ?? "—")} /></article>; })}</div>}</Card></section>
+                  <section id="monitor-panel-runs" className="monitor-module-panel" role="tabpanel" aria-labelledby="monitor-tab-runs" hidden={activeModule !== "runs"}><Card kicker="不可变观察" title={`最近运行 · ${visibleRuns.length}`}>{visibleRuns.length === 0 ? <Empty>无运行匹配此监控。</Empty> : <div className="timeline-list">{visibleRuns.slice(0, 20).map((run) => { const identity = monitorRunPresentation(run, dashboardItems); const observations = listOf<Dict>(run, "observations").filter((observation) => String(observation.monitor_id ?? "") === selectedMonitorId); const warningCodes = listOf<string>(run, "warning_codes"); const errorCodes = listOf<string>(run, "error_codes"); return <article className="monitor-run-detail-row" key={String(run.run_id)}><i className={`timeline-dot ${String(run.status ?? "").toLowerCase()}`} /><div className="run-identity">{identity.targets.length === 1 ? <Link className="monitor-run-link" href={`#${monitorAnchorId(identity.targets[0].monitorId)}`} onClick={() => selectMonitor(identity.targets[0].monitorId)}>{identity.symbolLabel} · {identity.nameLabel}</Link> : <strong>{identity.symbolLabel} · {identity.nameLabel}</strong>}<span>{displayCode(run.cadence, "手动")} · {formatDate(run.completed_at)} · {String(run.rules_evaluated ?? 0)} 规则</span><Disclosure className="run-error-drilldown" title={`运行回执 · ${String(run.run_id)}`} variant="code" onToggle={(open) => { const runId = String(run.run_id ?? ""); if (open) setSelectedRunId(runId || null); else setSelectedRunId((current) => current === runId ? null : current); }}><div className="run-code-groups">{warningCodes.length > 0 && <div><strong>注意事项</strong><span>{warningCodes.join(" · ")}</span></div>}{errorCodes.length > 0 && <div><strong>错误</strong><span>{errorCodes.join(" · ")}</span></div>}{warningCodes.length === 0 && errorCodes.length === 0 && <span>没有运行级别警告或错误代码。</span>}</div><div className="run-observations">{observations.map((observation) => <div key={`${String(observation.monitor_id)}-${String(observation.rule_code)}`}><header><strong>{String(observation.rule_code)}</strong><Badge value={String(observation.state ?? "—")} /></header><span>{String(observation.message ?? "")}</span><small>事实 {formatDate(observation.fact_as_of)} · 观测到 {String(observation.observed_value ?? "N/A")} · 阈值 {String(observation.threshold_value ?? "N/A")}</small>{listOf<string>(observation, "warning_codes").length > 0 && <code>{listOf<string>(observation, "warning_codes").join(" · ")}</code>}{listOf<string>(observation, "error_codes").length > 0 && <code className="text-red">{listOf<string>(observation, "error_codes").join(" · ")}</code>}{listOf<Dict>(observation, "diagnostics").map((diagnostic, index) => <section className="provider-diagnostic" key={`${String(diagnostic.provider)}-${String(diagnostic.stage)}-${index}`}><header><strong>{String(diagnostic.provider).toUpperCase()}</strong><span>{diagnosticStage(diagnostic.stage)}</span></header><dl><div><dt>失败</dt><dd>{String(diagnostic.error_code)}</dd></div><div><dt>类型</dt><dd>{String(diagnostic.error_type ?? "unknown")}</dd></div><div><dt>状态</dt><dd>{diagnosticStatus(diagnostic)}</dd></div><div><dt>尝试次数</dt><dd>{String(diagnostic.attempt_count)}</dd></div><div><dt>可重试</dt><dd>{diagnostic.retryable ? "是" : "否"}</dd></div></dl></section>)}</div>)}</div></Disclosure></div><Badge value={String(run.status ?? "—")} /></article>; })}</div>}</Card></section>
 
-                  <section id="monitor-panel-events" className="monitor-module-panel" role="tabpanel" aria-labelledby="monitor-tab-events" hidden={activeModule !== "events"}><Card kicker="状态转换" title={`事件流 · ${visibleEvents.length}`}>{visibleEvents.length === 0 ? <Empty>无匹配此监控的过渡事件。</Empty> : <div className="timeline-list">{visibleEvents.slice(0, 20).map((event) => <article key={String(event.event_id)}><i className={`timeline-dot ${String(event.event_type ?? "").toLowerCase()}`} /><div className="event-copy"><strong>{String(event.rule_code ?? "监控事件")}</strong><span>{formatDate(event.created_at)} · {String(event.severity ?? "—")} · {String(event.observed_value ?? "N/A")} / {String(event.threshold_value ?? "N/A")}</span><small>{String(event.message ?? "")}</small>{event.latest_resolution ? <small className="event-resolution">已处理： {String((event.latest_resolution as Dict).action ?? "—")} · {String((event.latest_resolution as Dict).note ?? "")}</small> : resolutionDraft?.eventId === String(event.event_id) ? <div className="event-resolution-editor"><label><span><b className="required-mark" aria-hidden="true">*</b>判定说明</span><Input required autoFocus value={resolutionDraft.note} onChange={(change) => setResolutionDraft({ ...resolutionDraft, note: change.target.value })} placeholder="记录投资判断、后续行动或解决原因" /></label><div><ActionButton onClick={submitResolution} busy={resolvingEvent}>{resolutionDraft.action === "RESOLVE" ? "确认判定结果" : "确认已读"}</ActionButton><Button type="button" onClick={() => setResolutionDraft(null)}>取消</Button></div></div> : <ActionGroup className="event-actions" align="end"><Button type="button" onClick={() => beginResolution(String(event.event_id), "ACKNOWLEDGE")}>确认已读</Button><Button type="button" onClick={() => beginResolution(String(event.event_id), "RESOLVE")}>标为已解决</Button></ActionGroup>}</div><Badge value={String(event.event_type ?? "—")} /></article>)}</div>}</Card></section>
+                  <section id="monitor-panel-events" className="monitor-module-panel" role="tabpanel" aria-labelledby="monitor-tab-events" hidden={activeModule !== "events"}><Card kicker="状态转换" title={`事件流 · ${visibleEvents.length}`}>{visibleEvents.length === 0 ? <Empty>无匹配此监控的过渡事件。</Empty> : <div className="timeline-list">{visibleEvents.slice(0, 20).map((event) => <article key={String(event.event_id)}><i className={`timeline-dot ${String(event.event_type ?? "").toLowerCase()}`} /><div className="event-copy"><strong>{String(event.rule_code ?? "监控事件")}</strong><span>{formatDate(event.created_at)} · {displayCode(event.severity)} · {String(event.observed_value ?? "N/A")} / {String(event.threshold_value ?? "N/A")}</span><small>{String(event.message ?? "")}</small>{event.latest_resolution ? <small className="event-resolution">已处理： {String((event.latest_resolution as Dict).action ?? "—")} · {String((event.latest_resolution as Dict).note ?? "")}</small> : resolutionDraft?.eventId === String(event.event_id) ? <div className="event-resolution-editor"><label><span><b className="required-mark" aria-hidden="true">*</b>判定说明</span><Input required autoFocus value={resolutionDraft.note} onChange={(change) => setResolutionDraft({ ...resolutionDraft, note: change.target.value })} placeholder="记录投资判断、后续行动或解决原因" /></label><div><ActionButton onClick={submitResolution} busy={resolvingEvent}>{resolutionDraft.action === "RESOLVE" ? "确认判定结果" : "确认已读"}</ActionButton><Button type="button" onClick={() => setResolutionDraft(null)}>取消</Button></div></div> : <ActionGroup className="event-actions" align="end"><Button type="button" onClick={() => beginResolution(String(event.event_id), "ACKNOWLEDGE")}>确认已读</Button><Button type="button" onClick={() => beginResolution(String(event.event_id), "RESOLVE")}>标为已解决</Button></ActionGroup>}</div><Badge value={String(event.event_type ?? "—")} /></article>)}</div>}</Card></section>
                 </div>}
                 back={<MonitorEditor embedded initialMonitor={selectedDefinition} onClose={() => setEditingMonitor(undefined)} onSaved={(saved) => { setRunReceipt(saved); setEditingMonitor(undefined); result.refresh(); }} />}
               />

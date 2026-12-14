@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useState } from "react";
 import { getJson, postApi } from "../lib/api";
 import { ActionButton, Badge, Card, DescriptionList, ErrorNote, LinkButton } from "./ui";
@@ -72,7 +73,7 @@ export function ObservationRefreshStatus() {
   return <Card title="观察刷新" kicker="运行进度" action={<LinkButton href="/operations">打开系统页</LinkButton>}>
     <p role="status"><Badge value={degraded ? "DEGRADED" : value?.run.status ?? "LOADING"} />{value ? ` · 尝试 ${value.run.attempt}` : ""}</p>
     <p>捕获并保存 → 解读 → 复核。成功草稿在中断后仍会被保留。</p>
-    {value ? <DescriptionList columns={3} items={Object.entries(value.stages).map(([stage, run]) => ({ label: stage, value: run?.status ?? "NOT_STARTED", detail: run?.error_code ?? (run?.result_code === "OBSERVATION_STAGE_DEGRADED" ? "DEGRADED" : undefined) }))} /> : null}
+    {value ? <DescriptionList columns={3} items={Object.entries(value.stages).map(([stage, run]) => ({ label: stage === "REVIEW" ? "复核" : displayCode(stage), value: displayCode(run?.status, "未开始"), detail: run?.error_code ?? (run?.result_code === "OBSERVATION_STAGE_DEGRADED" ? "部分功能受限" : undefined) }))} /> : null}
     {retryable ? <ActionButton busy={busy} onClick={() => void resume()}>继续失败阶段</ActionButton> : null}
     {degraded ? <p>部分数据或草稿需要关注。请求刷新前，请先查看笔记收件箱。</p> : null}
     <ErrorNote>{error}</ErrorNote>

@@ -86,7 +86,7 @@ test("explicit drawing save reloads original snapshot locally and appends an emp
   await page.getByRole("button", { name: /打开版本/ }).click();
   await expect(page.getByText("1 个图形", { exact: true })).toBeVisible();
   await expect(page.getByText(/来源 Synthetic verified source/)).toBeVisible();
-  await expect(page.getByText("采集时效 stale")).toBeVisible();
+  await expect(page.getByText("采集时效 数据过旧")).toBeVisible();
   await expect(page.getByText("本地历史快照")).toBeVisible();
   expect(api.captures()).toBe(1); expect(api.reads()).toBe(1);
   await page.getByRole("button", { name: "画线", exact: true }).click();

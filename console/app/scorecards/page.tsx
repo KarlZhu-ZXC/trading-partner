@@ -1,5 +1,6 @@
 "use client";
 
+import { scorecardLabel, scorecardSummary } from "../lib/scorecard-display";
 import { displayCode } from "../lib/display-code";
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, Sparkles } from "lucide-react";
@@ -182,7 +183,7 @@ function ScorecardCard({
       </header>
       <div className="scorecard-run-meta">
         <span>生成时间 <strong>{text(run.generated_at)}</strong></span>
-        <span>执行效果： <strong>{text(run.execution_effect, "false")}</strong></span>
+        <span>涉及实际执行：<strong>{displayCode(run.execution_effect, "未知")}</strong></span>
         <span>算法 <strong>{text(run.algorithm_version)}</strong></span>
         <span>模式 <strong>{text(run.schema_version)}</strong></span>
         <span>投资判断： <strong>{text(run.thesis_title, short(text(run.thesis_id), 24))}</strong></span>
@@ -192,10 +193,10 @@ function ScorecardCard({
       {!!warningCodes.length && (
         <p className="scorecard-run-note">
           <span>注意事项</span>
-          {warningCodes.map((warning) => <code key={warning}>{warning}</code>)}
+          {warningCodes.map((warning) => <code key={warning}>{scorecardLabel(warning)}</code>)}
         </p>
       )}
-      <Disclosure variant="compact" title={<>维度结果详情（{dimensions.length})</>}>
+      <Disclosure variant="compact" title={<>维度结果详情（{dimensions.length}）</>}>
         {dimensions.length === 0 ? (
           <p className="mono">未返回任何维度记录。</p>
         ) : (
@@ -210,21 +211,21 @@ function ScorecardCard({
               return (
                 <article className="scorecard-dimension" key={`${dimensionCode}-${index}`}>
                   <header>
-                    <strong>{dimensionCode}</strong>
+                    <strong title={dimensionCode}>{scorecardLabel(dimensionCode)}</strong>
                     <span>
                       {dimensionStatus ? <Badge value={dimensionStatus} /> : null}
-                      <Badge value={resultCode || "UNKNOWN"} />
+                      <Badge value={resultCode || "UNKNOWN"} display={scorecardLabel(resultCode || "UNKNOWN")} />
                     </span>
                   </header>
-                  <p>{text(dimension.title, text(dimension.summary, "无维度摘要"))}</p>
-                  {dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>评估证据与复核后的影响力链接具有独立的分母。存在重叠情况会披露，绝不会合并。早期运行中缺少影响力计数的样本群体将保持未知状态。</p>}
+                  {dimension.title != null && scorecardLabel(text(dimension.title)) !== scorecardLabel(dimensionCode) && <p>{scorecardLabel(text(dimension.title))}</p>}
+                  {dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>已评估证据与已复核的影响关联分开统计。两组可能重叠，旧版评分卡缺失的计数按未知处理。</p>}
                   <dl>
                     <dt>摘要</dt>
-                    <dd>{text(dimension.summary, "—")}</dd>
+                    <dd>{scorecardSummary(text(dimension.summary, "—"))}</dd>
                     <dt>事实</dt>
                     <dd>
                       {facts.length === 0 ? "无" : facts.map((fact, index) => (
-                        <span key={`${text(fact.key)}-${index}`}>{text(fact.key)}: {text(fact.value)}</span>
+                        <span key={`${text(fact.key)}-${index}`}>{scorecardLabel(text(fact.key))}：{displayCode(fact.value)}</span>
                       ))}
                     </dd>
                     <dt>数据来源</dt>
@@ -236,7 +237,7 @@ function ScorecardCard({
                       ))}
                     </dd>
                     <dt>限制条件</dt>
-                    <dd>{limitationCodes.length === 0 ? "无" : limitationCodes.map((code) => <code key={code}>{code}</code>)}</dd>
+                    <dd>{limitationCodes.length === 0 ? "无" : limitationCodes.map((code) => <code key={code}>{scorecardLabel(code)}</code>)}</dd>
                   </dl>
                 </article>
               );
@@ -369,7 +370,7 @@ export default function JudgmentScorecardsPage() {
       <DataBoundary loading={scorecardsApi.loading} error={scorecardsApi.error}>
         <ErrorNote>{error}</ErrorNote>
         {message ? <p className="card-note">{message}</p> : null}
-        <Card kicker="SCORECARD 运行 · 仅读证据" title="判断评分卡">
+        <Card kicker="判断评估 · 只读证据" title="判断评分卡">
           <div className="workspace-controls scorecards-controls">
             <label>
               <span>研究标的</span>

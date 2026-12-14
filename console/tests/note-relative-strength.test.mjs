@@ -29,6 +29,6 @@ test("summary preserves exact decimals, unavailable side, source warnings and sh
   result.benchmark = { instrument_id: benchmark, status: "UNAVAILABLE", change_percent: null, missing_dates: ["2026-10-22"], warning_codes: ["COMPLETE_SESSION_WINDOW_REQUIRED"] };
   assert.equal(matchingRelativeStrength(result, revision, instrument, benchmark, 20), true);
   const summary = relativeStrengthSummary(result);
-  for (const text of [revision, instrument, benchmark, "10.000000000000000001", "STALE", "SYNTHETIC_WARNING", "21 个收盘价", "缺失交易日：2026-10-22", "未前移窗口", "标的减比较对象：未知 / 不可用", "不代表实际持仓收益"]) assert.ok(summary.includes(text), text);
+  for (const text of [revision, instrument, benchmark, "10.000000000000000001", "数据过旧", "SYNTHETIC_WARNING", "21 个收盘价", "缺失交易日：2026-10-22", "未前移窗口", "标的减比较对象：未知 / 不可用", "不代表实际持仓收益"]) assert.ok(summary.includes(text), text);
   assert.equal(relativeStrengthSummary(null), "");
 });

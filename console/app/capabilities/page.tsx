@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { ConsoleShell } from "../components/console-shell";
@@ -342,10 +343,10 @@ export default function CapabilitiesPage() {
           <p className="card-note">记录了过去30天的调用。未包含直接服务调用和在派单前被拒的请求。无观察结果并不表示未使用。</p>
           <ErrorNote>{usage.error}</ErrorNote>
           {usage.data?.completeness === "unavailable" ? <p role="status">使用证据暂时不可用。</p> : null}
-          {usageRows.length ? <Disclosure title="最常观察到的操作">
+          {usageRows.length ? <Disclosure title="常用操作">
             <Table>
               <thead><tr><th>能力</th><th>操作</th><th>频道</th><th>调用次数</th></tr></thead>
-              <tbody>{usageRows.map((row) => <tr key={`${row.source}:${row.capability}:${row.operation}`}><td>{row.capability}</td><td>{row.operation === "__direct__" ? "直接" : row.operation}</td><td>{row.source}</td><td>{row.calls}</td></tr>)}</tbody>
+              <tbody>{usageRows.map((row) => <tr key={`${row.source}:${row.capability}:${row.operation}`}><td>{row.capability}</td><td>{row.operation === "__direct__" ? "直接" : displayCode(row.operation)}</td><td>{displayCode(row.source)}</td><td>{row.calls}</td></tr>)}</tbody>
             </Table>
           </Disclosure> : <p className="card-note">{usage.loading ? "加载使用证据…" : "目前尚无记录的调用事件。"}</p>}
         </Card>
@@ -355,7 +356,7 @@ export default function CapabilitiesPage() {
             <div className="workbench-grid">
               <div>
                 <p className="workbench-help">这里使用与 Codex 相同的 MCP 工具，根据参数定义预填必填项。写入仍需核对候选项、请求是否重复以及操作人权限。</p>
-                {selected.operations.length > 0 && <div className="operation-picker">{selected.operations.map((operation) => <Button key={operation} type="button" onClick={() => openWorkbench(selected, operation)}>{operation}</Button>)}</div>}
+                {selected.operations.length > 0 && <div className="operation-picker">{selected.operations.map((operation) => <Button key={operation} type="button" onClick={() => openWorkbench(selected, operation)}>{displayCode(operation)}</Button>)}</div>}
                 <label className="editor-label" htmlFor="tool-arguments"><b className="required-mark" aria-hidden="true">*</b>参数（JSON）</label>
                 <Textarea required id="tool-arguments" className="json-editor" spellCheck={false} value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} />
                 {selected.confirmation_required && <label className="confirmation-check"><Input required type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span><b className="required-mark" aria-hidden="true">*</b>我明确请求此受控操作，并理解该工具自身的确认字段仍有效。</span></label>}
@@ -383,7 +384,7 @@ export default function CapabilitiesPage() {
             <Disclosure
               className="capability-group"
               key={`${group}-${query.trim()}-${groupDisclosureRevision}`}
-              title={group}
+              title={displayCode(group)}
               meta={`${capabilities.length} 项功能`}
               defaultOpen={query.trim() !== "" || expandedGroups.has(group)}
               onToggle={(open) => {
@@ -400,7 +401,7 @@ export default function CapabilitiesPage() {
                     <div className="capability-title"><code>{capability.name}</code><Badge value={capability.confirmation_required ? "CONFIRM" : capability.effect} /></div>
                     <p>{capability.description || "无描述。"}</p>
                     <div className="operation-pills">
-                      {capability.operations.length ? capability.operations.map((operation) => <Button type="button" onClick={() => openWorkbench(capability, operation)} key={operation}>{operation}</Button>) : <Button type="button" onClick={() => openWorkbench(capability)}>打开工具</Button>}
+                      {capability.operations.length ? capability.operations.map((operation) => <Button type="button" onClick={() => openWorkbench(capability, operation)} key={operation}>{displayCode(operation)}</Button>) : <Button type="button" onClick={() => openWorkbench(capability)}>打开工具</Button>}
                     </div>
                     <footer><span>{capability.open_world ? "服务商访问" : "本地状态"}</span></footer>
                   </Card>

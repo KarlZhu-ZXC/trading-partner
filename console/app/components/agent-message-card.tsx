@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { asRecord, displayDate } from "../lib/coerce";
 
 import {
@@ -179,11 +180,11 @@ export function AgentImageGallery({ attachments }: { attachments: AgentImageAtta
 export function AgentReceiptCard({ receipt }: { receipt: AgentReceipt }) {
   return (
     <article className="agent-rail-receipt" id={`copilot-receipt-${receipt.receipt_id}`}>
-      <header><strong>{receipt.capability}</strong><time>{displayDate(receipt.created_at)}</time></header>
-      <span>{receipt.operation}</span>
-      {!!receipt.source_codes.length && <small>来源 · {receipt.source_codes.join(" · ")}</small>}
-      {!!receipt.warning_codes.length && <small className="warn">警告 · {receipt.warning_codes.join(" · ")}</small>}
-      {!!receipt.error_codes.length && <small className="bad">错误 · {receipt.error_codes.join(" · ")}</small>}
+      <header><strong>{displayCode(receipt.capability)}</strong><time>{displayDate(receipt.created_at)}</time></header>
+      <span>{displayCode(receipt.operation)}</span>
+      {!!receipt.source_codes.length && <small>来源 · {receipt.source_codes.map(code => displayCode(code)).join(" · ")}</small>}
+      {!!receipt.warning_codes.length && <small className="warn">警告 · {receipt.warning_codes.map(code => displayCode(code)).join(" · ")}</small>}
+      {!!receipt.error_codes.length && <small className="bad">错误 · {receipt.error_codes.map(code => displayCode(code)).join(" · ")}</small>}
     </article>
   );
 }

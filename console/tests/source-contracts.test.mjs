@@ -436,7 +436,7 @@ test("overview links retain access to dedicated monitor and operations surfaces"
   assert.match(monitorsSource, /最新价格/);
   assert.match(monitorsSource, /showIndividualObservation/);
   assert.match(monitorsSource, /monitorMatchesInstrument/);
-  assert.match(monitorsSource, /按目标符号筛选监控器/);
+  assert.match(monitorsSource, /按标的代码筛选监控/);
   assert.match(monitorsSource, /按监控状态过滤/);
   assert.match(monitorsSource, /恢复并激活/);
   assert.match(monitorsSource, /changeMonitorStatus/);
@@ -460,12 +460,12 @@ test("overview links retain access to dedicated monitor and operations surfaces"
   assert.match(monitorsSource, /CompositeJudgmentCard/);
   assert.match(monitorsSource, /selectedAttentionRules/);
   assert.match(monitorsSource, /monitor-attention-list/);
-  assert.match(monitorsSource, /最新已知状态下，所有确定性规则均已静默/);
-  assert.match(monitorsSource, /当前阅读/);
+  assert.match(monitorsSource, /截至最近一次检查，所有规则均未触发/);
+  assert.match(monitorsSource, /当前解读/);
   assert.match(monitorsSource, /下一个触发点/);
   assert.match(monitorsSource, /证据与诊断/);
   assert.match(monitorsSource, /web_source_urls/);
-  assert.match(editorSource, /缺少人类可读的含义/);
+  assert.match(editorSource, /缺少条件说明/);
   assert.match(editorSource, /source\?\.subject_id/);
   assert.match(editorSource, /case_id: subjectId\.trim\(\)/);
   assert.match(editorSource, /compile_trade_plan_conditions: compilePlanConditions/);

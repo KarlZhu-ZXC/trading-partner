@@ -193,7 +193,7 @@ export default function ChartsPage() {
           <strong>{replay ? "本地历史快照" : "行情快照"}</strong>
           <span>来源 {scene.sources?.map(source => source.name).join("、") || "未知"}</span>
           <span>采集 {scene.fetched_at ?? "时间未知"}</span>
-          <span>采集时效 {scene.freshness ?? "未知"}</span>
+          <span>采集时效 {displayCode(scene.freshness, "未知")}</span>
           {replay && <span>回看沿用原始行情</span>}
         </div>}
         {scene && sourceNotes.length > 0 && <div className={styles.help} role="note" aria-label="行情来源提示">

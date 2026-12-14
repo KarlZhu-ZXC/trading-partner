@@ -1,3 +1,4 @@
+import { displayCode } from "./display-code.ts";
 export type AnalysisSource = {
   id: string; label: string; attribution: string; revision: string;
   blockIndex?: number; textOffset?: number; journalId?: string;
@@ -39,15 +40,15 @@ export function matchingAnalysisResult(result: AnalysisTechnicalResult | undefin
   return result?.ok === true && result.data?.instrument_id === instrument && Array.isArray(result.data.timeframes);
 }
 export function technicalFrameSummary(frame: AnalysisTechnicalFrame): string {
-  const levels = frame.levels?.map((level) => `${level.kind}: ${analysisValue(level.price)} (${analysisValue(level.basis)})`).join("；") || "支撑 / 阻力不可用";
-  return `${frame.interval === "1d" ? "日线" : "周线"}：趋势 ${analysisValue(frame.trend_state)}；动量 ${analysisValue(frame.momentum_state)}；波动 ${analysisValue(frame.volatility_state)}；量能 ${analysisValue(frame.volume_state)}\nK 线截至 ${analysisValue(frame.bar_as_of)}；样本 ${analysisValue(frame.bar_count)}；${levels}`;
+  const levels = frame.levels?.map((level) => `${displayCode(level.kind)}： ${analysisValue(level.price)} (${displayCode(level.basis, "未知 / 不可用")})`).join("；") || "支撑 / 阻力不可用";
+  return `${frame.interval === "1d" ? "日线" : "周线"}：趋势 ${displayCode(frame.trend_state, "未知 / 不可用")}；动量 ${displayCode(frame.momentum_state, "未知 / 不可用")}；波动 ${displayCode(frame.volatility_state, "未知 / 不可用")}；量能 ${displayCode(frame.volume_state, "未知 / 不可用")}\nK 线截至 ${analysisValue(frame.bar_as_of)}；样本 ${analysisValue(frame.bar_count)}；${levels}`;
 }
 export function technicalSummary(result: AnalysisTechnicalResult | null, status: string): string {
   if (!result?.data) return `当前技术位置：${status}`;
   const data = result.data;
-  const sources = result.sources?.map((source) => `${source.name} (${analysisValue(source.role)})，读取 ${analysisValue(source.retrieved_at)}，延迟秒 ${analysisValue(source.data_delay_seconds)}`).join("；") || "未知";
+  const sources = result.sources?.map((source) => `${displayCode(source.name)} (${displayCode(source.role, "未知 / 不可用")})，读取 ${analysisValue(source.retrieved_at)}，延迟秒 ${analysisValue(source.data_delay_seconds)}`).join("；") || "未知";
   return `当前技术位置：${data.instrument_id}\n` + ["1d", "1w"].map((interval) => {
     const frame = data.timeframes.find((value) => value.interval === interval);
     return frame ? technicalFrameSummary(frame) : `${interval === "1d" ? "日线" : "周线"}：资料不可用`;
-  }).join("\n") + `\n价格口径：${analysisValue(data.price_basis)}\n来源：${sources}\n快照时间：${analysisValue(data.as_of ?? result.as_of)}；读取时间 ${analysisValue(result.fetched_at)}；新鲜度 ${analysisValue(result.freshness)}\n算法：${analysisValue(data.algorithm_version)}；指标后端 ${analysisValue(data.indicator_backend)}；结构方法 ${analysisValue(data.structure_method)}\n周线首尾可能不完整，未确认已完成交易周；确定性算法未经投资效果验证。技术价不会用于仓位测算。` + (result.warnings?.length ? "\n资料局限：" + result.warnings.map((warning) => `${warning.code}：${warning.message || "资料局限，详见完整图表"}`).join("；") : "");
+  }).join("\n") + `\n价格口径：${displayCode(data.price_basis, "未知 / 不可用")}\n来源：${sources}\n快照时间：${analysisValue(data.as_of ?? result.as_of)}；读取时间 ${analysisValue(result.fetched_at)}；数据时效 ${displayCode(result.freshness, "未知 / 不可用")}\n算法：${analysisValue(data.algorithm_version)}；指标后端 ${analysisValue(data.indicator_backend)}；结构方法 ${analysisValue(data.structure_method)}\n周线首尾可能不完整，未确认已完成交易周；确定性算法未经投资效果验证。技术价不会用于仓位测算。` + (result.warnings?.length ? "\n资料局限：" + result.warnings.map((warning) => `${warning.code}：${warning.message || "资料局限，详见完整图表"}`).join("；") : "");
 }

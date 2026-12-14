@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { postApi, useApi } from "../lib/api";
 import { canvasFingerprint, type DrawingCanvas } from "../lib/chart-drawings";
@@ -92,7 +93,7 @@ export function ChartDrawingVersions({ instrument, subject, preparationId, expir
           <span className={styles.versionRow}>
             <strong>{item.created_at}</strong><span>{item.drawing_count} 个图形 · {item.interval}</span>
             <small>快照 {item.snapshot_as_of} · 截止 {item.cutoff ?? "完整区间"}</small>
-            <small>{item.price_basis.replaceAll("_", " ")}</small>
+            <small>{displayCode(item.price_basis)}</small>
           </span>
           {item.parent_journal_id && <small>父版本 {item.parent_journal_id}</small>}
         </CardTrigger>)}

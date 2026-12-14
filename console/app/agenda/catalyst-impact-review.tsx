@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { authenticatedFetch, responseErrorMessage, useApi, listOf } from "../lib/api";
 import { asRecord, textStringified as display } from "../lib/coerce";
@@ -102,10 +103,10 @@ export function CatalystImpactReview({ binding, onClose, onDirty }: { binding: I
           { label: "记录结果", value: display(event.outcome_note) },
           { label: "结果发生", value: formatDate(event.outcome_occurred_at) },
           { label: "结果已记录", value: formatDate(event.recorded_at) },
-          { label: "来源", value: `${display(event.source_vendor)} · ${display(event.source_reference)}` },
+          { label: "来源", value: `${displayCode(event.source_vendor)} · ${display(event.source_reference)}` },
           { label: "关联事实", value: [event.linked_event_id, event.linked_report_id, event.linked_evidence_id].filter(Boolean).map(String).join(" · ") || "无" },
         ]} />
-        <p>阅读上下文时间 {formatDate(data.as_of)}后续事件修正不会替代此版本。</p>
+        <p>数据读取时间 {formatDate(data.as_of)}后续事件修正不会替代此版本。</p>
         <label><FieldLabel>已存估值版本</FieldLabel><Select aria-label="已存估值版本" value={valuation} disabled={busy || Boolean(pending)} onChange={event => setValuation(event.target.value)}>
           <option value="">无估值关联</option>
           {choices.map(item => <option key={display(item.journal_id)} value={display(item.journal_id)}>{display(item.journal_id)} · {formatDate(item.created_at)}</option>)}

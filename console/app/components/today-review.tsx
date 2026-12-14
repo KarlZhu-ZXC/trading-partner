@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useState } from "react";
 import { CardLink, ActionGroup, Badge, Button, Card, Disclosure, ErrorNote, FilterBar, FormField, Input, LinkButton, Select, Tag, formatDate } from "./ui";
 import { useApi } from "../lib/api";
@@ -8,8 +9,8 @@ import { filterReviewGroups, normalizeReviewPriority, sourceLabel, type Digest, 
 function Group({ group }: { group: ReviewGroup }) {
   const firstReason = group.reasons[0];
   return <article className="research-selection-item">
-    <div><strong>{group.title}</strong>{firstReason && <p className="card-note">触发 · {firstReason.title}</p>}<p><Badge value={group.priority} /> {group.reasons.length} {group.reasons.length === 1 ? "item" : "items"} · {[...new Set(group.reasons.map((reason) => sourceLabel(reason.source_type)))].join(" · ")}</p>{group.review_due_at && <small>复核 {formatDate(group.review_due_at)}</small>}
-      {group.subjects.length === 1 ? <LinkButton href={group.subjects[0].href}>快速复核</LinkButton> : group.subjects.length > 1 ? <div><p>请选择研究范围以进行复核：</p><ActionGroup className="page-actions">{group.subjects.map((subject) => <LinkButton key={subject.subject_id} href={subject.href}>{subject.title}</LinkButton>)}</ActionGroup></div> : <p>未关联任何研究标的。请打开下方项目。</p>}
+    <div><strong>{group.title}</strong>{firstReason && <p className="card-note">触发 · {firstReason.title}</p>}<p><Badge value={group.priority} /> {group.reasons.length} 项 · {[...new Set(group.reasons.map((reason) => sourceLabel(reason.source_type)))].join(" · ")}</p>{group.review_due_at && <small>复核 {formatDate(group.review_due_at)}</small>}
+      {group.subjects.length === 1 ? <LinkButton href={group.subjects[0].href}>快速复核</LinkButton> : group.subjects.length > 1 ? <div><p>选择要复核的研究范围</p><ActionGroup className="page-actions">{group.subjects.map((subject) => <LinkButton key={subject.subject_id} href={subject.href}>{subject.title}</LinkButton>)}</ActionGroup></div> : <p>未关联任何研究标的。请打开下方项目。</p>}
       <Disclosure title="复核项目">{group.reasons.map((reason) => <CardLink key={reason.reason_id} href={reason.href}><span><Tag>{sourceLabel(reason.source_type)}</Tag></span><strong>{reason.title}</strong><span>{reason.detail}</span><small>{formatDate(reason.occurred_at)}{reason.due_at ? ` · 到期 ${formatDate(reason.due_at)}` : ""}</small></CardLink>)}</Disclosure>
     </div>
   </article>;
@@ -49,7 +50,7 @@ export function TodayReview() {
       {digest.unscoped.length > 0 && <section aria-label="其他操作"><h3>其他操作</h3><p>{filtersActive ? "筛选条件仅适用于活跃分组，其他操作始终显示。" : "这些操作需要单独关注。"}</p>{digest.unscoped.map((reason) => <CardLink key={reason.reason_id} href={reason.href}><Badge value={reason.severity} /><strong>{reason.title}</strong><span>{reason.detail}</span></CardLink>)}</section>}
       {deferred.length > 0 && <Disclosure title={`延期 · ${deferred.length}`}><div className="research-selection-list">{deferred.map((group) => <Group key={group.group_id} group={group} />)}</div></Disclosure>}
       {reviewed.length > 0 && <Disclosure title={`已复核 · ${reviewed.length}`}><div className="research-selection-list">{reviewed.map((group) => <Group key={group.group_id} group={group} />)}</div></Disclosure>}
-      <Disclosure title="来源详情"><p>截至 {formatDate(digest.as_of)} · {digest.timezone}</p><p>{Object.entries(digest.coverage).map(([source, status]) => `${source}: ${status}`).join(" · ")}</p>{digest.warnings.length > 0 && <p>{digest.warnings.join(" · ")}</p>}</Disclosure>
+      <Disclosure title="来源详情"><p>截至 {formatDate(digest.as_of)} · {digest.timezone}</p><p>{Object.entries(digest.coverage).map(([source, status]) => `${displayCode(source)}：${displayCode(status)}`).join(" · ")}</p>{digest.warnings.length > 0 && <p>{digest.warnings.map(code => displayCode(code)).join(" · ")}</p>}</Disclosure>
     </>}
     <LinkButton href="/research?section=quick-review">选择研究标的进行复核</LinkButton>
   </Card>;

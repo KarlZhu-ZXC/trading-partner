@@ -1100,7 +1100,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       );
       updateStream(selectedId, {
         pendingAction: null,
-        pendingSummary: `${updated.capability}.${updated.operation}: ${updated.status}`,
+        pendingSummary: `${displayCode(updated.capability)} · ${displayCode(updated.operation)} · ${displayCode(updated.status)}`,
       });
       await reloadDurableConversation(selectedId);
     } catch (error) {
@@ -1526,7 +1526,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                 >
                   {runtimeComponents.map(([key, value]) => (
                     <span className={value.running ? "running" : "stopped"} key={key}>
-                      <strong>{key.replaceAll("_", " ")}</strong>
+                      <strong>{displayCode(key)}</strong>
                       <small>{value.running
                         ? `运行中 · 进程 ID ${value.pid ?? "—"}${value.start_time ? ` · ${displayDate(value.start_time)}` : ""}`
                         : value.installed
@@ -1614,7 +1614,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                       {selectedStream?.research && selectedStream.phase !== "complete" && <CopilotResearchProgress research={selectedStream.research} />}
                       {selectedStream?.draft && (
                         <article className="agent-rail-message assistant live">
-                          <header><span>Copilot · {selectedStream.phase === "tool" ? "tool status" : "streaming"}</span><span className="agent-rail-live">实时</span></header>
+                          <header><span>Copilot · {selectedStream.phase === "tool" ? "正在调用工具" : "正在生成回复"}</span><span className="agent-rail-live">实时</span></header>
                           <AgentMessageContent content={selectedStream.draft} />
                           <AgentArtifactGallery urls={selectedStream.artifactUrls} />
                         </article>

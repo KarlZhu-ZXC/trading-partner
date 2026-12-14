@@ -57,6 +57,20 @@ async function setup(page: Page, responses: Array<{ status?: number; data: Dict 
   return calls;
 }
 
+test("calendar derives instrument and global scope when no subject or explicit reason is present", async ({ page }) => {
+  await setup(page);
+  const events = [
+    { ...item, scope_reasons: [] },
+    { ...item, agenda_item_id: "agenda_global", title: "Synthetic global event", scope_reasons: [], instrument_id: null },
+  ];
+  await page.route("**/api/console/api/agenda?*", route => route.fulfill({
+    json: { agenda: { data: { items: events, total: events.length, has_more: false } } },
+  }));
+  await page.reload();
+  await expect(page.locator(`#agenda-${item.agenda_item_id} .agenda-item-grid`).getByText("标的", { exact: true })).toBeVisible();
+  await expect(page.locator("#agenda-agenda_global .agenda-item-grid").getByText("全局", { exact: true })).toBeVisible();
+});
+
 async function openSync(page: Page) {
   await page.getByText("配置服务商日历同步", { exact: true }).click();
   await expect(page.getByRole("button", { name: "同步服务商日历", exact: true })).toBeVisible();
@@ -83,7 +97,7 @@ test("saved CNINFO provenance remains date-only across timezones; sync explicitl
   await page.getByRole("button", { name: "同步服务商日历", exact: true }).click();
   await expect(page.getByText("最后同步回执", { exact: true })).toBeVisible();
   await expect(page.locator(".agenda-sync-receipt")).toContainText("CNINFO 时间戳记录本地观测，而非来源发布");
-  await expect(page.locator(".agenda-sync-receipt")).toContainText(`cninfo / ${instrument}: SUCCESS`);
+  await expect(page.locator(".agenda-sync-receipt")).toContainText(`巨潮资讯 · ${instrument} · 成功`);
   const posts = calls.filter((call) => call.method === "POST");
   expect(posts.map((call) => call.path)).toEqual(["/api/agenda/sync"]);
   expect(posts[0].body).toMatchObject({ window_days: 30, instrument_ids: [instrument, "equity:US:AAPL"], fred_release_ids: ["10"] });
@@ -103,7 +117,7 @@ test("provider failure, empty results and transport errors keep saved appointmen
   await openSync(page);
   const sync = page.getByRole("button", { name: "同步服务商日历", exact: true });
   await sync.click();
-  await expect(page.locator(".agenda-sync-receipt")).toContainText("UPSTREAM_UNAVAILABLE");
+  await expect(page.locator(".agenda-sync-receipt")).toContainText("上游数据源暂不可用");
   await expect(page.getByText(item.title, { exact: true })).toBeVisible();
   await openSync(page);
   await expect(sync).toBeEnabled();
