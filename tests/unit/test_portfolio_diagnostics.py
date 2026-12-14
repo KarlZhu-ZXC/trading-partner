@@ -46,6 +46,20 @@ def service(book, prior=None, trades=(), receipts=()):
     return PortfolioDiagnostics(snapshots, ledger, NS(now=lambda: NOW))
 
 
+def test_buy_gaps_disclose_missing_inputs_and_conflicts_without_provider_ids():
+    from domain.portfolio.enums import AccountOpenOrderSide, AccountOpenOrderStatus
+    from domain.portfolio.models import AccountOpenOrder
+
+    order = AccountOpenOrder("private-id", ONE.instrument_id, AccountOpenOrderSide.BUY,
+                             AccountOpenOrderStatus.UNKNOWN, D(3), D(0), None, NOW)
+    book = snapshot(open_orders=(order,))
+    gaps = service(book).read(request(book))["buy_gaps"]
+    assert gaps["items"][0]["reasons"] == ["STATUS", "REMAINING", "LIMIT"]
+    assert "private-id" not in str(gaps)
+    book = replace(book, open_orders=(order, replace(order, quantity=D(2))))
+    assert service(book).read(request(book))["buy_gaps"]["conflicts"] == 1
+
+
 def test_cash_and_weighted_overlap_preserve_missing_coverage_and_identity():
     book = snapshot()
     read = service(book)
@@ -156,6 +170,7 @@ def test_price_quantity_and_funding_bridge_requires_reconciled_trade_and_receipt
         unknown, = compare(rows, receipts)["changes"]
         assert unknown["weight_change_pp"] == 2
         assert unknown["quantity_pp"] is unknown["price_pp"] is None
+        assert unknown["gaps"]
 
 
 @pytest.mark.asyncio

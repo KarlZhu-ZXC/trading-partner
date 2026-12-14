@@ -40,19 +40,19 @@ function HistoryTrades({ revision, start, end }: { revision: string; start: stri
       </article>;
     })}
     {current && <>
-      <p>History coverage: {text(data.history_coverage, "Unavailable")}. Native currencies remain separate.</p>
+      <p>历史覆盖 · {text(data.history_coverage, "未知")}。各币种分开显示。</p>
       {listOf<string>(data, "warning_codes").map(code => <p key={code}>{code.replaceAll("_", " ").toLowerCase()}.</p>)}
       <Disclosure title="Source Windows">
         {listOf<Dict>(coverage, "receipts").map(receipt => <p key={text(receipt.receipt_id)}>
           {text(receipt.provider)} · {text(receipt.account_ref)} · {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · Retrieved {formatDate(receipt.fetched_at)} · {text(receipt.status)}
           {listOf<string>(receipt, "gap_codes").concat(listOf<string>(receipt, "unavailable_kinds")).join(", ")}
         </p>)}
-        {listOf<Dict>(coverage, "receipts").length === 0 && <p>No saved source-window receipt is available.</p>}
-        {coverage.has_more === true && <p>Additional source windows may be outside this bounded view.</p>}
+        {listOf<Dict>(coverage, "receipts").length === 0 && <p>当前时段没有可用的来源回执。</p>}
+        {coverage.has_more === true && <p>还有其他来源时段未在本页展示。</p>}
       </Disclosure>
     </>}
-    {(cursor || request.error) && <Button onClick={() => { setCursor(null); request.refresh(); }}>Reload First Transaction Page</Button>}
-    {current && typeof data.next_cursor === "string" && <Button onClick={() => setCursor(text(data.next_cursor))}>More Transactions in This Period</Button>}
+    {(cursor || request.error) && <Button onClick={() => { setCursor(null); request.refresh(); }}>重新读取流水首页</Button>}
+    {current && typeof data.next_cursor === "string" && <Button onClick={() => setCursor(text(data.next_cursor))}>查看更多同期流水</Button>}
   </section>;
 }
 
@@ -69,8 +69,8 @@ export function NoteHistory({ revision, renderReader, onSource }: { revision: st
     <p>按时间倒序查看笔记版本和个人记录。 {data?.scope === "NOTE" ? "该笔记没有明确关联的标的，仅展示自身历史。" : "按当前证券关联分组，未还原历史关联。"}</p>
     {request.loading && <p role="status">正在读取思考历史…</p>}
     {request.error && <ErrorNote>历史记录有变化或暂不可用，请重新读取第一页。</ErrorNote>}
-    {current && data?.has_older_revisions === true && <p>This view includes the latest 1,000 source revisions; older revisions are outside its coverage.</p>}
-    {current && data?.journals_status !== "AVAILABLE" && <p>Saved conclusions and discussions have {text(data?.journals_status).toLowerCase()} coverage. Missing rows do not mean no records were saved.</p>}
+    {current && data?.has_older_revisions === true && <p>还有更早的来源版本，请继续翻页核对。</p>}
+    {current && data?.journals_status !== "AVAILABLE" && <p>结论和讨论{data?.journals_status === "PARTIAL" ? "尚未加载完整" : "暂时不可用"}。未显示不代表没有保存。</p>}
     {current && items.length === 0 && <p>现有资料中未查到历史记录。</p>}
     <ActivityTimeline label="Note Diary" entries={items.map(row => {
       const id = text(row.event_id), note = row.kind === "NOTE_REVISION", personal = row.kind === "PERSONAL_CONCLUSION";

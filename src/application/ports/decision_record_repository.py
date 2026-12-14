@@ -9,6 +9,10 @@ from domain.research.models import DecisionRecord
 
 
 class DecisionRecordRepository(Protocol):
+    def playbook_uses(
+        self, method: str, version: str, *, since: datetime, through: datetime,
+    ) -> tuple[int, tuple[tuple[str, str, datetime, str], ...]]: ...
+
     def add(
         self,
         decision: DecisionRecord,

@@ -113,9 +113,18 @@ export function ResearchAnswerContent({ content, presentation }: ResearchAnswerC
     [content, presentation],
   );
   if (!segments) return <AgentMessageContent content={content} />;
+  const facts = segments.flatMap(s => s.kind === "field" ? [s.field] : []);
+  const missing = facts.filter(f => f.isNull).length;
+  const cautions = facts.filter(f => f.metadata.degraded === "true" || f.metadata.warnings?.trim()).length;
+  const undated = facts.filter(f => !Object.entries(f.metadata).some(([k,v]) =>
+    /^(as_of|observed_at|published_at|timestamp|source_as_of|snapshot_at|quote_at)$/.test(k) && v.trim()
+  )).length;
 
   return (
     <div className={`${styles.answer} agent-message-content`}>
+      {facts.length > 0 && <p className={styles.context} aria-label="引用核查">
+        引用字段 {facts.length} 处 · 缺值 {missing} · 有警告或降级 {cautions} · 未附时点 {undated}。字段之外的判断需另行核实。
+      </p>}
       {segments.map((segment, index) => segment.kind === "field" ? (
         <ResearchEvidenceFieldView
           field={segment.field}

@@ -120,6 +120,7 @@ def _statement(
 
 def _candidates(
     session: Session, kind: WorkspaceKind, query: str, instrument: str | None, through: datetime,
+    limit: int,
 ) -> Iterator[WorkspaceRecord]:
     @cache
     def binding(current: str | None, codes: tuple[str, ...]) -> str | None:
@@ -137,7 +138,17 @@ def _candidates(
         }
 
     stmt = _statement(kind, query, instrument).execution_options(yield_per=256)
+    # SQLite orders millisecond buckets. Finish the entire boundary bucket
+    # before exact offset-aware ranking. Non-SQLite instants sort first and
+    # cannot by themselves justify truncation.
+    boundary = None
+    accepted = 0
+    if kind == "note" and session.get_bind().dialect.name == "sqlite":
+        bucket = func.julianday(ExternalNoteRevisionRow.observed_at)
+        stmt = stmt.add_columns(bucket.label("bucket")).order_by(bucket.desc().nulls_first())
     for row in session.execute(stmt).mappings():
+        if boundary is not None and row.get("bucket") != boundary:
+            break
         at = _instant(row["at"])
         source = _instant(row["source_timestamp"]) if row.get("source_timestamp") else None
         if at > through or (source and source > through):
@@ -166,6 +177,10 @@ def _candidates(
             ), None)
         if instrument and target != instrument:
             continue
+        if row.get("bucket") is not None:
+            accepted += 1
+            if accepted == limit:
+                boundary = row["bucket"]
         yield WorkspaceRecord(
             kind, row["ref"], target, at, row.get("title", ""), status=status,
             version=row.get("version"), subject_id=row.get("subject_id"),
@@ -186,6 +201,6 @@ class SqlAlchemyWorkspaceSearch:
     ) -> tuple[WorkspaceRecord, ...]:
         with Session(self._engine) as session:
             return tuple(nlargest(
-                limit, _candidates(session, kind, query, instrument_id, through),
+                limit, _candidates(session, kind, query, instrument_id, through, limit),
                 key=lambda r: (r.at, r.ref, r.version or 0, r.provider or "", r.account_ref or ""),
             ))

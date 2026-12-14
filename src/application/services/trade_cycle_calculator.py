@@ -127,12 +127,40 @@ class _CyclePrefix:
     predecessors: dict[_BookKey, str]
     closed: tuple[TradeCycle, ...]
     arithmetic: tuple[int, str]
+    source: tuple[AccountTransaction, ...] | None
+    through: datetime
 
     def matches(self, events: tuple[_Event, ...], arithmetic: tuple[int, str]) -> bool:
         return (
             self.arithmetic == arithmetic and len(self.events) <= len(events)
-            and all(_unchanged(a, b) for a, b in zip(self.events, events, strict=False))
+            and (self.events is events or all(
+                _unchanged(a, b) for a, b in zip(self.events, events, strict=False)
+            ))
         )
+
+
+def _event_book(event: _Event) -> _BookKey:
+    assert event.instrument_id is not None
+    return event.provider, event.account_ref, event.instrument_id, event.currency
+
+
+def _unchanged_books(before: tuple[_Event, ...], after: tuple[_Event, ...]) -> set[_BookKey]:
+    """Reuse a book only after matching its entire ordered event stream."""
+    old: dict[_BookKey, list[_Event]] = {}
+    for event in before:
+        old.setdefault(_event_book(event), []).append(event)
+    positions: dict[_BookKey, int] = {}
+    for event in after:
+        key = _event_book(event)
+        part = old.get(key)
+        if part is None:
+            continue
+        index = positions.get(key, 0)
+        if index == len(part) or not _unchanged(part[index], event):
+            old.pop(key)
+        else:
+            positions[key] = index + 1
+    return {k for k, values in old.items() if positions.get(k) == len(values)}
 
 
 class TradeCycleCalculator:
@@ -157,19 +185,30 @@ class TradeCycleCalculator:
         coverage_warning_codes: tuple[str, ...] = (),
         incremental: bool = False,
     ) -> TradeCycleProjection:
-        visible = tuple(row for row in transactions if row.occurred_at <= as_of)
-        scopes = {
-            (row.provider, row.account_ref, row.instrument_id, row.currency)
-            for row in visible if row.instrument_id is not None
-        } if self._checkpoints else set()
-        checkpoints = tuple(
-            c for c in self._checkpoints if c.effective_at <= as_of
-            and (c.provider, c.account_ref, c.instrument_id, c.currency) in scopes
-        )
-        trades = (row for row in visible if row.kind is AccountTransactionKind.TRADE)
-        events = tuple(basis_events(trades, checkpoints))
-        arithmetic = (getcontext().prec, getcontext().rounding)
         prefix = self._prefix if incremental else None
+        # Only the same immutable tuple can skip event ordering. A newly visible
+        # checkpoint or a future transaction always takes the complete path.
+        same = (prefix is not None and prefix.source is transactions
+                and prefix.through <= as_of and not self._checkpoints)
+        source: tuple[AccountTransaction, ...] | None
+        if same and prefix:
+            events = prefix.events
+            source = transactions
+        else:
+            visible = tuple(row for row in transactions if row.occurred_at <= as_of)
+            scopes = {
+                (row.provider, row.account_ref, row.instrument_id, row.currency)
+                for row in visible if row.instrument_id is not None
+            } if self._checkpoints else set()
+            checkpoints = tuple(
+                c for c in self._checkpoints if c.effective_at <= as_of
+                and (c.provider, c.account_ref, c.instrument_id, c.currency) in scopes
+            )
+            trades = (row for row in visible if row.kind is AccountTransactionKind.TRADE)
+            events = tuple(basis_events(trades, checkpoints))
+            source = transactions if (isinstance(transactions, tuple) and
+                len(visible) == len(transactions) <= 200_000) else None
+        arithmetic = (getcontext().prec, getcontext().rounding)
         groups: dict[_BookKey, _Cycle] = {}
         last_cycle_ids: dict[_BookKey, str] = {}
         completed: list[TradeCycle] = []
@@ -181,9 +220,19 @@ class TradeCycleCalculator:
             groups = prefix.groups.copy()
             last_cycle_ids = prefix.predecessors.copy()
             completed.extend(prefix.closed)
+        reusable: set[_BookKey] = set()
+        if prefix and not consumed and prefix.arithmetic == arithmetic and prefix.events:
+            reusable = _unchanged_books(prefix.events, events)
+            groups = {k: book for k, book in prefix.groups.items() if k in reusable}
+            last_cycle_ids = {k: ref for k, ref in prefix.predecessors.items() if k in reusable}
+            completed.extend(c for c in prefix.closed if (
+                c.provider, c.account_ref, c.instrument_id, c.currency
+            ) in reusable)
         for event in events[consumed:]:
             assert event.instrument_id is not None
             key = (event.provider, event.account_ref, event.instrument_id, event.currency)
+            if key in reusable:
+                continue
             current = groups.get(key)
             if current is None:
                 opening = (
@@ -214,7 +263,9 @@ class TradeCycleCalculator:
 
         if incremental:
             self._prefix = (
-                _CyclePrefix(events, groups, last_cycle_ids, tuple(completed), arithmetic)
+                _CyclePrefix(
+                    events, groups, last_cycle_ids, tuple(completed), arithmetic, source, as_of,
+                )
                 if len(events) <= 200_000 else None
             )
         warning_codes = set(coverage_warning_codes)

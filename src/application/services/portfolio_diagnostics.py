@@ -24,7 +24,7 @@ from application.services.account_cash_flow_coverage import (
 from application.services.account_service import require_saved_account
 from application.services.portfolio_scenarios import scenario
 from domain.common.errors import DataContractError
-from domain.portfolio.budget_preview import calculate_account_budget
+from domain.portfolio.budget_preview import calculate_account_budget, open_buy_gaps
 from domain.portfolio.budget_valuation import UNVERIFIED_FUNDS_CURRENCY
 from domain.portfolio.enums import AccountTransactionKind as Kind
 from domain.portfolio.models import AccountSnapshot, AccountTransaction
@@ -86,8 +86,19 @@ def _changes(
             and sum_ledger_amounts(trades[ref]) == q1 - q0 and q0 > 0
         )
         quantity = v0 * (q1 - q0) * 100 / (q0 * before) if matched else None
+        causes = [
+            code for failed, code in (
+                (not covered, "TRADE_WINDOW"),
+                (ref in blocked or None in blocked, "SECURITY_EVENT"),
+                (q0 <= 0, "OPENING_MARK"),
+                (sum_ledger_amounts(trades[ref]) != q1 - q0, "QUANTITY_MISMATCH"),
+                (flow is None, "CASH_WINDOW"),
+            ) if failed
+        ]
         items.append({
             "instrument_id": ref, "weight_change_pp": change,
+            "opening_quantity": q0, "closing_quantity": q1,
+            "opening_value": v0, "closing_value": v1, "gaps": causes,
             "quantity_pp": quantity,
             "price_pp": (v1 - v0) * 100 / before - quantity if quantity is not None else None,
             "nav_pp": denominator,
@@ -142,6 +153,11 @@ class PortfolioDiagnostics:
         return {
             "previous_snapshot_id": previous.snapshot_id, "from": start, "through": end,
             "trade_coverage": bool(trades), "external_cash": flow,
+            "opening_nav": previous.native_net_assets, "closing_nav": current.native_net_assets,
+            "coverage_receipts": {
+                kind: sorted(span.references(start, end)) if span else []
+                for kind, span in (("trades", trades), ("cash", cash), ("fees", fees))
+            },
             "receipt_ids": sorted({
                 ref for span in (trades, cash, fees) if span for ref in span.references(start, end)
             }),
@@ -175,6 +191,7 @@ class PortfolioDiagnostics:
                     book.funds_details and UNVERIFIED_FUNDS_CURRENCY not in book.warning_codes
                 ) else None,
                 "limit_buys": budget["account_open_buy_summary"],
+                "buy_gaps": open_buy_gaps(book),
                 "scenario": scenario(book, body), "comparison": bridge,
                 "warnings": sorted(set(warnings)), "execution_effect": False,
             }

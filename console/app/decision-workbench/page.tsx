@@ -1,5 +1,6 @@
 "use client";
 
+import { useJournalFilters } from "./use-journal-filters";
 import { metricLabel } from "../lib/journal-behavior";
 import { accountReturnAvailability } from "../lib/covered-return-window";
 import { closedCyclePnl } from "../lib/journal-cycle-pnl";
@@ -48,7 +49,7 @@ import { PriorDecisionPicker, type PriorDecisionReference } from "./prior-decisi
 import { ScenarioDigest } from "./scenario-digest";
 import { CycleAdjustmentEditor } from "./cycle-adjustment-editor";
 import { type ReviewInput, type Dict, type DecisionAction, type DecisionScenario, type JournalTab, type WeeklyReviewPreview, type PeriodFilter, type ActivityClassification, type CycleStatusFilter, type CycleSortMode, type InstrumentTableSort, type JournalWorkbenchResponse, type SubjectAggregate, type ObservationInboxResponse, type InstrumentTradeRow, type InstrumentTableSortKey, type NextStep } from "./journal-types";
-import { dateInputValue, selectedPeriodWindow, activityDateParameter, upper, openReviewCountFor, JOURNAL_TABS, cyclePageSizeForViewport, currentTradePlan, selectedInstrumentScope, contextInstrumentScope, cycleReviewTime, INSTRUMENT_TABLE_PAGE_SIZE, TIMELINE_PAGE_SIZE, journalReviewTitle, CYCLE_STATUS_OPTIONS, CLASSIFICATION_OPTIONS } from "./journal-filters";
+import { selectedPeriodWindow, activityDateParameter, upper, openReviewCountFor, JOURNAL_TABS, cyclePageSizeForViewport, currentTradePlan, selectedInstrumentScope, contextInstrumentScope, cycleReviewTime, INSTRUMENT_TABLE_PAGE_SIZE, TIMELINE_PAGE_SIZE, journalReviewTitle, CYCLE_STATUS_OPTIONS, CLASSIFICATION_OPTIONS } from "./journal-filters";
 import { selectCycles } from "./cycle-selection";
 import { stateOf, unwrap, monitorItems, latestBy, agendaItems, scorecardRuns, retroRuns, futureDateInput, journalReadState } from "./journal-sources";
 import { formatMoney } from "../lib/financial-format";
@@ -140,15 +141,18 @@ function DecisionWorkbench() {
   const [notesQuery, setNotesQuery] = useState("");
   const [returnAnchor, setReturnAnchor] = useState<ProcessAnchor | null>(null);
   const restoringSubject = useRef<string | null>(null);
-  const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("ALL");
-  const [customPeriodStart, setCustomPeriodStart] = useState(() => `${new Date().getFullYear()}-01-01`);
-  const [customPeriodEnd, setCustomPeriodEnd] = useState(() => dateInputValue());
-  const [accountFilters, setAccountFilters] = useState<string[]>([]);
-  const [instrumentFilters, setInstrumentFilters] = useState<string[]>([]);
-  const [subjectFilters, setSubjectFilters] = useState<string[]>([]);
-  const [classificationFilters, setClassificationFilters] = useState<ActivityClassification[]>([]);
-  const [qualityFilter, setQualityFilter] = useState("ALL");
-  const [cycleStatusFilters, setCycleStatusFilters] = useState<CycleStatusFilter[]>([]);
+  const {
+    periodFilter, setPeriodFilter,
+    customPeriodStart, setCustomPeriodStart,
+    customPeriodEnd, setCustomPeriodEnd,
+    accountFilters, setAccountFilters,
+    instrumentFilters, setInstrumentFilters,
+    subjectFilters, setSubjectFilters,
+    classificationFilters, setClassificationFilters,
+    qualityFilter, setQualityFilter,
+    cycleStatusFilters, setCycleStatusFilters,
+    cycleScope, activeExtra, moreFilters, setMoreFilters, showExtra,
+  } = useJournalFilters(journalTab);
   const [cycleSortMode, setCycleSortMode] = useState<CycleSortMode>("LATEST_DESC");
   const [selectedCycleId, setSelectedCycleId] = useState("");
   const [methodFilter, setMethodFilter] = useState(emptyMethod);
@@ -1024,6 +1028,11 @@ function DecisionWorkbench() {
       return;
     }
     const reason = decisionReason.trim();
+    if (!decisionRequest.current && reason.includes("重新判断条件（待填写）")) {
+      setDecisionError("请填写重新判断条件，或删除尚未填写的提示。");
+      reasonField.current?.focus();
+      return;
+    }
     if (!decisionRequest.current && !reason) {
       reasonField.current?.focus();
       setDecisionError("请填写决策理由。");
@@ -1625,9 +1634,9 @@ function DecisionWorkbench() {
       </section>
 
       <section id="journal-panel-cycles" role="tabpanel" aria-labelledby="journal-tab-cycles" hidden={journalTab !== "cycles"} className="journal-panel-stack">
-        <Card kicker="仅多头 · 按成交重建" title="交易周期" action={<div className="cycle-header-actions"><div className={`cycle-quality-indicator ${overallCycleQuality === "COMPLETE" ? "complete" : "incomplete"}`}><span>数据质量</span><strong>{overallCycleQuality === "COMPLETE" ? "完整" : overallCycleQuality === "INCOMPLETE" ? "不完整" : "Unknown"}</strong><small>{overallCycleQuality === "COMPLETE" ? `${allTradeCycles.length} Cycles fully reconstructable` : `${incompleteCycleCount} incomplete · including ${unresolvedCycleCount} unresolved`}</small></div>{tradeCycleOverrides.length > 0 ? <Badge value={`${tradeCycleOverrides.length} OVERRIDES`} /> : null}<QuickLink href="/portfolio#activity">查看投资组合</QuickLink></div>}>
-          <p className="card-note">Cycles are rebuilt from durable transactions by account, Instrument, and native currency. Append-only split/merge/relink revisions change only the effective projection; the original algorithm Cycles remain retained.</p>
-          <div className="cycle-sort-toolbar"><span>Latest Activity uses the newest exact loaded activity in each Cycle; when that activity is outside the current transaction window, the Cycle close/open time is the explicit fallback.</span><label><span>周期排序</span><Select value={cycleSortMode} onChange={(event) => setCycleSortMode(event.target.value as CycleSortMode)}><option value="LATEST_DESC">最近交易 · 新到旧</option><option value="LATEST_ASC">最近交易 · 旧到新</option><option value="OPENED_DESC">开始时间 · 新到旧</option><option value="OPENED_ASC">开始时间 · 旧到新</option><option value="INSTRUMENT_ASC">Instrument · A to Z</option><option value="INSTRUMENT_DESC">Instrument · Z to A</option></Select></label></div>
+        <Card kicker="仅多头 · 按成交重建" title="交易周期" action={<div className="cycle-header-actions"><div className={`cycle-quality-indicator ${overallCycleQuality === "COMPLETE" ? "complete" : "incomplete"}`}><span>数据质量</span><strong>{overallCycleQuality === "COMPLETE" ? "完整" : overallCycleQuality === "INCOMPLETE" ? "不完整" : "Unknown"}</strong><small>{overallCycleQuality === "COMPLETE" ? `${allTradeCycles.length} 个周期可完整重建` : `${incompleteCycleCount} 个不完整 · ${unresolvedCycleCount} 个待核对`}</small></div>{tradeCycleOverrides.length > 0 ? <Badge value={`${tradeCycleOverrides.length} OVERRIDES`} /> : null}<QuickLink href="/portfolio#activity">查看投资组合</QuickLink></div>}>
+          <p className="card-note">按账户、标的和原币重建。拆分、合并或重新关联会保留原始周期。</p>
+          <div className="cycle-sort-toolbar"><span>按最近成交排序。区间外使用周期结束或开始时间。</span><label><span>周期排序</span><Select value={cycleSortMode} onChange={(event) => setCycleSortMode(event.target.value as CycleSortMode)}><option value="LATEST_DESC">最近交易 · 新到旧</option><option value="LATEST_ASC">最近交易 · 旧到新</option><option value="OPENED_DESC">开始时间 · 新到旧</option><option value="OPENED_ASC">开始时间 · 旧到新</option><option value="INSTRUMENT_ASC">Instrument · A to Z</option><option value="INSTRUMENT_DESC">Instrument · Z to A</option></Select></label></div>
           <div className="cycle-status-guide" aria-label="Trade Cycle Status and Quality Guide"><span><Badge value="OPEN" tone="good" /><strong>{cycleStatusCounts.OPEN}</strong><small>Position quantity remains above zero.</small></span><span><Badge value="CLOSED" tone="neutral" /><strong>{cycleStatusCounts.CLOSED}</strong><small>Matched activity returned quantity to zero.</small></span><span><Badge value="UNRESOLVED" tone="bad" /><strong>{cycleStatusCounts.UNRESOLVED}</strong><small>Available history cannot reconstruct a valid long-only Cycle.</small></span><span><Badge value="INCOMPLETE" tone="warn" /><strong>{cycleIncompleteCount}</strong><small>Cycle exists, but fees, prices, or coverage are missing.</small></span></div>
           {tradeCycles.length === 0 ? <Empty>当前范围内没有可还原的交易周期。</Empty> : <>
             <div className={`journal-cycle-browser rows-${cyclePageSize}`}>
@@ -1799,6 +1808,11 @@ function DecisionWorkbench() {
           {manualSourceSubjectId && <PriorDecisionPicker subjectId={manualSourceSubjectId} prior={priorDecision} locked={decisionBusy || decisionPending} onChange={setPriorDecision} />}
           <FormField label="决策行动" required><Select required disabled={decisionBusy || decisionPending} value={decisionAction} onChange={(event) => setDecisionAction(event.target.value as DecisionAction)}>{DECISION_ACTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></FormField>
           <FormField label="当前情景" required><Select required disabled={decisionBusy || decisionPending} value={decisionScenario} onChange={(event) => setDecisionScenario(event.target.value as DecisionScenario)}>{DECISION_SCENARIOS.map((scenario) => <option key={scenario} value={scenario}>{{ UPSIDE: "上涨", SIDEWAYS: "横盘", PULLBACK: "回调", INVALIDATION: "失效" }[scenario]} · {scenario}</option>)}</Select></FormField>
+          {decisionAction === "no_action" && <div className="journal-capture-wide">
+            <p>可在理由中写下继续等待的依据、重新判断的条件，并按需设置复查日期。</p>
+            <Button size="sm" disabled={decisionBusy || decisionPending || decisionReason.includes("重新判断条件")}
+              onClick={() => { setDecisionReason(value => [value.trimEnd(), "重新判断条件（待填写）"].filter(Boolean).join("\n")); reasonField.current?.focus(); }}>添加等待条件</Button>
+          </div>}
           <FormField label="决策理由" required className="journal-capture-wide"><Textarea ref={reasonField} required disabled={decisionBusy || decisionPending} value={decisionReason} onChange={(event) => { setDecisionReason(event.target.value); setDecisionError(null); }} placeholder="支撑这项决定的事实、结构或风险约束是什么？" /></FormField>
           {decisionOpen && <PriorReviewActions key={JSON.stringify([subjectId, decisionInstrumentId])} subject={subjectId} instrument={decisionInstrumentId}
             draft={decisionReason} locked={decisionBusy || decisionPending} onAppend={value => setDecisionReason(current => [current.trimEnd(), value].filter(Boolean).join("\n\n"))} />}
@@ -1860,13 +1874,16 @@ function DecisionWorkbench() {
           </> : null}
           {journalTab !== "reviews" ? <MultiSelectAutosuggest label="标的" placeholder="全部标的" options={instrumentAutosuggestOptions} value={instrumentFilters} onChange={setInstrumentFilters} /> : null}
           {journalTab === "notes" ? <FormField label="搜索笔记"><Input placeholder="标题或摘要" value={notesQuery} onChange={(event) => setNotesQuery(event.target.value)} /></FormField> : null}
-          {journalTab === "cycles" || journalTab === "overview" ? <>
+          {cycleScope && activeExtra === 0 && <Button size="sm" aria-expanded={moreFilters} onClick={() => setMoreFilters(!moreFilters)}>{moreFilters ? "收起筛选" : "更多筛选"}</Button>}
+          {showExtra && <>
+          {cycleScope ? <>
             <FormField label="完整性"><Select value={qualityFilter} onChange={(event) => setQualityFilter(event.target.value)}><option value="ALL">全部</option><option value="COMPLETE">完整</option><option value="INCOMPLETE">不完整</option></Select></FormField>
             <MultiSelectAutosuggest label="周期状态" placeholder="全部状态" options={CYCLE_STATUS_OPTIONS} value={cycleStatusFilters} onChange={(values) => setCycleStatusFilters(values as CycleStatusFilter[])} />
           </> : null}
           <MultiSelectAutosuggest label="研究档案" placeholder="所有研究档案" options={subjectAutosuggestOptions} value={subjectFilters} onChange={updateSubjectFilters} />
           {["overview", "cycles", "behavior"].includes(journalTab) ? <MultiSelectAutosuggest label="交易分类" placeholder="全部分类" options={CLASSIFICATION_OPTIONS} value={classificationFilters} onChange={(values) => setClassificationFilters(values as ActivityClassification[])} /> : null}
-          <Button size="sm" onClick={() => { setNotesQuery(""); setPeriodFilter("ALL"); setAccountFilters([]); setInstrumentFilters([]); setClassificationFilters([]); setQualityFilter("ALL"); setCycleStatusFilters([]); updateSubjectFilters([]); }}>清除筛选</Button>
+          </>}
+          {(showExtra || accountFilters.length || instrumentFilters.length || periodFilter !== "ALL") ? <Button size="sm" onClick={() => { setNotesQuery(""); setPeriodFilter("ALL"); setAccountFilters([]); setInstrumentFilters([]); setClassificationFilters([]); setQualityFilter("ALL"); setCycleStatusFilters([]); updateSubjectFilters([]); }}>清除筛选</Button> : null}
         </FilterBar>
         {usesActivityFilters ? <p className="card-note">区间含首尾两天。成交按执行时间筛选，周期与行为按结束时间筛选，未结束周期按开始时间筛选。重建周期仍包含更早的成交。</p> : null}
         {!activeWindowValid ? <div className="inline-error" role="alert">请填写起止日期，开始日期不能晚于结束日期。</div> : null}

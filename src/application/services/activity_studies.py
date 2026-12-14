@@ -29,6 +29,10 @@ def trend(ops: list[Operation], versions: ReasonHistory) -> dict[str, Any]:
     saved = [feedback(op, versions) for op in active]
     return {
         "groups": len(active),
+        "excluded_cash": len(ops) - len(active),
+        "uncertain_groups": sum(bool(op.ambiguity) for op in active),
+        "accounts": len({(op.fills[0].provider, op.fills[0].account_ref) for op in active}),
+        "currencies": sorted({op.fills[0].currency for op in active if op.fills[0].currency}),
         "fills": sum(len(op.fills) for op in active),
         "with_reason": sum(bool(item) for item in saved),
         "purposes": dict(Counter(item["purpose"] for item in saved if item)),
@@ -46,6 +50,39 @@ def trend(ops: list[Operation], versions: ReasonHistory) -> dict[str, Any]:
         ),
         "known_path": sum(not op.ambiguity for op in active),
     }
+
+
+def _cohorts(
+    current: list[Operation], prior: list[Operation], actions: list[dict[str, Any]],
+    versions: ReasonHistory,
+) -> list[dict[str, Any]]:
+    """Compare identical provider/account/currency scopes even when counts are equal."""
+    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for period, operations in (("current", current), ("previous", prior)):
+        for i, op in enumerate(operations):
+            if op.cash_management:
+                continue
+            first = op.fills[0]
+            key = first.provider.value, first.account_ref, first.currency or ""
+            if key not in groups:
+                groups[key] = {
+                    "provider": key[0], "account_ref": key[1], "currency": key[2],
+                    "current": None, "previous": None, "sample_keys": [],
+                }
+            group = groups[key]
+            if group[period] is None:
+                group[period] = {
+                    "groups": 0, "actions": Counter(), "process": Counter(), "plan": Counter(),
+                }
+            bucket = group[period]
+            saved = feedback(op, versions)
+            bucket["groups"] += 1
+            bucket["actions"]["UNKNOWN" if op.ambiguity else op.action] += 1
+            bucket["process"][saved.get("process") or "UNKNOWN"] += 1
+            bucket["plan"][saved.get("adherence") or "UNKNOWN"] += 1
+            if period == "current" and len(group["sample_keys"]) < 3:
+                group["sample_keys"].append(actions[i]["review_key"])
+    return list(groups.values())
 
 
 def _scale_path(path: list[Operation], output: dict[OperationKey, dict[str, Any]]) -> None:
@@ -162,6 +199,7 @@ def studies(
         ],
         "review_plan_count": len(review_targets),
         "review_plan_keys": review_targets[:3],
+        "cohorts": _cohorts(current, prior, actions, versions),
         "current": trend(current, versions),
         "previous": trend(prior, versions),
         "paths": dict(paths_count),

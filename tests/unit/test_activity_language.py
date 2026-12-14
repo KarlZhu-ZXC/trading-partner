@@ -8,6 +8,14 @@ from domain.portfolio.activity_language import action_language
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("我昨天加仓了。更正，实际没成交。", "ADD:ORDER_ONLY"),
+        ("我昨天加仓了。更正，股票代码写错。", "ADD:SELF_REPORTED"),
+        ("我已经加仓了，但只是在模拟盘。", "ADD:OBSERVATION"),
+        ("客户今天已经减仓了。", "REDUCE:REPORTED"),
+        ("我加仓了才怪。", "ADD:NEGATED"),
+        ("群里都在说我加仓了，其实我没动。", "ADD:REPORTED"),
+        ("如果业绩好就加仓，实际上我已经减仓了。", "ADD:CONDITIONAL REDUCE:SELF_REPORTED"),
+        ("昨天我减了一半，今天接回来一点。", "REDUCE:UNCERTAIN ADD:SELF_REPORTED"),
         ("我差点就买入了。", "ADD:NEGATED"),
         ("今天差一点减仓了。", "REDUCE:NEGATED"),
         ("幸亏没有跟着加仓。", "ADD:NEGATED"),

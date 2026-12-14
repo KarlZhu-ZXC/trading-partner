@@ -63,7 +63,9 @@ def test_trade_retro_llm_failure_warning_preserves_safe_typed_code() -> None:
 class _CliEnvelope:
     def __init__(self, *, ok: bool = True, run_id: str | None = None) -> None:
         self.ok = ok
-        self.data = SimpleNamespace(run_id=run_id) if run_id else None
+        self.data = (
+            SimpleNamespace(run_id=run_id, status="COMPLETE", warning_codes=()) if run_id else None
+        )
 
     def model_dump(self, *, mode: str) -> dict[str, object]:
         assert mode == "json"
@@ -114,6 +116,7 @@ class _CliContainer:
                 run=lambda request: (
                     self.behavior_requests.append(request)
                     or SimpleNamespace(
+                        status="COMPLETE", warning_codes=("SYNTHETIC_WARNING",),
                         model_dump=lambda **_kwargs: {"status": "COMPLETE"}
                     )
                 )
@@ -196,7 +199,11 @@ async def test_trade_retro_weekly_runs_exports_and_prepares_next_window(
         ),
     )
 
-    assert await trade_retro_cli.run(["weekly", "--no-llm", "--export-obsidian"]) == 0
+    receipt = trade_retro_cli.ReviewReceipt()
+    assert await trade_retro_cli.run(
+        ["weekly", "--no-llm", "--export-obsidian"], receipt=receipt
+    ) == 0
+    assert receipt.warnings
     assert [name for name, _ in service.calls] == ["run", "export", "prepare"]
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True

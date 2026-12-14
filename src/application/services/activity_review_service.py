@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
-from itertools import islice
+from itertools import islice, takewhile
 from typing import Any, Self
 from zoneinfo import ZoneInfo
 
@@ -243,26 +243,26 @@ class ActivityReviewService:
     def _cycles(
         self, rows: tuple[AccountTransaction, ...], account_keys: set[tuple[VendorId, str]],
         window: _Window, detail: bool, warnings: list[str],
-    ) -> tuple[tuple[TradeCycle, ...], set[str]]:
+    ) -> tuple[tuple[TradeCycle, ...], set[str], tuple[TradeCycle, ...]]:
         try:
             projection = self._coordinator.activity_cycles(rows, window.end)
         except Exception:
             # Window warnings must survive even when the cycle calculation fails.
             warnings.append("CYCLES_UNAVAILABLE")
             self._coverage(account_keys, window, (), detail, warnings)
-            return (), set()
+            return (), set(), ()
         records = self._coverage(
             account_keys, window, projection.effective_cycles, detail, warnings,
         )
         try:
             cycles = verified_behavior_cycles(
                 self._ledger, projection, rows, as_of=window.end, instrument_filtered=False,
-                coverage=records,
+                coverage=records, closed_since=window.start,
             )
-            return cycles, projection.recompute_cycle_ids
+            return projection.effective_cycles, projection.recompute_cycle_ids, cycles
         except Exception:
             warnings.append("CYCLES_UNAVAILABLE")
-            return (), set()
+            return (), set(), ()
 
     def read(
         self, *, through: date | None = None, days: int = 7, detail: bool = False
@@ -283,10 +283,15 @@ class ActivityReviewService:
             warnings.append("SNAPSHOTS_UNAVAILABLE")
         if not snapshots:
             warnings.append("ACCOUNT_SCOPE_UNVERIFIED")
-        cycles, invalidated = self._cycles(rows, account_keys, window, detail, warnings)
-        operations = self._history.operations(rows, cycles, invalidated)
-        current = [op for op in operations if op.fills[0].occurred_at >= start]
-        prior = [op for op in operations if previous <= op.fills[0].occurred_at < start]
+        path_cycles, invalidated, cycles = self._cycles(
+            rows, account_keys, window, detail, warnings,
+        )
+        # Only verified window cycles below can contribute a net result. Full
+        # history remains necessary for the path, re-entry and prior evidence.
+        operations = self._history.operations(rows, path_cycles, invalidated)
+        recent = list(takewhile(lambda op: op.fills[-1].occurred_at >= previous, operations))
+        current = [op for op in recent if op.fills[0].occurred_at >= start]
+        prior = [op for op in recent if previous <= op.fills[0].occurred_at < start]
         closed = {
             c.cycle_id: c.net_realized_pnl is not None
             for c in cycles
@@ -323,7 +328,8 @@ class ActivityReviewService:
                         row.pop(field, None)
                     for link in row["prior_actions"]:
                         link.pop("reason_at_fill", None)
-                        link.pop("latest_purpose", None)
+                        for field in ("latest_purpose", "latest_label", "latest_recorded_at"):
+                            link.pop(field, None)
         hints: list[dict[str, str]] = []
         if self.context is not None:
             self.context.enrich(current, actions, hints, warnings, end)
@@ -354,7 +360,7 @@ class ActivityReviewService:
                     extra["judgments"] = self.context.judgments(scope, start, end)
                 except Exception:
                     warnings.append("JUDGMENTS_UNAVAILABLE")
-            extra["daily"] = _daily(operations, current, actions, hints, end)
+            extra["daily"] = _daily(recent, current, actions, hints, end)
             try:
                 compare_snapshots(
                     self._snapshots, current, actions, start, end, account_keys,

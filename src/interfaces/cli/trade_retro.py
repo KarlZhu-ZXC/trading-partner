@@ -19,6 +19,7 @@ from application.dto.trade_retro import TradeRetroHistoryInput
 from application.services.trade_retro_schedule import trade_retro_weekly_windows
 from domain.behavior_review.enums import BehaviorReviewPeriodKind
 from interfaces.cli._lifecycle import application_container
+from interfaces.cli.review_receipt import ReviewReceipt
 
 
 def _period(start: str | None, end: str | None) -> tuple[datetime, datetime]:
@@ -92,7 +93,7 @@ def _markdown_section(path: Path, heading: str = "## 2. Retro") -> str:
     return section
 
 
-async def run(argv: list[str] | None = None) -> int:
+async def run(argv: list[str] | None = None, *, receipt: ReviewReceipt | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Prepare, generate, inspect, or export deterministic Trade Retro records."
     )
@@ -150,6 +151,8 @@ async def run(argv: list[str] | None = None) -> int:
                 except Exception:
                     print(json.dumps({"ok": False, "error": "ACTIVITY_REVIEW_UNAVAILABLE"}))
                     return 1
+                if receipt is not None and review.get("warning_codes"):
+                    receipt.warnings = True
                 if args.summary:
                     review = container.services.activity_review.summary(review)
                 print(json.dumps({"ok": True, "data": review}, ensure_ascii=False, default=str))
@@ -253,6 +256,14 @@ async def run(argv: list[str] | None = None) -> int:
                         ),
                     )
                 )
+                if receipt is not None:
+                    receipt.warnings = (
+                        not source_complete or behavior_review.status != "COMPLETE"
+                        or bool(behavior_review.warning_codes)
+                        or run_envelope.data is None
+                        or run_envelope.data.status != "COMPLETE"
+                        or bool(run_envelope.data.warning_codes)
+                    )
                 ok = run_envelope.ok and prepare_envelope.ok and (
                     export_envelope is None or export_envelope.ok
                 )
@@ -313,7 +324,13 @@ async def run(argv: list[str] | None = None) -> int:
             return 0 if envelope.ok else 1
 
 def main() -> None:
-    raise SystemExit(asyncio.run(run()))
+    receipt = ReviewReceipt()
+    code = 1
+    try:
+        code = asyncio.run(run(receipt=receipt if receipt.launch else None))
+    finally:
+        receipt.finish(code)
+    raise SystemExit(code)
 
 
 if __name__ == "__main__":

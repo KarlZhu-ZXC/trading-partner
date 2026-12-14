@@ -181,10 +181,10 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
     }
   }
 
-  return <Card title="Execution Review" kicker="DECISION TO ACTIVITY">
-    <p>Compare saved fills with the original Decision, then confirm their relationship. Matching a symbol or date is only a review lead. These are saved records; no broker refresh or order is performed.</p>
-    <p>History coverage may be incomplete. Unrecorded relationships in this view do not prove a trade was unplanned.</p>
-    {!available && <ErrorNote>Activity, Decision, or annotation coverage is unavailable or bounded. Reload the Journal before starting a review.</ErrorNote>}
+  return <Card title="逐笔核对" kicker="判断与执行">
+    <p>用已存成交核对原判断。同标的或同日只是线索，关联需单独确认。</p>
+    <p>记录可能不全。未关联不代表计划外交易。不会刷新券商或下单。</p>
+    {!available && <ErrorNote>成交、判断或标注未完整加载，请重新读取日志后核对。</ErrorNote>}
     {message && <p role="status">{message}</p>}
     {recovered && <section aria-label="Recovered Execution Review">
       <p role="status">Saved record verified · {recovered.id}</p>
@@ -198,9 +198,9 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
         const annotation = latestActivityAnnotation(annotations, activity);
         return <article key={activityKey(activity)!} tabIndex={-1} data-review-fill={activityKey(activity)}>
           <DescriptionList columns={3} items={[
-            { label: "Activity", value: `${text(activity.side)} ${text(activity.quantity)} · ${text(activity.instrument_id)}` },
-            { label: "Account / Provider", value: `${accountLabel(activity)} · ${text(activity.provider)}` },
-            { label: "Fill", value: `${text(activity.price)} ${text(activity.currency)} · ${formatDate(activity.occurred_at)}` },
+            { label: "成交方向与数量", value: `${text(activity.side)} ${text(activity.quantity)} · ${text(activity.instrument_id)}` },
+            { label: "账户与来源", value: `${accountLabel(activity)} · ${text(activity.provider)}` },
+            { label: "价格与时间", value: `${text(activity.price)} ${text(activity.currency)} · ${formatDate(activity.occurred_at)}` },
           ]} />
           <Badge value={annotation ? text(annotation.status) : "RELATIONSHIP NOT RECORDED"} />{" "}
           <Button disabled={!available || busy || Boolean(pending)} onClick={() => open(activity)}>Review This Fill</Button>
@@ -213,7 +213,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
       <h3>Review Selected Fill</h3>
       <DescriptionList columns={2} items={[
         { label: "Exact Activity", value: `${text(draft.activity.provider)} · ${accountLabel(draft.activity)} · ${text(draft.activity.provider_transaction_id)}` },
-        { label: "Fill", value: `${text(draft.activity.side)} ${text(draft.activity.quantity)} @ ${text(draft.activity.price)} ${text(draft.activity.currency)} · ${formatDate(draft.activity.occurred_at)}` },
+        { label: "价格与时间", value: `${text(draft.activity.side)} ${text(draft.activity.quantity)} @ ${text(draft.activity.price)} ${text(draft.activity.currency)} · ${formatDate(draft.activity.occurred_at)}` },
         ...(savedLink ? [{ label: "Linked Research Subject", value: text(savedLink.subject_id) }] : []),
         ...(savedLink?.trade_plan_id ? [{ label: "Linked Trade Plan", value: `${text(savedLink.trade_plan_id)} · v${text(savedLink.trade_plan_version)}` }] : []),
       ]} />

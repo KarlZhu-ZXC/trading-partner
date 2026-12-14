@@ -156,6 +156,7 @@ class SqlAlchemyJournalRepository:
 
     def note_history_metadata(
         self, revision_ids: tuple[str, ...], *, recorded_by: datetime, limit: int,
+        before: tuple[datetime, str] | None = None,
     ) -> tuple[NoteJournalMetadata, ...]:
         if not revision_ids:
             return ()
@@ -174,7 +175,9 @@ class SqlAlchemyJournalRepository:
             in self._session.execute(stmt.execution_options(yield_per=256))
             if revision is not None
         )
-        return tuple(nlargest(limit, (item for item in items if item.created_at <= recorded_by),
+        eligible = (item for item in items if item.created_at <= recorded_by
+                    and (before is None or (item.created_at, item.journal_id) < before))
+        return tuple(nlargest(limit, eligible,
                               key=lambda item: (item.created_at, item.journal_id)))
 
     def list_related(

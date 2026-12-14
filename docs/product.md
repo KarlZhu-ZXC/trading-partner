@@ -16,7 +16,10 @@ or later re-entry, including positions still open. Context and reasons retain
 their point-in-time versions. Console can compare adjacent saved valuations,
 read original evidence, follow one instrument across accounts and review weekly
 samples or monthly patterns. Confirmed process ratings remain separate from
-verified cycle results. Owner feedback creates a versioned Journal entry for one
+verified cycle results. Comparisons separate account, provider and native currency.
+Dismissing a prompt shares only a version-scoped choice with open same-origin tabs
+and keeps it in session storage. A changed evidence version reopens the question.
+Saving a fill reason creates a versioned Journal entry for one
 exact fill. Repeated, explicitly adopted lessons can seed an editable Playbook
 draft. Saving a rule requires its own confirmation. Reads never change a judgment,
 call a model, refresh a provider or submit an order.
@@ -259,10 +262,10 @@ with exact source references. Metadata responses do not disclose private bodies.
 versions and record bodies require separate selection and retain source attribution,
 redaction and pagination. Personal conclusions are not labeled as Codex discussions.
 
-History is limited to the latest 1,000 in-scope source revisions and 1,000 linked Journal
-records, in 20-entry pages. The selected note keeps its own versions across changes of
-Instrument. Other notes count toward the limit only when their revision matches the
-selected Instrument. Bounds and independent Journal failures remain visible.
+History merges source revisions and linked Journal records in pages of 20. Both
+streams can continue beyond 1,000 records. The selected note keeps its own versions
+across changes of Instrument. Other notes enter the history only when their revision
+matches the selected Instrument. Large histories and Journal failures stay visible.
 A changed history invalidates its continuation cursor instead of silently shifting
 entries. An optional period-transaction read uses the displayed history page's exact
 time window and existing durable account context rules, without current-position
@@ -471,6 +474,13 @@ No automatic POST, copied note payload or formal editor state is persisted by th
 recovery mechanism. Storage failure remains visible and falls back to the current page.
 
 ## Copilot research process
+
+With the shared Agent enabled and a pinned Antigravity account, Console defaults
+to the text-only local agy CLI using `gemini-4-neon-medium`. Neon inference uses
+the signed-in cloud account. A model response can request an advertised host tool.
+The existing gateway still validates and authorizes every call. CLI tools are
+disabled. Without a binding, the configured HTTP selection applies. Explicit
+HTTP selection remains available and the shared Monitor provider is unchanged.
 
 Console calls the built-in assistant **Copilot**; existing Agent API paths, stored
 identities and internal symbols remain compatible. Chat keeps the existing behavior.

@@ -156,6 +156,29 @@ def _describe(
     return Operation(fills, cycle, "OPEN")
 
 
+def _owned_operation(
+    block: tuple[AccountTransaction, ...],
+    cycle: TradeCycle | None,
+    by_id: dict[str, TradeCycle],
+    invalidated: set[str],
+    ambiguous: bool,
+) -> Operation:
+    first = block[0]
+    issue = None
+    if (
+        not cycle or cycle.cycle_id in invalidated
+        or cycle.instrument_id != first.instrument_id or cycle.currency != first.currency
+        or cycle.basis_checkpoint_ids
+    ):
+        issue = "CYCLE_PATH_UNVERIFIED"
+    elif ambiguous:
+        issue = "SAME_TIME_ORDER_UNKNOWN"
+    parent = by_id.get(cycle.reentry_of_cycle_id or "") if cycle else None
+    if parent and parent.cycle_id in invalidated:
+        parent = None
+    return _describe(block, cycle, parent, issue)
+
+
 def project_operations(
     transactions: tuple[AccountTransaction, ...],
     cycles: tuple[TradeCycle, ...],
@@ -164,11 +187,24 @@ def project_operations(
 ) -> list[Operation]:
     """Reconstruct against the entire prior path, including lots before the report window."""
     by_id = {cycle.cycle_id: cycle for cycle in cycles}
+    trades = [row for row in transactions if row.kind is AccountTransactionKind.TRADE]
+    # A ledger with strictly descending times and no order references is
+    # already in final display order. A duplicate owner is still ambiguous.
+    if all(not r.provider_order_id and (not i or trades[i - 1].occurred_at > r.occurred_at)
+           for i, r in enumerate(trades)):
+        unique: dict[OperationKey, TradeCycle | None] = {}
+        for owner in cycles:
+            for ref in owner.activity_ids:
+                key = (owner.provider, owner.account_ref, ref)
+                unique[key] = None if key in unique else owner
+        return [
+            _owned_operation((r,), unique.get(r.transaction_key), by_id, invalidated, False)
+            for r in trades
+        ]
     membership = defaultdict(list)
     for owner in cycles:
         for ref in owner.activity_ids:
             membership[owner.provider, owner.account_ref, ref].append(owner)
-    trades = [row for row in transactions if row.kind is AccountTransactionKind.TRADE]
     grouped = defaultdict(list)
     for fill in sorted(trades, key=lambda row: (row.occurred_at, row.provider_transaction_id)):
         scope = (fill.provider, fill.account_ref, fill.instrument_id, fill.currency)
@@ -188,24 +224,10 @@ def project_operations(
             block = tuple(row for _, row in group)
             first = block[0]
             owners = membership[first.transaction_key]
-            cycle = owners[0] if len(owners) == 1 else None
-            issue = None
-            if (
-                not cycle
-                or cycle.cycle_id in invalidated
-                or (
-                    cycle.instrument_id != first.instrument_id
-                    or cycle.currency != first.currency
-                    or cycle.basis_checkpoint_ids
-                )
-            ):
-                issue = "CYCLE_PATH_UNVERIFIED"
-            elif any(len(moments[f.occurred_at]) > 1 for f in block):
-                issue = "SAME_TIME_ORDER_UNKNOWN"
-            parent = by_id.get(cycle.reentry_of_cycle_id or "") if cycle else None
-            if parent and parent.cycle_id in invalidated:
-                parent = None
-            result.append(_describe(block, cycle, parent, issue))
+            result.append(_owned_operation(
+                block, owners[0] if len(owners) == 1 else None, by_id, invalidated,
+                any(len(moments[f.occurred_at]) > 1 for f in block),
+            ))
     return sorted(
         result,
         key=lambda item: (item.fills[-1].occurred_at, item.key),

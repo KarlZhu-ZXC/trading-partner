@@ -33,6 +33,7 @@ from infrastructure.providers.llm import (
     OpenCodeZenMonitorJudgmentProvider,
     OpenCodeZenTradeRetroNarrativeProvider,
 )
+from infrastructure.providers.llm.agy_agent import AgyAgentProvider
 from infrastructure.providers.llm.routed import (
     LLMResilienceController,
     RoutedAgentModelProvider,
@@ -302,6 +303,8 @@ def build_agent_model_providers(
     if not settings.agent_enabled:
         return {}
     result: dict[str, AgentModelProvider] = {}
+    if agy := settings.agent_agy_route:
+        result["agy"] = AgyAgentProvider(agy)
     for model_id, config in settings.resolved_agent_llm_configs.items():
         if model_id == "opencode_go":
             provider: AgentModelProvider = OpenCodeGoModelProvider(

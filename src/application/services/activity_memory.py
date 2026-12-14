@@ -23,6 +23,14 @@ def build_memory(
     versions: ReasonHistory,
     today: date,
 ) -> list[dict[str, Any]]:
+    if not versions:
+        for op, empty_record in zip(current, actions, strict=True):
+            if not op.cash_management and op.fills[0].instrument_id:
+                empty_record["feedback_history"] = ()
+                empty_record["lesson_active"] = False
+                if not op.ambiguity:
+                    empty_record["similar"] = []
+        return []
     by_key = {op.key: action for op, action in zip(current, actions, strict=True)}
     groups: dict[tuple[object, ...], list[dict[str, Any]]] = defaultdict(list)
     examples: dict[tuple[object, ...], list[dict[str, Any]]] = defaultdict(list)

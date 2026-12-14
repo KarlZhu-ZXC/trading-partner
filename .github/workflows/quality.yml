@@ -125,9 +125,9 @@ jobs:
       - name: Console lint and render tests
         working-directory: console
         run: |
-          npx playwright install --with-deps chromium
           npm run check:contracts
           npm run lint
+          npx playwright install --with-deps chromium
           npm run test:full
 
       - name: Console CycloneDX SBOM

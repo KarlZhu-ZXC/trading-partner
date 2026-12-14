@@ -1533,6 +1533,8 @@ async def test_console_rejects_untrusted_host_origin_and_missing_session_token(
     assert bad_host.status_code == 400
     assert bad_origin.status_code == 403
     assert missing_token.status_code == 403
+    assert missing_token.json()["code"] == "CONSOLE_SESSION_EXPIRED"
+    assert bad_origin.json().get("code") != "CONSOLE_SESSION_EXPIRED"
     assert all(response.status_code == 403 for response in preview_without_token)
     assert accepted.status_code == 200
     assert calls == ["health"]

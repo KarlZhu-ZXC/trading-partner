@@ -211,6 +211,40 @@ def _order_detail(snapshot_id: str, order: AccountOpenOrder, currency: str) -> d
     }
 
 
+def open_buy_gaps(snapshot: AccountSnapshot) -> dict[str, Any]:
+    """Explain the boundary of the priced subset without exposing broker order IDs."""
+    orders, conflicts = distinct_open_orders(snapshot.open_orders)
+    issues: list[dict[str, Any]] = []
+    for order in orders:
+        if order.side is not AccountOpenOrderSide.BUY:
+            continue
+        asset, market, _ = parse_instrument_id(order.instrument_id)
+        reasons = []
+        if order.status is AccountOpenOrderStatus.UNKNOWN:
+            reasons.append("STATUS")
+        if order.submitted_at and order.submitted_at > snapshot.fetched_at:
+            reasons.append("AFTER_FETCH")
+        if order.observed_filled_quantity is None or order.filled_quantity >= order.quantity:
+            reasons.append("REMAINING")
+        if not order.single_limit_verified or order.limit_price is None:
+            reasons.append("LIMIT")
+        if (
+            snapshot.provider not in {VendorId.SCHWAB, VendorId.MOOMOO}
+            or snapshot.base_currency != "USD" or market is not Market.US
+            or asset not in {AssetType.EQUITY, AssetType.ETF}
+            or not _order_instrument_verified(snapshot, order)
+        ):
+            reasons.append("BASIS")
+        if reasons:
+            issues.append({"instrument_id": order.instrument_id, "reasons": reasons})
+    conflicting_buys = {
+        order.provider_order_id for order in snapshot.open_orders
+        if order.provider_order_id in conflicts and order.side is AccountOpenOrderSide.BUY
+    }
+    return {"count": len(issues), "items": issues[:ORDER_DETAIL_LIMIT],
+            "conflicts": len(conflicting_buys)}
+
+
 def _account_open_buy_summary(
     snapshot: AccountSnapshot, observed: list[AccountOpenOrder],
 ) -> dict[str, Any] | None:

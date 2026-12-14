@@ -29,6 +29,7 @@ from infrastructure.persistence.orm import (
     MonitorRunRow,
 )
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
+from infrastructure.persistence.workspace_search import SqlAlchemyWorkspaceSearch
 from infrastructure.system.id_generator import Uuid7IdGenerator
 from infrastructure.system.redactor import DefaultSecretRedactor
 
@@ -115,7 +116,7 @@ def measure(size: int, repeats: int, directory: Path) -> dict:
                 identities, revisions, runs = [], [], []
                 for i in range(start, min(size, start + 1000)):
                     at = (NOW - timedelta(hours=i)).isoformat()
-                    key, title = f"note-{i}", f"Synthetic {i:05d}"
+                    key, title = f"note-{i}", f"Synthetic {i:05d} 合成笔记"
                     identities.append(
                         dict(
                             note_id=key,
@@ -168,7 +169,17 @@ def measure(size: int, repeats: int, directory: Path) -> dict:
                 conn.execute(insert(MonitorRunRow), runs)
         desk = NoteDeskService(repo, uow, clock, redactor)
         service = MonitorService(monitor, uow, clock, ids)
+        workspace = SqlAlchemyWorkspaceSearch(engine)
+
+        def search(term: str, take: int):
+            return workspace.find("note", term, None, NOW, take)
+
         cases = {
+            "global_chinese": lambda: search("合成笔记", 9),
+            "global_rare": lambda: search(f"Synthetic {size - 2:05d}", 9),
+            "global_symbol": lambda: search("SYNM", 9),
+            "global_frequent": lambda: search("Synthetic", 9),
+            "global_deep": lambda: search("Synthetic", 409),
             "first": lambda: desk.browse(),
             "deep": lambda: desk.browse(offset=size - 30),
             "search": lambda: desk.browse(query=f"Synthetic {size - 2:05d}"),

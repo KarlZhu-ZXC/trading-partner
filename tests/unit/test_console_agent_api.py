@@ -1725,3 +1725,49 @@ def test_association_projection_leaves_ordinary_message_actions_available():
     assert warning is None and "association" not in ordinary
     malformed, _ = _safe_model_receipt(json.dumps({"association": None}))
     assert malformed["association"] == {"kind": "unavailable"}
+
+
+@pytest.mark.asyncio
+async def test_neon_console_default_and_catalog_are_account_bound(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from test_agy_cli import _PIN, _reply, _settings
+
+    from infrastructure.composition.runtime import build_agent_model_providers
+    from infrastructure.providers.llm import agy_cli
+
+    settings = _settings(agent_enabled=True)
+    providers = build_agent_model_providers(settings)
+    repo, conversation_id = _client_state(enabled=True)
+    container = SimpleNamespace(
+        settings=settings,
+        operations=SimpleNamespace(agent_conversations=repo),
+        context=SimpleNamespace(clock=SystemClock(), id_generator=Uuid7IdGenerator()),
+        resources=SimpleNamespace(agent_model_providers=providers),
+    )
+    model = "gemini-4-neon-medium"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(agy_cli, "account_digest", AsyncMock(return_value=_PIN))
+    run = AsyncMock(return_value=_reply({"answer": "synthetic response", "name": "",
+                                         "arguments": "{}"}, model))
+    monkeypatch.setattr(agy_cli, "run_note_cli", run)
+    try:
+        state = build_agent_runtime_state(container, CompactCapabilityRegistry())
+        assert state.status["default_model_id"] == "agy" and state.status["model"] == model
+        assert _PIN not in json.dumps(state.status)
+        monkeypatch.setattr(api.app.state, "agent_runtime_state", state)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=api.app), base_url="http://127.0.0.1:8765"
+        ) as client:
+            catalog = await client.get("/api/agent/providers/agy/models")
+            assert len(catalog.json()["models"]) == 4
+            response = await client.post(
+                f"/api/agent/conversations/{conversation_id}/messages/stream",
+                headers={"X-Trading-Partner-Console-Token": "test-token"},
+                json={"content": "synthetic input"},
+            )
+        assert response.status_code == 200 and "synthetic response" in response.text
+        assert run.await_count == 1
+    finally:
+        for adapter in providers.values():
+            await adapter.aclose()

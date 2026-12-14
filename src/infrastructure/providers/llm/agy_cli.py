@@ -1,4 +1,4 @@
-"""Headless Antigravity for explicitly authorized first-pass note drafts only."""
+"""Headless Antigravity for account-bound note and Copilot routes."""
 
 from __future__ import annotations
 
@@ -109,9 +109,6 @@ class AgyCliNoteProvider:
             or not isinstance(fn.get("parameters"), dict)
         ):
             raise DataContractError("Antigravity only accepts the note schema")
-        # Global hooks can receive prompts outside the tool permission system.
-        if (Path.home() / ".gemini/config/hooks.json").exists():
-            raise ProviderNotConfigured("Global Antigravity hooks cannot receive private notes")
         messages = [m.as_dict() if hasattr(m, "as_dict") else dict(m) for m in request.messages]
         if [m.get("role") for m in messages] not in (
             ["system", "user"],
@@ -120,86 +117,100 @@ class AgyCliNoteProvider:
             raise DataContractError("Unexpected Antigravity note messages")
         schema = fn["parameters"]
         prompt = _PREFIX + _encode({"messages": messages, "schema": schema})
-        payload = _encode({"event": "user", "message": {"content": prompt}}) + "\n"
-        args = (
-            "--settings",
-            _encode(_SETTINGS),
-            "--sandbox",
-            "--disable-slash-commands",
-            "--model",
-            self.model,
-            "--log-file",
-            os.devnull,
-            "--print-timeout",
-            f"{self.config.timeout_seconds:g}s",
-            "--output-format",
-            "stream-json",
-            "--input-format",
-            "stream-json",
-            "--json-schema",
-            _encode(schema),
-        )
-        with tempfile.TemporaryDirectory(prefix="tp-agy-note-") as directory:
-            root = Path(directory)
-            signed_in = await account_digest(self.config.executable, root)
-            if not hmac.compare_digest(signed_in, self.config.account_sha256):
-                raise ProviderAuthenticationError("Antigravity account changed")
-            raw = await run_note_cli(
-                str(self.config.executable),
-                args,
-                payload.encode(),
-                root,
-                _environment(),
-                self.config.timeout_seconds,
-                on_failure=_check_failure,
-            )
-            if any(root.iterdir()):
-                raise ProviderRequestRejectedError("Unexpected Antigravity workspace output")
+        raw = await _dispatch(self.config, self.model, prompt, schema)
         return self._decode(raw)
 
     def _decode(self, raw: bytes) -> ModelResponse:
-        try:
-            events = [json.loads(line) for line in raw.splitlines() if line.strip()]
-        except (UnicodeError, ValueError, RecursionError):
-            raise DataContractError("Invalid Antigravity event stream") from None
-        if len(events) < 2 or not all(isinstance(item, dict) for item in events):
-            raise DataContractError("Incomplete Antigravity event stream")
-        init = events[0].get("init")
-        if (
-            events[0].get("event") != "init"
-            or not isinstance(init, dict)
-            or init.get("model") != self.model
-        ):
-            raise ProviderRequestRejectedError("Unexpected Antigravity model")
-        for item in events[1:-1]:
-            step = item.get("step_update")
-            if (
-                item.get("event") != "step_update"
-                or not isinstance(step, dict)
-                or step.get("step_type")
-                not in {"user_input", "agent_response", "finish", "checkpoint"}
-            ):
-                raise ProviderRequestRejectedError("Unexpected Antigravity tool or event")
-        result = events[-1].get("result")
-        if events[-1].get("event") != "result" or not isinstance(result, dict):
-            raise DataContractError("Missing Antigravity result")
-        if result.get("status") != "SUCCESS":
-            _check_failure(raw)
-            raise ProviderUnavailableError("Antigravity did not complete")
-        output = result.get("structured_output")
-        if not isinstance(output, dict):
-            raise DataContractError("Missing structured Antigravity output")
-        usage = result.get("usage")
-
-        def count(key: str) -> int | None:
-            value = usage.get(key) if isinstance(usage, dict) else None
-            return value if type(value) is int and value >= 0 else None
-
+        output, usage = _structured(raw, self.model)
         return ModelResponse(
             model=self.model,
             tool_calls=(ModelToolCall("agy-note", _TOOL, _encode(output)),),
-            usage=ModelUsage(count("input_tokens"), count("output_tokens"), count("total_tokens")),
+            usage=usage,
         )
+
+
+async def _dispatch(
+    config: AgyNoteConfig, model: str, prompt: str, schema: dict[str, Any],
+) -> bytes:
+    if (Path.home() / ".gemini/config/hooks.json").exists():
+        raise ProviderNotConfigured("Global Antigravity hooks cannot receive private content")
+    payload = _encode({"event": "user", "message": {"content": prompt}}) + "\n"
+    args = (
+        "--settings",
+        _encode(_SETTINGS),
+        "--sandbox",
+        "--disable-slash-commands",
+        "--model",
+        model,
+        "--log-file",
+        os.devnull,
+        "--print-timeout",
+        f"{config.timeout_seconds:g}s",
+        "--output-format",
+        "stream-json",
+        "--input-format",
+        "stream-json",
+        "--json-schema",
+        _encode(schema),
+    )
+    with tempfile.TemporaryDirectory(prefix="tp-agy-") as directory:
+        root = Path(directory)
+        signed_in = await account_digest(config.executable, root)
+        if not hmac.compare_digest(signed_in, config.account_sha256):
+            raise ProviderAuthenticationError("Antigravity account changed")
+        raw = await run_note_cli(
+            str(config.executable),
+            args,
+            payload.encode(),
+            root,
+            _environment(),
+            config.timeout_seconds,
+            on_failure=_check_failure,
+        )
+        if any(root.iterdir()):
+            raise ProviderRequestRejectedError("Unexpected Antigravity workspace output")
+    return raw
+
+
+def _structured(raw: bytes, model: str) -> tuple[dict[str, Any], ModelUsage]:
+    try:
+        events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    except (UnicodeError, ValueError, RecursionError):
+        raise DataContractError("Invalid Antigravity event stream") from None
+    if len(events) < 2 or not all(isinstance(item, dict) for item in events):
+        raise DataContractError("Incomplete Antigravity event stream")
+    init = events[0].get("init")
+    if (
+        events[0].get("event") != "init"
+        or not isinstance(init, dict)
+        or init.get("model") != model
+    ):
+        raise ProviderRequestRejectedError("Unexpected Antigravity model")
+    for item in events[1:-1]:
+        step = item.get("step_update")
+        if (
+            item.get("event") != "step_update"
+            or not isinstance(step, dict)
+            or step.get("step_type")
+            not in {"user_input", "agent_response", "finish", "checkpoint"}
+        ):
+            raise ProviderRequestRejectedError("Unexpected Antigravity tool or event")
+    result = events[-1].get("result")
+    if events[-1].get("event") != "result" or not isinstance(result, dict):
+        raise DataContractError("Missing Antigravity result")
+    if result.get("status") != "SUCCESS":
+        _check_failure(raw)
+        raise ProviderUnavailableError("Antigravity did not complete")
+    output = result.get("structured_output")
+    if not isinstance(output, dict):
+        raise DataContractError("Missing structured Antigravity output")
+    usage = result.get("usage")
+
+    def count(key: str) -> int | None:
+        value = usage.get(key) if isinstance(usage, dict) else None
+        return value if type(value) is int and value >= 0 else None
+
+    return output, ModelUsage(count("input_tokens"), count("output_tokens"), count("total_tokens"))
 
 
 def _check_failure(raw: bytes) -> None:

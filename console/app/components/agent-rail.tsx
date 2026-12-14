@@ -51,7 +51,6 @@ import {
   AgentStatus,
   AgentTurn,
   AgentConversationMetrics,
-  AgentImageAttachment,
   AgentImageInput,
   type CopilotResearchConfig,
   researchConfigFromReceipt,
@@ -73,7 +72,10 @@ import {
   resetAgentPreferences,
   updateAgentPreferences,
 } from "../lib/agent-api";
-import { authenticatedFetch } from "../lib/api";
+import {
+  AGENT_IMAGE_MAX_COUNT, AGENT_IMAGE_MAX_TOTAL_BYTES, AGENT_IMAGE_MEDIA_TYPES,
+  type ComposerImage, readImageFile, restoreImageAttachment,
+} from "../lib/composer-images";
 import { QUESTION_RESEARCH_EVENT, validQuestionContext, type PreparedQuestionResearch } from "../lib/question-research";
 import { ASSOCIATION_DRAFT_EVENT, associationNeedsContributorConsent, hasAssociationReceipt, parsePreparedAssociation, type AssociationDraftOffer, type PreparedAssociation } from "../lib/association-suggestions";
 import { PROCESS_PROMPT_PREFIX } from "../lib/process-materials";
@@ -103,72 +105,6 @@ const AGENT_MODEL_STORAGE_KEY = "trading-partner-agent-model-name";
 const AGENT_REASONING_STORAGE_KEY = "trading-partner-agent-reasoning-effort";
 const AGENT_RAIL_WIDTH_STORAGE_KEY = "trading-partner-agent-rail-width";
 const AGENT_DISMISSED_FAILURES_STORAGE_KEY = "trading-partner-agent-dismissed-failures";
-const AGENT_IMAGE_MAX_BYTES = 2_000_000;
-const AGENT_IMAGE_MAX_COUNT = 4;
-const AGENT_IMAGE_MAX_TOTAL_BYTES = 4_000_000;
-const AGENT_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg"]);
-
-type ComposerImage = AgentImageInput & {
-  id: string;
-  media_type: "image/png" | "image/jpeg";
-  byte_size: number;
-};
-
-function readImageFile(file: File): Promise<ComposerImage> {
-  if (!AGENT_IMAGE_MEDIA_TYPES.has(file.type)) {
-    return Promise.reject(new Error("Only PNG and JPEG images are supported."));
-  }
-  if (file.size < 1 || file.size > AGENT_IMAGE_MAX_BYTES) {
-    return Promise.reject(new Error("Each image must be 2 MB or smaller."));
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read this image."));
-    reader.onload = () => {
-      if (typeof reader.result !== "string") {
-        reject(new Error("Unable to read this image."));
-        return;
-      }
-      resolve({
-        id: crypto.randomUUID(),
-        data_url: reader.result,
-        name: file.name || null,
-        media_type: file.type as ComposerImage["media_type"],
-        byte_size: file.size,
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read this image."));
-    reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error("Unable to read this image."));
-    };
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function restoreImageAttachment(attachment: AgentImageAttachment): Promise<ComposerImage> {
-  const response = await authenticatedFetch(attachment.url);
-  if (!response.ok) throw new Error("Unable to reload the attached image.");
-  const blob = await response.blob();
-  if (blob.type !== attachment.media_type || blob.size > AGENT_IMAGE_MAX_BYTES) {
-    throw new Error("The attached image is no longer available.");
-  }
-  return {
-    id: crypto.randomUUID(),
-    data_url: await blobToDataUrl(blob),
-    name: attachment.original_name,
-    media_type: attachment.media_type,
-    byte_size: blob.size,
-  };
-}
-
 function scopedAgentStorageKey(
   base: string,
   providerId: string,
@@ -554,8 +490,9 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     }
     let stored = "";
     try {
-      stored = readAgentStorage(AGENT_PROVIDER_STORAGE_KEY)
-        || readAgentStorage(LEGACY_AGENT_PROVIDER_STORAGE_KEY);
+      stored = status?.default_model_id === "agy"
+        ? readAgentStorage(AGENT_PROVIDER_STORAGE_KEY + ":agy")
+        : readAgentStorage(AGENT_PROVIDER_STORAGE_KEY) || readAgentStorage(LEGACY_AGENT_PROVIDER_STORAGE_KEY);
     } catch {
       // Private-mode storage failures fall back to the default provider.
     }
@@ -630,7 +567,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     if (!providerOptions.some((item) => item.id === providerId)) return;
     setSelectedProviderId(providerId);
     setSelectedModelName("");
-    writeAgentStorage(AGENT_PROVIDER_STORAGE_KEY, providerId);
+    writeAgentStorage(AGENT_PROVIDER_STORAGE_KEY + (status?.default_model_id === "agy" ? ":agy" : ""), providerId);
   }
 
   function selectModel(modelName: string) {
@@ -735,6 +672,10 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   }
 
   async function addComposerImages(files: File[]) {
+    if (selectedProviderId === "agy") {
+      setActionError("Neon CLI 仅支持文字。请先选择支持图片的模型。");
+      return;
+    }
     if (associationPrepared) { setActionError("Association review sends only the exact prepared material; attachments are unavailable."); return; }
     if (files.length === 0) return;
     setActionError(null);
@@ -1060,6 +1001,10 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     if (contentOverride === undefined && questionPrepared && Date.now() >= Date.parse(questionPrepared.expires_at)) {
       setActionError("Prepared question expired. Clear it and prepare Research again."); return;
     }
+    if (selectedProviderId === "agy" && (attachmentsOverride ?? composerImages).length) {
+      setActionError("请选择支持图片的模型或移除附件。");
+      return;
+    }
     if (associationPrepared && (contentOverride !== undefined || Date.now() >= Date.parse(associationPrepared.expires_at) || composer !== associationPrepared.prompt || !associationConsent || selectedProviderId === "auto" || !selectedProviderId || !selectedModelName || associationNeedsContributorConsent(selectedModelName) && !contributorConsent || composerImages.length || questionPrepared)) { setActionError("Review the exact prepared material, select a specific provider and model, and authorize private content before sending."); return; }
     const outgoingResearch = associationPrepared ? { ...researchConfig, research_mode: "research" as const, association_context_token: associationPrepared.association_context_token, private_content_authorized: associationConsent, contributor_training_opt_in: contributorConsent } : contentOverride !== undefined ? researchOverride : questionPrepared
       ? { ...researchConfig, question_context_token: questionPrepared.question_context_token }
@@ -1282,6 +1227,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   function renderComposer() {
     return (
       <form className={`agent-rail-composer ${researchStyles.composer}`} onSubmit={(event) => { event.preventDefault(); void sendMessage(); }}>
+        {selectedProviderId === "agy" && <small>本机 agy CLI · 仅文字 · 由当前登录账号请求 Neon 云端推理</small>}
         {reading?.instrument && !questionPrepared && !associationPrepared && !editingMessageId &&
           !composer.trim() && !composerImages.length && !disabledReason && <Button size="sm" wrap
             disabled={Boolean(selectedStreaming || durableTurnActive || actionBusy !== null || composerComposing)}
@@ -1372,7 +1318,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                   value={selectedProviderId}
                 >
                   {providerOptions.map((option) => (
-                    <option key={option.id} value={option.id}>{option.provider}</option>
+                    <option key={option.id} value={option.id}>{option.id === "agy" ? "Antigravity · 本机 CLI" : option.provider}</option>
                   ))}
                 </Select>
                 <ChevronDown aria-hidden="true" size={13} />

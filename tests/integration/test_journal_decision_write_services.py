@@ -390,6 +390,10 @@ async def test_playbook_versions_reuse_journal_and_pin_cross_subject_decisions(h
         rationale="Applied the revised rule after reviewing contrary evidence.",
     ))
     assert next_decision.ok and next_decision.data.strategy_version == revised.version_id
+    original_uses = journal.playbook_uses(original.version_id, clock.now())
+    assert original_uses["count"] == 2
+    assert all("rationale" not in x for x in original_uses["recent"])
+    assert journal.playbook_uses(revised.version_id, clock.now())["count"] == 1
     with factory() as uow:
         assert uow.decisions.get(result.data.decision_id).strategy_version == original.version_id
         pinned_revised = uow.decisions.get(next_decision.data.decision_id)

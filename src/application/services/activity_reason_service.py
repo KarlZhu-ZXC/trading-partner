@@ -160,7 +160,11 @@ class ActivityReasonService:
                 if ref in at_fill:
                     link["reason_at_fill"] = at_fill[ref]
                 if ref in versions:
-                    link["latest_purpose"] = versions[ref][-1]["purpose"]
+                    head = versions[ref][-1]
+                    link.update(
+                        latest_purpose=head["purpose"], latest_label=head["label"],
+                        latest_recorded_at=head["recorded_at"],
+                    )
         return versions
 
     def receipt(self, digest: str) -> dict[str, Any]:

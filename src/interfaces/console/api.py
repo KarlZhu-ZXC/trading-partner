@@ -168,7 +168,8 @@ async def _enforce_console_boundary(request: Request, call_next: Any) -> Any:
         ):
             return JSONResponse(
                 status_code=403,
-                content={"detail": "Console session token is missing or expired"},
+                content={"detail": "Console session token is missing or expired",
+                             "code": "CONSOLE_SESSION_EXPIRED"},
             )
     return await call_next(request)
 

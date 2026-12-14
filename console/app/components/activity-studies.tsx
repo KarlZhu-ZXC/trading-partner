@@ -1,14 +1,19 @@
 "use client";
 
 import { useState } from "react";
+import { useAccountLabel } from "./account-aliases";
 import type { Action } from "./activity-review";
 import { Button, Disclosure, Select } from "./ui";
 import styles from "../styles/activity-review.module.css";
 
 type Numbers = Record<string, number>;
-type Trend = { groups: number; fills: number; with_reason: number; purposes: Numbers; roles: Numbers; plan: Numbers; known_path: number };
+type Trend = { accounts?: number; currencies?: string[]; excluded_cash?: number; uncertain_groups?: number; groups: number; fills: number; with_reason: number; purposes: Numbers; roles: Numbers; plan: Numbers; known_path: number };
 type Period = { from: string; through: string; by_action: Numbers; sample_keys: string[]; trend: Trend; experience_changes: number };
+type Breakdown = { groups: number; actions: Numbers; process: Numbers; plan: Numbers };
+type Cohort = { provider: string; account_ref: string; currency: string; current: Breakdown | null;
+  previous: Breakdown | null; sample_keys: string[] };
 export type Studies = {
+  cohorts?: Cohort[];
   current: Trend; previous: Trend; paths: Numbers; weeks: Period[]; months: Period[];
   process: { rating: string; result: string; count: number }[];
   cycle_process?: { rating: string; adherence?: string; result: string; count: number }[];
@@ -48,19 +53,44 @@ export function StudyPanels({ studies, actions, jump }: {
   studies: Studies; actions: Pick<Action, "review_key" | "instrument_id" | "action" | "quantity">[]; jump: (key: string) => void;
 }) {
   const [monthly, setMonthly] = useState(false);
+  const account = useAccountLabel();
   const index = new Map(actions.map(item => [item.review_key, item]));
   return <div className={styles.body}>
     <Disclosure title="行为变化与样本" variant="compact">
       <div className={styles.body}>
+        {(Math.min(studies.current.groups, studies.previous.groups) < 5 ||
+          studies.cohorts?.some(item => !item.currency || !item.current || !item.previous ||
+            Math.min(item.current.groups, item.previous.groups) < 5) ||
+          studies.current.accounts !== studies.previous.accounts ||
+          studies.current.currencies?.join() !== studies.previous.currencies?.join() ||
+          studies.current.uncertain_groups || studies.previous.uncertain_groups) ?
+          <p role="status">分组样本少于 5 组、账户或币种有变化，或存在未核实路径。请逐组对照，暂不推断趋势。</p> : null}
         <div className={styles.sideBySide}>
           {[studies.current, studies.previous].map((trend, i) => <div key={i}>
             <h3>{i ? "上期" : "本期"} · {trend.groups} 组 / {trend.fills} 笔</h3>
+            {trend.accounts != null && <p>{trend.accounts} 个账户 · {trend.currencies?.join(" / ") || "币种未知"} · 排除现金管理 {trend.excluded_cash} 组 · 路径不明确 {trend.uncertain_groups} 组</p>}
             <p>路径可辨 {trend.known_path} 组 · 原因已录 {trend.with_reason} 组</p>
             <p>用途 · {distribution(trend.roles)}</p>
             <p>原因 · {distribution(trend.purposes)}</p>
             <p>本人回看计划执行 · {distribution(trend.plan)}</p>
           </div>)}
         </div>
+        {!!studies.cohorts?.length && <Disclosure title="按账户与币种核对" variant="compact">
+          {studies.cohorts.map(group => <div key={JSON.stringify([group.provider, group.account_ref, group.currency])} className={styles.event}>
+            <h3>{account(group)} · {group.currency || "币种未知"}</h3>
+            <div className={styles.sideBySide}>
+              {[group.current, group.previous].map((part, i) => <div key={i}>
+                <strong>{i ? "上期" : "本期"} · {part ? part.groups + " 组" : "无可比记录"}</strong>
+                {part && <>
+                  <p>{distribution(part.actions)}</p>
+                  <p>过程自评 · {distribution(part.process)}</p>
+                  <p>计划执行 · {distribution(part.plan)}</p>
+                </>}
+              </div>)}
+            </div>
+            {group.sample_keys.map((key, i) => <Button key={key} onClick={() => jump(key)}>定位本期样本 {i + 1}</Button>)}
+          </div>)}
+        </Disclosure>}
         <h3>加减仓路径</h3><p>{distribution(studies.paths)}</p>
         <p>采用加仓前已存成交的先进先出成本，与这组均价比较，未计费用。未将个人用途视作真实分仓。</p>
         <h3>再入场间隔与后续周期</h3>

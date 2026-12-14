@@ -150,6 +150,9 @@ function OriginalDecision({ decision, activities, complete, window, reviews, rea
       {visibleRecord ? <p className={styles.prose}>{text(replay.rationale)}</p>
         : <p>The Decision was entered after this cutoff. Its later references identify the earlier records below.</p>}
       {visibleRecord && <>
+        {decision.decision_type.toLowerCase() === "no_action" && <p role="note">
+          本次明确选择不行动 · {decision.review_due_at ? "复查时间 " + formatDate(decision.review_due_at) : "未指定复查时间"}。对照原理由与后续证据，缺少记录时保持未判定。
+        </p>}
         <DecisionPlaybook decision={decision} />
         <CitedReviewActions rationale={replay.rationale} cutoff={decision.recorded_at} />
       </>}

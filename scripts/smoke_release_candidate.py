@@ -69,6 +69,19 @@ const { chromium, expect } = require("@playwright/test");
         state.schema_actual_heads?.join() !== process.env.EXPECTED_MIGRATION_HEAD ||
         state.python_source_sha256_on_disk !== process.env.EXPECTED_PYTHON_SOURCE ||
         state.python_source_changed_since_start !== false) throw Error("Runtime identity mismatch");
+    for (const route of ["/decision-workbench","/research","/portfolio","/operations","/monitors",
+      "/instrument","/playbook","/agenda","/capabilities","/charts","/chat","/scorecards",
+      "/lan-login","/retro","/_next/static/" + build + "/_buildManifest.js"]) {
+      const expected = {"/chat":"/?agent=open", "/retro":"/decision-workbench#reviews"}[route];
+      const asset = await page.request.get(url + route, {maxRedirects:0});
+      if (expected) {
+        const location = asset.headers().location;
+        if (![307,308].includes(asset.status()) || !location ||
+            new URL(location, url).href !== url + expected) throw Error("Bad redirect " + route);
+      } else if (asset.status() !== 200) throw Error("Bad route " + route);
+    }
+    if ((await page.request.get(url + "/design-system")).status() !== 404)
+      throw Error("Unexpected preview exposure");
     await page.goto(url);
     await page.getByRole("button", {name:"打开笔记 · Release verification", exact:true}).click();
     await expect(page.getByText("Synthetic source passage",{exact:true}).first()).toBeVisible();

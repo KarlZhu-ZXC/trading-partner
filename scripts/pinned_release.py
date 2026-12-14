@@ -59,6 +59,27 @@ def _write(file: Path, value: dict[str, Any]) -> None:
             Path(tmp.name).unlink(missing_ok=True)
 
 
+def _files(root: Path, cache: Path):
+    """Walk once in Path order. Never follow links, including directory links."""
+    with os.scandir(root) as scan:
+        children = sorted(scan, key=lambda entry: entry.name)
+    for entry in children:
+        path = root / entry.name
+        if entry.name == "__pycache__":
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            if entry.name in {".env", "runtime.env"} or entry.name.startswith(".env."):
+                raise ValueError("Environment file in release")
+            if path != cache:
+                yield from _files(path, cache)
+        elif entry.is_symlink():
+            yield path, True
+        elif entry.is_file(follow_symlinks=False):
+            yield path, False
+        else:
+            raise ValueError("Unexpected release input")
+
+
 def _inventory(root: Path) -> dict[str, Any]:
     for directory in (root, root / "console"):
         if any((directory / n).exists() for n in ("data", "runtime.env", ".env")) or any(
@@ -103,7 +124,7 @@ def _inventory(root: Path) -> dict[str, Any]:
     if len(heads) != 1 or not isinstance(heads[0], str):
         raise ValueError("Migration marker missing")
     tree = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
+    for path, is_link in _files(root, root / "console/.next/cache"):
         rel = path.relative_to(root).as_posix()
         if (
             rel == _MANIFEST
@@ -113,19 +134,16 @@ def _inventory(root: Path) -> dict[str, Any]:
             continue
         if path.name == "runtime.env" or path.name == ".env" or path.name.startswith(".env."):
             raise ValueError("Environment file in release")
-        if path.is_symlink():
+        if is_link:
             resolved = path.resolve(strict=True)
             if not resolved.is_relative_to(root) and not (
                 path.parent == python.parent and resolved == python.resolve()
             ):
                 raise ValueError("Release points to a shared dependency")
             digest = "link:" + os.readlink(path)
-        elif path.is_file():
-            digest = _sha(path)
-        elif path.is_dir():
-            continue
         else:
-            raise ValueError("Unexpected release input")
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
         tree.update(rel.encode() + b"\0" + digest.encode() + b"\0")
     return {
         "format": 1,
@@ -284,6 +302,8 @@ def command(store: Path, role: str) -> tuple[Path, list[str], dict[str, str]]:
             env,
         )
     env.update(RUNTIME_ROOT=state["runtime"], TP_PINNED_DATABASE=state["database"])
+    if role in ("daily", "weekly", "monthly"):
+        env["TP_REVIEW_LAUNCH"] = role + ":" + target["digest"]
     return root, [str(root / ".venv/bin/python"), "-I", "-B", "-m", *_ROLES[role]], env
 
 

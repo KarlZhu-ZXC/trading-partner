@@ -4,12 +4,16 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable
+from datetime import datetime
 from functools import lru_cache
+from heapq import nlargest
+from itertools import batched
 from typing import Any
 
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository, NoteHistoryMetadata
 from application.ports.instrument_unit_of_work import InstrumentUnitOfWork
+from application.ports.journal_repository import NoteJournalMetadata
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import UowFactory
 from application.services.note_instrument_scope import note_instrument_id
@@ -38,7 +42,10 @@ class NoteHistoryService:
     JOURNAL_LIMIT = 1000
 
     def __init__(
-        self, notes: ExternalNoteRepository, uow: UowFactory, clock: Clock,
+        self,
+        notes: ExternalNoteRepository,
+        uow: UowFactory,
+        clock: Clock,
         redactor: SecretRedactor,
         instruments: Callable[[], InstrumentUnitOfWork] | None = None,
     ):
@@ -50,6 +57,7 @@ class NoteHistoryService:
         anchor = self._notes.revision_metadata(revision_id)
         if anchor is None or anchor.observed_at > now:
             raise DataContractError("Note revision is unavailable")
+
         @lru_cache(maxsize=256)
         def binding(current: str | None, codes: tuple[str, ...]) -> str | None:
             return note_instrument_id(current, codes, self._instruments)
@@ -62,93 +70,127 @@ class NoteHistoryService:
                 and binding(row.current_instrument_id, row.related_provider_codes) == instrument_id
             )
 
-        rows, has_older = self._notes.history_metadata(
+        boundary = None
+        expected = None
+        if cursor:
+            try:
+                at, event, expected = json.loads(base64.urlsafe_b64decode(cursor))
+                moment = datetime.fromisoformat(at)
+                if (
+                    moment.tzinfo is None
+                    or not isinstance(event, str)
+                    or not isinstance(expected, str)
+                ):
+                    raise ValueError
+                boundary = moment, event
+            except (ValueError, TypeError, KeyError):
+                raise DataContractError("History changed; reload the first page") from None
+
+        # Stream the whole scope but retain only the best page from each source.
+        # A recent conclusion can reference a very old revision, so do not cut
+        # off the set of journal targets at the last displayed source date.
+        digest = hashlib.sha256(json.dumps([revision_id, instrument_id]).encode())
+        journal_digest = hashlib.sha256()
+        size = min(self.PAGE_SIZE, self.REVISION_LIMIT, self.JOURNAL_LIMIT)
+        sources: list[NoteHistoryMetadata] = []
+        journals: list[NoteJournalMetadata] = []
+        source_count = journal_count = 0
+        journal_failed = False
+        candidates = self._notes.history_candidates(
             note_id=anchor.note_id,
             instrument_id=instrument_id,
             observed_through=now,
-            limit=self.REVISION_LIMIT,
-            include=in_scope,
         )
-        items = []
-        full_revision_ids: list[str] = []
-        for row in rows:
-            row_instrument = binding(row.current_instrument_id, row.related_provider_codes)
-            if row.coverage is NoteCoverage.FULL:
-                full_revision_ids.append(row.note_revision_id)
-            items.append({
-                "kind": "NOTE_REVISION",
-                "event_id": row.note_revision_id,
-                "at": row.observed_at,
-                "note_id": row.note_id,
-                "note_revision_id": row.note_revision_id,
-                "version": row.version,
-                "title": self._display(row.title),
-                "coverage": row.coverage.value,
-                "source_timestamp": row.source_timestamp,
-                "instrument_id": row_instrument,
-            })
-        journals_status = "AVAILABLE"
-        try:
-            with self._uow() as uow:
-                journals = uow.journal.note_history_metadata(
-                    tuple(full_revision_ids),
-                    limit=self.JOURNAL_LIMIT + 1,
-                    recorded_by=now,
-                )
-            journals_status = "PARTIAL" if len(journals) > self.JOURNAL_LIMIT else "AVAILABLE"
-            for entry in journals[: self.JOURNAL_LIMIT]:
-                if entry.created_at > now:
-                    continue
-                items.append(
-                    {
-                        "kind": ("PERSONAL_CONCLUSION" if entry.personal_conclusion
-                                 else "SAVED_DISCUSSION"),
-                        "event_id": entry.journal_id,
-                        "journal_id": entry.journal_id,
-                        "at": entry.created_at,
-                        "note_revision_id": entry.related_entity_id,
-                        "title": self._display(entry.title),
-                        "confirmed_by": entry.confirmed_by,
-                        "supersedes_journal_id": entry.supersedes_journal_id,
-                    }
-                )
-        except Exception:  # noqa: BLE001 - source history stays readable on journal failure
-            journals_status = "UNAVAILABLE"
-        items.sort(key=lambda row: (row["at"], row["event_id"]), reverse=True)
-        fingerprint = hashlib.sha256(
-            json.dumps(
-                [revision_id, instrument_id, has_older, journals_status, items],
-                default=str,
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
-        offset = 0
-        if cursor:
+        for batch in batched(filter(in_scope, candidates), 500, strict=False):
+            ids = tuple(row.note_revision_id for row in batch if row.coverage is NoteCoverage.FULL)
+            for row in batch:
+                # Immutable revision ID pins the source. The resolved binding
+                # can change independently when a local mapping is corrected.
+                digest.update(row.note_revision_id.encode() + b"\0")
+                digest.update((binding(row.current_instrument_id, row.related_provider_codes)
+                               or "").encode() + b"\0")
+                if boundary is None or (row.observed_at, row.note_revision_id) < boundary:
+                    sources.append(row)
+                    source_count += 1
+            sources = nlargest(size, sources, key=lambda r: (r.observed_at, r.note_revision_id))
+            if journal_failed or not ids:
+                continue
             try:
-                token = json.loads(base64.urlsafe_b64decode(cursor))
-                offset = token["offset"]
-                if (
-                    token["fingerprint"] != fingerprint
-                    or type(offset) is not int
-                    or not 0 <= offset < len(items)
-                ):
-                    raise ValueError("changed")
-            except (ValueError, TypeError, KeyError):
-                raise DataContractError("History changed; reload the first page") from None
-        page = items[offset : offset + self.PAGE_SIZE]
-        next_offset = offset + len(page)
-        next_cursor = (
-            base64.urlsafe_b64encode(
-                json.dumps(
-                    {
-                        "fingerprint": fingerprint,
-                        "offset": next_offset,
-                    }
-                ).encode()
-            ).decode()
-            if next_offset < len(items)
-            else None
+                with self._uow() as uow:
+                    before = None
+                    while True:
+                        entries = uow.journal.note_history_metadata(
+                            ids,
+                            recorded_by=now,
+                            limit=self.JOURNAL_LIMIT,
+                            before=before,
+                        )
+                        for entry in entries:
+                            journal_digest.update(repr(entry).encode())
+                            if boundary is None or (entry.created_at, entry.journal_id) < boundary:
+                                journals.append(entry)
+                                journal_count += 1
+                        journals = nlargest(
+                            size, journals, key=lambda j: (j.created_at, j.journal_id)
+                        )
+                        if len(entries) < self.JOURNAL_LIMIT:
+                            break
+                        last = entries[-1]
+                        point = (last.created_at, last.journal_id)
+                        if before and point >= before:
+                            raise DataContractError("Invalid journal ordering")
+                        before = point
+            except Exception:
+                journals.clear()
+                journal_count = 0
+                journal_failed = True
+        digest.update(b"unavailable" if journal_failed else journal_digest.digest())
+        fingerprint = digest.hexdigest()
+        if expected is not None and fingerprint != expected:
+            raise DataContractError("History changed; reload the first page")
+
+        has_older = source_count > self.REVISION_LIMIT
+        journals_status = (
+            "UNAVAILABLE"
+            if journal_failed
+            else ("PARTIAL" if journal_count > self.JOURNAL_LIMIT else "AVAILABLE")
         )
+        items: list[dict[str, Any]] = []
+        for row in sources:
+            items.append(
+                {
+                    "kind": "NOTE_REVISION",
+                    "event_id": row.note_revision_id,
+                    "at": row.observed_at,
+                    "note_id": row.note_id,
+                    "note_revision_id": row.note_revision_id,
+                    "version": row.version,
+                    "title": self._display(row.title),
+                    "coverage": row.coverage.value,
+                    "source_timestamp": row.source_timestamp,
+                    "instrument_id": binding(row.current_instrument_id, row.related_provider_codes),
+                }
+            )
+        for entry in journals:
+            items.append(
+                {
+                    "kind": "PERSONAL_CONCLUSION"
+                    if entry.personal_conclusion
+                    else "SAVED_DISCUSSION",
+                    "event_id": entry.journal_id,
+                    "journal_id": entry.journal_id,
+                    "at": entry.created_at,
+                    "note_revision_id": entry.related_entity_id,
+                    "title": self._display(entry.title),
+                    "confirmed_by": entry.confirmed_by,
+                    "supersedes_journal_id": entry.supersedes_journal_id,
+                }
+            )
+        page = nlargest(size, items, key=lambda item: (item["at"], item["event_id"]))
+        next_cursor = None
+        if source_count + journal_count > size:
+            key = [page[-1]["at"].isoformat(), page[-1]["event_id"], fingerprint]
+            next_cursor = base64.urlsafe_b64encode(json.dumps(key).encode()).decode()
         return {
             "note_revision_id": revision_id,
             "instrument_id": instrument_id,
@@ -161,7 +203,7 @@ class NoteHistoryService:
             "journals_status": journals_status,
             "coverage": "PARTIAL" if has_older or journals_status != "AVAILABLE" else "COMPLETE",
             "window_start": page[-1]["at"] if page else None,
-            "window_end": items[offset - 1]["at"] if offset else now,
+            "window_end": boundary[0] if boundary else now,
             "as_of": now,
             "execution_effect": False,
         }

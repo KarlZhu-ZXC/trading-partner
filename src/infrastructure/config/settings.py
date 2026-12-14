@@ -1157,7 +1157,21 @@ class AppSettings(BaseSettings):
         )
 
     @property
+    def agent_agy_route(self) -> AgyNoteConfig | None:
+        """Reuse the approved local account, never the note analysis model or prompt."""
+        if not self.agent_enabled or not self.external_note_agy_account_sha256:
+            return None
+        return AgyNoteConfig(
+            model="gemini-4-neon-medium",
+            account_sha256=self.external_note_agy_account_sha256,
+            executable=self.external_note_agy_executable.expanduser(),
+            timeout_seconds=self.llm_timeout_seconds,
+        )
+
+    @property
     def default_agent_llm_id(self) -> str | None:
+        if self.agent_agy_route is not None:
+            return "agy"
         configs = self.resolved_agent_llm_configs
         if not configs:
             return None

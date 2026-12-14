@@ -515,7 +515,12 @@ def test_incremental_cycle_projection_matches_fresh_replay_after_edits_and_parti
         timezone(timedelta(hours=8)),
     ))
     calculator = TradeCycleCalculator()
+    other = replace(buy, account_ref="other", provider_transaction_id="other-1")
+    other_end = replace(close, account_ref="other", provider_transaction_id="other-2")
     for rows in (
+        (buy, reduce, close, other, other_end),
+        (corrected, reduce, close, other, other_end),
+        (other, other_end), (buy, other, other_end),
         (buy,), (buy, reduce), (buy, reduce, close), (buy, reduce, close, again),
         (corrected, reduce, close), (offset, reduce, close), (offset, reduce),
         (offset, replace(reduce, price=None)), (buy, reduce, close), (),

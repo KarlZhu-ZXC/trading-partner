@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from heapq import nlargest
 
@@ -102,6 +103,29 @@ class SqlAlchemyDecisionRecordRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def playbook_uses(
+        self, method: str, version: str, *, since: datetime, through: datetime,
+    ) -> tuple[int, tuple[tuple[str, str, datetime, str], ...]]:
+        row = DecisionRecordRow
+        statement = select(
+            row.decision_id, row.subject_id, row.decided_at, row.recorded_at, row.decision_type,
+        ).where(row.strategy_code == method, row.strategy_version == version)
+        count = 0
+
+        def visible() -> Iterator[tuple[str, str, datetime, str]]:
+            nonlocal count
+            for key, subject, decided, recorded, kind in self._session.execute(
+                statement.execution_options(yield_per=128)
+            ):
+                at = dt_from_db(decided, field_name="decided_at")
+                seen = dt_from_db(recorded, field_name="recorded_at")
+                if since <= at <= through and since <= seen <= through:
+                    count += 1
+                    yield key, subject, at, kind
+
+        recent = nlargest(12, visible(), key=lambda item: (item[2], item[0]))
+        return count, tuple(recent)
 
     def add(
         self,

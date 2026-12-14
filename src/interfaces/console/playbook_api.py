@@ -27,6 +27,16 @@ async def versions(
     return JSONResponse({"data": data}, headers={"Cache-Control": "no-store"})
 
 
+@router.get("/api/playbook/versions/{version_id}/uses")
+async def uses(request: Request, version_id: str, cutoff: AwareDatetime) -> JSONResponse:
+    service = cast(ApplicationContainer, request.app.state.container).services.journal
+    try:
+        data = await run_sync_read(service.playbook_uses, version_id, cutoff)
+    except TradingPartnerError:
+        raise HTTPException(409, "Playbook version unavailable at this cutoff") from None
+    return JSONResponse({"data": data}, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/playbook/receipts/{request_id}")
 async def receipt(request: Request, request_id: str) -> JSONResponse:
     if not request_id.startswith("console-playbook-") or len(request_id) != 53:

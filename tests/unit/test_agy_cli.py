@@ -245,3 +245,43 @@ def test_provider_rejects_wrong_model_tool_events_and_invalid_or_truncated_strea
         assert "private bad message" not in str(error.value)
     with pytest.raises(ProviderRateLimitError):
         agy_cli._check_failure(b'{"result":{"error":"quota exhausted"}}')
+
+
+@pytest.mark.asyncio
+async def test_copilot_defaults_to_neon_and_returns_only_host_calls(monkeypatch, tmp_path):
+    from application.ports.agent_model_provider import ModelRequest, ModelTool
+    from infrastructure.composition.runtime import build_agent_model_providers
+
+    settings = _settings(agent_enabled=True)
+    assert settings.default_agent_llm_id == "agy"
+    assert settings.resolved_external_note_analysis_config.model == _MODEL
+    providers = build_agent_model_providers(settings)
+    provider = providers["agy"]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(agy_cli, "account_digest", AsyncMock(return_value=_PIN))
+    model = "gemini-4-neon-medium"
+    payload = {"answer": "", "name": "tp_read", "arguments": "{}"}
+    run = AsyncMock(return_value=_reply(payload, model=model))
+    monkeypatch.setattr(agy_cli, "run_note_cli", run)
+    try:
+        request = ModelRequest(
+            messages=({"role": "user", "content": "synthetic-example"},),
+            tools=(ModelTool("tp_read"),),
+        )
+        response = await provider.complete(request)
+        assert response.model == model and response.tool_calls[0].name == "tp_read"
+        assert "synthetic-example" not in str(run.await_args.args[1])
+        assert "--sandbox" in run.await_args.args[1]
+        with pytest.raises(DataContractError):
+            await provider.complete(ModelRequest())
+        run.return_value = _reply({"answer": "ok", "name": "", "arguments": "{}"}, model)
+        assert (await provider.complete(request)).text == "ok"
+        with pytest.raises(DataContractError):
+            await provider.complete(ModelRequest(model="unlisted"))
+        monkeypatch.setattr(agy_cli, "account_digest", AsyncMock(return_value="d" * 64))
+        with pytest.raises(agy_cli.ProviderAuthenticationError):
+            await provider.complete(request)
+        assert run.await_count == 3
+    finally:
+        for adapter in providers.values():
+            await adapter.aclose()

@@ -58,6 +58,9 @@ def test_history_applies_exact_revision_scope_before_its_limit(monkeypatch):
         history = desk.history("revision-0")
         assert [item["event_id"] for item in history["items"]] == ["now-matches", "revision-1"]
         assert history["has_older_revisions"] and history["coverage"] == "PARTIAL"
+        older = desk.history("revision-0", cursor=history["next_cursor"])
+        assert [item["event_id"] for item in older["items"]] == ["revision-0"]
+        assert older["next_cursor"] is None
     finally:
         engine.dispose()
 
@@ -257,6 +260,7 @@ def test_personal_record_and_cross_note_history_preserve_scope_privacy_and_recov
         with pytest.raises(DataContractError):
             desk.conclusion_receipt("synthetic_other_revision", "synthetic-save")
         monkeypatch.setattr(NoteHistoryService, "PAGE_SIZE", 2)
+        monkeypatch.setattr(NoteHistoryService, "JOURNAL_LIMIT", 2)
         page = desk.history(REV)
         assert page["scope"] == "INSTRUMENT"
         assert page["items"][0]["kind"] == "PERSONAL_CONCLUSION"

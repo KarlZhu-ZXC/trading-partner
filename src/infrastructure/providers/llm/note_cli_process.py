@@ -1,4 +1,4 @@
-"""Bounded subprocess transport shared by note-only CLI adapters."""
+"""Bounded subprocess transport shared by restricted text CLI adapters."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ async def run_note_cli(
             start_new_session=True,
         )
     except OSError as error:
-        raise ProviderNotConfigured("Note CLI cannot be started") from error
+        raise ProviderNotConfigured("Model CLI cannot be started") from error
 
     async def read(stream: asyncio.StreamReader | None) -> bytes:
         assert stream is not None
@@ -49,7 +49,7 @@ async def run_note_cli(
             chunks.extend(chunk)
             if len(chunks) > _OUTPUT_LIMIT:
                 raise ProviderUnavailableError(
-                    "Note CLI output exceeded its limit",
+                    "Model CLI output exceeded its limit",
                     details={"stage": "process", "failure_kind": "output_limit"},
                     retryable=False,
                 )
@@ -70,7 +70,7 @@ async def run_note_cli(
             if stdout and on_failure is not None:
                 on_failure(stdout)  # Recover only closed, typed error metadata.
             raise ProviderUnavailableError(
-                "Note CLI process failed",
+                "Model CLI process failed",
                 details={
                     "stage": "process",
                     "failure_kind": "exit_code",
@@ -86,7 +86,7 @@ async def run_note_cli(
     try:
         return await asyncio.wait_for(exchange(), timeout)
     except TimeoutError as error:
-        raise ProviderTimeoutError("Note CLI timed out") from error
+        raise ProviderTimeoutError("Model CLI timed out") from error
     finally:
         # Kill the group even after parent exit: no helper may retain a
         # private temporary directory or outlive cancellation.

@@ -60,3 +60,25 @@
   .period > select { flex:1; }
   .period > select { min-width:68px; padding-inline:6px; }
 }
+
+.identity {
+  display:flex; align-items:baseline; justify-content:space-between;
+  flex-wrap:wrap; gap:var(--space-2); color:var(--muted);
+  font-variant-numeric:tabular-nums; font-size:var(--text-label);
+}
+.identity strong { color:var(--ink); }
+.prompt { gap:var(--space-3); }
+.entry :is([role="group"], .identity):focus-visible {
+  outline:2px solid var(--accent); outline-offset:3px; border-radius:var(--radius-control);
+}
+.prompt > p { flex:1 1 18rem; }
+.entry > details[open] > :global(.disclosure-body) :focus-visible {
+  scroll-margin-block-start:calc(var(--header-inset) + 8rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .entry > details[open] > :global(.disclosure-body) { animation:enterReview 160ms ease-out; }
+}
+@keyframes enterReview {
+  from { opacity:0.65; transform:translateY(-3px); }
+  to { opacity:1; transform:none; }
+}

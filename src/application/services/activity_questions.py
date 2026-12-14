@@ -1,5 +1,7 @@
 """Small, deterministic review queue. A prompt never asserts intent."""
 
+import hashlib
+import json
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -98,4 +100,21 @@ def rank_questions(
                         "observations": repeated,
                     },
                 )
-    return [item for _, item in sorted(selected.values(), key=lambda pair: pair[0], reverse=True)]
+    ranked = [item for _, item in sorted(selected.values(), key=lambda pair: pair[0], reverse=True)]
+    # Only the first three are shown. Reopen when a source revision changes,
+    # even when the question text and first fill are identical.
+    targets = {q["review_key"]: q for q in ranked[:3]}
+    for row in actions:
+        if (question := targets.get(row["review_key"])) is None:
+            continue
+        evidence = [
+            question["code"], question["scope"], question["question"], row["review_key"],
+            row.get("last_fill_at"), row.get("quantity"), row.get("fill_count"),
+            (row.get("reason") or {}).get("version_id"),
+            (row.get("previous_reason") or {}).get("version_id"),
+            (row.get("prior_note") or {}).get("note_revision_id"),
+            [(link["review_key"], (link.get("reason_at_fill") or {}).get("version_id"),
+              link.get("latest_recorded_at")) for link in row.get("prior_actions", ())],
+        ]
+        question["evidence_version"] = hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
+    return ranked

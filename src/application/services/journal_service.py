@@ -81,6 +81,21 @@ class JournalService:
             "items": [version.model_dump(mode="json") for version in versions if version],
         }
 
+    def playbook_uses(self, version_id: str, cutoff: datetime) -> dict[str, object]:
+        through = self._playbook_as_of(cutoff)
+        with self._uow_factory() as uow:
+            version = read_playbook(uow, version_id, through)
+            count, recent = uow.decisions.playbook_uses(
+                version.snapshot.method_code, version_id, since=version.created_at, through=through,
+            )
+        return {
+            "version_id": version_id, "count": count,
+            "recent": [
+                {"decision_id": key, "subject_id": subject, "decided_at": at.isoformat(),
+                 "decision_type": kind} for key, subject, at, kind in recent
+            ],
+        }
+
     def playbook_receipt(self, request_id: str) -> PlaybookVersion | None:
         with self._uow_factory() as uow:
             entry = uow.journal.get_by_idempotency_key(request_id)

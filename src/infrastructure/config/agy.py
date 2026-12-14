@@ -1,4 +1,4 @@
-"""The owner-approved, single-model Antigravity note route."""
+"""Account binding and explicit model identity for Antigravity CLI adapters."""
 
 from __future__ import annotations
 

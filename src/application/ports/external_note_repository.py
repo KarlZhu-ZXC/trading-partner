@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -135,6 +135,12 @@ class ExternalNoteRepository(Protocol):
         snapshot: str | None = None,
     ) -> tuple[tuple[tuple[ExternalNoteIdentity, ExternalNoteRevision], ...], bool, str]:
         """Page all saved Moomoo identities by latest revision time, without a 500-note cap."""
+        ...
+
+    def history_candidates(
+        self, *, note_id: str, instrument_id: str | None, observed_through: datetime,
+    ) -> Iterator[NoteHistoryMetadata]:
+        """Yield metadata only, in deterministic revision order."""
         ...
 
     def history_metadata(

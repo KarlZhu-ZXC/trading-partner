@@ -1,7 +1,9 @@
 """Exercise 100k synthetic fills and a decade of native-currency valuations, offline."""
 
+import argparse
 import hashlib
 import json
+import statistics
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -126,9 +128,27 @@ def measure(engine: Engine) -> dict[str, object]:
     }
 
 
-if __name__ == "__main__":
+def fresh():
     engine = create_engine("sqlite+pysqlite:///:memory:")
     try:
-        print(json.dumps(measure(engine), sort_keys=True))
+        return measure(engine)
     finally:
         engine.dispose()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", type=int, choices=range(1, 21), default=1)
+    args = parser.parse_args()
+    samples = [fresh() for _ in range(args.runs)]
+    if len({r["review_sha256"] for r in samples}) != 1:
+        raise RuntimeError("Changed review content across runs")
+    if len(samples) == 1:
+        print(json.dumps(samples[0], sort_keys=True))
+    else:
+        times = [item["review_ms"] for item in samples]
+        print(json.dumps({
+            "cold_median_ms": statistics.median(ms[0] for ms in times),
+            "warm_median_ms": statistics.median(t for ms in times for t in ms[1:]),
+            "samples": samples,
+        }, sort_keys=True))

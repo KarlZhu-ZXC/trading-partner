@@ -154,6 +154,8 @@ class AgentModelRouting:
         request: AgentTurnRequest,
     ) -> tuple[str, AgentModelProvider, str, bool]:
         requested_id = request.model_id
+        if requested_id == "auto" and self._default_model_id == "agy":
+            return "agy", self._models["agy"], "auto_bound_account", False
         if requested_id == "auto":
             provider_id, reason = self._auto_provider_id(request.content)
             provider = self._models.get(provider_id)

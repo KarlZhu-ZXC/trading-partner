@@ -48,3 +48,25 @@ test("scenario inputs stay local and a different snapshot cannot satisfy the req
   await expect(page.getByText(/无法核对此次试算/)).toBeVisible();
   await expect(page.getByLabel("情景试算结果")).toHaveCount(0);
 });
+
+test("a business refusal never replays a POST", async ({ page }) => {
+  let posts = 0;
+  await page.route("**/api/console/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({json:{token:"s".repeat(40)}});
+    if (path.endsWith("/portfolio")) return route.fulfill({json:{
+      accounts:{ok:true,data:{accounts:[account]}}, exposure:{ok:false},
+    }});
+    if (path.endsWith("/portfolio/diagnostics")) {
+      posts++;
+      return route.fulfill({status:403, json:{detail:"Unavailable"}});
+    }
+    return route.fulfill({json:{}});
+  });
+  await page.goto("/portfolio#holdings");
+  await page.getByText("持仓重叠、压力情景与资金占用").click();
+  await page.getByLabel("市场变化 %").fill("2");
+  await page.getByText("计算持仓情景").click();
+  await expect(page.getByText(/无法核对此次试算/)).toBeVisible();
+  expect(posts).toBe(1);
+});

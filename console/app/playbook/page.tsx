@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { InvestmentProcessEntry } from "../components/investment-process-entry";
 import type { Candidate } from "../components/activity-memory";
 import { PlaybookVersionDetails } from "../components/playbook-version-details";
 import { ConsoleShell } from "../components/console-shell";
@@ -9,6 +10,24 @@ import { authenticatedFetch, getJson, useApi } from "../lib/api";
 import { historicalTime } from "../lib/historical-trade-plan";
 import { useJournalDraftGuard } from "../lib/journal-draft-guard";
 import type { PlaybookHistory, PlaybookVersion } from "../lib/playbook";
+
+function VersionUses({ id, through }: { id: string; through: string }) {
+  const [open, setOpen] = useState(false);
+  const route = "/api/playbook/versions/" + encodeURIComponent(id) + "/uses?cutoff=" + encodeURIComponent(through);
+  const read = useApi<{ data: { version_id: string; count: number; recent: {
+    subject_id: string; decision_id: string; decision_type: string; decided_at: string;
+  }[] } }>(route, { enabled: open });
+  const data = read.dataRoute === route && read.data?.data?.version_id === id && !read.error ? read.data.data : null;
+  return <section>
+    <Button aria-expanded={open} size="sm" onClick={() => setOpen(!open)}>{open ? "收起引用" : "查看引用此版的判断"}</Button>
+    {open && (read.loading ? <p role="status">核对版本中…</p> : !data ? <ErrorNote>引用情况未知，请重新读取。</ErrorNote> : <>
+      <p>截至 {through}，共 {data.count} 次引用，最多展示最近 12 次。引用不表示采纳或有效。</p>
+      {data.recent.map(item => <InvestmentProcessEntry key={item.decision_id}
+        viewLabel={item.decided_at + " · " + item.decision_type}
+        anchor={{kind:"decision", subject_id:item.subject_id, decision_id:item.decision_id}} />)}
+    </>)}
+  </section>;
+}
 
 const RECOVERY_KEY = "trading-partner-playbook-recovery";
 type Draft = { accountOnly?: boolean; title: string; applicability: string; rules: string; instruments: string;
@@ -171,6 +190,7 @@ export default function PlaybookPage() {
       {!history.loading && !history.error && exact && items.length === 0 && <Empty>No saved Playbook versions in this page.</Empty>}
       {items.map(version => <Disclosure key={version.version_id} title={version.title} meta={<Badge value={version.snapshot.status} />}>
         <PlaybookVersionDetails version={version} />
+        {exact && data && <VersionUses id={version.version_id} through={data.as_of} />}
         <Button disabled={busy || !exact || history.loading || Boolean(history.error) || Boolean(draft) || Boolean(requestId)} onClick={() => revise(version)}>Revise This Version</Button>
       </Disclosure>)}
       {offset > 0 && !history.loading && !exact && <Button onClick={history.refresh}>Retry Playbook Page</Button>}

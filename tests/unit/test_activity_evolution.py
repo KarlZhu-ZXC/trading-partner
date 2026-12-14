@@ -299,6 +299,22 @@ def test_repeated_active_experiences_expire_withdraw_and_retain_their_history(mi
         engine.dispose()
 
 
+def test_cohorts_do_not_merge_replaced_accounts_with_the_same_currency():
+    prior = fill(BUY, -7 * 1440, "prior", account_ref="prior_only")
+    reader, engine = review((BUY, prior))
+    try:
+        data = reader.read(detail=True)
+        stats = data["studies"]
+        assert stats["current"]["accounts"] == stats["previous"]["accounts"] == 1
+        new, old = stats["cohorts"]
+        assert new["previous"] is None and old["current"] is None
+        assert old["account_ref"] == "prior_only" and not old["sample_keys"]
+        assert new["sample_keys"] == [data["actions"][0]["review_key"]]
+        assert new["current"]["process"] == {"UNKNOWN": 1}
+    finally:
+        engine.dispose()
+
+
 def test_reentry_cohorts_path_process_cash_and_multiple_accounts():
     from test_fill_cycle_review import receipt
 

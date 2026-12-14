@@ -136,7 +136,7 @@ export function listOf<T>(value: unknown, key: string): T[] {
  * Fetch a Console API route with the current loopback session token.
  *
  * The token is intentionally obtained lazily so ordinary server-rendered
- * pages do not need to know about the Console write boundary.  A 403 resets
+ * pages do not need to know about the Console write boundary.  Only a pre-dispatch session rejection resets
  * the cached token and retries once, which covers a local API restart without
  * turning a stale session into an infinite retry loop.
  */
@@ -160,8 +160,13 @@ export async function authenticatedFetch(
 
   let response = await send(await consoleSessionToken());
   if (response.status === 403) {
+    const rejection = await response.clone().json().catch(() => null);
+    if (rejection?.code !== "CONSOLE_SESSION_EXPIRED") return response;
+    // A renewal may recover safe reads. Mutations must use their own receipt path.
     sessionTokenPromise = null;
-    response = await send(await consoleSessionToken());
+    if (["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase())) {
+      response = await send(await consoleSessionToken());
+    }
   }
   return response;
 }

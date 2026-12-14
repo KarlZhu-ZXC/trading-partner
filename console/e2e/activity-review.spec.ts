@@ -140,7 +140,20 @@ test("date-bounded history stays read-only and jumps across pages without changi
   await expect(card.getByText(/Latest scope/)).toBeVisible();
   await card.getByLabel("截至美东日期").fill("2026-10-15");
   await expect(card.getByText(/Past scope/)).toBeVisible();
+  await card.getByLabel(/问题反馈/).selectOption("attribution");
+  await expect(card.getByText(/归属有误/)).toBeVisible();
+  await card.getByText("恢复问题").click();
+  await expect(card.getByText(/Past scope/)).toBeVisible();
   await card.getByText("定位操作").click();
+  await expect(card.getByText("DEMO · 同日再入场 · 15")).toBeVisible();
+  await expect(card.getByText("核对原因")).toHaveCount(0);
+  await card.getByText("定位判断与计划").click();
+  await expect(card.getByRole("group", { name: "判断与计划依据" })).toBeFocused();
+  await card.getByText("定位交易周期").click();
+  await expect(card.getByRole("group", { name: "交易周期依据" })).toBeFocused();
+  await page.reload();
+  await expect(card.getByLabel("截至美东日期")).toHaveValue("2026-10-15");
+  await card.getByText("从上次位置继续").click();
   await expect(card.getByText("DEMO · 同日再入场 · 15")).toBeVisible();
   await expect(card.getByText("核对原因")).toHaveCount(0);
   await card.getByRole("button", { name: "返回最新" }).click();
@@ -157,6 +170,46 @@ test("date-bounded history stays read-only and jumps across pages without changi
   await expect(dialog.getByText(/fill14/)).toBeVisible();
   await expect(dialog.getByText("Synthetic private text")).toBeVisible();
   expect(writes).toEqual([]);
+});
+
+test("prompt feedback follows the evidence version across open tabs and cohorts keep account scope", async ({ context, page }) => {
+  let version = "1";
+  const review_key = "b".repeat(64);
+  const trend = { groups: 6, fills: 6, with_reason: 0, known_path: 6, purposes: {}, roles: {}, plan: {} };
+  const part = { groups: 6, actions: { OPEN: 6 }, process: { UNKNOWN: 6 }, plan: { NO_PLAN: 6 } };
+  await context.route("**/api/console/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({ json: { token: "synthetic".repeat(5) } });
+    if (!path.endsWith("/activity-review")) return route.fulfill({ json: {} });
+    return route.fulfill({ json: { ...data, actions: [{ ...data.actions[0], review_key }],
+      questions: [{ ...data.questions[0], review_key, evidence_version: version.repeat(64) }],
+      studies: { current: trend, previous: trend, weeks: [], months: [], paths: {}, process: [], reentries: [], funds: [], accounts: [],
+        cohorts: [
+          { provider: "schwab", account_ref: "sample", currency: "USD", current: part, previous: null, sample_keys: [review_key] },
+          { provider: "schwab", account_ref: "former", currency: "USD", previous: part, current: null, sample_keys: [] },
+        ] },
+    } });
+  });
+  await page.goto("/?review_window=activity");
+  await page.getByLabel(/问题反馈/).selectOption("answered");
+  const other = await context.newPage();
+  await other.goto("/?review_window=activity");
+  await expect(other.getByText(/已经回答 ·/)).toBeVisible();
+  await other.getByText("恢复问题").click();
+  await expect(page.getByLabel(/问题反馈/)).toBeVisible();
+  await page.getByLabel(/问题反馈/).selectOption("later");
+  await expect(other.getByText(/稍后再看 ·/)).toBeVisible();
+  version = "2";
+  await other.reload();
+  await expect(other.getByLabel(/问题反馈/)).toBeVisible();
+  await expect(page.getByText(/稍后再看 ·/)).toBeVisible();
+  await other.getByText("行为变化与样本").click();
+  await expect(other.getByText(/暂不推断趋势/)).toBeVisible();
+  await other.getByText("按账户与币种核对").click();
+  await expect(other.getByText(/无可比记录/)).toHaveCount(2);
+  await other.getByText("定位本期样本 1").click();
+  await expect(other.getByText("这笔成交的原因")).toBeVisible();
+  await other.close();
 });
 
 test("versioned review pages keep private drafts in memory and refuse mixed revisions", async ({ page }) => {

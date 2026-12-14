@@ -521,6 +521,35 @@ class SqlAlchemyExternalNoteRepository:
                       for identity, revision in rows}
             return tuple(values[key] for key in ids), more, fingerprint
 
+    def history_candidates(
+        self, *, note_id: str, instrument_id: str | None, observed_through: datetime,
+    ) -> Iterator[NoteHistoryMetadata]:
+        match = ExternalNoteIdentityRow.note_id == note_id
+        if instrument_id:
+            match = or_(match, note_instrument_candidates(instrument_id))
+        stmt = _metadata_read().where(match).order_by(ExternalNoteRevisionRow.note_revision_id)
+        with Session(self._engine) as session:
+            connection = session.connection()
+            generation = sqlite_read_generation(connection)
+            key = (generation, note_id, instrument_id)
+            cached = connection.info.get("note_history_candidates")
+            if generation and cached and cached[0] == key:
+                for item in cached[1]:
+                    if item.observed_at <= observed_through:
+                        yield item
+                return
+            # One bounded candidate set per connection, with no private bodies.
+            # Recheck time and exact instrument binding even on a hit.
+            items: list[NoteHistoryMetadata] = []
+            for row in session.execute(stmt.execution_options(yield_per=256)):
+                item = _metadata(*row._tuple())
+                if generation and len(items) <= 10_000:
+                    items.append(item)
+                if item.observed_at <= observed_through:
+                    yield item
+            if generation and len(items) <= 10_000:
+                connection.info["note_history_candidates"] = (key, tuple(items))
+
     def history_metadata(
         self, *, note_id: str, instrument_id: str | None,
         observed_through: datetime, limit: int,

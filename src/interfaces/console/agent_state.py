@@ -198,6 +198,8 @@ def build_agent_runtime_state(
     }
     try:
         configs = getattr(settings, "resolved_agent_llm_configs", {})
+        if "agy" in model_providers:
+            configs = {"agy": model_providers["agy"], **configs}
         endpoint = (
             configs.get(default_model_id)
             if isinstance(configs, Mapping)

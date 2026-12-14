@@ -153,6 +153,16 @@ Console 更新不会重载对话宿主已经建立的 MCP 进程。使用 Codex 
 
 ### Copilot 研究模型选择
 
+开启 `AGENT_ENABLED` 且已按[笔记后台解析](#笔记后台解析)绑定
+`EXTERNAL_NOTE_AGY_ACCOUNT_SHA256` 和 `EXTERNAL_NOTE_AGY_EXECUTABLE` 时，
+Copilot 初次默认选用本机 agy CLI 的 `gemini-4-neon-medium`。可在模型列表选择
+low、medium、high 或 xhigh。绑定只复用账号和程序位置，笔记解析模型可单独配置。
+旧的 HTTP 选择不会覆盖首次 Neon 默认值，随后手选的服务会单独保存。未绑定的安装沿用 HTTP 配置。
+
+本机 CLI 仍通过登录账号请求云端推理。仅支持文字，图片需另选支持的服务。
+每次发送前检查账号绑定和全局钩子。账号变化、CLI 不可执行或额度不足时不会自动转发到其他服务。
+不会自动启用 Agent、授予私密材料权限或执行 CLI 自带工具。
+
 使用 Composer 的 Provider、Model、Reasoning Effort 选择器，按后端返回的目录选择。
 目录可见、实际请求可用和解释质量分别核对；通过一次合成场景不构成通用模型排名。
 需要比较时使用下文的显式验收，记录模型、档位、协议、时间预算和人工语义结果。
@@ -715,6 +725,23 @@ python3 "$LAUNCHER" "$STORE" activate "$NAME" --digest "$DIGEST" --expect "$CURR
 需要回退时停止对应进程，运行
 `python3 "$LAUNCHER" "$STORE" rollback --expect "$DIGEST"`，重新启动并重复验证。
 回退会重新验证上一版。数据库迁移不兼容时须另按备份恢复流程处置。
+
+### 检查切换就绪与自然回执
+
+运行 `python3 scripts/release_readiness.py "$STORE" --start <带时区的起点> --end <带时区的终点>`
+检查当前 Web、API 与静态清单，并只读汇总指定半开区间的运行状态。投递状态按出箱创建时间汇总。
+区间内的多个汇总没有逐项绑定关系，当前选中版本也不能证明历史任务的运行版本。
+更新独立启动器和应用后，固定 daily、weekly、monthly 入口会尝试在
+`RUNTIME_ROOT/data/diagnostics/review-launches/` 写入仅本人可读的完成回执。
+`review_launches` 按开始时间和版本摘要统计退出成功、带警告及失败。旧版本不补写。
+此记录无法区分定时和手动调用，也不证明消息已送达。只读摘要不会写入业务数据库。
+没有回执时需要对照日历、休眠与调度记录，不补跑任务。
+
+在上面的备份、恢复演练、候选封存和定时入口检查完成后，标准 macOS 本机回环 Console
+可以运行 `python3 scripts/release_switch.py "$STORE" "$NAME" --expect "$CURRENT" --digest "$DIGEST"`。
+此命令会停止并重新加载两个 Console 作业，等待卸载与就绪，校验失败时尝试切回上一版。
+使用前须确认启动器和目标版本兼容。它不操作其他调度器、备份解释器、数据库或局域网服务。
+若回退也失败，按前述手动恢复流程核对选中版本与进程。
 
 ### 复核候选归档
 

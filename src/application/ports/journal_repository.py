@@ -35,6 +35,7 @@ class TaggedNoteMetadata:
 class JournalRepository(Protocol):
     def note_history_metadata(
         self, revision_ids: tuple[str, ...], *, recorded_by: datetime, limit: int,
+        before: tuple[datetime, str] | None = None,
     ) -> tuple[NoteJournalMetadata, ...]: ...
 
     def add(

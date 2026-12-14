@@ -699,3 +699,28 @@ test("the rail offers only the visible instrument and never inserts it or starts
   await expect(insert).toHaveCount(0);
   expect(sent).toEqual([]);
 });
+
+test("a bound Neon default supersedes the legacy choice but respects later manual selection", async ({ page }) => {
+  await mockConsoleApi(page);
+  await page.addInitScript(() => localStorage.setItem("trading-partner-agent-provider-id", "bailian"));
+  const model = "gemini-4-neon-medium";
+  await page.route("**/api/console/api/agent/status", route => route.fulfill({ json: {
+    ...status, default_model_id: "agy", model,
+    providers: [
+      { id: "agy", provider: "agy", model, is_default: true, api_style: "agy_cli", reasoning_mode: "none" },
+      ...status.providers.map(option => ({ ...option, is_default: false })),
+    ],
+  } }));
+  await page.route("**/api/console/api/agent/providers/agy/models", route => route.fulfill({ json: {
+    provider_id: "agy", default_model: model, api_style: "agy_cli", reasoning_mode: "none",
+    models: [{ id: model, label: model, is_default: true, reasoning_efforts: [] }],
+  } }));
+  await page.goto("/?agent=open");
+  const provider = page.getByLabel("Copilot Provider");
+  await expect(provider).toHaveValue("agy");
+  await expect(page.getByLabel("Copilot Model")).toHaveValue(model);
+  await expect(page.getByText(/Neon 云端推理/)).toBeVisible();
+  await provider.selectOption("deepseek");
+  await page.reload();
+  await expect(provider).toHaveValue("deepseek");
+});

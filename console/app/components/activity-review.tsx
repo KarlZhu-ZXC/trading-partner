@@ -1,11 +1,12 @@
 "use client";
 
+import { ActivityQuestion } from "./activity-question";
 import { ChartRecordLink } from "./chart-record-link";
 import { useReadingTarget } from "../lib/reading-target";
 
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
 import { reveal } from "../lib/reading-focus";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useJournalDraftGuard } from "../lib/journal-draft-guard";
 import { activityDigest, rememberReceipt } from "../lib/activity-receipt";
 import { ActivityRecovery } from "./activity-recovery";
@@ -34,7 +35,7 @@ export type Action = {
   check_plan_links?: boolean;
   review_key?: string; dates?: { new_york: string; beijing: string; market_date?: string };
   same_market_day_reentry?: boolean; gross?: string; comparison?: { before: Sample; after: Sample };
-  prior_actions?: { action: string; occurred_at: string; review_key: string; reason_at_fill?: Reason; latest_purpose?: string }[];
+  prior_actions?: { action: string; occurred_at: string; review_key: string; reason_at_fill?: Reason; latest_purpose?: string; latest_label?: string; latest_recorded_at?: string }[];
   first_fill: Record<string, unknown>; provider: string; account_ref: string; provider_transaction_id: string;
   instrument_id: string | null; action: string; side: string; quantity: string | null; currency: string;
   occurred_at: string; last_fill_at: string; fill_count: number; order_reference_available: boolean;
@@ -42,7 +43,7 @@ export type Action = {
   verified_net_available: boolean | null; cycle_status: string | null;
   previous_reason?: Reason; reason?: Reason | null; fingerprint?: string;
   product_reference?: { product_type: string; benchmark: string; daily_multiple: number; issuer: string; valid_from?: string; source_url?: string; catalog_version?: string; historical_match?: boolean };
-  prior_note?: { note_revision_id: string; version: number; observed_at: string; coverage: string;
+  prior_note?: { source_timestamp?: string | null; note_revision_id: string; version: number; observed_at: string; coverage: string;
     owner_block_count: number; owner_terms: string[]; language?: { term: string; mode: string }[] };
   annotation_count?: number; annotations?: { annotation_id: string; status: string; decision_id?: string;
     plan_id?: string; plan_version?: number; recorded_after_fill: boolean }[];
@@ -164,6 +165,9 @@ function Entry({ item, editor, selected, select, navigation }: { item: Action; e
   const verb = item.action === "REENTER" && item.same_market_day_reentry === false ? "跨日再入场" : verbs[item.action];
   const cutoff = historicalTime(item.occurred_at);
   const readKey = item.review_key || item.fingerprint;
+  const evidence = useRef<HTMLDivElement>(null);
+  const cycle = useRef<HTMLDivElement>(null);
+  const steps = useRef<HTMLDivElement>(null);
   const missing = [
     !item.comparison && "前后快照",
     !item.portfolio_change && "组合变化",
@@ -175,6 +179,17 @@ function Entry({ item, editor, selected, select, navigation }: { item: Action; e
     onToggle={value => { setOpen(value); if (value) select(); }} variant="compact">
     {open && <div className={styles.body}>
       {navigation}
+      <div className={styles.identity} ref={steps} tabIndex={-1}>
+        <strong>{account(item)} · {symbol(item.instrument_id)} · {item.currency}</strong>
+        <span>{stamp(item.occurred_at)} 美东
+          {Array.from(new Set(item.annotations?.filter(link => link.plan_version != null).map(link => link.plan_version))).map(v =>
+            <span key={v}> · 关联计划 v{v}</span>)}
+        </span>
+      </div>
+      <ActionGroup>
+        <Button size="sm" onClick={() => reveal(evidence.current, "center")}>定位判断与计划</Button>
+        <Button size="sm" onClick={() => reveal(cycle.current, "center")}>定位交易周期</Button>
+      </ActionGroup>
       {editor && <div className={styles.reason}>{editor}</div>}
       {item.instrument_id && <ActionGroup>
         <Button size="sm" onClick={() => showInstrument(item.instrument_id!)}>打开标的工作区</Button>
@@ -199,7 +214,17 @@ function Entry({ item, editor, selected, select, navigation }: { item: Action; e
       </div>}
       {item.portfolio_change && <PortfolioComparison sample={item.portfolio_change} />}
       {item.prior_fifo_price && item.path_class && <p>{labels[item.path_class]} · 原先进先出单位成本 {item.prior_fifo_price} {item.currency}，未计费用。</p>}
-      {item.prior_actions?.map(link => <p key={link.review_key}>{stamp(link.occurred_at)} · {link.action === "REENTER" ? "再入场" : verbs[link.action]} · 当时已存原因 {link.reason_at_fill?.label ?? "未知"} {link.reason_at_fill?.revised && "（后来已修订或撤回）"}</p>)}
+      {item.prior_actions?.map(link => <div key={link.review_key} className={styles.compare}>
+        <strong>{stamp(link.occurred_at)} · {link.action === "REENTER" ? "再入场" : verbs[link.action]}</strong>
+        <div className={styles.sideBySide}>
+          <div><small>本次成交前 · 当时已存原因</small><strong>{link.reason_at_fill?.label ?? "未知"}</strong>
+            {link.reason_at_fill?.recorded_at && <small>{stamp(link.reason_at_fill.recorded_at)}</small>}</div>
+          <div><small>截至查看时点 · {link.reason_at_fill?.revised ? "后来已修订或撤回" : "有效记录"}</small>
+            <strong>{link.latest_purpose === "WITHDRAWN" ? "已撤回" : link.latest_label ?? "未知"}</strong>
+            {link.latest_recorded_at && <small>{stamp(link.latest_recorded_at)}</small>}</div>
+        </div>
+      </div>)}
+
       {item.reason && <div><p>{item.reason.label} · {stamp(item.reason.recorded_at)} {describe(item.reason as unknown as Details)}</p>
         {item.reason.lesson === "ADOPTED" && !item.lesson_active && <p>该经验已过期，历史记录仍保留。</p>}
         {item.reason.has_sentence && <SavedSentence version={item.reason.version_id} />}</div>}
@@ -214,14 +239,14 @@ function Entry({ item, editor, selected, select, navigation }: { item: Action; e
       {item.previous_reason && <p>同一账户上次记录的同向操作 · {stamp(item.previous_reason.recorded_at)} · {item.previous_reason.label}。{item.previous_reason.revised ? "此版本后来经过修订。" : item.previous_reason.reminder}</p>}
       <div className={note ? styles.sideBySide : styles.body}>
       {note && <div>
-        <p>成交前已入库的同标的笔记 · v{note.version} · {stamp(note.observed_at)} · {statusLabel[note.coverage] ?? "完整性未知"}</p>
+        <p>成交前已入库的同标的笔记 · v{note.version} · 来源 {note.source_timestamp ? stamp(note.source_timestamp) : "时间未知"} · 系统观测 {stamp(note.observed_at)} · {statusLabel[note.coverage] ?? "完整性未知"}</p>
         <p>{note.owner_terms.length ? "本人文字出现过「" + note.owner_terms.map(term => verbs[term]).join("、") + "」等相关词。" : "没有可确定的本人操作关键词。"}同标的只提供线索。</p>
         {note.language?.map(cue => <Tag key={cue.term + cue.mode}>{verbs[cue.term]} · {cueLabels[cue.mode]}</Tag>)}
         {note.coverage === "FULL" && item.instrument_id && cutoff !== null &&
           <OriginalNoteDisclosure revision={note.note_revision_id} scope={{ instrumentId: item.instrument_id, proposedAt: cutoff }} />}
         <QuickLink href={"/decision-workbench?note_revision_id=" + encodeURIComponent(note.note_revision_id) + "#notes"}>在日志中核对笔记</QuickLink>
       </div>}
-      <div><p>关联版本与成交时间分别核对，事后标注仅供回看。</p>
+      <div ref={evidence} tabIndex={-1} role="group" aria-label="判断与计划依据"><p>关联版本与成交时间分别核对，事后标注仅供回看。</p>
       {item.plan_links && <p>已关联计划 {item.plan_links.linked} 笔，其中事后关联 {item.plan_links.late} 笔。明确标为计划外 {item.plan_links.unplanned} 笔。</p>}
       {item.check_plan_links && <p role="status">个人回看与成交标注需对照，或本组关联了多个计划版本。请逐笔核对。</p>}
       <InvestmentProcessEntry viewLabel="对照原判断和计划" anchor={{ kind: "activity", provider: item.provider,
@@ -229,12 +254,16 @@ function Entry({ item, editor, selected, select, navigation }: { item: Action; e
       {item.annotations?.map(link => <p key={link.annotation_id}>{statusLabel[link.status] ?? "关联待核实"} · {link.recorded_after_fill ? "成交后记录" : "成交时已记录"} {link.decision_id} {link.plan_id} {link.plan_version && "v" + link.plan_version}</p>)}
       </div></div>
       {item.fill_count > 1 && <p>同一订单的连续分笔合并展示。下方以第一笔为核对入口。</p>}
-      <FillCycleReview fill={item.first_fill} />
+      <div ref={cycle} tabIndex={-1} role="group" aria-label="交易周期依据">
+        <FillCycleReview fill={item.first_fill} />
+      </div>
+      <ActionGroup><Button size="sm" onClick={() => reveal(steps.current, "center")}>回到本笔成交</Button></ActionGroup>
     </div>}
   </Disclosure></div>;
 }
 
 const cursorName = "tp-activity-position-v1";
+const historicalCursor = "tp-activity-history-v1";
 const keyOf = (item: Action) => item.review_key || item.fingerprint || "";
 const pageSize = 12;
 type Page = { actions: Action[]; page_version: string; offset: number };
@@ -291,6 +320,7 @@ export function ActivityReview() {
   const [locate, setLocate] = useState("");
   const [targetIndex, setTargetIndex] = useState<number | null>(null);
   const [resume, setResume] = useState("");
+  const [resumeVersion, setResumeVersion] = useState("");
   const [origin, setOrigin] = useState("");
   const [showTimeline, setTimeline] = useState(false);
   const [showCash, setCash] = useState(false);
@@ -301,6 +331,12 @@ export function ActivityReview() {
   useJournalDraftGuard(pending.length > 0, pending.some(d => Boolean(d.retry)), "activity reason");
   useEffect(() => {
     try {
+      const archived = sessionStorage.getItem(historicalCursor);
+      const match = archived?.match(/^(\d{4}-\d{2}-\d{2}):(1|7|30|90):([a-f0-9]{64}):([a-f0-9]{64})?$/);
+      if (match) {
+        setThrough(match[1]); setDays(match[2]); setResume(match[3]); setResumeVersion(match[4] ?? "");
+        return;
+      }
       const saved = sessionStorage.getItem(cursorName);
       if (saved && /^(1|7|30|90):[a-f0-9]{64}$/.test(saved)) {
         const [period, key] = saved.split(":"); setDays(period); setResume(key);
@@ -338,8 +374,10 @@ export function ActivityReview() {
   function remember(key: string) {
     if (!key) return;
     setCursor(key); setResume("");
-    if (through) return;
-    try { sessionStorage.setItem(cursorName, days + ":" + key); } catch { /* In-memory only. */ }
+    try {
+      if (through) sessionStorage.setItem(historicalCursor, [through,days,key,version ?? ""].join(":"));
+      else sessionStorage.setItem(cursorName, days + ":" + key);
+    } catch { /* In-memory only. */ }
   }
   function goByIndex(index: number) {
     if (index < 0 || index >= total) return;
@@ -413,7 +451,8 @@ export function ActivityReview() {
   function reset() {
     setOffset(0); setFocus(""); setCursor(""); setResume(""); setOrigin(""); setSkipped([]);
     setLocate(""); setTargetIndex(null); setTimeline(false); setCash(false); setCashOffset(0);
-    try { sessionStorage.removeItem(cursorName); } catch { /* Optional. */ }
+    setResumeVersion("");
+    try { sessionStorage.removeItem(historicalCursor); } catch { /* Optional. */ }
   }
   return <Card id="activity-review" className="span-12" kicker="已存成交" title="回看操作"
     action={<ActionGroup className={styles.period}>
@@ -444,19 +483,24 @@ export function ActivityReview() {
     {data && <div className={styles.root}>
       <p className={styles.periodNote}>{stamp(data.window_start)} 至 {stamp(data.window_end)} · 美东时间 · {data.account_count} 个可见账户</p>
       {through && <p>按所选美东日截止时的记录查看。返回最新后可修改原因。</p>}
+      {resume && (resumeVersion && version !== resumeVersion
+        ? <p role="status">原时段的记录已变更，已保留查看日期，请从当前列表重新选择。</p>
+        : version || actions.some(a => keyOf(a) === resume)
+          ? <Button onClick={() => go(resume)}>从上次位置继续</Button>
+          : <p role="status">原记录已不在当前时段，请重新选择。</p>)}
       {data.daily && <section className={styles.questions} aria-label="每日摘要">
         <h3>{data.daily.date} · 美东当日</h3>
         <p>已见 {data.daily.today.action_count} 次操作，前一天截至相同时刻有 {data.daily.yesterday.action_count} 次。{data.daily.unanswered} 次尚未记录原因，可按需回看。</p>
-        {data.daily.questions?.map(q => <div className={styles.prompt} key={q.review_key}><p>{symbol(q.scope)} · {q.question}</p>
-          <Button onClick={() => go(q.review_key, cursor)}>回看这次操作</Button></div>)}
-        {resume && (version || actions.some(a => keyOf(a) === resume)) && <Button onClick={() => go(resume)}>从上次位置继续</Button>}
+        {data.daily.questions?.map(q => <ActivityQuestion prompt={q} key={q.review_key + q.question}><p>{symbol(q.scope)} · {q.question}</p>
+          <Button onClick={() => go(q.review_key, cursor)}>回看这次操作</Button></ActivityQuestion>)}
+
         {skipped.length > 0 && <Button onClick={() => { go(skipped[0].id); setSkipped([]); }}>回看跳过的 {skipped.length} 条</Button>}
       </section>}
       {data.warning_codes.length > 0 && <div className={styles.caution} role="status">{data.warning_codes.map(code => <p key={code}>{limitations[code] ?? code}</p>)}</div>}
       {otherQuestions.length > 0 && <section className={styles.questions} aria-label="值得回看">
         <h3>值得回看</h3>
-        {otherQuestions.map(q => <p key={q.review_key || q.code + q.scope}><strong>{symbol(q.scope)}</strong> {q.question}
-          {q.review_key && <Button onClick={() => go(q.review_key!, cursor)}>定位操作</Button>}</p>)}
+        {otherQuestions.map(q => <ActivityQuestion prompt={q} key={(q.review_key || q.code + q.scope) + q.question}><p><strong>{symbol(q.scope)}</strong> {q.question}
+          {q.review_key && <Button onClick={() => go(q.review_key!, cursor)}>定位操作</Button>}</p></ActivityQuestion>)}
       </section>}
       <section className={styles.body} aria-label="逐项核对">
         <h3>操作记录</h3>

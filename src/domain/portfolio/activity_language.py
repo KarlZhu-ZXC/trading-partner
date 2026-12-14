@@ -3,15 +3,16 @@
 import re
 
 TERMS = {
-    "ADD": r"加仓|增持|补仓|买入|建仓|开仓",
-    "REDUCE": r"减仓|减持|清仓|卖出|出掉|止盈|止损",
+    "ADD": r"接回来|加仓|增持|补仓|买入|建仓|开仓",
+    "REDUCE": r"减了(?=一半|半仓)|减仓|减持|清仓|卖出|出掉|止盈|止损",
     "HEDGE": r"对冲|套保",
 }
 _ACTION = re.compile("|".join(f"(?P<{key}>{pattern})" for key, pattern in TERMS.items()))
 # Include full multiline quotations. An unmatched opener keeps the rest unattributed.
 _QUOTE = re.compile(
-    r'(^[ \t]*>[^\n]*|“[^”]*(?:”|\Z)|「[^」]*(?:」|\Z)|『[^』]*(?:』|\Z)|'
-    r'"[^"]*(?:"|\Z)|‘[^’]*(?:’|\Z)|＂[^＂]*(?:＂|\Z))', re.MULTILINE,
+    r"(^[ \t]*>[^\n]*|“[^”]*(?:”|\Z)|「[^」]*(?:」|\Z)|『[^』]*(?:』|\Z)|"
+    r'"[^"]*(?:"|\Z)|‘[^’]*(?:’|\Z)|＂[^＂]*(?:＂|\Z))',
+    re.MULTILINE,
 )
 _SENTENCE = re.compile(r"[^。；;！!？?\n]+[？?]?")
 _CLAUSE = re.compile(
@@ -20,7 +21,7 @@ _CLAUSE = re.compile(
     r"|(?<=后)(?=今天|昨天|我|准备|计划|考虑)"
 )
 _SPEAKER = re.compile(
-    r"转述|有人|(?<!其)他们?|她们?|朋友|别人|主力|机构|外资|基金经理|分析师|券商|研报|建议|原文|引用|"
+    r"转述|客户|群里.{0,8}说|有人|(?<!其)他们?|她们?|朋友|别人|主力|机构|外资|基金经理|分析师|券商|研报|建议|原文|引用|"
     r"公司公告|上市公司|大股东|控股股东|董监高|管理层|听说|据说|表示|声称|说[：:]|"
     r"(?<!我)说(?=已|今天|昨天|上周|昨晚|刚|准备|打算|计划)|[“”「」『』]"
 )
@@ -51,13 +52,11 @@ _DONE = re.compile(
     r"(?:才|又|再|先|已|经|部分|分批|逢低|主动){0,6}$"
 )
 _PAST = re.compile(
-    r"^(?:我|本人)?(?:实际|事实上)?(?:昨天|昨日|昨晚|上周|刚刚|已经|实际已|(?:今天|今日)(?:已|刚))"
+    r"^(?:我|本人)?(?:实际上|实际|事实上)?(?:我|本人)?(?:昨天|昨日|昨晚|上周|刚刚|已经|实际已|(?:今天|今日)(?:已|刚))"
 )
 _CORRECTION = r"^(?:后来|最终|最后|随后|结果|其实|实际上|但)?"
 _CANCELLED = re.compile(_CORRECTION + r"(?:取消|放弃|作罢|(?:没(?:有)?|未能?)执行)")
-_NO_FILL = re.compile(
-    _CORRECTION + r"(?:一股[也都])?(?:没(?:有)?|未能?)([买卖])(?:到|掉|成|了)?$"
-)
+_NO_FILL = re.compile(_CORRECTION + r"(?:一股[也都])?(?:没(?:有)?|未能?)([买卖])(?:到|掉|成|了)?$")
 _ORDER_UPDATE = re.compile(
     _CORRECTION + r"(?:挂单|委托|订单)?(?:尚|还|仍|并|最终)?"
     r"(?:没(?:有)?成交|未成交|撤单|已撤单|已撤销|待成交|被拒|拒单|撤掉.{0,8}(?:单|委托))"
@@ -73,6 +72,10 @@ _OTHER_SUBJECT = re.compile(r"^(?:老|小)[\u4e00-\u9fff]{1,2}(?=昨天|今天|�
 
 
 def _mode(clause: str, before: str, after: str, *, conditional: bool) -> str:
+    if re.search(r"才怪|的说法(?:是)?错的", after):
+        return "NEGATED"
+    if re.search(r"模拟盘|模拟交易|非实盘|不是实盘", clause):
+        return "OBSERVATION"
     if conditional:
         return "CONDITIONAL"
     if _QUESTION.search(clause):
@@ -108,6 +111,10 @@ def _followup(clause: str, term: str, mode: str) -> str:
     """Only an adjacent, verbless correction can qualify the preceding action."""
     if _QUESTION.search(clause):
         return mode
+    if re.fullmatch(
+        r"(?:但|其实)?(?:只|仅)?(?:是|是在|在)?(?:模拟盘|模拟交易|非实盘|不是实盘)", clause
+    ):
+        return "OBSERVATION"
     if mode in {"INTENT", "SELF_REPORTED", "UNCERTAIN"}:
         if _ORDER_UPDATE.search(clause) or _ZERO_FILL.search(clause):
             return "ORDER_ONLY"
@@ -129,7 +136,18 @@ def action_language(text: str) -> list[tuple[str, str]]:
         if index % 2:
             cues.extend((verb.lastgroup or "", "QUOTED") for verb in _ACTION.finditer(span))
             continue
+        previous_single = False
         for sentence in _SENTENCE.findall(span):
+            # A correction applies only to an unambiguous action in the previous sentence.
+            if previous_single and re.fullmatch(
+                r"\s*(?:更正|纠正|说错了)[：:,， ]*(?:刚才那笔|实际|其实)?"
+                r"(?:没(?:有)?成交|未成交|是模拟盘|不是实盘)\s*",
+                sentence,
+            ):
+                term, prior = cues[-1]
+                if prior in {"SELF_REPORTED", "INTENT", "UNCERTAIN"}:
+                    cues[-1] = term, "OBSERVATION" if "盘" in sentence else "ORDER_ONLY"
+            previous_single = len(_ACTION.findall(sentence)) == 1
             reported = conditional = adjacent = False
             for part in _CLAUSE.split(sentence):
                 clause = part.strip()
@@ -151,10 +169,16 @@ def action_language(text: str) -> list[tuple[str, str]]:
                 adjacent = True
                 # Bound work per verb even for a very long unpunctuated note.
                 for verb in _ACTION.finditer(clause):
-                    nearby = clause[max(0, verb.start() - 64):verb.end() + 32]
-                    mode = "REPORTED" if reported else _mode(
-                        nearby, clause[max(0, verb.start() - 64):verb.start()],
-                        clause[verb.end():verb.end() + 32], conditional=conditional,
+                    nearby = clause[max(0, verb.start() - 64) : verb.end() + 32]
+                    mode = (
+                        "REPORTED"
+                        if reported
+                        else _mode(
+                            nearby,
+                            clause[max(0, verb.start() - 64) : verb.start()],
+                            clause[verb.end() : verb.end() + 32],
+                            conditional=conditional,
+                        )
                     )
                     cues.append((verb.lastgroup or "", mode))
     return cues

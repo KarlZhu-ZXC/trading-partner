@@ -85,10 +85,14 @@ def _path_issues(
 def verified_behavior_cycles(
     ledger: AccountTransactionRepository, projection: TradeCycleOverrideProjection,
     rows: tuple[AccountTransaction, ...], *, as_of: datetime, instrument_filtered: bool,
-    coverage: AccountCoverage | None = None,
+    coverage: AccountCoverage | None = None, closed_since: datetime | None = None,
 ) -> tuple[TradeCycle, ...]:
     """Use the same receipt, order and membership gates as individual fill reviews in bulk."""
     cycles = projection.effective_projection.cycles
+    if closed_since is not None:
+        # Return only the requested cohort. Keep the entire underlying ledger
+        # for receipt and membership checks, including pre-window openings.
+        cycles = tuple(c for c in cycles if c.closed_at and c.closed_at >= closed_since)
     check = [
         c for c in cycles if c.status is TradeCycleStatus.CLOSED and c.net_realized_pnl is not None
     ]

@@ -751,6 +751,7 @@ test("Journal Console connects Decision, Timeline, Cycle preview, and Review", a
   await cycleSort.selectOption("LATEST_ASC");
   await expect(cycleList.getByRole("listitem").first()).toContainText("08/01");
   await cycleSort.selectOption("LATEST_DESC");
+  await page.getByRole("button", { name: "更多筛选" }).click();
   const statusFilter = page.getByRole("combobox", { name: "周期状态", exact: true });
   await statusFilter.fill("进行中");
   await page.getByRole("option", { name: /^进行中 持仓数量/ }).click();

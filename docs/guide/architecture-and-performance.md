@@ -171,6 +171,13 @@ On refresh failure retain the last verified page. Retry with its original cursor
 
 ### Archive scale and monitor history
 
+The history reader streams metadata in revision order and merges the top 20
+eligible events across both sources. Older revisions can have recent Journal
+entries. The cursor pins the complete membership and a precise timestamp and
+event ID. SQLite retains at most one set of 10,000 candidate metadata rows per
+connection, rechecking generation, visibility and Instrument scope. The local
+workspace search finishes the SQLite time bucket before exact timestamp ranking.
+
 Run `scripts/benchmark_archive_scale.py --output <result.json>` with the project
 Python and TMPDIR on external build staging. It exercises 500, 5,000 and 50,000
 synthetic revisions alongside 12 monitors with one saved run per revision. Rows
@@ -248,6 +255,19 @@ counts and timing boundaries with the result. Compare matching response digests.
 Report p50/p95 separately from allocations, peak RSS, idle RSS and browser time.
 An unavailable measurement stays unknown. Query and mutation counts provide
 portable regression checks. A single machine's latency is useful only in context.
+
+Use `scripts/benchmark_activity_scale.py --runs 5` to compare cold and repeated
+reads on the same fixture. The runner checks the digest before reporting medians.
+Use `scripts/evaluate_review_evidence.py` with anonymous JSON on standard input.
+Its `observations` array accepts task (`note`, `fill`, `followup`), `active_ms`,
+`waiting_ms`, `extra_pages`, `wrong_selection` and optional `recovered`.
+Missing samples stay unknown. The optional `transfers` array checks supplied
+pairs against explicit link IDs, separate receipts, timestamps, shared windows
+and historical FX. Balanced arithmetic alone cannot confirm the supplied
+evidence or authorize combined returns. The `gaps` array counts distinct
+synthetic samples by category and reports permission and correction replay
+readiness. It never enables a source. The exact input fields are defined in
+[the offline evaluator](../../scripts/evaluate_review_evidence.py).
 
 ## Workflow acceptance scope
 

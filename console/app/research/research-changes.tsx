@@ -44,6 +44,7 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
   const [data, setData] = useState<Changes | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [impactsOnly, setImpactsOnly] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
   const [request, setRequest] = useState({ offset: 0, nonce: 0, latest: false });
   const owner = useRef(subjectId);
@@ -98,6 +99,7 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
   }, [subjectId, request]);
 
   const current = data?.subject_id === subjectId ? data : null;
+  const relevant = current?.items.filter(item => item.reviewed_impacts?.some(impact => impact.baseline_match)) ?? [];
   const selected = current?.items.find((item) => item.change_id === selection);
   const incomplete = current && Object.values(current.coverage).some((status) => !["COMPLETE", "NOT_APPLICABLE"].includes(status));
   const reviewParams = new URLSearchParams({ subject_id: subjectId });
@@ -122,7 +124,14 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
         </section>
         <section aria-label="Changes" className={styles.list}>
           <h3>Recorded Changes · {current.total}</h3>
-          {current.items.length === 0 ? <Empty>{incomplete ? "No changes could be shown from the available sources." : "No recorded changes in this review window."}</Empty> : current.items.map((item) => <SelectableRow key={item.change_id} selected={selection === item.change_id} aria-pressed={selection === item.change_id} className={styles.row} onClick={() => { setSelection(item.change_id); updateLocation(baseline.current, item.change_id); }}><strong>{item.title}</strong><span>{item.kind} · {formatDate(item.occurred_at)}</span><small>{item.relation.replaceAll("_", " ")}</small></SelectableRow>)}
+          <Button size="sm" aria-pressed={impactsOnly} onClick={() => {
+            setImpactsOnly(!impactsOnly);
+            if (!impactsOnly && !relevant.some(item => item.change_id === selection)) {
+              setSelection(null); updateLocation(baseline.current, null);
+            }
+          }}>{impactsOnly ? "查看本页全部变化" : "仅看已核实关联原假设的变化 · " + relevant.length}</Button>
+          {impactsOnly && !relevant.length && <p role="status">本页没有已核实的关联，不代表没有新证据。</p>}
+          {current.items.length === 0 ? <Empty>{incomplete ? "No changes could be shown from the available sources." : "No recorded changes in this review window."}</Empty> : (impactsOnly ? relevant : current.items).map((item) => <SelectableRow key={item.change_id} selected={selection === item.change_id} aria-pressed={selection === item.change_id} className={styles.row} onClick={() => { setSelection(item.change_id); updateLocation(baseline.current, item.change_id); }}><strong>{item.title}</strong>{item.reviewed_impacts?.some(impact => impact.baseline_match) && <small>关联原假设 · {item.reviewed_impacts.filter(impact => impact.baseline_match).map(impact => impact.stance).join(" / ")}</small>}<span>{item.kind} · {formatDate(item.occurred_at)}</span><small>{item.relation.replaceAll("_", " ")}</small></SelectableRow>)}
           <ActionGroup className={styles.actions}><Button disabled={current.offset === 0} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: Math.max(0, current.offset - current.limit), nonce: request.nonce + 1, latest: false }); }}>Previous Changes</Button><span>{current.total === 0 ? "0" : `${current.offset + 1}–${current.offset + current.items.length}`} of {current.total}</span><Button disabled={!current.has_more} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: current.offset + current.limit, nonce: request.nonce + 1, latest: false }); }}>Next Changes</Button></ActionGroup>
         </section>
       </div>
