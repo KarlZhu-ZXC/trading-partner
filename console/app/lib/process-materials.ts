@@ -22,13 +22,13 @@ export function processMaterials(decision: ProcessDecision, replay: ProcessRow, 
     || historicalTime(replay.cutoff) !== cutoff || historicalTime(replay.recorded_at) !== recorded) return [];
   const materials: Material[] = [];
   if (window === "followup" || recorded === cutoff) {
-    materials.push({ id: "decision", label: "Decision reference and record times", lines: [
+    materials.push({ id: "decision", label: "决策参考与记录时间", lines: [
       `判断 ${decision.decision_id}，归属 ${decision.subject_id}；决策时间 ${decision.decided_at}，入库时间 ${decision.recorded_at}。`,
     ] });
     const original = historicalTradePlan(replay, { subjectId: decision.subject_id, decisionId: decision.decision_id });
     if (original.status === "COMPLETE" && idOk(original.plan.plan_id) && original.plan.plan_id === decision.trade_plan_id
       && original.plan.version === decision.trade_plan_version) {
-      materials.push({ id: "plan", label: "Original Plan version", lines: [`原计划 ${original.plan.plan_id} v${original.plan.version}（Decision 保存的版本引用）。`] });
+      materials.push({ id: "plan", label: "原计划版本", lines: [`原计划 ${original.plan.plan_id} v${original.plan.version}（决策保存时引用的版本）。`] });
     }
   }
   for (const row of Array.isArray(replay.sources) ? replay.sources : []) {
@@ -44,7 +44,7 @@ export function processMaterials(decision: ProcessDecision, replay: ProcessRow, 
     if (!Array.isArray(review.decision_ids) || !review.decision_ids.includes(decision.decision_id) || !idOk(review.run_id)
       || !idOk(review.review_id) || typeof version !== "number" || !Number.isSafeInteger(version) || version < 1
       || reviewed === null || generated === null || generated < recorded || reviewed < generated || reviewed > asOf) continue;
-    materials.push({ id: `review:${review.run_id}:${version}:${review.review_id}`, label: `Period review · ${review.review_id} · v${version}`,
+    materials.push({ id: `review:${review.run_id}:${version}:${review.review_id}`, label: `周期复核 · ${review.review_id} · v${version}`,
       review: { runId: review.run_id, reviewId: review.review_id, version }, lines: [
       `期间快照 ${review.run_id} 含该判断；人工复盘 ${review.review_id} v${version}，记录于 ${review.reviewed_at}，读取截止 ${readAt}。按所选版本核对，复盘适用于整个期间。`,
     ] });

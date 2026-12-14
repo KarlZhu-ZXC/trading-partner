@@ -33,8 +33,8 @@ type Snapshot = {
   pending_observation_reviews: number; can_maintain: boolean;
 };
 type ThinkingDraft = { statement: string; rationale: string; sourceRevisionId: string; sourceInstrumentId: string | null; expectedThesisId: string | null; expectedRevisionId: string | null };
-const DEFAULT_REASON = "Reviewed available changes; maintain the prior judgment with no action.";
-function readable(value: unknown) { return value == null ? "Unavailable" : typeof value === "string" ? value : JSON.stringify(value, null, 2); }
+const DEFAULT_REASON = "已复核可用变更，维持原有判断，无操作。";
+function readable(value: unknown) { return value == null ? "不可用" : typeof value === "string" ? value : JSON.stringify(value, null, 2); }
 
 export function QuickReview({ subjectId, enabled, onAdjustThesis, onAdjustPlan }: { subjectId: string; enabled: boolean; onAdjustThesis: (seed?: ThinkingDraft) => void; onAdjustPlan: () => void }) {
   const [pending, setPending] = useState<QuickPending | null>(null);
@@ -67,16 +67,16 @@ export function QuickReview({ subjectId, enabled, onAdjustThesis, onAdjustPlan }
     try {
       const response = await getJson(`/api/research/${encodeURIComponent(subjectId)}/quick-review`) as { data: Snapshot };
       if (sequence !== generation.current) return;
-      if (response.data?.subject_id !== subjectId || !response.data.review_token) throw new Error("Quick Review returned an incompatible subject.");
+      if (response.data?.subject_id !== subjectId || !response.data.review_token) throw new Error("快速复核返回了不兼容的研究标的。");
       setSnapshot(response.data); setThinkingDraft(null); setNow(Date.now()); setNotesChanged(false); setNotesUpdated(afterNoteRefresh);
-    } catch (cause) { if (sequence === generation.current) { setReadFailed(true); setError(cause instanceof Error ? cause.message : "Review unavailable"); } }
+    } catch (cause) { if (sequence === generation.current) { setReadFailed(true); setError(cause instanceof Error ? cause.message : "复核不可用"); } }
     finally { if (sequence === generation.current) setLoading(false); }
   }
   function persist(attempt: QuickPending | null) {
-    if (!storage.current || !saveQuickReviewDraft(storage.current, subjectId, { action, rationale, due }, attempt)) setStorageWarning("Browser storage is unavailable. Your draft and recovery key are kept only while this page stays open.");
+    if (!storage.current || !saveQuickReviewDraft(storage.current, subjectId, { action, rationale, due }, attempt)) setStorageWarning("浏览器存储不可用。您的草稿和恢复密钥仅在页面打开期间保留。");
   }
   function clearSaved() {
-    if (storage.current && !clearQuickReviewDraft(storage.current, subjectId)) setStorageWarning("Unable to clear browser recovery storage. A reload will check the saved receipt without resubmitting.");
+    if (storage.current && !clearQuickReviewDraft(storage.current, subjectId)) setStorageWarning("无法清除浏览器恢复存储。重新加载将检查已保存的回执，而不会重新提交。");
   }
   async function recover(attempt: QuickPending) {
     setRecovery("checking");
@@ -84,16 +84,16 @@ export function QuickReview({ subjectId, enabled, onAdjustThesis, onAdjustPlan }
       const response = await getJson(`/api/research/${encodeURIComponent(subjectId)}/quick-review/submissions/${encodeURIComponent(attempt.request.idempotency_key)}`) as { data: ReviewReceipt };
       if (response.data.status === "RECORDED" && response.data.decision_id) { setResult(response.data); setPending(null); setRecovery(null); clearSaved(); }
       else if (response.data.status === "NOT_FOUND") setRecovery("not_found");
-      else throw new Error("Saved submission status is unavailable.");
-    } catch (cause) { setRecovery("error"); setError(cause instanceof Error ? cause.message : "Recovery status unavailable"); }
+      else throw new Error("已保存的提交状态不可用。");
+    } catch (cause) { setRecovery("error"); setError(cause instanceof Error ? cause.message : "恢复状态不可用"); }
   }
   useEffect(() => {
-    try { storage.current = window.sessionStorage; } catch { setStorageWarning("Browser storage is unavailable. Recovery is limited to this page session."); }
+    try { storage.current = window.sessionStorage; } catch { setStorageWarning("浏览器存储不可用。恢复仅限于当前页面会话。"); }
     if (storage.current) {
       const saved = readQuickReviewDraft(storage.current, subjectId);
       if (saved.value) { setAction(saved.value.draft.action); setRationale(saved.value.draft.rationale); setDue(saved.value.draft.due); setRestored(true); setPending(saved.value.pending); if (saved.value.pending) void recover(saved.value.pending); }
-      else if (saved.status === "invalid") setStorageWarning("A saved draft was expired or invalid and was not restored.");
-      else if (saved.status === "unavailable") setStorageWarning("Browser storage is unavailable. Recovery is limited to this page session.");
+      else if (saved.status === "invalid") setStorageWarning("已保存的草稿已过期或无效，未被恢复。");
+      else if (saved.status === "unavailable") setStorageWarning("浏览器存储不可用。恢复仅限于当前页面会话。");
     }
     setStorageReady(true);
   }, [subjectId]);
@@ -121,9 +121,9 @@ export function QuickReview({ subjectId, enabled, onAdjustThesis, onAdjustPlan }
     setSending(true); setError(null); setPending(attempt); persist(attempt);
     try {
       const response = await postApi<{ data: ReviewReceipt }>(`/api/research/${encodeURIComponent(subjectId)}/quick-review`, attempt.request);
-      if (!response.data?.decision_id || response.data.status !== "RECORDED") throw new Error("The recorded outcome could not be verified. Check or retry this saved submission.");
+      if (!response.data?.decision_id || response.data.status !== "RECORDED") throw new Error("记录的结果无法验证。请检查或重新提交此保存的条目。");
       setResult(response.data); setPending(null); setRecovery(null); clearSaved();
-    } catch (cause) { setRecovery("unknown"); setError(cause instanceof Error ? cause.message : "Submission outcome unavailable. Check or retry this saved submission."); }
+    } catch (cause) { setRecovery("unknown"); setError(cause instanceof Error ? cause.message : "提交结果不可用。请检查或重试此已保存的提交。"); }
     finally { setSending(false); }
   }
   async function submit() {
@@ -133,62 +133,62 @@ export function QuickReview({ subjectId, enabled, onAdjustThesis, onAdjustPlan }
     if (intent.current?.signature !== signature) intent.current = { signature, key: crypto.randomUUID() };
     await sendAttempt({ request: { ...body, idempotency_key: intent.current.key }, expires_at: snapshot.expires_at });
   }
-  return <Card kicker="REVIEWED JUDGMENT" title={result ? "Review Receipt" : snapshot?.title ?? "Quick Review"}>
-    <p>Review your latest thinking and what changed. Maintain the prior judgment, adjust it, or schedule a follow-up.</p>
-    {!result && snapshot?.review_materials && <p>Materials prepared {formatDate(snapshot.review_materials.prepared_at)} · {snapshot.review_materials.reference_count} exact references. This list records the prepared context; it does not mark individual notes as read or adopted.</p>}
-    {!result && snapshot?.review_materials?.references_complete === false && <p>Material references are partial. Inspect individual sources or save a follow-up before continuing.</p>}
+  return <Card kicker="已复核判断" title={result ? "复核回执" : snapshot?.title ?? "快速复核"}>
+    <p>复核你最新的观点和变化点。保持原有判断，进行调整，或安排后续跟进。</p>
+    {!result && snapshot?.review_materials && <p>材料准备完成 {formatDate(snapshot.review_materials.prepared_at)} · {snapshot.review_materials.reference_count} 精确引用。该列表记录了准备的上下文，它不会标记单个笔记为已阅读或已采纳。</p>}
+    {!result && snapshot?.review_materials?.references_complete === false && <p>重要引用内容不完整。请检查单个来源或保存后续跟进后再继续。</p>}
     <ErrorNote>{error}</ErrorNote>
     {storageWarning && <p role="status">{storageWarning}</p>}
-    {restored && !result && <p>Your saved Quick Review draft was restored. Nothing has been submitted automatically.</p>}
-    {pending && !result && <div><p>{recovery === "checking" ? "Checking the saved submission…" : recovery === "not_found" ? "No receipt was found for your saved submission. You may explicitly retry the original request." : "A submission outcome is unresolved. Check its receipt or retry the exact original request before changing this review."}</p>
-      <p>Saved action: {pending.request.action === "maintain" ? "Maintain Prior Judgment" : "Follow-up"} · {pending.request.rationale}</p>
-      <Disclosure title="Saved Review Details"><p>Prior Decision {pending.request.baseline_decision_id ?? "none"} · {pending.request.review_due_at ? `Follow-up ${formatDate(pending.request.review_due_at)}` : "No follow-up date"}</p></Disclosure>
-      <Button disabled={sending || recovery === "checking"} onClick={() => { void recover(pending); }}>Check Submission</Button>
-      <Button disabled={sending || recovery === "checking" || recovery === "error" || now >= Date.parse(pending.expires_at)} onClick={() => { void sendAttempt(pending); }}>Retry Same Review</Button>
-      {now >= Date.parse(pending.expires_at) && <p>The original review expired. Check its receipt first; if none exists, explicitly refresh and review again.</p>}
-      {recovery === "not_found" && <Button disabled={sending} onClick={() => { setPending(null); setRecovery(null); intent.current = null; persist(null); void load(); }}>Abandon Attempt and Refresh</Button>}
+    {restored && !result && <p>你的保存的快速复核草稿已恢复。未自动提交任何内容。</p>}
+    {pending && !result && <div><p>{recovery === "checking" ? "正在检查已保存的提交…" : recovery === "not_found" ? "未找到您已保存提交的回执。您可以明确重试原始请求。" : "提交结果尚未确定。请先检查其回执或重试原始请求，再更改此复核。"}</p>
+      <p>已保存操作： {pending.request.action === "maintain" ? "维持原有判断" : "Follow-up"} · {pending.request.rationale}</p>
+      <Disclosure title="保存的复核详情"><p>先前决策 {pending.request.baseline_decision_id ?? "none"} · {pending.request.review_due_at ? `Follow-up ${formatDate(pending.request.review_due_at)}` : "无跟进日期"}</p></Disclosure>
+      <Button disabled={sending || recovery === "checking"} onClick={() => { void recover(pending); }}>检查提交</Button>
+      <Button disabled={sending || recovery === "checking" || recovery === "error" || now >= Date.parse(pending.expires_at)} onClick={() => { void sendAttempt(pending); }}>重试相同复核</Button>
+      {now >= Date.parse(pending.expires_at) && <p>原始复核已过期。请先检查其回执，若无回执，则明确刷新并重新复核。</p>}
+      {recovery === "not_found" && <Button disabled={sending} onClick={() => { setPending(null); setRecovery(null); intent.current = null; persist(null); void load(); }}>放弃尝试并刷新</Button>}
     </div>}
-    {loading && <p>Loading review context…</p>}
-    {!result && <Button disabled={loading || sending || Boolean(pending)} onClick={() => { void load(); }}>Refresh Review Context</Button>}
+    {loading && <p>加载复核上下文…</p>}
+    {!result && <Button disabled={loading || sending || Boolean(pending)} onClick={() => { void load(); }}>刷新复核上下文</Button>}
     {snapshot && !result && <>
-      <Disclosure title="Prior Reviewed Judgment" defaultOpen><p>{snapshot.baseline ? snapshot.baseline.title : "No prior reviewed judgment; record a follow-up or adjust the research first."}</p>{snapshot.baseline && <><p>{snapshot.baseline.rationale}</p><p>Reviewed {formatDate(snapshot.baseline.recorded_at)}</p>{snapshot.baseline.theses.map((thesis) => <div key={thesis.revision_id}><p>{thesis.statement}</p>{thesis.assumptions?.length ? <pre>{readable(thesis.assumptions)}</pre> : null}{thesis.invalidations?.length ? <pre>{readable(thesis.invalidations)}</pre> : null}</div>)}<p>{snapshot.baseline.plan ? `Reviewed Trade Plan · version ${snapshot.baseline.plan.version}` : "No Plan pinned to this review."}</p></>}</Disclosure>
-      <Disclosure title="Latest Thinking" defaultOpen><p>From your latest synced Moomoo notes. Refresh notes when you want to fetch newer thinking.</p>
-      {(snapshot.latest_thinking ?? []).length === 0 && <p>No matching synced thinking is available.</p>}
-      {(snapshot.latest_thinking ?? []).map((thinking) => <div key={thinking.note_revision_id}><h3>{thinking.title}</h3><p>Thinking date: {thinking.thinking_date ? `${thinking.thinking_date}${thinking.thinking_date_basis === "INFERRED_YEAR" ? " (year inferred)" : thinking.thinking_date_basis === "UNKNOWN" ? " (date uncertain)" : ""}` : "Unknown"} · Synced {formatDate(thinking.observed_at)}</p><p>Source {formatDate(thinking.source_timestamp)} · {thinking.status === "EXTRACTED" ? "Thinking extracted" : thinking.status === "PENDING" ? "Interpretation pending" : thinking.status === "SUMMARY_ONLY" ? "Summary available" : "Interpretation unavailable"}</p><p>{thinking.user_summary || thinking.user_excerpt || "No attributed thinking is available for this note yet."}</p><Disclosure title="Changes from Previous Thinking">{thinking.comparison_basis === "PREVIOUS_SYNCED_USER_SECTION" ? <><p>Compared with the previous synced USER section.</p><p>Added</p><pre>{(thinking.added_lines ?? []).join("\n") || "No added lines"}</pre><p>Removed</p><pre>{(thinking.removed_lines ?? []).join("\n") || "No removed lines"}</pre>{thinking.comparison_truncated && <p>This comparison is shortened; review the original sources for completeness.</p>}<small>Previous revision {thinking.previous_revision_id}</small></> : <p>{thinking.comparison_basis === "NO_PREVIOUS_REVISION" ? "No previous synced revision is available." : "The previous USER section is unavailable or not comparable."}</p>}</Disclosure>{thinking.user_summary && thinking.user_excerpt && <Disclosure title="Original Excerpt"><blockquote>{thinking.user_excerpt}</blockquote></Disclosure>}{thinking.other_viewpoints.length > 0 && <Disclosure title="Quoted Others">{thinking.other_viewpoints.map((other, index) => <p key={index}>{other.speaker}: {other.summary}</p>)}</Disclosure>}{thinking.warnings.length > 0 && <p>Some source details need attention; inspect Source Details below.</p>}{(thinking.user_summary || thinking.user_excerpt) && <Button disabled={sending || Boolean(pending)} onClick={() => setThinkingDraft({ before: snapshot.draft_baseline?.statement ?? "No current PRIMARY Thesis.", expectedThesisId: snapshot.draft_baseline?.thesis_id ?? null, expectedRevisionId: snapshot.draft_baseline?.revision_id ?? null, statement: thinking.user_summary || thinking.user_excerpt, rationale: `Moomoo USER thinking for review. Instrument ${snapshot.instrument_id}; note ${thinking.note_id}; revision ${thinking.note_revision_id}; v${thinking.version}; source ${thinking.source_timestamp ?? "unknown"}; observed ${thinking.observed_at}; status ${thinking.status}.`, sourceRevisionId: thinking.note_revision_id, sourceInstrumentId: snapshot.instrument_id })}>Review Thinking in Thesis</Button>}</div>)}
-      {thinkingDraft && <Card kicker="EDITABLE PROPOSAL" title="Review Thesis Changes"><p>Current PRIMARY Statement</p><blockquote>{thinkingDraft.before}</blockquote><label><FieldLabel required>Proposed Statement</FieldLabel><Textarea required maxLength={8000} value={thinkingDraft.statement} onChange={(event) => setThinkingDraft({ ...thinkingDraft, statement: event.target.value })} /></label><p>Your edited statement will open the formal Thesis editor for review; nothing is confirmed here.</p><Button disabled={!thinkingDraft.statement.trim() || sending || Boolean(pending)} onClick={() => onAdjustThesis(thinkingDraft)}>Use Edited Draft</Button><Button onClick={() => setThinkingDraft(null)}>Discard Proposed Draft</Button></Card>}
-      <Button disabled={refreshingNotes || sending || Boolean(pending)} onClick={async () => { setRefreshingNotes(true); try { await startObservationRefresh(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Note refresh failed"); } finally { setRefreshingNotes(false); } }}>Refresh Notes</Button>
-      {notesUpdated && <p>Notes updated; your draft was kept. Review the refreshed context before confirming.</p>}
-      {notesChanged && <p>Note refresh completed. Use Refresh Review Context to inspect the new exact revisions; your current review remains pinned.</p>}
+      <Disclosure title="此前的复核判断" defaultOpen><p>{snapshot.baseline ? snapshot.baseline.title : "无先前已复核的判断，先记录跟进或调整研究。"}</p>{snapshot.baseline && <><p>{snapshot.baseline.rationale}</p><p>已复核 {formatDate(snapshot.baseline.recorded_at)}</p>{snapshot.baseline.theses.map((thesis) => <div key={thesis.revision_id}><p>{thesis.statement}</p>{thesis.assumptions?.length ? <pre>{readable(thesis.assumptions)}</pre> : null}{thesis.invalidations?.length ? <pre>{readable(thesis.invalidations)}</pre> : null}</div>)}<p>{snapshot.baseline.plan ? `已复核交易计划 · 版本 ${snapshot.baseline.plan.version}` : "本复核未关联任何交易计划。"}</p></>}</Disclosure>
+      <Disclosure title="最新思考" defaultOpen><p>来自你最新同步的 Moomoo 笔记。需要时刷新笔记以获取最新思考。</p>
+      {(snapshot.latest_thinking ?? []).length === 0 && <p>暂无匹配的同步思考。</p>}
+      {(snapshot.latest_thinking ?? []).map((thinking) => <div key={thinking.note_revision_id}><h3>{thinking.title}</h3><p>思考日期： {thinking.thinking_date ? `${thinking.thinking_date}${thinking.thinking_date_basis === "INFERRED_YEAR" ? " （年份推断）" : thinking.thinking_date_basis === "UNKNOWN" ? " （日期不确定）" : ""}` : "未知"} · 同步 {formatDate(thinking.observed_at)}</p><p>来源 {formatDate(thinking.source_timestamp)} · {thinking.status === "EXTRACTED" ? "思维提取" : thinking.status === "PENDING" ? "解读中" : thinking.status === "SUMMARY_ONLY" ? "摘要可用" : "解读不可用"}</p><p>{thinking.user_summary || thinking.user_excerpt || "此笔记中目前尚无归因的思考内容。"}</p><Disclosure title="与先前思考的变更">{thinking.comparison_basis === "PREVIOUS_SYNCED_USER_SECTION" ? <><p>与上次同步的本人观点对比。</p><p>已添加</p><pre>{(thinking.added_lines ?? []).join("\n") || "无新增条目"}</pre><p>已移除</p><pre>{(thinking.removed_lines ?? []).join("\n") || "无删除行"}</pre>{thinking.comparison_truncated && <p>此比较已缩短，请查阅原始资料以获取完整信息。</p>}<small>前次修订 {thinking.previous_revision_id}</small></> : <p>{thinking.comparison_basis === "NO_PREVIOUS_REVISION" ? "暂无之前的同步修订版本。" : "上次同步的本人观点不可用或口径不同。"}</p>}</Disclosure>{thinking.user_summary && thinking.user_excerpt && <Disclosure title="原始摘录"><blockquote>{thinking.user_excerpt}</blockquote></Disclosure>}{thinking.other_viewpoints.length > 0 && <Disclosure title="引用他人">{thinking.other_viewpoints.map((other, index) => <p key={index}>{other.speaker}: {other.summary}</p>)}</Disclosure>}{thinking.warnings.length > 0 && <p>部分源信息需要关注，请查看下方的源详情。</p>}{(thinking.user_summary || thinking.user_excerpt) && <Button disabled={sending || Boolean(pending)} onClick={() => setThinkingDraft({ before: snapshot.draft_baseline?.statement ?? "无当前主要投资判断。", expectedThesisId: snapshot.draft_baseline?.thesis_id ?? null, expectedRevisionId: snapshot.draft_baseline?.revision_id ?? null, statement: thinking.user_summary || thinking.user_excerpt, rationale: `Moomoo 用户正在思考复核。标的 ${snapshot.instrument_id}，笔记 ${thinking.note_id}，版本 ${thinking.note_revision_id}; v${thinking.version}，来源 ${thinking.source_timestamp ?? "unknown"}，观察时间 ${thinking.observed_at}，状态 ${thinking.status}.`, sourceRevisionId: thinking.note_revision_id, sourceInstrumentId: snapshot.instrument_id })}>复核投资判断中的思考</Button>}</div>)}
+      {thinkingDraft && <Card kicker="可编辑提案" title="复核投资判断变更"><p>当前主要陈述</p><blockquote>{thinkingDraft.before}</blockquote><label><FieldLabel required>拟议声明</FieldLabel><Textarea required maxLength={8000} value={thinkingDraft.statement} onChange={(event) => setThinkingDraft({ ...thinkingDraft, statement: event.target.value })} /></label><p>你的编辑声明将打开正式的投资判断编辑器进行复核，此处没有任何确认。</p><Button disabled={!thinkingDraft.statement.trim() || sending || Boolean(pending)} onClick={() => onAdjustThesis(thinkingDraft)}>使用修订草稿</Button><Button onClick={() => setThinkingDraft(null)}>放弃草稿提案</Button></Card>}
+      <Button disabled={refreshingNotes || sending || Boolean(pending)} onClick={async () => { setRefreshingNotes(true); try { await startObservationRefresh(); } catch (cause) { setError(cause instanceof Error ? cause.message : "笔记刷新失败"); } finally { setRefreshingNotes(false); } }}>刷新笔记</Button>
+      {notesUpdated && <p>笔记已更新，草稿已保存。确认前请先查看刷新后的上下文。</p>}
+      {notesChanged && <p>注意刷新已完成。使用“刷新复核上下文”来检查新的精确修订内容，你的当前复核仍保持固定。</p>}
       {enabled && <ObservationRefreshStatus />}
       </Disclosure>
-      {(snapshot.warnings.length > 0 || Object.values(snapshot.coverage).some((value) => ["UNAVAILABLE", "PARTIAL", "FAILED", "INCOMPLETE"].includes(value))) && <p>Some evidence is missing or unavailable. Review the changes with that gap in mind, or schedule a follow-up.</p>}
-      {snapshot.pending_observation_reviews > 0 && <p>{snapshot.pending_observation_reviews} notes still need their own review. This decision will not adopt them. <LinkButton href="/decision-workbench#notes">Review Notes</LinkButton></p>}
-      <Disclosure title="Source Details"><pre>{readable({ coverage: snapshot.coverage, warnings: snapshot.warnings, materials: snapshot.review_materials, baseline: snapshot.baseline, notes: (snapshot.latest_thinking ?? []).map(({ user_excerpt: _userExcerpt, user_summary: _userSummary, other_viewpoints: _otherViewpoints, ...source }) => source), positions: snapshot.positions })}</pre></Disclosure>
-      <Disclosure title={`Changes to Review · ${snapshot.changes.length}`} defaultOpen>{snapshot.changes.length === 0 ? <p>No changes returned within the disclosed coverage.</p> : snapshot.changes.map((change) => <Disclosure key={change.change_id} title={change.title}><p>{formatDate(change.occurred_at)} · {change.source_names?.join(", ")}</p><p>{change.relation_detail}</p><p>Previous Value</p><pre>{readable(change.old_value)}</pre><p>New Value</p><pre>{readable(change.new_value)}</pre></Disclosure>)}</Disclosure>
-      <Disclosure title="Durable Positions">{snapshot.positions.length === 0 ? <p>No positions returned; this does not assert complete broker coverage.</p> : snapshot.positions.map((position) => <p key={`${position.snapshot_id}:${position.account_ref}`}>{position.account_ref}: {position.quantity} · {position.currency} · {formatDate(position.as_of)}</p>)}</Disclosure>
-      <ActionGroup className="page-actions"><Button disabled={sending || Boolean(pending)} onClick={() => onAdjustThesis()}>Adjust Thesis</Button><Button disabled={sending || Boolean(pending)} onClick={onAdjustPlan}>Adjust Plan</Button>{snapshot.instrument_id && <LinkButton href={`/charts?instrument_id=${encodeURIComponent(snapshot.instrument_id)}&subject_id=${encodeURIComponent(subjectId)}`}>Inspect Chart</LinkButton>}<LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=valuation`}>Inspect Valuation</LinkButton><LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=calibration`}>Inspect Calibration</LinkButton></ActionGroup>
+      {(snapshot.warnings.length > 0 || Object.values(snapshot.coverage).some((value) => ["UNAVAILABLE", "PARTIAL", "FAILED", "INCOMPLETE"].includes(value))) && <p>部分证据缺失或不可用。在考虑该空白处的情况下复核变更，或安排后续跟进。</p>}
+      {snapshot.pending_observation_reviews > 0 && <p>{snapshot.pending_observation_reviews} 笔记仍需单独复核。该决策将不采纳它们。 <LinkButton href="/decision-workbench#notes">复核笔记</LinkButton></p>}
+      <Disclosure title="来源详情"><pre>{readable({ coverage: snapshot.coverage, warnings: snapshot.warnings, materials: snapshot.review_materials, baseline: snapshot.baseline, notes: (snapshot.latest_thinking ?? []).map(({ user_excerpt: _userExcerpt, user_summary: _userSummary, other_viewpoints: _otherViewpoints, ...source }) => source), positions: snapshot.positions })}</pre></Disclosure>
+      <Disclosure title={`复核部分修改 · ${snapshot.changes.length}`} defaultOpen>{snapshot.changes.length === 0 ? <p>在披露的覆盖范围内未返回任何变更。</p> : snapshot.changes.map((change) => <Disclosure key={change.change_id} title={change.title}><p>{formatDate(change.occurred_at)} · {change.source_names?.join(", ")}</p><p>{change.relation_detail}</p><p>前值</p><pre>{readable(change.old_value)}</pre><p>新值</p><pre>{readable(change.new_value)}</pre></Disclosure>)}</Disclosure>
+      <Disclosure title="稳健持仓">{snapshot.positions.length === 0 ? <p>未返回持仓，这并不表示券商覆盖完整。</p> : snapshot.positions.map((position) => <p key={`${position.snapshot_id}:${position.account_ref}`}>{position.account_ref}: {position.quantity} · {position.currency} · {formatDate(position.as_of)}</p>)}</Disclosure>
+      <ActionGroup className="page-actions"><Button disabled={sending || Boolean(pending)} onClick={() => onAdjustThesis()}>调整投资判断</Button><Button disabled={sending || Boolean(pending)} onClick={onAdjustPlan}>调整计划</Button>{snapshot.instrument_id && <LinkButton href={`/charts?instrument_id=${encodeURIComponent(snapshot.instrument_id)}&subject_id=${encodeURIComponent(subjectId)}`}>查看图表</LinkButton>}<LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=valuation`}>查看估值</LinkButton><LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=calibration`}>检查校准</LinkButton></ActionGroup>
     </>}
     {result ? <div aria-live="polite">
-      <p>Recorded {result.action === "maintain" ? "NO_ACTION" : "Follow-up"}{result.review_due_at ? ` · Due ${formatDate(result.review_due_at)}` : ""}</p>
-      <p>Your Decision was saved. Individual Observation reviews keep their own status.</p>
-      {result.completion?.remaining_observation_reviews_at_review != null && <p>{result.completion.materials?.coverage.OBSERVATION_REVIEWS === "PARTIAL" ? "At least " : ""}{result.completion.remaining_observation_reviews_at_review} notes remained pending at the time of this review. Open Notes to inspect their current status.</p>}
-      {result.completion?.materials_status === "AVAILABLE" && result.completion.remaining_observation_reviews_at_review == null && <p>The pending-note count was unavailable when the context was prepared. Open Notes to check current source coverage.</p>}
-      {result.completion?.materials_status !== "AVAILABLE" && <p>The Decision is recorded; its material-reference receipt is unavailable. Checking the receipt does not submit another Decision.</p>}
+      <p>已记录 {result.action === "maintain" ? "不行动" : "后续跟进"}{result.review_due_at ? ` · 到期 ${formatDate(result.review_due_at)}` : ""}</p>
+      <p>您的决策已保存。个别观察的复核保持独立状态。</p>
+      {result.completion?.remaining_observation_reviews_at_review != null && <p>{result.completion.materials?.coverage.OBSERVATION_REVIEWS === "PARTIAL" ? "至少 " : ""}{result.completion.remaining_observation_reviews_at_review} 此时笔记仍处于待处理状态。打开笔记以查看其当前状态。</p>}
+      {result.completion?.materials_status === "AVAILABLE" && result.completion.remaining_observation_reviews_at_review == null && <p>在上下文准备时，待笔记数量不可用。请打开笔记以检查当前来源覆盖情况。</p>}
+      {result.completion?.materials_status !== "AVAILABLE" && <p>决策已记录，其关键参考回执不可用。核对回执不会提交新的决策。</p>}
       {result.completion?.materials && <>
-        <p>Prepared {formatDate(result.completion.materials.prepared_at)} · {result.completion.materials.reference_count} material references · {result.completion.materials.references_complete ? "Reference listing complete" : "Reference listing partial"}</p>
-        {Object.values(result.completion.materials.coverage).some((value) => ["PARTIAL", "UNAVAILABLE", "FAILED", "INCOMPLETE"].includes(value)) && <p>This Decision retains disclosed evidence gaps; it does not certify complete source coverage.</p>}
+        <p>已准备 {formatDate(result.completion.materials.prepared_at)} · {result.completion.materials.reference_count} 材料引用 · {result.completion.materials.references_complete ? "参考清单已完整" : "参考清单部分列出"}</p>
+        {Object.values(result.completion.materials.coverage).some((value) => ["PARTIAL", "UNAVAILABLE", "FAILED", "INCOMPLETE"].includes(value)) && <p>该决策仍保留已披露的证据缺口，并不证明来源覆盖完整。</p>}
       </>}
-      {result.action === "defer" && <LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=thesis#research-section-questions`} onClick={(event) => navigateQuestionResearch(event, `/research?subject_id=${encodeURIComponent(subjectId)}&section=thesis#research-section-questions`)}>Continue with Research Questions</LinkButton>}
-      <Disclosure title="Decision Receipt"><p>{result.decision_id}</p>{result.completion?.materials && <pre>{readable(result.completion.materials)}</pre>}</Disclosure>
-      <ActionGroup className="page-actions"><LinkButton href={`/decision-workbench?subject_id=${encodeURIComponent(subjectId)}#notes`}>Open Remaining Notes</LinkButton><LinkButton href="/">Return to Today Review</LinkButton><Button onClick={() => { setResult(null); intent.current = null; setAction("maintain"); setRationale(DEFAULT_REASON); setDue(""); void load(); }}>Review Next</Button></ActionGroup>
+      {result.action === "defer" && <LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=thesis#research-section-questions`} onClick={(event) => navigateQuestionResearch(event, `/research?subject_id=${encodeURIComponent(subjectId)}&section=thesis#research-section-questions`)}>继续进行研究问题</LinkButton>}
+      <Disclosure title="决策回执"><p>{result.decision_id}</p>{result.completion?.materials && <pre>{readable(result.completion.materials)}</pre>}</Disclosure>
+      <ActionGroup className="page-actions"><LinkButton href={`/decision-workbench?subject_id=${encodeURIComponent(subjectId)}#notes`}>打开剩余笔记</LinkButton><LinkButton href="/">返回今日复核</LinkButton><Button onClick={() => { setResult(null); intent.current = null; setAction("maintain"); setRationale(DEFAULT_REASON); setDue(""); void load(); }}>查看下个阶段</Button></ActionGroup>
     </div> : <>
-      {snapshot && !snapshot.can_maintain && <p>{!snapshot.baseline ? "No prior reviewed judgment is available to maintain. Adjust the research or schedule a follow-up." : "This review has more changes than can be confirmed together. Inspect the changes and adjust the research or schedule a follow-up."}</p>}
-      {snapshot && expired && <p>Review context expired. Refresh to review the current evidence before submitting.</p>}
-      <label><FieldLabel required>Review Action</FieldLabel><Select required disabled={sending || Boolean(pending)} value={action} onChange={(event) => { const next = event.target.value as "maintain" | "defer"; setAction(next); if (next === "defer" && rationale === DEFAULT_REASON) setRationale(""); }}><option value="maintain">Maintain Prior Judgment</option><option value="defer">Defer for Missing Evidence</option></Select></label>
-      <label><FieldLabel required>{action === "defer" ? "Evidence Gap / Follow-up Reason" : "Review Rationale"}</FieldLabel><Textarea required maxLength={8000} disabled={sending || Boolean(pending)} value={rationale} onChange={(event) => setRationale(event.target.value)} /></label>
-      {action === "defer" && <label><FieldLabel required>Follow-up Date (Local Time)</FieldLabel><Input required type="datetime-local" disabled={sending || Boolean(pending)} value={due} onChange={(event) => setDue(event.target.value)} /></label>}
-      <p>{action === "maintain" ? "Confirm to maintain your prior judgment and record no action." : "Save your evidence gap and the date you will review it again."}</p>
-      <FormActions><Button variant="primary" disabled={Boolean(pending) || readFailed || loading || sending || expired || invalid || (!snapshot)} onClick={() => { void submit(); }}>{sending ? "Saving…" : action === "maintain" ? "Confirm No Action" : "Save Follow-up"}</Button></FormActions>
+      {snapshot && !snapshot.can_maintain && <p>{!snapshot.baseline ? "目前无先前已复核的投资判断可供维持。请调整研究内容或安排后续跟进。" : "此复核中的变更超出可确认范围。请检查变更并调整研究或安排后续跟进。"}</p>}
+      {snapshot && expired && <p>复核上下文已过期。请刷新以查看当前证据后再进行复核。</p>}
+      <label><FieldLabel required>复核操作</FieldLabel><Select required disabled={sending || Boolean(pending)} value={action} onChange={(event) => { const next = event.target.value as "maintain" | "defer"; setAction(next); if (next === "defer" && rationale === DEFAULT_REASON) setRationale(""); }}><option value="maintain">维持原有判断</option><option value="defer">因证据缺失而延期</option></Select></label>
+      <label><FieldLabel required>{action === "defer" ? "证据缺口/跟进原因" : "复核理由"}</FieldLabel><Textarea required maxLength={8000} disabled={sending || Boolean(pending)} value={rationale} onChange={(event) => setRationale(event.target.value)} /></label>
+      {action === "defer" && <label><FieldLabel required>跟进日期（本地时间）</FieldLabel><Input required type="datetime-local" disabled={sending || Boolean(pending)} value={due} onChange={(event) => setDue(event.target.value)} /></label>}
+      <p>{action === "maintain" ? "确认维持原有判断并记录不行动。" : "保存证据缺口以及下次复核的日期。"}</p>
+      <FormActions><Button variant="primary" disabled={Boolean(pending) || readFailed || loading || sending || expired || invalid || (!snapshot)} onClick={() => { void submit(); }}>{sending ? "保存中…" : action === "maintain" ? "确认不行动" : "保存跟进"}</Button></FormActions>
     </>}
   </Card>;
 }

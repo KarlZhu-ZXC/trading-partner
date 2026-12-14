@@ -28,7 +28,7 @@ function stringList(value: unknown): string[] {
 }
 
 function formatRunTime(value: unknown): string {
-  if (!value || typeof value !== "string") return "Time not recorded";
+  if (!value || typeof value !== "string") return "时间未记录";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat("en-US", {
@@ -41,7 +41,7 @@ function formatRunTime(value: unknown): string {
 }
 
 function instrumentSymbol(instrumentId: unknown): string {
-  if (typeof instrumentId !== "string" || !instrumentId) return "Unknown target";
+  if (typeof instrumentId !== "string" || !instrumentId) return "未知目标";
   return instrumentId.split(":").at(-1) ?? instrumentId;
 }
 
@@ -51,7 +51,7 @@ function monitorInfo(item: Dict): { id: string; name: string; status: string; sy
   if (!id) return null;
   return {
     id,
-    name: stringValue(monitor.name) ?? "Untitled Monitor",
+    name: stringValue(monitor.name) ?? "未命名监控",
     status: String(monitor.status ?? "UNKNOWN").toUpperCase(),
     symbol: instrumentSymbol(monitor.primary_instrument_id),
   };
@@ -60,15 +60,15 @@ function monitorInfo(item: Dict): { id: string; name: string; status: string; sy
 function runReason(run: Dict): string {
   const codes = [...stringList(run.error_codes), ...stringList(run.warning_codes)];
   if (codes.includes("OIL_WEEKEND_REFERENCE_UNAVAILABLE")) {
-    return "The weekend reference was unavailable for this run; the next scheduled run will evaluate again and this does not mean data is currently unavailable";
+    return "本次运行中周末参考数据不可用，下次计划运行将重新评估，这并不表示数据目前不可用";
   }
-  if (codes.includes("MARKET_CLOSED")) return "The market is closed; the scheduler will resume at the next observation window";
-  if (codes.includes("NO_ACTIVE_MONITORS")) return "The target Monitor is paused or archived";
-  if (codes.includes("PROVIDER_ADMISSION_TIMEOUT")) return "The Provider request timed out in the local queue and will retry on the next schedule";
-  if (codes.includes("PROVIDER_RATE_LIMIT_ERROR")) return "The upstream Provider rate-limited the request and the next schedule will retry";
-  if (codes.includes("DATA_CONTRACT_ERROR")) return "The upstream data format did not match the contract; inspect the Provider route";
-  if (codes.length > 0) return `Reason codes: ${codes.slice(0, 2).join(" / ")}`;
-  return "The run did not complete and no explicit reason was recorded";
+  if (codes.includes("MARKET_CLOSED")) return "市场已关闭，调度器将在下一个观测窗口重新启动";
+  if (codes.includes("NO_ACTIVE_MONITORS")) return "目标监控已暂停或归档";
+  if (codes.includes("PROVIDER_ADMISSION_TIMEOUT")) return "服务商请求在本地队列中超时，将按下次计划重试";
+  if (codes.includes("PROVIDER_RATE_LIMIT_ERROR")) return "上游服务商限制了请求速率，下次调度将重试";
+  if (codes.includes("DATA_CONTRACT_ERROR")) return "上游数据格式与合约不匹配，请检查服务商路由";
+  if (codes.length > 0) return `原因码： ${codes.slice(0, 2).join(" / ")}`;
+  return "运行未完成，且未记录明确原因";
 }
 
 function isAutomaticRun(run: Dict): boolean {
@@ -101,14 +101,14 @@ function qualityIssueHref(issue: Dict): string {
 
 function recommendedActionLabel(value: unknown): string | null {
   return ({
-    EVALUATE_MONITOR: "run the current Monitor version",
-    INSPECT_MONITOR_RUN: "inspect the latest Monitor observations and typed errors",
-    SYNC_ACCOUNT_TRANSACTIONS: "explicitly sync account transactions",
-    SYNC_ACCOUNTS: "explicitly refresh the durable account snapshot",
-    INSPECT_ACCOUNT_LIMITATIONS: "review the broker coverage limitations",
-    INSPECT_PROVIDER_ROUTE: "inspect the latest secret-safe Provider route receipt",
-    REVIEW_RESEARCH_STATE: "review the Research Subject lifecycle",
-    CHECK_LOCAL_STORAGE: "check local database and backup health",
+    EVALUATE_MONITOR: "运行当前监控版本",
+    INSPECT_MONITOR_RUN: "检查最新的监控观察结果和类型错误",
+    SYNC_ACCOUNT_TRANSACTIONS: "明确同步账户交易",
+    SYNC_ACCOUNTS: "刷新并保存账户快照",
+    INSPECT_ACCOUNT_LIMITATIONS: "复核券商人的覆盖限制",
+    INSPECT_PROVIDER_ROUTE: "检查最新安全密钥服务商路由的回执",
+    REVIEW_RESEARCH_STATE: "复核研究标的的全生命周期",
+    CHECK_LOCAL_STORAGE: "检查本地数据库及备份健康状况",
   } as Record<string, string>)[String(value ?? "")] ?? null;
 }
 
@@ -137,13 +137,13 @@ function qualityNotice(
       (value) => value && typeof value === "object" && String((value as Dict).state) === "NOT_EVALUATED",
     ).length;
     const reason = stringList(quality.warning_codes).includes("OIL_WEEKEND_REFERENCE_UNAVAILABLE")
-      ? "The weekend reference was unavailable only for this run; the next scheduled run will evaluate again"
-      : "The latest run contains unevaluated rules; inspect fact freshness and Provider receipts";
+      ? "周末参考仅在本次运行中不可用，下一次计划运行将重新评估"
+      : "最新运行包含未评估的规则，请检查事实时效性及服务商回执";
     return {
       key: `quality-${code}-${subject}`,
       severity: "WAITING",
       title: `${monitor.symbol} · ${monitor.name}`,
-      detail: `${observedAt} run · ${count || "some"} rules not evaluated · ${reason}`,
+      detail: `${observedAt} 次运行 · ${count || "some"} 规则未评估 · ${reason}`,
       href,
     };
   }
@@ -153,7 +153,7 @@ function qualityNotice(
       key: `quality-${code}-${subject}`,
       severity: "ATTENTION",
       title: `${monitor.symbol} · ${monitor.name}`,
-      detail: `Current v${String(((monitorItem?.monitor ?? {}) as Dict).version ?? "—")} has not run; execute a Monitor Run`,
+      detail: `当前版本${String(((monitorItem?.monitor ?? {}) as Dict).version ?? "—")} 尚未运行，执行一次监控运行`,
       href,
     };
   }
@@ -162,8 +162,8 @@ function qualityNotice(
     return {
       key: `quality-${code}-${subject}`,
       severity: "LIMITATION",
-      title: `${provider} account snapshot has data limitations`,
-      detail: `${observedAt} snapshot · valuation is available; see account data-quality details for limitations`,
+      title: `${provider} 账户快照存在数据限制`,
+      detail: `${observedAt} 快照 · 估值信息可用，详情请参见账户数据质量说明中的限制`,
       href,
     };
   }
@@ -172,8 +172,8 @@ function qualityNotice(
     return {
       key: `quality-${code}-${subject}`,
       severity: "LIMITATION",
-      title: `${provider} position prices lack broker-native timestamps`,
-      detail: `${observedAt} snapshot · this is an API coverage disclosure and requires no user action`,
+      title: `${provider} 持仓价格缺少券商原生时间戳`,
+      detail: `${observedAt} 快照 · 这是 API 覆盖范围披露，无需用户操作`,
       href,
     };
   }
@@ -182,13 +182,13 @@ function qualityNotice(
     const receipt = activityByRef.get(subject) ?? {};
     const gaps = stringList(receipt.gap_codes);
     const gapText = gaps.includes("ACCOUNT_SNAPSHOTS_UNAVAILABLE")
-      ? "No account snapshot is available for reconciliation in the selected window"
-      : "Some activity categories or fees are not fully available";
+      ? "所选时间窗口内无账户快照可供核对"
+      : "部分活动类别或费用尚未完全可用";
     return {
       key: `quality-${code}-${subject}`,
       severity: "LIMITATION",
-      title: `${provider} account activity coverage is incomplete`,
-      detail: `${formatRunTime(receipt.fetched_at ?? issue.observed_at)} receipt · ${gapText}; no user-supplied data is required`,
+      title: `${provider} 账户活动覆盖不完整`,
+      detail: `${formatRunTime(receipt.fetched_at ?? issue.observed_at)} 份回执 · ${gapText}，无需用户输入数据`,
       href,
     };
   }
@@ -198,8 +198,8 @@ function qualityNotice(
     return {
       key: `quality-${code}-${subject}`,
       severity: "OBSERVE",
-      title: `${subject || "Provider"} has failed receipts in the last 24h`,
-      detail: `${String(route.failure_count ?? "some")} / ${String(route.execution_count ?? "—")} failed · latest ${formatRunTime(route.latest_at ?? issue.observed_at)} · ${String(route.latest_error_code ?? "reason not recorded")}`,
+      title: `${subject || "服务商"} 过去24小时内有未收到回执`,
+      detail: `${String(route.failure_count ?? "some")} / ${String(route.execution_count ?? "—")} 失败 · 最新记录 ${formatRunTime(route.latest_at ?? issue.observed_at)} · ${String(route.latest_error_code ?? "原因未记录")}`,
       href,
     };
   }
@@ -208,7 +208,7 @@ function qualityNotice(
     key: `quality-${code}-${subject}`,
     severity: String(issue.severity ?? "ATTENTION").toUpperCase(),
     title: code.replaceAll("_", " "),
-    detail: `${observedAt} · ${String(issue.detail ?? "View details")}`,
+    detail: `${observedAt} · ${String(issue.detail ?? "查看详情")}`,
     href,
   };
 }
@@ -226,7 +226,7 @@ function dedupeQuality(items: ConsoleNotice[]): ConsoleNotice[] {
   }
   return [...grouped.values()].map(({ count, ...item }) => ({
     ...item,
-    title: count > 1 ? `${item.title} · ${count} accounts` : item.title,
+    title: count > 1 ? `${item.title} · ${count} 个账户` : item.title,
   }));
 }
 
@@ -256,15 +256,15 @@ export function buildConsoleNotices({
   const actionItems: ConsoleNotice[] = workflowAttention.map((item) => ({
     key: String(item.key ?? `workflow-${String(item.source_ref ?? "unknown")}`),
     severity: String(item.severity ?? "ATTENTION").toUpperCase(),
-    title: String(item.title ?? "Workflow review required"),
-    detail: String(item.detail ?? "Inspect the linked durable workflow state"),
+    title: String(item.title ?? "需进行工作流复核"),
+    detail: String(item.detail ?? "检查关联的持久工作流状态"),
     href: String(item.href ?? "/"),
   }));
   actionItems.push(...researchAttention.map((item) => ({
     key: `research-${String(item.subject_id)}`,
     severity: "ATTENTION",
-    title: `${String(item.title ?? "Research Subject")} · ${String(item.pending_count)} candidates awaiting review`,
-    detail: "Confirm, reject, or withdraw the proposed changes",
+    title: `${String(item.title ?? "研究标的")} · ${String(item.pending_count)} 待复核的候选人`,
+    detail: "确认、拒绝或撤回所提议的变更",
     href: `/research#subject-${String(item.subject_id)}`,
   })));
   const automaticItems: ConsoleNotice[] = [];
@@ -281,8 +281,8 @@ export function buildConsoleNotices({
       automaticItems.push({
         key: `judgment-${monitor.id}-${String(judgment.judgment_id ?? "latest")}`,
         severity: "WAITING",
-        title: `${monitor.symbol} · composite judgment unavailable`,
-        detail: `Deterministic rules remain valid; the next material evaluation will retry${codes.length ? ` · ${codes.slice(0, 2).join(" / ")}` : ""}`,
+        title: `${monitor.symbol} · 综合判断不可用`,
+        detail: `确定性规则依然有效，下一次实质性评估将重新尝试${codes.length ? ` · ${codes.slice(0, 2).join(" / ")}` : ""}`,
         href: `/monitors#${monitorAnchorId(monitor.id)}`,
       });
     }
@@ -304,7 +304,7 @@ export function buildConsoleNotices({
         key: `run-${runId}-${target.monitorId}`,
         severity: isAutomaticRun(run) ? "WAITING" : status === "FAILED" ? "ERROR" : "ATTENTION",
         title: `${info.symbol} · ${info.name}`,
-        detail: `${formatRunTime(run.completed_at ?? run.started_at)} run ${status === "FAILED" ? "failed" : "completed partially"} · ${runReason(run)}`,
+        detail: `${formatRunTime(run.completed_at ?? run.started_at)} 次运行 ${status === "FAILED" ? "failed" : "部分完成"} · ${runReason(run)}`,
         href: `/monitors#${monitorAnchorId(target.monitorId)}`,
       };
       (isAutomaticRun(run) ? automaticItems : actionItems).push(notice);
@@ -315,8 +315,8 @@ export function buildConsoleNotices({
     actionItems.push({
       key: "outbox-dead",
       severity: "ERROR",
-      title: `${String(notifications?.dead_letter)} notification deliveries failed`,
-      detail: "Inspect notification configuration and delivery receipts",
+      title: `${String(notifications?.dead_letter)} 通知交付失败`,
+      detail: "检查通知配置和交付回执",
       href: "/operations",
     });
   }
@@ -336,7 +336,7 @@ export function buildConsoleNotices({
     .map((issue) => {
       const notice = qualityNotice(issue, monitorItems, accountProviderByRef, activityByRef, routeByRef, accountLabel);
       const next = recommendedActionLabel(issue.recommended_action_code);
-      return next ? { ...notice, detail: `${notice.detail} · Next: ${next}` } : notice;
+      return next ? { ...notice, detail: `${notice.detail} · 下一步： ${next}` } : notice;
     })
     .filter((item) => !(item.href.startsWith("/monitors#") && seenMonitorRun.has(item.href)));
 

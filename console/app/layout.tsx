@@ -10,8 +10,8 @@ import {
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Trading Partner · Local Hub",
-  description: "Trading Partner local operations, investment research, and shared Copilot console.",
+  title: "Trading Partner · 本地工作台",
+  description: "本地投资研究、交易复盘与系统管理工作台。",
   icons: {
     icon: [{ url: "/assets/trading-partner-brand/logo.png", type: "image/png" }],
     apple: [{ url: "/assets/trading-partner-brand/logo.png", type: "image/png" }],

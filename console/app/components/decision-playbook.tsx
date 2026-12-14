@@ -16,10 +16,10 @@ export function DecisionPlaybook({ decision }: { decision: ProcessDecision }) {
   const valid = version && read.dataRoute === route && version.version_id === decision.strategy_version
     && version.snapshot.method_code === decision.strategy_code && withinCutoff(version.created_at, decision.decided_at);
   if (!decision.strategy_code?.startsWith("playbook:")) return null;
-  return <Disclosure title="Original Playbook Version" variant="compact" onToggle={open => { if (open) setRequested(true); }}>
-    <p>{decision.strategy_version ?? "Exact version is unavailable."}</p>
-    {requested && decision.strategy_version && (read.loading || !read.data && !read.error ? <p role="status">Reading the original method version…</p>
-        : read.error || !valid ? <><ErrorNote>The exact historical method could not be read.</ErrorNote><Button onClick={read.refresh}>Retry Original Playbook Read</Button></>
+  return <Disclosure title="原始经验手册版本" variant="compact" onToggle={open => { if (open) setRequested(true); }}>
+    <p>{decision.strategy_version ?? "指定版本不可用。"}</p>
+    {requested && decision.strategy_version && (read.loading || !read.data && !read.error ? <p role="status">正在读取原始方法版本…</p>
+        : read.error || !valid ? <><ErrorNote>无法读取确切的历史方法。</ErrorNote><Button onClick={read.refresh}>重试 原始经验手册阅读</Button></>
           : <PlaybookVersionDetails version={version} />)}
   </Disclosure>;
 }

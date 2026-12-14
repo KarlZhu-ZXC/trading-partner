@@ -13,12 +13,12 @@ export function cyclePnlPresentation(cycle: Cycle): {
     if (amount === null || value === "—") continue;
     const nonzero = /[1-9]/.test(amount.split(/[eE]/)[0]);
     return {
-      label: basis === "net" ? "Net P/L" : "Gross P/L", value,
-      detail: basis === "net" ? "After known fees" : "Net P/L unavailable",
+      label: basis === "net" ? "净盈亏" : "毛盈亏", value,
+      detail: basis === "net" ? "扣除已知费用后" : "净值盈亏不可用",
       tone: !nonzero ? "" : amount.startsWith("-") ? "negative" : "positive",
     };
   }
-  return { label: "P/L", value: "Unavailable", detail: null, tone: "" };
+  return { label: "P/L", value: "不可用", detail: null, tone: "" };
 }
 
 export function closedCyclePnl(cycles: Cycle[]) {

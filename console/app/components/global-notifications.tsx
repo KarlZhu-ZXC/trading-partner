@@ -36,7 +36,7 @@ export function GlobalNotifications() {
 
   if (items.length === 0) return null;
   return (
-    <div className="global-notification-stack" aria-label="Notifications">
+    <div className="global-notification-stack" aria-label="通知">
       {items.map((item) => {
         const tone = item.tone ?? "info";
         const Icon = tone === "success" ? CheckCircle2 : tone === "error" ? XCircle : Info;
@@ -44,7 +44,7 @@ export function GlobalNotifications() {
           <div className={`global-notification ${tone}`} role={tone === "error" ? "alert" : "status"} key={item.id}>
             <Icon aria-hidden="true" />
             <div><strong>{item.title}</strong>{item.message ? <span>{item.message}</span> : null}</div>
-            <IconButton size="sm" type="button" aria-label="Dismiss Notification" onClick={() => setItems((current) => current.filter((candidate) => candidate.id !== item.id))}><X aria-hidden="true" /></IconButton>
+            <IconButton size="sm" type="button" aria-label="关闭通知" onClick={() => setItems((current) => current.filter((candidate) => candidate.id !== item.id))}><X aria-hidden="true" /></IconButton>
           </div>
         );
       })}

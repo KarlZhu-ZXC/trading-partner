@@ -56,10 +56,10 @@ export async function offerQuestionResearch(prepared: PreparedQuestionResearch):
 }
 
 export function researchOutcome(stop: string | null, verified: number, gaps: readonly string[]) {
-  if (stop === "FAILED") return { title: "Research Failed", next: "Inspect the saved steps and source availability before explicitly retrying." };
-  if (stop === "CANCELLED") return { title: "Research Cancelled", next: "Saved steps remain available. Prepare another run when you want to continue." };
-  if (stop && ["TIME_BUDGET", "MODEL_BUDGET", "TOOL_BUDGET", "ROUND_LIMIT"].includes(stop)) return { title: "Research Incomplete", next: "The budget stopped this run. Review saved evidence and narrow the question before another run." };
-  if (gaps.includes("MODEL_PROGRESS_UNAVAILABLE")) return { title: "Research Outcome Unavailable", next: "Inspect the saved answer and receipts; missing progress does not establish an evidence gap." };
-  if (stop === "EVIDENCE_GAP" || verified === 0 || gaps.length > 0) return { title: "More Evidence Needed", next: "Inspect missing or conflicting sources, then update the research plan or continue manually." };
-  return { title: "Answer Ready for Review", next: "Check the interpretation and strongest counterevidence before proposing an answer or evidence link." };
+  if (stop === "FAILED") return { title: "研究失败", next: "在明确重试前，请检查已保存的步骤和源文件的可用性。" };
+  if (stop === "CANCELLED") return { title: "研究已取消", next: "已保存的步骤仍可获取。需要继续时，请准备另一轮运行。" };
+  if (stop && ["TIME_BUDGET", "MODEL_BUDGET", "TOOL_BUDGET", "ROUND_LIMIT"].includes(stop)) return { title: "研究不完整", next: "预算阻止了本次运行。复核保存了证据并缩小了问题范围，再进行下一次运行。" };
+  if (gaps.includes("MODEL_PROGRESS_UNAVAILABLE")) return { title: "研究结果不可用", next: "检查已保存的答案和回执，缺少进度并不构成证据缺失。" };
+  if (stop === "EVIDENCE_GAP" || verified === 0 || gaps.length > 0) return { title: "需要更多证据", next: "检查缺失或冲突的来源，然后更新研究计划或手动继续。" };
+  return { title: "答案待复核", next: "在提出答案或证据关联前，必须检查其解释及最有力的反证。" };
 }

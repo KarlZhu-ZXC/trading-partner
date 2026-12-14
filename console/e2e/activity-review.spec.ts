@@ -63,7 +63,7 @@ test("activity opens independently of notes and confirms only the selected fill"
   await expect(card.getByRole("alert")).toBeVisible();
   await expect(card.getByText("DEMO · 同日再入场 · 4")).toBeVisible();
   fail = false;
-  await card.getByLabel("Activity Window").selectOption("1");
+  await card.getByLabel("活动窗口").selectOption("1");
   await expect(card.getByText(/没有可展示/)).toBeVisible();
   await expect(card.getByText("DEMO · 同日再入场 · 4")).toHaveCount(0);
   await expect(card.getByText(/回执未完整覆盖/)).toBeVisible();
@@ -110,12 +110,12 @@ test("resume and skip keep only an opaque selection, draft import reads approved
   await card.getByText("从上次位置继续").click();
   await expect(second.getByText("核对原因")).toBeVisible();
   await card.getByText("标的时间线与个人经验").click();
-  await card.getByText("整理为 Playbook 草稿").click();
+  await card.getByText("整理为经验手册草稿").click();
   await expect(page.getByText("读取已采用的经验并建立草稿")).toBeVisible();
   expect(reads).toEqual([]);
   await page.getByText("读取已采用的经验并建立草稿").click();
-  await expect(page.getByLabel("Rules", { exact: false }).first()).toHaveValue(versions.map(id => "synthetic-" + id).join("\n"));
-  await expect(page.getByLabel("Confirm This Exact Version")).not.toBeChecked();
+  await expect(page.getByLabel("规则", { exact: false }).first()).toHaveValue(versions.map(id => "synthetic-" + id).join("\n"));
+  await expect(page.getByLabel("确认此版本")).not.toBeChecked();
   expect(writes).toEqual([]);
 });
 

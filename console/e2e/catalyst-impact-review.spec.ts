@@ -31,21 +31,21 @@ async function setup(page: Page, mode: "normal" | "lost" | "mismatch" | "retry" 
     return route.fulfill({ json: {} });
   });
   await page.goto("/agenda");
-  await expect(page.getByRole("button", { name: "Review Outcome Impact", exact: true })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "复核结果影响", exact: true })).toHaveCount(2);
   return { calls };
 }
 async function open(page: Page) {
-  await page.locator(`#agenda-${event.agenda_item_id}`).getByRole("button", { name: "Review Outcome Impact" }).click();
-  const panel = page.getByRole("region", { name: "Catalyst Outcome Impact Review" });
-  await expect(panel.getByLabel("Affected Assumption")).toBeVisible();
+  await page.locator(`#agenda-${event.agenda_item_id}`).getByRole("button", { name: "复核结果影响" }).click();
+  const panel = page.getByRole("region", { name: "催化事件结果影响复核" });
+  await expect(panel.getByLabel("受影响假设")).toBeVisible();
   return panel;
 }
 async function fill(page: Page) {
   const panel = await open(page);
-  await panel.getByLabel("Affected Assumption").fill("Recheck synthetic margins");
-  await panel.getByLabel("Valuation Impact").fill("Keep assumptions until the next filing");
-  await panel.getByLabel("Recheck or Action Condition").fill("Review next earnings before changing exposure");
-  await panel.getByLabel("Save Reason").fill("Preserve my personal interpretation");
+  await panel.getByLabel("受影响假设").fill("Recheck synthetic margins");
+  await panel.getByLabel("估值影响").fill("Keep assumptions until the next filing");
+  await panel.getByLabel("重新检查或操作条件").fill("Review next earnings before changing exposure");
+  await panel.getByLabel("保存理由").fill("Preserve my personal interpretation");
   return panel;
 }
 
@@ -55,27 +55,27 @@ test("explicit review preserves exact A-share event and saves a personal note wi
   const panel = await fill(page);
   await expect(panel).toContainText("Did the margin assumption hold?");
   await expect(panel).toContainText("Synthetic margin weakened");
-  await expect(panel.getByLabel("Saved Valuation Version")).toHaveValue("");
-  await panel.getByRole("button", { name: "Save Personal Impact Note" }).click();
-  await expect(panel.getByRole("status")).toContainText("Personal impact note saved");
+  await expect(panel.getByLabel("已存估值版本")).toHaveValue("");
+  await panel.getByRole("button", { name: "保存个人影响笔记" }).click();
+  await expect(panel.getByRole("status")).toContainText("个人影响笔记已保存");
   const posts = calls.filter(call => call.method === "POST");
   expect(posts.map(call => call.path)).toEqual([`/api/agenda/${event.agenda_item_id}/impact/receipt`, `/api/agenda/${event.agenda_item_id}/impact`]);
   expect(posts[0].body).toEqual(posts[1].body);
   expect(posts[1].body).toMatchObject({ event_version: 2, subject_id: null, instrument_id: event.instrument_id, as_of: at, valuation_journal_id: null, confirmed: true });
   expect(posts[1].body).not.toHaveProperty("outcome_note");
-  await expect(panel.getByLabel("Affected Assumption")).toHaveValue("");
-  await panel.getByRole("button", { name: "Close Impact Review" }).click();
+  await expect(panel.getByLabel("受影响假设")).toHaveValue("");
+  await panel.getByRole("button", { name: "关闭影响复核" }).click();
   await expect(panel).toHaveCount(0);
 });
 
 test("lost save response recovers exact receipt without submitting twice", async ({ page }) => {
   const { calls } = await setup(page, "lost");
   const panel = await fill(page);
-  await panel.getByRole("button", { name: "Save Personal Impact Note" }).click();
-  await expect(panel.getByRole("button", { name: "Check Save Receipt" })).toBeEnabled();
-  await expect(panel.getByLabel("Affected Assumption")).toBeDisabled();
-  await panel.getByRole("button", { name: "Check Save Receipt" }).click();
-  await expect(panel.getByRole("status")).toContainText("Personal impact note saved");
+  await panel.getByRole("button", { name: "保存个人影响笔记" }).click();
+  await expect(panel.getByRole("button", { name: "检查保存回执" })).toBeEnabled();
+  await expect(panel.getByLabel("受影响假设")).toBeDisabled();
+  await panel.getByRole("button", { name: "检查保存回执" }).click();
+  await expect(panel.getByRole("status")).toContainText("个人影响笔记已保存");
   expect(calls.filter(call => call.path.endsWith("/impact") && call.method === "POST")).toHaveLength(1);
   const bodies = calls.filter(call => call.method === "POST").map(call => call.body);
   expect(bodies.every(body => JSON.stringify(body) === JSON.stringify(bodies[0]))).toBe(true);
@@ -84,50 +84,50 @@ test("lost save response recovers exact receipt without submitting twice", async
 test("failed save retries original payload and rejects a mismatched receipt", async ({ page }) => {
   const { calls } = await setup(page, "retry");
   const panel = await fill(page);
-  await panel.getByRole("button", { name: "Save Personal Impact Note" }).click();
-  await expect(panel.getByRole("button", { name: "Retry Same Save" })).toBeEnabled();
-  await expect(panel.getByLabel("Affected Assumption")).toHaveValue("Recheck synthetic margins");
-  await panel.getByRole("button", { name: "Retry Same Save" }).click();
-  await expect(panel.getByRole("status")).toContainText("Personal impact note saved");
+  await panel.getByRole("button", { name: "保存个人影响笔记" }).click();
+  await expect(panel.getByRole("button", { name: "按原请求重试保存" })).toBeEnabled();
+  await expect(panel.getByLabel("受影响假设")).toHaveValue("Recheck synthetic margins");
+  await panel.getByRole("button", { name: "按原请求重试保存" }).click();
+  await expect(panel.getByRole("status")).toContainText("个人影响笔记已保存");
   const writes = calls.filter(call => call.method === "POST" && call.path.endsWith("/impact"));
   expect(writes).toHaveLength(2);
   expect(writes[0].body).toEqual(writes[1].body);
 
   await setup(page, "mismatch");
   const mismatch = await fill(page);
-  await mismatch.getByRole("button", { name: "Save Personal Impact Note" }).click();
-  await expect(mismatch.getByRole("alert")).toContainText("does not match");
+  await mismatch.getByRole("button", { name: "保存个人影响笔记" }).click();
+  await expect(mismatch.getByRole("alert")).toContainText("不一致");
   await expect(mismatch.getByRole("status")).toHaveCount(0);
-  await expect(mismatch.getByLabel("Affected Assumption")).toHaveValue("Recheck synthetic margins");
+  await expect(mismatch.getByLabel("受影响假设")).toHaveValue("Recheck synthetic margins");
 });
 
 test("draft survives filters and requires confirmation before switching or leaving", async ({ page }) => {
   await setup(page);
   const panel = await fill(page);
-  await page.getByRole("combobox", { name: "Time Bucket", exact: true }).selectOption("FUTURE");
-  await expect(panel.getByLabel("Affected Assumption")).toHaveValue("Recheck synthetic margins");
-  await page.getByRole("combobox", { name: "Time Bucket", exact: true }).selectOption("ALL");
+  await page.getByRole("combobox", { name: "时间区间", exact: true }).selectOption("FUTURE");
+  await expect(panel.getByLabel("受影响假设")).toHaveValue("Recheck synthetic margins");
+  await page.getByRole("combobox", { name: "时间区间", exact: true }).selectOption("ALL");
   page.once("dialog", dialog => dialog.dismiss());
-  await page.locator("#agenda-agenda_synthetic_other").getByRole("button", { name: "Review Outcome Impact" }).click();
-  await expect(panel.getByLabel("Affected Assumption")).toHaveValue("Recheck synthetic margins");
+  await page.locator("#agenda-agenda_synthetic_other").getByRole("button", { name: "复核结果影响" }).click();
+  await expect(panel.getByLabel("受影响假设")).toHaveValue("Recheck synthetic margins");
   page.once("dialog", dialog => dialog.dismiss());
-  await panel.getByRole("button", { name: "Close Impact Review" }).click();
+  await panel.getByRole("button", { name: "关闭影响复核" }).click();
   await expect(panel).toBeVisible();
   page.once("dialog", dialog => dialog.accept());
-  await page.locator("#agenda-agenda_synthetic_other").getByRole("button", { name: "Review Outcome Impact" }).click();
+  await page.locator("#agenda-agenda_synthetic_other").getByRole("button", { name: "复核结果影响" }).click();
   await expect(panel).toContainText("Other Synthetic Catalyst");
-  await expect(panel.getByLabel("Affected Assumption")).toHaveValue("");
+  await expect(panel.getByLabel("受影响假设")).toHaveValue("");
 });
 
 for (const mode of ["preflight", "rejected"] as const) test(`${mode} failure preserves editable text when no write can have succeeded`, async ({ page }) => {
   const { calls } = await setup(page, mode);
   const panel = await fill(page);
-  await panel.getByRole("button", { name: "Save Personal Impact Note" }).click();
+  await panel.getByRole("button", { name: "保存个人影响笔记" }).click();
   await expect(panel.getByRole("alert")).toContainText(mode === "preflight" ? "receipt read unavailable" : "before append");
-  await expect(panel.getByLabel("Affected Assumption")).toBeEnabled();
-  await expect(panel.getByRole("button", { name: "Check Save Receipt" })).toHaveCount(0);
+  await expect(panel.getByLabel("受影响假设")).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "检查保存回执" })).toHaveCount(0);
   if (mode === "preflight") expect(calls.filter(call => call.method === "POST" && call.path.endsWith("/impact"))).toHaveLength(0);
-  await panel.getByLabel("Affected Assumption").fill("Edited after a known unsaved attempt");
-  await panel.getByRole("button", { name: "Save Personal Impact Note" }).click();
-  await expect(panel.getByRole("status")).toContainText("Personal impact note saved");
+  await panel.getByLabel("受影响假设").fill("Edited after a known unsaved attempt");
+  await panel.getByRole("button", { name: "保存个人影响笔记" }).click();
+  await expect(panel.getByRole("status")).toContainText("个人影响笔记已保存");
 });

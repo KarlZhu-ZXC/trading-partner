@@ -72,12 +72,12 @@ test("server-renders the local control room", async () => {
   assert.match(html, /<html data-theme="light" lang="zh-CN"/);
   assert.match(html, /仅限本机/);
   assert.match(html, /data-theme="light"/);
-  assert.match(html, /Theme/);
-  assert.match(html, /Light/);
-  assert.match(html, /Dark/);
+  assert.match(html, /主题/);
+  assert.match(html, /浅色/);
+  assert.match(html, /深色/);
   assert.match(html, /笔记/);
   assert.match(html, /工具箱/);
-  assert.doesNotMatch(html, /aria-label="Copilot Rail"/);
+  assert.doesNotMatch(html, /aria-label="Copilot 侧栏"/);
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 

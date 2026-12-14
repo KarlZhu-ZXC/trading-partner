@@ -35,7 +35,7 @@ test("Overview reads are passive and queue updates require an explicit click", a
   });
   await page.goto("/");
   await page.getByText("查看后台状态与待办", { exact: true }).click();
-  const update = page.getByRole("button", { name: "Update Review Queue", exact: true });
+  const update = page.getByRole("button", { name: "更新复核队列", exact: true });
   await expect(update).toBeVisible();
   expect(writes).toEqual([]);
   await page.reload();
@@ -44,15 +44,15 @@ test("Overview reads are passive and queue updates require an explicit click", a
   expect(writes).toEqual([]);
   const priorReads = overviewReads;
   await update.click();
-  await expect(page.getByRole("status").filter({ hasText: "Some sources remain incomplete" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "部分来源仍不完整" })).toBeVisible();
   expect(writes).toEqual([{ path: "/api/review-items/refresh", body: { confirmation: "refresh_review_items" } }]);
   await expect.poll(() => overviewReads).toBeGreaterThan(priorReads);
-  await page.getByText("Last Queue Refresh", { exact: true }).click();
-  await expect(page.getByText(/Sources were checked independently/)).toBeVisible();
+  await page.getByText("上次队列刷新", { exact: true }).click();
+  await expect(page.getByText(/源数据已独立核查/)).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "DECISION REVIEW DUE" })).toContainText("102");
   await page.reload();
   await page.getByText("查看后台状态与待办", { exact: true }).click();
-  await page.getByText("Last Queue Refresh", { exact: true }).click();
+  await page.getByText("上次队列刷新", { exact: true }).click();
   await expect(page.getByRole("row").filter({ hasText: "DECISION REVIEW DUE" })).toContainText("102");
   expect(writes).toHaveLength(1);
 });

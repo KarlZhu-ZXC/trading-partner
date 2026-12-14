@@ -89,10 +89,10 @@ export default function OverviewPage() {
       });
       setSubmittedReceipt(receipt.scan_receipt ?? null);
       const persistence = receipt.scan_receipt?.persistence as Dict | undefined;
-      setQueueMessage(receipt.complete ? "Review queue updated. The declared source scan is complete; individual reviews retain their own status." : persistence?.status === "UNAVAILABLE" ? "Review queue updated, but the scan receipt could not be saved. Do not repeat completed reviews to recover this receipt." : "Review queue updated from available sources. Some sources remain incomplete.");
+      setQueueMessage(receipt.complete ? "复核队列已更新。指定来源已扫描完成，各事项保留原复核状态。" : persistence?.status === "UNAVAILABLE" ? "队列已更新，但未能保存扫描回执。请勿为找回回执而重复已完成的复核。" : "已按可用来源更新队列，部分来源仍不完整。");
       result.refresh();
     } catch (error) {
-      setQueueMessage(error instanceof Error ? error.message : "Unable to update review queue.");
+      setQueueMessage(error instanceof Error ? error.message : "无法更新复核队列。");
     } finally {
       setUpdatingQueue(false);
     }
@@ -173,7 +173,7 @@ export default function OverviewPage() {
         if (value !== reviewMode && reviewMode === "activity" && !confirmJournalDraftDiscard()) return;
         setDetailsOpen(false);
         setReviewMode(value);
-      }} ariaLabel="Review Window" idPrefix="review-window" panelIdPrefix="review-window-panel" />
+      }} ariaLabel="复盘时间范围" idPrefix="review-window" panelIdPrefix="review-window-panel" />
       {result.error && <div role="status">
         <ErrorNote>{result.error}</ErrorNote>
         <p>{result.data ? "保留上次读取结果，请刷新核对最新状态。" : "尚未核实风险和运行状态，可能仍有待处理事项。"}</p>
@@ -182,7 +182,7 @@ export default function OverviewPage() {
       {result.loading && result.data && <p role="status">正在核对最新概况，保留现有记录。</p>}
       {compactOverview && exceptionCoverageIncomplete && <ErrorNote>部分风险或恢复记录不完整。请检查缺失的来源。</ErrorNote>}
       {compactOverview && (operationalActions.length > 0 || pendingOperationalReviews.length > 0 || triggered > 0 || blindMonitorCount > 0) &&
-        <Card kicker="EXCEPTIONS" title="优先核对">
+        <Card kicker="异常事项" title="优先核对">
           {triggered > 0 && <LinkButton href="/monitors">查看触发的 {triggered} 条规则</LinkButton>}
           {blindMonitorCount > 0 && <LinkButton href="/monitors">核实缺失的监控数据</LinkButton>}
           {pendingOperationalReviews.map(item => <p key={String(item.review_item_id ?? item.source_key)}><LinkButton href={String(item.href ?? "/decision-workbench")}>{String(item.title ?? "核对待处理事项")}</LinkButton></p>)}
@@ -193,88 +193,88 @@ export default function OverviewPage() {
       {fullOverview && <>
       <DataBoundary loading={result.loading && result.data === null} error={result.data ? null : result.error}>
         <div className="workspace-controls">
-          <QuickLink href="/operations">System Health and Maintenance</QuickLink>
-          <QuickLink href="/monitors">Monitor Status and Runs</QuickLink>
-          <QuickLink href="/agenda">Catalyst Agenda</QuickLink>
+          <QuickLink href="/operations">系统状态与维护</QuickLink>
+          <QuickLink href="/monitors">监控状态与运行记录</QuickLink>
+          <QuickLink href="/agenda">事件日历</QuickLink>
         </div>
 
         <div className="summary-strip">
           <div>
-            <span>System</span>
+            <span>系统</span>
             <strong>{String(health?.status ?? "—")}</strong>
           </div>
           <div>
-            <span>Public Tools</span>
+            <span>公开工具</span>
             <strong>{String(result.data?.capability_count ?? 0)}</strong>
           </div>
           <div>
-            <span>Active Monitor</span>
+            <span>运行中的监控</span>
             <strong>{activeMonitorItems.length}</strong>
           </div>
           <div>
-            <span>Triggered Rules</span>
+            <span>已触发规则</span>
             <strong className={triggered ? "text-amber" : ""}>{triggered}</strong>
           </div>
           <RefreshButton onClick={result.refresh} loading={result.loading} />
         </div>
 
         <div className="dashboard-grid">
-          <Card id="review-queue" className="span-12" kicker="SYSTEM FOLLOW-UP" title="Operations & Workflow" action={<Button size="sm" disabled={updatingQueue} onClick={() => { void updateReviewQueue(); }}>{updatingQueue ? "Updating…" : "Update Review Queue"}</Button>}>
+          <Card id="review-queue" className="span-12" kicker="系统待办" title="运行状态与待办" action={<Button size="sm" disabled={updatingQueue} onClick={() => { void updateReviewQueue(); }}>{updatingQueue ? "更新中…" : "更新复核队列"}</Button>}>
             {queueMessage ? <p role="status">{queueMessage}</p> : null}
-            {reviewCoverage?.complete === false ? <p className="card-note">Some review sources are incomplete or unavailable. Available items remain visible.</p> : null}
-            {reviewCoverage?.materialization_required === true ? <p className="card-note">New follow-up items are available. Update the review queue to track them.</p> : null}
-            <p className="card-note">Last observed review item: {formatDate(reviewCoverage?.materialized_at)}</p>
-            {scanReceipt && <Disclosure title="Last Queue Refresh">
-              <p>Source scan {String(scanReceipt.status ?? "UNAVAILABLE")} · Completed {formatDate(scanWindow?.completed_at)}</p>
-              <p>Scanned through {formatDate(scanReceipt.cutoff_at)}. Sources were checked independently; this is not a single database snapshot or confirmation of user review.</p>
-              {(scanReceipt.persistence as Dict | undefined)?.status === "UNAVAILABLE" && <p>This receipt is shown only for the current session because persistence was unavailable.</p>}
-              <Table><thead><tr><th>Source</th><th>Scan Status</th><th>Rows</th><th>Pages</th></tr></thead><tbody>{scanSources.map(([name, source]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td><Badge value={String(source.status ?? "UNAVAILABLE")} /></td><td>{source.status === "UNAVAILABLE" ? "Unavailable" : String(source.row_count ?? "—")}</td><td>{String(source.pages ?? "—")}</td></tr>)}</tbody></Table>
+            {reviewCoverage?.complete === false ? <p className="card-note">部分复核来源不完整或不可用。可用项目仍可见。</p> : null}
+            {reviewCoverage?.materialization_required === true ? <p className="card-note">有新的跟进事项可用。请更新复核队列以跟踪这些事项。</p> : null}
+            <p className="card-note">最近发现的待办 {formatDate(reviewCoverage?.materialized_at)}</p>
+            {scanReceipt && <Disclosure title="上次队列刷新">
+              <p>来源扫描 {String(scanReceipt.status ?? "UNAVAILABLE")} · 完成时间 {formatDate(scanWindow?.completed_at)}</p>
+              <p>已扫描至 {formatDate(scanReceipt.cutoff_at)}. 源数据已独立核查，这并非同一时刻的数据库快照或用户复核的确认。</p>
+              {(scanReceipt.persistence as Dict | undefined)?.status === "UNAVAILABLE" && <p>此回执仅显示当前会话，因持久性不可用。</p>}
+              <Table><thead><tr><th>来源</th><th>扫描状态</th><th>记录数</th><th>页数</th></tr></thead><tbody>{scanSources.map(([name, source]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td><Badge value={String(source.status ?? "UNAVAILABLE")} /></td><td>{source.status === "UNAVAILABLE" ? "不可用" : String(source.row_count ?? "—")}</td><td>{String(source.pages ?? "—")}</td></tr>)}</tbody></Table>
             </Disclosure>}
-            {result.data?.recent_refresh_receipt_status === "UNAVAILABLE" && !scanReceipt && <p>The last queue-refresh receipt is unavailable. Available review items remain visible.</p>}
-            {operationalActions.length > 0 && <div className="attention-queue" aria-label="Operational Actions">{operationalActions.map((item) => <Link href={item.href} key={item.key}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div></Link>)}</div>}
-            <Disclosure title="Workflow Details">
-            {groupedInboxCount > 0 && <div className="attention-queue">{otherReviewCount > 0 ? <Link href="/decision-workbench#reviews"><Badge value="REVIEW" /><div><strong>Other Review Items</strong><span>{otherReviewCount} open or acknowledged items.</span></div></Link> : null}{notices.actionItems.filter((item) => !operationalActions.includes(item)).map((item) => <Link href={item.href} key={item.key}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div></Link>)}</div>}
+            {result.data?.recent_refresh_receipt_status === "UNAVAILABLE" && !scanReceipt && <p>最后的队列刷新回执不可用。可用的复核项目仍可见。</p>}
+            {operationalActions.length > 0 && <div className="attention-queue" aria-label="运维操作">{operationalActions.map((item) => <Link href={item.href} key={item.key}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div></Link>)}</div>}
+            <Disclosure title="处理详情">
+            {groupedInboxCount > 0 && <div className="attention-queue">{otherReviewCount > 0 ? <Link href="/decision-workbench#reviews"><Badge value="REVIEW" /><div><strong>其他待复核事项</strong><span>{otherReviewCount} 项待处理或已读。</span></div></Link> : null}{notices.actionItems.filter((item) => !operationalActions.includes(item)).map((item) => <Link href={item.href} key={item.key}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div></Link>)}</div>}
             </Disclosure>
             {notices.automaticItems.length > 0 ? (
               <div className="automatic-recovery">
-                <div className="quality-section-heading"><span>Waiting for Next Evaluation</span><small>Not the Current Source Status</small></div>
+                <div className="quality-section-heading"><span>等待下一次评估</span><small>当前来源状态可能已变化</small></div>
                 <div className="attention-queue">{notices.automaticItems.slice(0, 6).map((item) => <Link href={item.href} key={item.key}><Badge value={item.severity} /><div><strong>{item.title}</strong><span>{item.detail}</span></div><span aria-hidden="true">→</span></Link>)}</div>
               </div>
             ) : null}
-            <Disclosure title="Review Metrics"><div className="review-metrics" aria-label="Review Queue Lifecycle Metrics">
-              <span>Open<strong>{String(Number(reviewMetrics.open_count ?? 0) + Number(reviewMetrics.acknowledged_count ?? 0))}</strong></span>
-              <span>Overdue<strong>{String(reviewMetrics.overdue_count ?? 0)}</strong></span>
-              <span>Oldest Current Gap<strong>{durationLabel(reviewMetrics.oldest_current_open_age_seconds)}</strong></span>
-              <span>Median Acknowledge<strong>{durationLabel(reviewMetrics.median_open_to_ack_seconds)}</strong><small>n={String(reviewMetrics.acknowledgment_sample_size ?? 0)}</small></span>
-              <span>Median Close<strong>{durationLabel(reviewMetrics.median_open_to_close_seconds)}</strong><small>n={String(reviewMetrics.closure_sample_size ?? 0)}</small></span>
-              <span>Recurring<strong>{String(reviewMetrics.recurring_count ?? 0)}</strong></span>
+            <Disclosure title="复核统计"><div className="review-metrics" aria-label="复核队列处理统计">
+              <span>打开<strong>{String(Number(reviewMetrics.open_count ?? 0) + Number(reviewMetrics.acknowledged_count ?? 0))}</strong></span>
+              <span>已逾期<strong>{String(reviewMetrics.overdue_count ?? 0)}</strong></span>
+              <span>最早未补齐的缺口<strong>{durationLabel(reviewMetrics.oldest_current_open_age_seconds)}</strong></span>
+              <span>确认用时中位数<strong>{durationLabel(reviewMetrics.median_open_to_ack_seconds)}</strong><small>n={String(reviewMetrics.acknowledgment_sample_size ?? 0)}</small></span>
+              <span>处理用时中位数<strong>{durationLabel(reviewMetrics.median_open_to_close_seconds)}</strong><small>n={String(reviewMetrics.closure_sample_size ?? 0)}</small></span>
+              <span>重复出现<strong>{String(reviewMetrics.recurring_count ?? 0)}</strong></span>
             </div>
             </Disclosure>
           </Card>
           <Card
             className="span-12"
-            kicker="DATA QUALITY"
+            kicker="数据质量"
             id="data-quality"
-            title="Data Quality Center"
-            subtitle="Freshness and completeness of persisted facts"
+            title="数据质量中心"
+            subtitle="已存事实的新鲜度和完整性"
             action={<Badge value={String(quality?.status ?? "UNKNOWN")} />}
           >
             <div className="quality-center-grid">
               <div className="metric-pairs quality-metrics">
-                <MetricTile label="Account Snapshots" value={qualityAccounts.length} detail="Latest Durable Versions" />
-                <MetricTile label="Activity Coverage" value={qualityActivity.length} detail="Latest Receipt per Account" />
-                <MetricTile label="Active Monitors" value={qualityMonitors.length} detail="Latest Runs, Read Only" />
-                <MetricTile label="Monitor Blind Spots" value={blindMonitorCount} valueClassName={blindMonitorCount ? "text-amber" : ""} detail="Not Run / Unevaluated / Incomplete" />
-                <MetricTile label="24H Provider Fallbacks" value={recentFallbacks} valueClassName={recentFallbacks ? "text-amber" : ""} detail={`${qualityRoutes.length} market/category pairs`} />
-                <MetricTile label="24H Provider Failures" value={recentRouteFailures} valueClassName={recentRouteFailures ? "text-amber" : ""} detail="Secret-Safe Route Receipts" />
+                <MetricTile label="账户快照" value={qualityAccounts.length} detail="Latest Durable Versions" />
+                <MetricTile label="流水覆盖范围" value={qualityActivity.length} detail="Latest Receipt per Account" />
+                <MetricTile label="运行中的监控" value={qualityMonitors.length} detail="Latest Runs, Read Only" />
+                <MetricTile label="监控盲区" value={blindMonitorCount} valueClassName={blindMonitorCount ? "text-amber" : ""} detail="Not Run / Unevaluated / Incomplete" />
+                <MetricTile label="近 24 小时切换备用数据源" value={recentFallbacks} valueClassName={recentFallbacks ? "text-amber" : ""} detail={`${qualityRoutes.length} 个市场与类别组合`} />
+                <MetricTile label="近 24 小时数据源失败" value={recentRouteFailures} valueClassName={recentRouteFailures ? "text-amber" : ""} detail="Secret-Safe Route Receipts" />
               </div>
               <div className="quality-issues">
                 <div className="quality-section-heading">
-                  <span>Current Gaps</span>
-                  <small>{notices.qualityItems.length} Groups · No Upstream Requests</small>
+                  <span>当前缺口</span>
+                  <small>{notices.qualityItems.length} 组 · 未请求上游数据</small>
                 </div>
                 {notices.qualityItems.length === 0 ? (
-                  <Empty>No quality gaps found in durable evidence.</Empty>
+                  <Empty>在已存证据中未发现质量缺口。</Empty>
                 ) : (
                   <div className="quality-issue-list">
                     {notices.qualityItems.slice(0, 6).map((item) => (
@@ -288,7 +288,7 @@ export default function OverviewPage() {
                       </article>
                       </Link>
                     ))}
-                    {notices.qualityItems.length > 6 ? <small>{notices.qualityItems.length - 6} more groups are available in the full system_health machine view.</small> : null}
+                    {notices.qualityItems.length > 6 ? <small>{notices.qualityItems.length - 6} 完整系统健康视图中还有更多分组可用。</small> : null}
                   </div>
                 )}
               </div>

@@ -56,7 +56,7 @@ function RelativeStrength({ revision, observedAt, instrumentId, onSummaryChange,
       if (request !== generation.current) return;
       const data = response.data;
       if (data?.note_revision_id !== revision || data.instrument_id !== instrumentId || !Array.isArray(data.items)
-        || data.items.some(item => !/^(equity|etf):(US|A_SHARE):[^:]+$/.test(item.instrument_id) || item.instrument_id === instrumentId || item.market !== instrumentId.split(":")[1])) throw new Error("Mismatched search");
+        || data.items.some(item => !/^(equity|etf):(US|A_SHARE):[^:]+$/.test(item.instrument_id) || item.instrument_id === instrumentId || item.market !== instrumentId.split(":")[1])) throw new Error("搜索不匹配");
       setChoices(data.items); setSearchMessage(data.items.length ? "选择一个本地标的后，显式读取比较。" : "本地主数据未找到同市场、同币种的其他股票或 ETF。可换代码或名称查找。这里不会自动接入新标的。");
     } catch {
       if (request === generation.current) setError("查找失败；保留已填写内容，可重试。");
@@ -71,7 +71,7 @@ function RelativeStrength({ revision, observedAt, instrumentId, onSummaryChange,
       const suffix = atNoteObservation ? "?at_note_observation=true" : "";
       const response = await postApi<{ data?: unknown }>(`/api/note-desk/${encodeURIComponent(revision)}/relative-strength${suffix}`, { instrument_id: instrumentId, benchmark_id: selected.instrument_id, window }, { signal: abort.signal });
       if (request !== generation.current) return;
-      if (!matchingRelativeStrength(response.data, revision, instrumentId, selected.instrument_id, window, atNoteObservation ? observedAt : undefined)) throw new Error("Mismatched result");
+      if (!matchingRelativeStrength(response.data, revision, instrumentId, selected.instrument_id, window, atNoteObservation ? observedAt : undefined)) throw new Error("结果不匹配");
       setResult(response.data);
     } catch {
       if (request === generation.current) setError("比较读取失败或标的口径无法核对；未沿用旧结果。选择仍保留，可重试或移除此项。");

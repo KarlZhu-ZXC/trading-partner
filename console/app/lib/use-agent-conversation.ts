@@ -209,10 +209,10 @@ export function useAgentConversation(
       }
       if (!completed && !isAbortError(finalError) && !controller.signal.aborted) {
         const fallback = mode === "reconnect"
-          ? "Unable to reconnect to this turn"
+          ? "无法重新连接到此交易"
           : mode === "retry"
-            ? "Unable to retry this turn"
-            : "The Copilot stream could not be started.";
+            ? "无法重试此回合"
+            : "Copilot 流无法启动。";
         const message = errorText(finalError, fallback);
         if (mode === "send" || mode === "reconnect") {
           updateStream(conversationId, { phase: "complete", error: message });

@@ -32,7 +32,7 @@ export function ScenarioDigest({ value }: { value: string }) {
     <div className="scenario-digest-grid">
       {parsed.scenarios.map((scenario) => <section key={scenario.name}><strong>{scenario.name}</strong><span>{truncate(scenario.detail)}</span></section>)}
     </div>
-    <Disclosure title="View Full Thesis" variant="panel"><p>{value}</p></Disclosure>
+    <Disclosure title="查看完整投资判断" variant="panel"><p>{value}</p></Disclosure>
   </div>;
 }
 

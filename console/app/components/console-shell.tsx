@@ -362,10 +362,10 @@ export function ConsoleShell({
 
   return (
     <div className={`${consoleScope} app-shell${collapsed ? " sidebar-collapsed" : ""}${agentRailCollapsed ? " agent-rail-collapsed" : ""}`}>
-      <aside ref={navigationRef} className="sidebar" id="console-navigation-panel" aria-label="Workspace Navigation"
+      <aside ref={navigationRef} className="sidebar" id="console-navigation-panel" aria-label="工作区导航"
         role={overlayViewport && !collapsed ? "dialog" : undefined} aria-modal={overlayViewport && !collapsed ? true : undefined}>
         <div className="sidebar-header">
-          <Link className="brand" href="/" aria-label="Trading Partner Console Home">
+          <Link className="brand" href="/" aria-label="交易伙伴控制台 首页">
             <img
               alt=""
               className="brand-logo"
@@ -378,19 +378,19 @@ export function ConsoleShell({
               <small>投资研究与复盘</small>
             </span>
           </Link>
-          {overlayViewport && <IconButton aria-label="Close Navigation Drawer" className="navigation-drawer-close"
+          {overlayViewport && <IconButton aria-label="关闭导航抽屉" className="navigation-drawer-close"
             onClick={() => applySidebarCollapsed(true, false)}><PanelLeftClose aria-hidden="true" /></IconButton>}
         </div>
 
         <div className="sidebar-section">
           <span className="nav-section-label">日常</span>
-          <nav className="nav-list" aria-label="Console Navigation">
+          <nav className="nav-list" aria-label="控制台导航">
             {navigation.map((item) => <NavLinkItem key={item.key} item={item} active={active} />)}
           </nav>
         </div>
 
         <div className="sidebar-advanced">
-          <nav className="nav-groups" aria-label="Advanced Navigation">
+          <nav className="nav-groups" aria-label="高级导航">
             {advancedNavigation.map((group) => (
               <div className="nav-group" key={group.label}>
                 <span className="nav-section-label">{group.label}</span>
@@ -403,7 +403,7 @@ export function ConsoleShell({
         </div>
 
         <div className="sidebar-bottom">
-          <nav className="nav-list sidebar-system" aria-label="System Navigation">
+          <nav className="nav-list sidebar-system" aria-label="系统导航">
             {systemNavigation.map((item) => <NavLinkItem key={item.key} item={item} active={active} />)}
           </nav>
           {lanMode ? (
@@ -422,7 +422,7 @@ export function ConsoleShell({
         </div>
       </aside>
       <DismissLayer
-        aria-label="Close Open Side Panel"
+        aria-label="关闭当前侧栏"
         className={`workspace-pane-backdrop${overlayOpen ? " visible" : ""}`}
         onClick={() => {
           applySidebarCollapsed(true, false);
@@ -439,10 +439,10 @@ export function ConsoleShell({
               ref={navigationToggleRef}
               aria-controls="console-navigation-panel"
               aria-expanded={!collapsed}
-              aria-label={collapsed ? "Open navigation panel" : "Close navigation panel"}
+              aria-label={collapsed ? "打开导航面板" : "关闭导航面板"}
               className={`workspace-pane-toggle left${collapsed ? " collapsed" : ""}`}
               onClick={toggleSidebar}
-              title={`${collapsed ? "Open" : "Close"} navigation · ⌘⇧L`}
+              title={`${collapsed ? "打开" : "关闭"} 导航 · ⌘⇧L`}
               type="button"
             >
               {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
@@ -464,10 +464,10 @@ export function ConsoleShell({
             <IconButton
               aria-controls="console-agent-panel"
               aria-expanded={!agentRailCollapsed}
-              aria-label={agentRailCollapsed ? "Open Copilot Panel" : "Close Copilot Panel"}
+              aria-label={agentRailCollapsed ? "打开 Copilot 面板" : "关闭 Copilot 面板"}
               className={`workspace-pane-toggle right${agentRailCollapsed ? " collapsed" : ""}`}
               onClick={toggleAgentRail}
-              title={`${agentRailCollapsed ? "Open" : "Close"} Copilot · ⌘⇧A`}
+              title={`${agentRailCollapsed ? "打开" : "关闭"} Copilot · ⌘⇧A`}
               type="button"
             >
               {agentRailCollapsed ? <PanelRightOpen aria-hidden="true" /> : <PanelRightClose aria-hidden="true" />}

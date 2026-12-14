@@ -29,20 +29,20 @@ type Report = {
 };
 
 const reasons: Record<string, string> = {
-  RECORDED_AFTER_DEADLINE: "Recorded after the original observation window",
-  NOT_DUE: "Observation window is still open",
-  UNRESOLVED: "No confirmed answer",
-  ANSWER_NOT_VISIBLE: "Answer is later than this read",
-  UNCLASSIFIED_OUTCOME: "No explicit binary outcome in the confirmed answer",
-  INSUFFICIENT_EVIDENCE: "Insufficient evidence at answer confirmation",
-  INVALID_OBSERVATION_TIME: "Observation time is unavailable",
-  OBSERVATION_OUTSIDE_REVIEW_WINDOW: "Observation precedes the question or follows its answer",
-  OBSERVATION_OUTSIDE_ORIGINAL_WINDOW: "Observation does not establish the original window",
-  SOURCE_REQUIRED: "No source reference in the confirmed answer",
-  SOURCE_UNAVAILABLE: "An exact answer source is unavailable",
-  DATED_POST_FORECAST_EVIDENCE_REQUIRED: "Dated evidence following the forecast is unavailable",
-  WINDOW_END_EVIDENCE_REQUIRED: "The cited evidence predates the end of the observation window",
-  EVENT_TIME_EVIDENCE_REQUIRED: "The cited evidence predates the reported event time",
+  RECORDED_AFTER_DEADLINE: "记录于原始观察窗口之后",
+  NOT_DUE: "观察窗口仍处于打开状态",
+  UNRESOLVED: "无确认答复",
+  ANSWER_NOT_VISIBLE: "回答晚于此时间读取",
+  UNCLASSIFIED_OUTCOME: "确认答案中无明确的二元结果",
+  INSUFFICIENT_EVIDENCE: "回答确认时证据不足",
+  INVALID_OBSERVATION_TIME: "观察时间不可用",
+  OBSERVATION_OUTSIDE_REVIEW_WINDOW: "观察先于问题，或在问题回答之后",
+  OBSERVATION_OUTSIDE_ORIGINAL_WINDOW: "观察未确立原始时间窗口",
+  SOURCE_REQUIRED: "确认答案中无来源引用",
+  SOURCE_UNAVAILABLE: "无法获取指定的答案来源",
+  DATED_POST_FORECAST_EVIDENCE_REQUIRED: "预测后的日期证据不可用",
+  WINDOW_END_EVIDENCE_REQUIRED: "所引用的证据早于观察窗口的结束时间",
+  EVENT_TIME_EVIDENCE_REQUIRED: "引用的证据时间早于报告事件时间",
 };
 
 export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
@@ -76,68 +76,68 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
     event.preventDefault();
     onOpenQuestion(event.currentTarget.getAttribute("href")!);
   }
-  return <Card kicker="FORECAST REVIEW" title="Probability Calibration" action={<Button disabled={read.loading} onClick={read.refresh}>Refresh Probability Calibration</Button>}>
-    <p>Five 20-point probability bins compare saved forecasts with explicitly reviewed binary outcomes. Each row keeps its denominator and original observation window.</p>
-    {read.loading && <p role="status">Reading saved probability questions…</p>}
-    {read.error && <ErrorNote>Probability records could not be read. Refresh to restore coverage.</ErrorNote>}
-    {mismatched && <ErrorNote>Probability records do not match this Research Subject. Refresh to retry.</ErrorNote>}
+  return <Card kicker="预测复核" title="概率校准" action={<Button disabled={read.loading} onClick={read.refresh}>刷新概率校准</Button>}>
+    <p>五个20点概率区间将保存的预测与经过明确复核的二元结果进行对比。每行保留其分母和原始观察窗口。</p>
+    {read.loading && <p role="status">正在读取已保存的概率问题…</p>}
+    {read.error && <ErrorNote>无法读取概率记录。请刷新以恢复覆盖范围。</ErrorNote>}
+    {mismatched && <ErrorNote>概率记录与该研究标的不匹配。请刷新后重试。</ErrorNote>}
     {report && <>
-      {(read.error || mismatched) && <p role="status">Showing the last successful snapshot.</p>}
+      {(read.error || mismatched) && <p role="status">显示最近一次成功的快照。</p>}
       <DescriptionList columns={2} items={[
-        { label: "Forecast Questions", value: report.forecast_count },
-        { label: "Eligible Outcomes", value: report.eligible_count },
-        { label: "Pending", value: report.pending_count ?? "Unavailable" },
-        { label: report.pending_count == null ? "Excluded or Pending" : "Excluded",
+        { label: "预测问题", value: report.forecast_count },
+        { label: "符合条件的成果", value: report.eligible_count },
+        { label: "待处理", value: report.pending_count ?? "不可用" },
+        { label: report.pending_count == null ? "已排除或待定" : "已排除",
           value: report.excluded_count - (report.pending_count ?? 0) },
       ]} />
-      <p>As of {formatDate(report.as_of)} · {report.coverage} · {report.question_count} saved questions checked for this Research Subject.</p>
+      <p>截至 {formatDate(report.as_of)} · {report.coverage} · {report.question_count} 已检查此研究标的的保存问题。</p>
       {report.coverage !== "COMPLETE" && <p role="status">{report.omitted_forecast_count
-        ? `Showing the most recent ${report.forecast_count} forecasts. Earlier forecasts omitted: ${report.omitted_forecast_count}.`
-        : "Only the most recent 500 questions are included."}</p>}
-      {report.eligible_count === 0 && <Empty>No matured forecasts with an eligible reviewed outcome.</Empty>}
-      <Table><thead><tr><th scope="col">Prior Probability</th><th scope="col">Outcomes</th><th scope="col">Occurred</th><th scope="col">Mean Prior</th><th scope="col">Observed Frequency</th></tr></thead>
+        ? `显示最近的 ${report.forecast_count} 此前的预测已省略： ${report.omitted_forecast_count}.`
+        : "仅包含最近500个问题。"}</p>}
+      {report.eligible_count === 0 && <Empty>无成熟预测带有合格的复核结果。</Empty>}
+      <Table><thead><tr><th scope="col">先验概率</th><th scope="col">结果</th><th scope="col">发生时间</th><th scope="col">先验均值</th><th scope="col">观察频率</th></tr></thead>
         <tbody>{report.bins.map(bin => <tr key={bin.lower_percent}>
-          <td>{bin.lower_percent}–{bin.upper_percent}%{bin.upper_inclusive ? " inclusive" : " upper exclusive"}</td>
+          <td>{bin.lower_percent}–{bin.upper_percent}%{bin.upper_inclusive ? " inclusive" : " 上界排除"}</td>
           <td>{bin.count}</td><td>{bin.occurred_count}</td>
-          <td>{bin.mean_probability_percent === null ? "Unavailable" : `${bin.mean_probability_percent}%`}</td>
-          <td>{bin.observed_frequency_percent === null ? "Unavailable" : `${bin.observed_frequency_percent}%`}</td>
+          <td>{bin.mean_probability_percent === null ? "不可用" : `${bin.mean_probability_percent}%`}</td>
+          <td>{bin.observed_frequency_percent === null ? "不可用" : `${bin.observed_frequency_percent}%`}</td>
         </tr>)}</tbody></Table>
-      <Disclosure title="Forecast Records and Exclusions">
-        <FormField label="Forecast Cohort"><Select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
-          <option value="all">All Forecast Records</option>
+      <Disclosure title="预测记录及排除项">
+        <FormField label="预测群体"><Select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
+          <option value="all">所有预测记录</option>
           {report.bins.map(item => <option key={item.lower_percent} value={item.lower_percent}>
-            {item.lower_percent}–{item.upper_percent}% · {item.count} included
+            {item.lower_percent}–{item.upper_percent}% · {item.count} 已包含
           </option>)}
-          {report.pending_count != null && <option value="pending">Pending</option>}
-          {report.pending_count != null && <option value="awaiting-answer">Window Ended, Awaiting Answer</option>}
-          <option value="excluded">{report.pending_count == null ? "Excluded or Pending" : "Excluded"}</option>
+          {report.pending_count != null && <option value="pending">待处理</option>}
+          {report.pending_count != null && <option value="awaiting-answer">窗口已结束，等待回复</option>}
+          <option value="excluded">{report.pending_count == null ? "已排除或待定" : "已排除"}</option>
         </Select></FormField>
-        {forecasts.length === 0 && <Empty>No forecast records in this selection.</Empty>}
+        {forecasts.length === 0 && <Empty>此选择中无预测记录。</Empty>}
         {forecasts.slice(start, start + 10).map(forecast => <Disclosure key={forecast.question_id} title={forecast.event}>
           <DescriptionList columns={2} items={[
-            { label: "Original Prior", value: `${forecast.probability_percent}%` },
-            { label: "Recorded", value: formatDate(forecast.asked_at) },
-            { label: "Window Ends (Exclusive UTC)", value: forecast.deadline_exclusive },
-            { label: "Reviewed Outcome", value: forecast.outcome ?? "Unknown" },
-            { label: "Observation Time", value: forecast.observed_at ?? "Unavailable" },
-            { label: "Confirmed Answer Time", value: forecast.answered_at ?? "Unavailable" },
-            { label: "Cohort Status", value: forecast.exclusion ? reasons[forecast.exclusion] ?? forecast.exclusion : "Included" },
-            { label: "Exact Question", value: forecast.question_version == null
-              ? `${forecast.question_id} · Version unavailable`
+            { label: "原始前置", value: `${forecast.probability_percent}%` },
+            { label: "已记录", value: formatDate(forecast.asked_at) },
+            { label: "窗口结束时间（UTC，不包含）", value: forecast.deadline_exclusive },
+            { label: "复核结果", value: forecast.outcome ?? "未知" },
+            { label: "观察时间", value: forecast.observed_at ?? "不可用" },
+            { label: "确认回答时间", value: forecast.answered_at ?? "不可用" },
+            { label: "群体状态", value: forecast.exclusion ? reasons[forecast.exclusion] ?? forecast.exclusion : "已计入" },
+            { label: "精确问题", value: forecast.question_version == null
+              ? `${forecast.question_id} · 版本不可用`
               : `${forecast.question_id} · v${forecast.question_version}` },
-            { label: "Original Rule", value: forecast.rule },
-            ...(forecast.answer_explanation ? [{ label: "Confirmed Answer Explanation", value: forecast.answer_explanation }] : []),
+            { label: "原始规则", value: forecast.rule },
+            ...(forecast.answer_explanation ? [{ label: "确认答案解释", value: forecast.answer_explanation }] : []),
           ]} />
           {forecast.question_version != null &&
             <LinkButton href={`${questionsUrl}&question_id=${encodeURIComponent(forecast.question_id)}&question_version=${forecast.question_version}`}
-              onClick={openQuestion} wrap>Open This Research Question</LinkButton>}
+              onClick={openQuestion} wrap>打开此研究问题</LinkButton>}
           {forecast.source_refs.map(ref => <div key={JSON.stringify([ref.kind, ref.source_id, ref.monitor_id, ref.rule_code])}>
             <p>{[ref.kind, ref.source_id, ref.monitor_id, ref.rule_code].filter(Boolean).join(" · ")}</p>
-            {ref.available_at_answer === false && <p>Unavailable at answer confirmation.</p>}
+            {ref.available_at_answer === false && <p>确认回答时不可用。</p>}
             {ref.available_at_answer && forecast.answered_at && <>
               <DescriptionList columns={2} items={[
-                { label: "Source Fact Time (UTC)", value: ref.fact_at ?? "Unavailable" },
-                { label: "Source Recorded At", value: formatDate(ref.recorded_at) },
+                { label: "事实来源时间（UTC）", value: ref.fact_at ?? "不可用" },
+                { label: "数据来源记录时间", value: formatDate(ref.recorded_at) },
               ]} />
               <EvidenceSourceReader subjectId={subjectId} source={ref} asOf={forecast.answered_at} showLocations={false} />
             </>}
@@ -146,6 +146,6 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
         {forecasts.length > 10 && <Paginator offset={start} step={10} hasMore={start + 10 < forecasts.length} onOffsetChange={setOffset} />}
       </Disclosure>
     </>}
-    <LinkButton href={questionsUrl} onClick={openQuestion}>Open Research Questions</LinkButton>
+    <LinkButton href={questionsUrl} onClick={openQuestion}>开放的研究问题</LinkButton>
   </Card>;
 }

@@ -51,7 +51,7 @@ function CurrentFillCycleReview({ fill, anchor, fromNote }: { fill: Record<strin
       const response = await postApi<{ data: unknown }>("/api/investment-process/fill-cycle/read", anchor, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const result = fillCycleReview(response.data, fill);
-      if (!result) throw new Error("The saved fill changed");
+      if (!result) throw new Error("成交记录已更新");
       setData(result);
     } catch { if (!controller.signal.aborted) setError(true); }
   }

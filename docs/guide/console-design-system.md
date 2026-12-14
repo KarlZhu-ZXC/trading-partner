@@ -13,6 +13,15 @@ elevation (`--shadow-panel`, 12px radius) and controls use 8px radius with moder
 information density. Reduced-motion preferences suppress decorative animation.
 The brand mark remains unchanged.
 
+## Console language
+
+Use simplified Chinese for daily navigation, controls, accessible names, validation,
+empty states and recovery instructions. Display known status codes through
+`app/lib/display-code.ts` in the appropriate context. Preserve original values
+for requests, option values, identifiers, source documents, provider names,
+commands and saved user text. Keep unknown codes visible for diagnosis.
+The isolated design gallery uses synthetic examples.
+
 ## Brand mark
 
 `console/public/assets/trading-partner-brand/logo.png` is the 256 × 256 navigation

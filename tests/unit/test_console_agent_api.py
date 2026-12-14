@@ -1748,8 +1748,8 @@ async def test_neon_console_default_and_catalog_are_account_bound(monkeypatch, t
     model = "gemini-4-neon-medium"
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(agy_cli, "account_digest", AsyncMock(return_value=_PIN))
-    run = AsyncMock(return_value=_reply({"answer": "synthetic response", "name": "",
-                                         "arguments": "{}"}, model))
+    final = {"answer": "synthetic response", "name": "FINAL_ANSWER", "arguments": "{}"}
+    run = AsyncMock(return_value=_reply(final, model))
     monkeypatch.setattr(agy_cli, "run_note_cli", run)
     try:
         state = build_agent_runtime_state(container, CompactCapabilityRegistry())

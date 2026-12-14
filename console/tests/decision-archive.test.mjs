@@ -15,7 +15,7 @@ test("day overlays require an exact relationship and preserve distinct accounts 
   const a = fill("a"), b = fill("b", { currency: "HKD" });
   const { rows, markers } = archiveEvents(scene, decision, [a, a, b, fill("bad", { account_ref: "other" }), { ...a, annotation: { ...a.annotation, decision_id: "other" } }], "followup", null);
   assert.equal(rows.length, 3);
-  assert.deepEqual(markers, [{ timestamp: close, label: "Decision · BUY ×2" }]);
+  assert.deepEqual(markers, [{ timestamp: close, label: "决策 · BUY ×2" }]);
   assert.deepEqual(rows.slice(1).map(row => row.price), ["101.00000000000001 USD", "101.00000000000001 HKD"]);
   assert.deepEqual(archiveEvents(scene, { ...decision, recorded_at: close }, [a], "cutoff", null).rows, []);
   assert.equal(archiveEvents(scene, decision, [a], "cutoff", null).rows.length, 1);
@@ -29,7 +29,7 @@ test("incompatible or ambiguous trading days and events after an archive stay un
     assert.equal(result.markers.length, 0); assert.ok(result.rows[0].gap);
   }
   const late = archiveEvents(scene, { ...decision, decided_at: "2026-10-02T20:00:00.000001Z" }, [], "followup", null);
-  assert.match(late.rows[0].gap, /After/);
+  assert.match(late.rows[0].gap, /之后/);
   assert.equal(withinCutoff("2026-10-02T16:00:00.000001-04:00", close), false);
   const query = { subject_id: "case_a", decision_id: "decision_a", instrument_id: scene.instrument_id, library: "subject", window: "cutoff", offset: 0, journal_id: null, through: close };
   assert.ok(sameArchive(query, query)); assert.ok(!sameArchive({ ...query, window: "followup" }, query));

@@ -85,7 +85,7 @@ export function ActivityTimeline({ actions, judgments, candidates, days, jump }:
       {candidates.filter(c => c.instrument_id === instrument).map(candidate => <div className={styles.questions} key={candidate.versions[0]}>
         <strong>{labels[candidate.action]} · {candidate.purpose} · {candidate.count} 次采用经验</strong>
         <p>{candidate.scope === "ACCOUNT" ? "同一账户" : "同一标的各账户"} · 最多带入最近 12 版。请逐条审阅，另行确认规则。</p>
-        <QuickLink href={"/playbook?activity=" + encodeURIComponent(candidate.versions[0]) + "&days=" + days}>整理为 Playbook 草稿</QuickLink>
+        <QuickLink href={"/playbook?activity=" + encodeURIComponent(candidate.versions[0]) + "&days=" + days}>整理为经验手册草稿</QuickLink>
       </div>)}
       {events.slice(0, limit).map((event, index) => <div className={styles.event} key={event.key || index}>
         <small>{event.at}</small><div>{event.node}</div>

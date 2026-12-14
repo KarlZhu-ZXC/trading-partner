@@ -54,31 +54,31 @@ async function mock(page: Page, options: { unavailable?: boolean; changedPlan?: 
 test("a reviewed action prepares an editable Plan proposal and preserves the saved condition instruments and source times", async ({ page }) => {
   const writes = await mock(page, { withReview: true });
   await page.getByRole("button", { name: "查找以往复查行动" }).click();
-  const source = page.getByRole("region", { name: "Prior Review Actions" });
+  const source = page.getByRole("region", { name: "之前的复核操作" });
   const filing = source.locator("article").filter({ hasText: "Check the filing before another addition." });
   const exit = source.locator("article").filter({ hasText: "Review the exit conditions." });
-  await filing.getByText("Original Review and Sample", { exact: true }).click();
+  await filing.getByText("原始复核及示例", { exact: true }).click();
   await page.route("**/api/investment-process/lessons/read", route => route.fulfill({
     status: 409, json: { detail: "Synthetic read failure" },
   }), { times: 1 });
   await source.getByRole("button", { name: "重新读取复查行动" }).click();
-  await expect(source).toContainText("The previous read is available for review.");
+  await expect(source).toContainText("之前的阅读内容可供复核。添加新操作前请重新加载。");
   await expect(source.getByText(/retro_review_synthetic_period v2 #1/)).toBeVisible();
-  await expect(filing.getByRole("button", { name: "Draft Plan Revision" })).toBeDisabled();
+  await expect(filing.getByRole("button", { name: "交易计划草稿修订" })).toBeDisabled();
   await source.getByRole("button", { name: "重新读取复查行动" }).click();
-  await filing.getByRole("button", { name: "Draft Plan Revision" }).click();
-  const reason = page.getByRole("textbox", { name: "Reason for This Revision" });
+  await filing.getByRole("button", { name: "交易计划草稿修订" }).click();
+  const reason = page.getByRole("textbox", { name: "本次修订的原因" });
   await expect(reason).toHaveValue(/Check the filing[\s\S]*retro_review_synthetic_period v2 #1/);
   await expect(reason).toHaveValue(/读取截止 \d{4}-\d{2}-\d{2}T/);
   expect(writes).toEqual([]);
   await reason.fill(`${await reason.inputValue()}\n\nRecheck filings after each period.`);
-  await exit.getByRole("button", { name: "Draft Plan Revision" }).click();
+  await exit.getByRole("button", { name: "交易计划草稿修订" }).click();
   const combined = /Check the filing[\s\S]*#1[\s\S]*Recheck filings after each period\.[\s\S]*Review the exit conditions[\s\S]*#2/;
   await expect(reason).toHaveValue(combined);
   for (const action of [filing, exit]) {
-    await expect(action.getByRole("button", { name: "Added to Plan Draft" })).toBeDisabled();
+    await expect(action.getByRole("button", { name: "添加至交易计划草稿" })).toBeDisabled();
   }
-  await page.getByRole("button", { name: "Propose Trade Plan Candidate" }).click();
+  await page.getByRole("button", { name: "提出交易计划候选" }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toMatchObject({ tool_name: "research_judgment_propose", arguments: { request: {
     proposed_by_rationale: expect.stringMatching(combined),
@@ -99,30 +99,30 @@ test("new Plan retains old Monitor and requires explicit readiness action", asyn
   expect(dependencyReads).toEqual([]);
   const tradePlan = page.getByRole("tab", { name: "交易计划", exact: true });
   await tradePlan.click();
-  const panel = page.getByRole("region", { name: "Plan Dependency Review" });
-  await expect(panel.getByText("UNCONFIGURED", { exact: true })).toBeVisible();
+  const panel = page.getByRole("region", { name: "交易计划依赖复核" });
+  await expect(panel.getByText("未配置", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: /^概览/ }).click();
   await tradePlan.click();
-  await expect(panel.getByText("UNCONFIGURED", { exact: true })).toBeVisible();
+  await expect(panel.getByText("未配置", { exact: true })).toBeVisible();
   expect(dependencyReads).toEqual(["2"]);
-  await expect(panel.getByRole("link", { name: "Review Rules or Pause" })).toHaveAttribute("href", "/monitors?monitor_id=monitor_synthetic&version=1");
-  await panel.getByRole("button", { name: "Keep Existing Rules" }).click();
-  await expect(panel.getByRole("status")).toContainText("no Monitor was changed");
-  await panel.getByRole("button", { name: "Defer Review" }).click();
+  await expect(panel.getByRole("link", { name: "复核规则或暂停" })).toHaveAttribute("href", "/monitors?monitor_id=monitor_synthetic&version=1");
+  await panel.getByRole("button", { name: "保留现有规则" }).click();
+  await expect(panel.getByRole("status")).toContainText("保持现有绑定设置。此选择仅针对当前视图有效，未更改监控配置");
+  await panel.getByRole("button", { name: "延期复核" }).click();
   expect(writes).toEqual([]);
-  await panel.getByRole("button", { name: "Check Sizing and Risk" }).click();
+  await panel.getByRole("button", { name: "检查仓位与风险" }).click();
   await expect(panel.getByText("Durable cash snapshot unavailable.", { exact: true })).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ tool_name: "portfolio_risk_get", arguments: { request: { refresh_accounts: false } } });
-  await expect(panel.getByRole("link", { name: "Prepare Separate Order Preview" })).toHaveAttribute("href", /workflow=order-preview.*plan_version=2/);
-  await expect(panel).toContainText("UNKNOWN submit outcome");
-  await expect(panel.getByRole("link", { name: "Review Fills and Unattributed Activity" })).toHaveAttribute("href", /#cycles$/);
+  await expect(panel.getByRole("link", { name: "准备单独订单预览" })).toHaveAttribute("href", /workflow=order-preview.*plan_version=2/);
+  await expect(panel).toContainText("未知提交结果");
+  await expect(panel.getByRole("link", { name: "复核成交记录及未归属活动" })).toHaveAttribute("href", /#cycles$/);
 });
 
 test("dependency failure preserves the confirmed Plan and does not invoke a write", async ({ page }) => {
   const writes = await mock(page, { unavailable: true });
-  await expect(page.getByText("Dependencies unavailable; the confirmed Plan remains saved.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Propose New Version", exact: true })).toBeVisible();
+  await expect(page.getByText("依赖项不可用，确认的交易计划仍已保存。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "提出新版本", exact: true })).toBeVisible();
   expect(writes).toEqual([]);
 });
 
@@ -136,52 +136,52 @@ test("Research opens the selected saved Plan notes and conditions without a Deci
     return route.fulfill({ json: { data: { subject_id: RESEARCH_SAMPLE, plan_id: planId,
       version: reasonReads === 1 ? 2 : 1, proposal_reason: "Original proposal rationale." } } });
   });
-  await page.getByLabel("Compare with History").selectOption("1");
-  const history = page.locator("summary").filter({ hasText: "Read Saved Plan v1" });
+  await page.getByLabel("与历史对比").selectOption("1");
+  const history = page.locator("summary").filter({ hasText: "阅读保存的交易计划 v1" });
   await expect(history).toBeVisible();
   expect(reasonReads).toBe(0);
   await history.press("Enter");
   const version = history.locator("..");
-  await version.getByText("Original Plan Notes", { exact: true }).click();
+  await version.getByText("原始计划笔记", { exact: true }).click();
   await expect(version.getByText("Saved version-one notes about the original entry.", { exact: true })).toBeVisible();
   await version.getByText("Original entry threshold", { exact: true }).click();
   await expect(version.getByText("0.000000010000000000001", { exact: true })).toBeVisible();
   await expect(version.getByText("Original proposal rationale.", { exact: true })).toHaveCount(0);
-  await version.getByRole("button", { name: "Retry Proposal Reason" }).click();
+  await version.getByRole("button", { name: "重试建议原因" }).click();
   await expect(version.getByText("Original proposal rationale.", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("Compare with History")).toHaveValue("1");
+  await expect(page.getByLabel("与历史对比")).toHaveValue("1");
   await expect(history).toBeVisible();
   expect(reasonReads).toBe(2);
   await page.goBack();
-  await expect(page.getByLabel("Compare with History")).toHaveValue("");
+  await expect(page.getByLabel("与历史对比")).toHaveValue("");
   await page.goForward();
-  await expect(page.getByLabel("Compare with History")).toHaveValue("1");
+  await expect(page.getByLabel("与历史对比")).toHaveValue("1");
   expect(writes).toEqual([]);
 });
 
 test("readiness result for a newer Plan is refused", async ({ page }) => {
   await mock(page, { changedPlan: true });
-  await page.getByRole("button", { name: "Check Sizing and Risk" }).click();
-  await expect(page.getByText("Plan version changed. Reload Research before checking readiness again.")).toBeVisible();
+  await page.getByRole("button", { name: "检查仓位与风险" }).click();
+  await expect(page.getByText("交易计划版本已更改。重新加载研究后再检查准备状态。")).toBeVisible();
   await expect(page.getByText("Durable cash snapshot unavailable.", { exact: true })).not.toBeVisible();
 });
 
 
 test("order preview handoff preserves exact Plan but never runs or confirms a tool", async ({ page }) => {
   const writes = await mock(page);
-  await page.getByRole("link", { name: "Prepare Separate Order Preview" }).click();
-  const draft = JSON.parse(await page.getByLabel("Arguments JSON").inputValue());
+  await page.getByRole("link", { name: "准备单独订单预览" }).click();
+  const draft = JSON.parse(await page.getByLabel("参数（JSON）").inputValue());
   expect(draft.request).toMatchObject({ operation: "preview", case_id: RESEARCH_SAMPLE, trade_plan_version: 2 });
   expect(writes).toEqual([]);
-  await expect(page.getByRole("button", { name: "Run Tool" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "运行工具" })).toBeVisible();
 });
 
 
 test("narrow Plan readiness remains keyboard-operable without automatic writes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const writes = await mock(page);
-  const button = page.getByRole("button", { name: "Check Sizing and Risk" });
+  const button = page.getByRole("button", { name: "检查仓位与风险" });
   await button.focus();
   await expect(button).toBeFocused();
   expect(writes).toEqual([]);

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useState, type ReactNode } from "react";
 import { behaviorQuestionRequest, matchesBehaviorAccounts, matchesBehaviorSubjects, matchesQuestionCohort, emptyMethod, type MethodFilter } from "../lib/behavior-question-scope";
 import { postApi } from "../lib/api";
@@ -19,11 +20,11 @@ function sourceSubject(row: Row | undefined) {
 }
 
 const questions = [
-  { label: "How did this method perform?", metrics: ["win_rate", "avg_win_return", "avg_loss_return", "payoff_ratio", "return_payoff_ratio"] },
-  { label: "Which trades had a Decision before the first fill?", metrics: ["recorded_pre_fill_decision_coverage", "pre_fill_decision_coverage", "plan_coverage"] },
-  { label: "How long did I hold these trades?", metrics: ["average_holding_duration", "median_holding_duration", "planned_holding_period_mismatch"] },
-  { label: "What do the records show about adding or re-entering?", metrics: ["entry_attempt_count", "same_day_reentry", "add_confirmation_risk_control"] },
-  { label: "Did I revisit my NO_ACTION decisions?", metrics: ["no_action_review_completion", "no_action_count"] },
+  { label: "该方法表现如何？", metrics: ["win_rate", "avg_win_return", "avg_loss_return", "payoff_ratio", "return_payoff_ratio"] },
+  { label: "哪些交易在首次成交前已有决策？", metrics: ["recorded_pre_fill_decision_coverage", "pre_fill_decision_coverage", "plan_coverage"] },
+  { label: "我持有这些交易多久了？", metrics: ["average_holding_duration", "median_holding_duration", "planned_holding_period_mismatch"] },
+  { label: "记录中关于新增或重新输入的情况如何？", metrics: ["entry_attempt_count", "same_day_reentry", "add_confirmation_risk_control"] },
+  { label: "我是否回看过决定不行动的理由？", metrics: ["no_action_review_completion", "no_action_count"] },
 ];
 
 function CycleSample({ cycle, returnBasis, entryActivity }: {
@@ -44,19 +45,19 @@ function CycleSample({ cycle, returnBasis, entryActivity }: {
   const account = typeof cycle.account_ref === "string" ? cycle.account_ref : "", provider = typeof cycle.provider === "string" ? cycle.provider : "";
   return <>
     <DescriptionList columns={2} items={[
-      { label: "Instrument / Account", value: `${text(cycle.instrument_id)} · ${accountLabel(cycle)} · ${text(cycle.provider)}` },
-      { label: "Cycle Status", value: `${text(cycle.status)} · ${text(cycle.quality)}` },
-      { label: "Opened / Closed", value: `${formatDate(cycle.opened_at)} → ${formatDate(cycle.closed_at)}` },
-      { label: "Realized Net P/L", value: cycle.net_realized_pnl != null && cycle.currency ? `${cycle.net_realized_pnl} ${cycle.currency}` : "Unavailable" },
-      ...(returnBasis ? [{ label: "Maximum Deployed Capital",
-        value: cycle.maximum_deployed_capital != null && cycle.currency ? `${cycle.maximum_deployed_capital} ${cycle.currency}` : "Unavailable" }] : []),
-      { label: "Adds / Reductions", value: `${text(cycle.add_count)} / ${text(cycle.reduce_count)}` },
-      ...(entryActivity ? [{ label: "Opening / Adding Buys", value: `${text(cycle.opening_count)} / ${text(cycle.add_count)}` }] : []),
+      { label: "标的/账户", value: `${text(cycle.instrument_id)} · ${accountLabel(cycle)} · ${text(cycle.provider)}` },
+      { label: "周期状态", value: `${text(cycle.status)} · ${text(cycle.quality)}` },
+      { label: "开仓/平仓", value: `${formatDate(cycle.opened_at)} → ${formatDate(cycle.closed_at)}` },
+      { label: "已实现净值盈亏", value: cycle.net_realized_pnl != null && cycle.currency ? `${cycle.net_realized_pnl} ${cycle.currency}` : "不可用" },
+      ...(returnBasis ? [{ label: "最大部署资本",
+        value: cycle.maximum_deployed_capital != null && cycle.currency ? `${cycle.maximum_deployed_capital} ${cycle.currency}` : "不可用" }] : []),
+      { label: "加仓 / 减仓", value: `${text(cycle.add_count)} / ${text(cycle.reduce_count)}` },
+      ...(entryActivity ? [{ label: "开仓/新增买入", value: `${text(cycle.opening_count)} / ${text(cycle.add_count)}` }] : []),
     ]} />
     {historyIds(cycle, "warning_codes").map(code => <p key={code}>{exclusionLabel(code)}</p>)}
-    {entryActivity && !verified && <Empty>The buys behind this count could not be verified.</Empty>}
-    {ids.length > 0 && account && provider && <><FormField label={entryActivity ? "Counted Buy" : "Source Activity"}><Select value={ids.includes(fill) ? fill : ""} onChange={e => setFill(e.target.value)}>
-      <option value="">Choose an exact activity</option>{ids.map(id => <option key={id} value={id}>{id}</option>)}
+    {entryActivity && !verified && <Empty>此笔买入记录无法核实。</Empty>}
+    {ids.length > 0 && account && provider && <><FormField label={entryActivity ? "已计入的买入" : "活动来源"}><Select value={ids.includes(fill) ? fill : ""} onChange={e => setFill(e.target.value)}>
+      <option value="">请选择具体活动</option>{ids.map(id => <option key={id} value={id}>{id}</option>)}
     </Select></FormField>{ids.includes(fill) && <InvestmentProcessEntry anchor={{ kind: "activity", provider, account_ref: account, provider_transaction_id: fill }} />}</>}
   </>;
 }
@@ -69,8 +70,8 @@ function PreFillSources({ metric, cycle, subjectId, cutoff }: { metric: Row; cyc
   const source = asObject(asObject(evidence)[cycleId]);
   const opening = historicalTime(cycle.opened_at);
   const references = source.decisions;
-  if (references === undefined) return <p>{opening === null ? "Opening fill time unavailable."
-    : "No Decision in this sample has an exact link and a decision time at or before the opening fill."}</p>;
+  if (references === undefined) return <p>{opening === null ? "开仓成交时间不可用。"
+    : "本样本中的任何决策均无确切关联且决策时间在首笔成交时间或之前。"}</p>;
   if (!Array.isArray(references) || opening === null || historicalTime(source.opening_fill_at) !== opening) return null;
   const matches = references.map(asObject).filter(value => value.decision_id === selectedId);
   const selected = matches.length === 1 ? matches[0] : undefined;
@@ -79,22 +80,22 @@ function PreFillSources({ metric, cycle, subjectId, cutoff }: { metric: Row; cyc
   const exact = selected && typeof subject === "string" && (!subjectId || subject === subjectId)
     && decided !== null && recorded !== null && cutoff !== null
     && decided <= opening && decided <= recorded && recorded <= cutoff;
-  return <section aria-label="Pre-Fill Decision Sources">
-    <p>Opening fill · {text(source.opening_fill_at, "Unavailable")}</p>
-    {historyIds(source, "review_flags").map(flag => <p key={flag}>Review flag · {exclusionLabel(flag)}</p>)}
-    {references.length > 0 && <FormField label="Linked Pre-Fill Decision"><Select value={selectedId} onChange={event => select(event.target.value)}>
-      <option value="">Choose an exact Decision</option>
+  return <section aria-label="预填决策来源">
+    <p>开仓成交 · {text(source.opening_fill_at, "不可用")}</p>
+    {historyIds(source, "review_flags").map(flag => <p key={flag}>复核标志 · {exclusionLabel(flag)}</p>)}
+    {references.length > 0 && <FormField label="关联成交决策"><Select value={selectedId} onChange={event => select(event.target.value)}>
+      <option value="">选择一个确切的决策</option>
       {references.map(asObject).map(value => <option key={String(value.decision_id)} value={String(value.decision_id)}>{String(value.decision_id)}</option>)}
     </Select></FormField>}
-    {selectedId && !exact && <Empty>The exact Decision source is unavailable at the statistics cutoff.</Empty>}
+    {selectedId && !exact && <Empty>决策来源的精确信息在统计截止时不可用。</Empty>}
     {exact && <>
       <DescriptionList columns={2} items={[
-        { label: "Decision Time", value: text(selected.decided_at) },
-        { label: "Recorded At", value: text(selected.recorded_at) },
-        { label: "Contribution", value: selected.contributes ? "Counted" : "Not counted" },
+        { label: "决策时间", value: text(selected.decided_at) },
+        { label: "记录时间", value: text(selected.recorded_at) },
+        { label: "贡献度", value: selected.contributes ? "已计入" : "不计入" },
       ]} />
-      {recorded > opening && <p>Recorded after the opening fill.</p>}
-      <InvestmentProcessEntry key={selectedId} viewLabel="View Linked Pre-Fill Decision"
+      {recorded > opening && <p>成交后记录。</p>}
+      <InvestmentProcessEntry key={selectedId} viewLabel="查看关联的成交前决策"
         expectedDecision={{ decidedAt: decided, recordedAt: recorded }}
         anchor={{ kind: "decision", subject_id: subject, decision_id: selectedId }} />
     </>}
@@ -104,13 +105,13 @@ function PreFillSources({ metric, cycle, subjectId, cutoff }: { metric: Row; cyc
 function PlanCoverageSources({ metric, cycle, cutoff }: { metric: Row; cycle: Row; cutoff: bigint | null }) {
   const cycleId = String(cycle.cycle_id);
   if (metric.name !== "plan_coverage" || !historyIds(metric, "eligible_cycle_ids").includes(cycleId)) return null;
-  if (!historyIds(metric, "cycle_ids").includes(cycleId)) return <p>No exact Plan version link was counted for this cycle.</p>;
+  if (!historyIds(metric, "cycle_ids").includes(cycleId)) return <p>本周期未统计到确切的交易计划版本链接。</p>;
   const sources = asObject(metric.plan_coverage_evidence)[cycleId];
-  if (!Array.isArray(sources) || !sources.length) return <Empty>The exact Plan links used in this count are unavailable.</Empty>;
+  if (!Array.isArray(sources) || !sources.length) return <Empty>此计数中使用的具体计划链接不可用。</Empty>;
   const activities = historyIds(cycle, "activity_ids");
   const { provider, account_ref: account } = cycle;
   const opened = historicalTime(cycle.opened_at);
-  return <section aria-label="Counted Plan Links">
+  return <section aria-label="已计数的交易计划链接">
     {sources.map(asObject).map(source => {
       const { plan_id: planId, plan_version: version, activity_id: activity, decision_id: decision } = source;
       const subject = sourceSubject(source);
@@ -119,32 +120,32 @@ function PlanCoverageSources({ metric, cycle, cutoff }: { metric: Row; cycle: Ro
         || (source.recorded_at != null && (recorded === null || cutoff === null || recorded > cutoff))
         || (typeof activity === "string" && recorded === null)
         || (typeof activity === "string" && !activities.includes(activity))) {
-        return <Empty key={JSON.stringify(source)}>The exact Plan link is unavailable at the statistics cutoff.</Empty>;
+        return <Empty key={JSON.stringify(source)}>统计截止时无法获取完整的交易计划链接。</Empty>;
       }
       return <Disclosure key={JSON.stringify([provider, account, planId, version, activity, decision, subject, source.annotation_version, source.recorded_at])} title={`${planId} · v${version}`} variant="compact">
         <DescriptionList columns={2} items={[
           ...(typeof activity === "string" ? [
-            { label: "Source Activity", value: activity },
-            { label: "Relationship Version", value: text(source.annotation_version) },
+            { label: "活动来源", value: activity },
+            { label: "关系版本", value: text(source.annotation_version) },
           ] : []),
-          ...(recorded !== null ? [{ label: "Recorded At", value: text(source.recorded_at) }] : []),
+          ...(recorded !== null ? [{ label: "记录时间", value: text(source.recorded_at) }] : []),
         ]} />
-        {recorded !== null && opened !== null && recorded > opened && <p>Recorded after the opening fill.</p>}
+        {recorded !== null && opened !== null && recorded > opened && <p>成交后记录。</p>}
         {typeof activity === "string" && typeof provider === "string" && typeof account === "string" && <>
           <ReadLinkedPlan anchor={{ kind: "activity", provider, account_ref: account, provider_transaction_id: activity }}
             source={{ ...source, subject_id: subject }} instrument={cycle.instrument_id} />
-          <p>The activity view may show a newer relationship.</p>
-          <InvestmentProcessEntry viewLabel="View Source Activity"
+          <p>活动视图可能显示更新的关系。</p>
+          <InvestmentProcessEntry viewLabel="查看源活动"
             anchor={{ kind: "activity", provider, account_ref: account, provider_transaction_id: activity }} />
         </>}
         {typeof subject === "string" && typeof decision === "string" && <InvestmentProcessEntry
-          viewLabel="View Linked Decision" anchor={{ kind: "decision", subject_id: subject, decision_id: decision }} />}
+          viewLabel="查看关联决策" anchor={{ kind: "decision", subject_id: subject, decision_id: decision }} />}
       </Disclosure>;
     })}
   </section>;
 }
 
-const groups = { eligible: "Eligible records", matched: "Contributing records", excluded: "Excluded", related: "Related trade cycles" } as const;
+const groups = { eligible: "符合条件的记录", matched: "贡献记录", excluded: "已排除", related: "相关交易周期" } as const;
 type Group = keyof typeof groups;
 type SampleSelection = { group: Group; offset: number; id: string };
 const emptySample: SampleSelection = { group: "eligible", offset: 0, id: "" };
@@ -172,17 +173,17 @@ function ReentrySources({ cycle, cycles }: { cycle: Row; cycles: Row[] }) {
     || prior.instrument_id !== instrument_id || prior.currency !== currency
     || closedAt === null || openedAt === null || closedAt > openedAt
     || typeof closing !== "string" || !closing || typeof opening !== "string" || !opening || closing === opening) {
-    return <Empty>The exact closing and reopening activities are unavailable.</Empty>;
+    return <Empty>确切的收盘和开盘活动信息不可用。</Empty>;
   }
-  return <section aria-label="Counted Reentry">
+  return <section aria-label="计数重入">
     <DescriptionList columns={2} items={[
-      { label: "Prior Close", value: text(prior.closed_at) },
-      { label: "Reopening", value: text(cycle.opened_at) },
+      { label: "前收盘价", value: text(prior.closed_at) },
+      { label: "重新打开", value: text(cycle.opened_at) },
     ]} />
     <ActionGroup>
-      <InvestmentProcessEntry viewLabel="View Prior Close"
+      <InvestmentProcessEntry viewLabel="查看前一收盘"
         anchor={{ kind: "activity", provider, account_ref, provider_transaction_id: closing }} />
-      <InvestmentProcessEntry viewLabel="View Reopening"
+      <InvestmentProcessEntry viewLabel="查看重新开启"
         anchor={{ kind: "activity", provider, account_ref, provider_transaction_id: opening }} />
     </ActionGroup>
   </section>;
@@ -237,18 +238,18 @@ function SampleList({ metric, cycles, subjects, subjectId, owners, reviewSources
     && decided !== null && recorded !== null && due !== null && cutoff !== null
     && decided <= recorded && recorded <= cutoff && due <= cutoff;
   return <>
-    <FormField label="Sample Membership"><Select value={group} onChange={e => select({ ...emptySample, group: e.target.value as Group })}>
+    <FormField label="示例归属关系"><Select value={group} onChange={e => select({ ...emptySample, group: e.target.value as Group })}>
       {Object.entries(groups).filter(([key]) => key !== "related" || relatedCycles.length > 0)
-        .map(([key, value]) => <option key={key} value={key}>{isPayoff && key === "eligible" ? "Losing cycles"
-          : isPayoff && key === "matched" ? "Winning cycles" : value}</option>)}
+        .map(([key, value]) => <option key={key} value={key}>{isPayoff && key === "eligible" ? "亏损周期"
+          : isPayoff && key === "matched" ? "盈利周期" : value}</option>)}
     </Select></FormField>
-    {samples.length ? <><FormField label="Source Sample"><Select value={selected?.id ?? ""} onChange={e => select({ group, offset, id: e.target.value })}>
-      <option value="">Choose a source record</option>{page.map(item => <option key={item.type + item.id} value={item.id}>{item.type} · {item.id}</option>)}
+    {samples.length ? <><FormField label="数据源样本"><Select value={selected?.id ?? ""} onChange={e => select({ group, offset, id: e.target.value })}>
+      <option value="">选择来源记录</option>{page.map(item => <option key={item.type + item.id} value={item.id}>{displayCode(item.type)} · {item.id}</option>)}
     </Select></FormField>{samples.length > 10 && <Paginator offset={offset} step={10} hasMore={offset + 10 < samples.length}
-      onOffsetChange={next => select({ group, offset: next, id: "" })} summary={`${offset + 1}–${offset + page.length} of ${samples.length} references`} />}</>
-      : <Empty>{isPayoff && !payoff && group !== "excluded" ? "The winning and losing samples could not be verified."
-        : "No exact references returned for this membership."}</Empty>}
-    {exclusion.length === 1 && <p>Sample excluded · {exclusionLabel(exclusion[0])}</p>}
+      onOffsetChange={next => select({ group, offset: next, id: "" })} summary={`${offset + 1}–${offset + page.length} of ${samples.length} 条引用`} />}</>
+      : <Empty>{isPayoff && !payoff && group !== "excluded" ? "胜败样本无法验证。"
+        : "此归属关系未返回确切参考信息。"}</Empty>}
+    {exclusion.length === 1 && <p>示例排除 · {exclusionLabel(exclusion[0])}</p>}
     {selected?.type === "Cycle" && (matches.length === 1 ? <>
       <CycleSample key={id} cycle={matches[0]} returnBasis={metric.name === "return_payoff_ratio"} entryActivity={metric.name === "entry_attempt_count"
         && group !== "excluded" ? activityId => cycleActivity(matches[0], activityId) : undefined} />
@@ -256,19 +257,19 @@ function SampleList({ metric, cycles, subjects, subjectId, owners, reviewSources
       <PlanCoverageSources metric={metric} cycle={matches[0]} cutoff={cutoff} />
       {metric.name === "same_day_reentry" && historyIds(metric, "cycle_ids").includes(id)
         && <ReentrySources key={id} cycle={matches[0]} cycles={cycles} />}
-    </> : <Empty>This exact Cycle is unavailable in the loaded history.</Empty>)}
-    {eligibleReview && !countedReview && <p>No follow-up was counted by the review cutoff.</p>}
-    {selected?.type === "Decision" && (subject ? <InvestmentProcessEntry anchor={{ kind: "decision", subject_id: subject, decision_id: selected.id }} /> : <Empty>The Research Subject for this Decision could not be verified.</Empty>)}
-    {countedReview && (exactReview ? <section aria-label="Counted Follow-Up Decision">
+    </> : <Empty>该确切的交易周期在加载的历史中不可用。</Empty>)}
+    {eligibleReview && !countedReview && <p>复核截止点未计任何跟进事项。</p>}
+    {selected?.type === "Decision" && (subject ? <InvestmentProcessEntry anchor={{ kind: "decision", subject_id: subject, decision_id: selected.id }} /> : <Empty>该决策对应的研究标的无法核实。</Empty>)}
+    {countedReview && (exactReview ? <section aria-label="已计数的后续决策">
       <DescriptionList columns={2} items={[
-        { label: "Original Review Due", value: formatDate(source.review_due_at) },
-        { label: "Follow-Up Decision Time", value: formatDate(source.follow_up_decided_at) },
-        { label: "Follow-Up Recorded At", value: formatDate(source.follow_up_recorded_at) },
+        { label: "原始复核截止日期", value: formatDate(source.review_due_at) },
+        { label: "跟进决策时间", value: formatDate(source.follow_up_decided_at) },
+        { label: "跟进记录时间", value: formatDate(source.follow_up_recorded_at) },
       ]} />
       <InvestmentProcessEntry key={JSON.stringify([id, followUp, source.follow_up_decided_at, source.follow_up_recorded_at])}
-        viewLabel="View Counted Follow-Up" expectedDecision={{ predecessorId: id, decidedAt: decided, recordedAt: recorded }}
+        viewLabel="查看已计数的跟进" expectedDecision={{ predecessorId: id, decidedAt: decided, recordedAt: recorded }}
         anchor={{ kind: "decision", subject_id: subject, decision_id: followUp }} />
-    </section> : <Empty>The exact follow-up used in this count is unavailable.</Empty>)}
+    </section> : <Empty>本计数中所使用的具体跟进操作不可用。</Empty>)}
   </>;
 }
 
@@ -326,27 +327,27 @@ export function BehaviorQuestions({ summary: baseline, cycles, subjects, selecte
   const isPayoff = name === "payoff_ratio" || name === "return_payoff_ratio";
   const result = !valid ? null : isPayoff
     ? payoffPresentation(summary, name === "payoff_ratio" ? "amount" : "return") : secondaryMetricPresentation(name, metric);
-  return <><section aria-label="Behavior Questions">
-    <FormField label="Review Question"><Select value={question} onChange={e => { setQuestion(e.target.value); setMetric(""); setSample(undefined); }}>
-      <option value="">Choose a question</option>{questions.map(q => <option key={q.label}>{q.label}</option>)}<option value="all">Inspect another reported metric</option>
+  return <><section aria-label="行为问题">
+    <FormField label="复核问题"><Select value={question} onChange={e => { setQuestion(e.target.value); setMetric(""); setSample(undefined); }}>
+      <option value="">选择一个问题</option>{questions.map(q => <option key={q.label}>{q.label}</option>)}<option value="all">查看另一个已报告的指标</option>
     </Select></FormField>
     {question && <>
-      <Disclosure title="Method and Horizon Filters" variant="compact">
+      <Disclosure title="方法与时间范围筛选" variant="compact">
         <form onSubmit={event => { event.preventDefault(); apply({ strategy: draft.strategy.trim(), version: draft.version.trim(), horizon: draft.horizon.trim() }); }}>
-          <FormField label="Method Code"><Input maxLength={128} value={draft.strategy} placeholder={baselineMethod || "All methods"} onChange={e => setDraft({ ...draft, strategy: e.target.value })} /></FormField>
-          <FormField label="Method Version"><Input maxLength={128} value={draft.version} onChange={e => setDraft({ ...draft, version: e.target.value })} /></FormField>
-          <FormField label="Recorded Horizon"><Input maxLength={128} value={draft.horizon} onChange={e => setDraft({ ...draft, horizon: e.target.value })} /></FormField>
-          <Button type="submit">Apply Method Filters</Button> <Button type="button" onClick={() => { setDraft(emptyMethod); apply(emptyMethod); }}>Reset Method Filters</Button>
+          <FormField label="方法代码"><Input maxLength={128} value={draft.strategy} placeholder={baselineMethod || "所有方法"} onChange={e => setDraft({ ...draft, strategy: e.target.value })} /></FormField>
+          <FormField label="方法版本"><Input maxLength={128} value={draft.version} onChange={e => setDraft({ ...draft, version: e.target.value })} /></FormField>
+          <FormField label="记录的展望周期"><Input maxLength={128} value={draft.horizon} onChange={e => setDraft({ ...draft, horizon: e.target.value })} /></FormField>
+          <Button type="submit">应用方法筛选</Button> <Button type="button" onClick={() => { setDraft(emptyMethod); apply(emptyMethod); }}>重置方法筛选</Button>
         </form>
       </Disclosure>
-      <FormField label="Question Metric"><Select value={name ?? ""} onChange={e => { setMetric(e.target.value); setSample(undefined); }}>{available.map(key => <option key={key} value={key}>{metricLabel(key)}</option>)}</Select></FormField>
-      {!result ? <Empty>{!ready || (filtered && requestKey && (!current || current.status === "loading")) ? "Reading the selected cohort…" : "A verified result for this question and cohort is unavailable."}</Empty> : <>
-        <p>{text(cohort.strategy_code, "All methods")} · Version {text(cohort.strategy_version, "all")} · Horizon {text(cohort.horizon, "all")} · {text(summary.algorithm_version)}</p>
+      <FormField label="问题指标"><Select value={name ?? ""} onChange={e => { setMetric(e.target.value); setSample(undefined); }}>{available.map(key => <option key={key} value={key}>{metricLabel(key)}</option>)}</Select></FormField>
+      {!result ? <Empty>{!ready || (filtered && requestKey && (!current || current.status === "loading")) ? "阅读选定的群体…" : "此问题及群体的验证结果不可用。"}</Empty> : <>
+        <p>{text(cohort.strategy_code, "所有方法")} · 版本 {text(cohort.strategy_version, "all")} · 持有周期 {text(cohort.horizon, "all")} · {text(summary.algorithm_version)}</p>
         <p><strong>{result.result}</strong> · {result.formula} · <Badge value={result.status} /></p>
-        <p>{!isPayoff && <>Numerator {text(metric.numerator)} · Denominator {text(metric.denominator)} · </>}Excluded {text(metric.excluded_count)} · {historyIds(metric, "exclusion_reasons").map(exclusionLabel).join(", ") || "No recorded exclusion reason"}</p>
+        <p>{!isPayoff && <>分子 {text(metric.numerator)} · 分母 {text(metric.denominator)} · </>}已排除 {text(metric.excluded_count)} · {historyIds(metric, "exclusion_reasons").map(exclusionLabel).join(", ") || "无记录的排除原因"}</p>
         <p>{text(metric.note, "")} {metric.unavailable_reason ? exclusionLabel(String(metric.unavailable_reason)) : ""}</p>
-        {name === "pre_fill_decision_coverage" && <p>Coverage uses the Decision time. Open the source to check when the Decision was actually recorded.</p>}
-        <p>Native currencies {historyIds(summary, "native_currencies").join(", ") || "unavailable"} · Return basis {text(summary.return_basis)}. Each eligible Cycle carries equal weight in the mean Cycle return.</p>
+        {name === "pre_fill_decision_coverage" && <p>覆盖范围使用决策时间。请打开源文件以核实决策实际记录的时间。</p>}
+        <p>原生货币 {historyIds(summary, "native_currencies").join(", ") || "unavailable"} · 收益基准 {text(summary.return_basis)}每个符合条件的交易周期在平均交易周期收益中权重相等。</p>
         <SampleList key={sampleKey} metric={metric} cycles={cycles} subjects={subjects} subjectId={subjectId} cycleActivity={cycleActivity}
           selection={sample?.key === sampleKey ? sample.selection : emptySample}
           select={selection => setSample({ key: sampleKey, selection })}
@@ -354,11 +355,11 @@ export function BehaviorQuestions({ summary: baseline, cycles, subjects, selecte
           cutoff={historicalTime(cohort.end)} />
       </>}
     </>}
-    {loaded && !ready && <Empty>Research Subject membership could not be verified for the selected cohort.</Empty>}
-    {current?.status === "failed" && <ErrorNote role="alert">The cohort could not be reloaded.{current.summary && " Showing the last verified result for this scope."}</ErrorNote>}
-    {current?.status === "loading" && current.summary && <p role="status">Reloading the selected cohort…</p>}
+    {loaded && !ready && <Empty>所选群体的研究标的成员身份无法验证。</Empty>}
+    {current?.status === "failed" && <ErrorNote role="alert">该群体无法重新加载。{current.summary && " 显示此范围最后经过验证的结果。"}</ErrorNote>}
+    {current?.status === "loading" && current.summary && <p role="status">正在重新加载所选群体…</p>}
     {filtered && current && <Button disabled={current.status === "loading"} onClick={() => setAttempt(n => n + 1)}>
-      {current.status === "failed" ? "Retry Cohort Read" : "Reload Cohort"}
+      {current.status === "failed" ? "重试群体读取" : "重新加载队列"}
     </Button>}
   </section>{ready && (!filtered || current?.summary) && renderMetrics(summary)}</>;
 }

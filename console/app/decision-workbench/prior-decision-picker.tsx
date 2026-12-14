@@ -43,7 +43,7 @@ export function PriorDecisionPicker({ subjectId, prior, locked, onChange }: {
         : !verified ? <><ErrorNote>无法核实所选决策。</ErrorNote><Button onClick={replay.refresh}>重新核对所选决策</Button></>
         : <><p><strong>{text(original.title)}</strong> · {formatDate(original.cutoff)}</p><p>{text(original.rationale)}</p>
           <Button disabled={locked} onClick={() => onChange({ id: selected, subjectId, title: text(original.title, text(candidate.title)) })}>用作此前决策</Button></>)}
-      {prior && <ActionGroup><span>Linked in this draft · {prior.title}</span><Button disabled={locked} onClick={() => { setSelected(""); onChange(null); }}>移除此关联</Button></ActionGroup>}
+      {prior && <ActionGroup><span>本草稿中关联 · {prior.title}</span><Button disabled={locked} onClick={() => { setSelected(""); onChange(null); }}>移除此关联</Button></ActionGroup>}
     </>}
   </Disclosure>;
 }

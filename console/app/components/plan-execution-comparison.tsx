@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { authenticatedFetch } from "../lib/api";
 import { historicalTime, type HistoricalPlanResult } from "../lib/historical-trade-plan";
@@ -51,19 +52,19 @@ function PlanChanges({ decision }: { decision: ProcessDecision }) {
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [after, bound, decision, retry]);
-  if (after === null) return <Button onClick={() => setAfter(bound)}>Read Later Plan Versions</Button>;
-  return <section aria-label="Later Plan Versions"><h4>Later Plan Versions</h4>
-    {failed && <><ErrorNote>Version history could not be verified. The original Plan comparison is still available.</ErrorNote><Button onClick={() => setRetry(value => value + 1)}>Retry Version History</Button></>}
-    {!failed && !page && <p role="status">Reading this Plan’s version history…</p>}
-    {page?.versions.length === 0 && <Empty>No subsequent version is recorded for this Plan.</Empty>}
-    {page?.versions.map(row => <article key={row.version}><strong>v{row.version} · {row.status}</strong>
-      <p>{formatDate(row.created_at)} · {historicalTime(row.created_at)! > historicalTime(decision.decided_at)! ? "Recorded after the Decision" : "Already recorded by the Decision time"} · {row.confirmed_by} · {row.instrument_id}</p>
+  if (after === null) return <Button onClick={() => setAfter(bound)}>稍后阅读计划版本</Button>;
+  return <section aria-label="后续计划版本"><h4>后续计划版本</h4>
+    {failed && <><ErrorNote>版本历史无法验证。原始计划对比仍可用。</ErrorNote><Button onClick={() => setRetry(value => value + 1)}>重试版本历史</Button></>}
+    {!failed && !page && <p role="status">正在读取该计划的版本历史…</p>}
+    {page?.versions.length === 0 && <Empty>此计划无后续版本被记录。</Empty>}
+    {page?.versions.map(row => <article key={row.version}><strong>v{row.version} · {displayCode(row.status)}</strong>
+      <p>{formatDate(row.created_at)} · {historicalTime(row.created_at)! > historicalTime(decision.decided_at)! ? "决策之后的记录" : "已在决策时间记录"} · {row.confirmed_by} · {row.instrument_id}</p>
       <p>{row.proposal_reason && row.proposal_reason !== "Trade Plan version proposed from the local Research workspace"
-        ? `Proposal reason (${row.proposed_by}) · ${row.proposal_reason}` : "No specific change reason recorded."}</p>
+        ? `建议原因 (${row.proposed_by}) · ${row.proposal_reason}` : "未记录具体变更原因。"}</p>
       <CitedReviewActions rationale={row.proposal_reason} cutoff={row.created_at} />
-      <p>Saved version notes · {row.notes}</p></article>)}
+      <p>已保存版本备注 · {row.notes}</p></article>)}
     {page && (after > bound || page.has_more) && <Paginator offset={after - bound} step={10} hasMore={page.has_more} onOffsetChange={offset => { setPage(null); setAfter(bound + offset); }} />}
-    <Button onClick={() => { readTime.current = null; setAfter(null); }}>Close Version History</Button>
+    <Button onClick={() => { readTime.current = null; setAfter(null); }}>关闭版本历史</Button>
   </section>;
 }
 
@@ -77,50 +78,50 @@ export function PlanExecutionComparison({ decision, original, activities, comple
   const plan = original.status === "COMPLETE" ? original.plan : null;
   const start = Math.min(offset, Math.floor(Math.max(0, comparison.rows.length - 1) / 6) * 6);
   const excludedStart = Math.min(excludedOffset, Math.floor(Math.max(0, comparison.excluded - 1) / 6) * 6);
-  return <Disclosure title="Plan and Actual Execution" variant="compact">
-    <section aria-label="Execution Comparison">
-      <p>{comparison.complete ? "All saved links in this read were checked." : "Some linked records are missing or could not be checked."} {comparison.rows.length} comparable fill records · {comparison.excluded} excluded from this comparison.</p>
-      <h4>Original Intent</h4>
+  return <Disclosure title="计划与实际执行情况" variant="compact">
+    <section aria-label="执行对比">
+      <p>{comparison.complete ? "已核对本次读取的所有关联。" : "部分关联记录缺失或无法核查。"} {comparison.rows.length} 笔可比成交 · {comparison.excluded} 排除在此比较之外。</p>
+      <h4>原始意图</h4>
       <DescriptionList columns={2} items={[
-        { label: "Decision Direction", value: decision.decision_type },
-        { label: "Bound Plan", value: plan ? `${plan.plan_id} · v${plan.version}` : original.status === "NOT_APPLICABLE" ? "No Plan bound" : "Unavailable" },
-        { label: "Original Plan Reference", value: plan ? `${plan.reference_price} ${plan.currency} · ${plan.reference_price_at}` : "Unavailable" },
-        { label: "Original Plan Valid From", value: plan?.valid_from ?? "Unavailable" },
-        { label: "Original Plan Valid Until", value: plan ? plan.valid_until ?? "No end date recorded" : "Unavailable" },
-        { label: "Planned Position", value: plan ? `${plan.target_position_percent}% target · ${plan.max_position_percent}% maximum` : "Unavailable" },
-        { label: "Position Comparison", value: plan ? "Unknown · No verified position denominator at the fill time." : "Not applicable" },
-        { label: "Holding Duration", value: "Unknown · A Plan’s validity window gives no actual holding period." },
+        { label: "决策方向", value: displayCode(decision.decision_type) },
+        { label: "绑定计划", value: plan ? `${plan.plan_id} · v${plan.version}` : original.status === "NOT_APPLICABLE" ? "无计划绑定" : "不可用" },
+        { label: "原计划参考", value: plan ? `${plan.reference_price} ${plan.currency} · ${plan.reference_price_at}` : "不可用" },
+        { label: "原始计划生效日期", value: plan?.valid_from ?? "不可用" },
+        { label: "原始计划有效期限", value: plan ? plan.valid_until ?? "未记录结束日期" : "不可用" },
+        { label: "计划持仓", value: plan ? `${plan.target_position_percent}% 目标 · ${plan.max_position_percent}% 上限` : "不可用" },
+        { label: "持仓对比", value: plan ? "未知 · 交易成交时未核实持仓基数。" : "不适用" },
+        { label: "持有周期", value: "未知 · 一个交易计划的有效期窗口并未提供实际的持仓周期。" },
       ]} />
-      {plan && <><Disclosure title="Entry, Scaling and Exit Conditions" variant="compact">
-        {plan.conditions.map(condition => <p key={condition.condition_code}>{condition.phase} · {condition.description} · Outcome unknown from linked fills alone.</p>)}
-        {plan.conditions.length === 0 && <Empty>No conditions in this version.</Empty>}
+      {plan && <><Disclosure title="入场、增仓与平仓条件" variant="compact">
+        {plan.conditions.map(condition => <p key={condition.condition_code}>{displayCode(condition.phase)} · {condition.description} · 仅凭链接中的成交结果无法确定结果。</p>)}
+        {plan.conditions.length === 0 && <Empty>本版本无任何条件。</Empty>}
         </Disclosure><PlanChanges key={decision.decision_id} decision={decision} /></>}
-      <h4>Observed Units by Account</h4>
-      {comparison.groups.length === 0 && <Empty>No comparable units in this read.</Empty>}
+      <h4>账户观察到的单位数</h4>
+      {comparison.groups.length === 0 && <Empty>此读取中无对应单位。</Empty>}
       {comparison.groups.map(group => <p key={JSON.stringify([group.provider, group.account, group.instrument, group.currency, group.side])}>
-        {label({ provider: group.provider, account_ref: group.account })} · {group.provider} · {group.instrument} · {group.currency} · {group.side} · {group.units ?? "Unknown"} observed units · {group.fills} {group.fills === 1 ? "fill" : "fills"}
-        {group.missing > 0 && ` · quantity unavailable for ${group.missing}`}
+        {label({ provider: group.provider, account_ref: group.account })} · {group.provider} · {group.instrument} · {group.currency} · {displayCode(group.side)} · {group.units ?? "未知"} 单位 · {group.fills} 笔成交
+        {group.missing > 0 && ` · 数量不可用 ${group.missing}`}
       </p>)}
-      <h4>Fill Comparisons</h4>
-      {plan && <p>Positive price differences indicate less favorable fills relative to the saved Plan reference. Fees and market slippage are separate.</p>}
+      <h4>成交对比</h4>
+      {plan && <p>价格差异为正表明成交情况相对交易计划参考值不理想。手续费和市场滑点是独立的。</p>}
       {comparison.rows.slice(start, start + 6).map(({ activity, direction, window, price }) => {
         const fill = activity.transaction!;
         return <article key={processAnchorKey(activity.identity)}><strong>{label(activity.identity)} · {activity.identity.provider_transaction_id}</strong>
           <p>{typeof fill.occurred_at === "string" && historicalTime(fill.occurred_at) !== null
-            ? <time dateTime={fill.occurred_at}>{fill.occurred_at}</time> : "Fill time unavailable"} · {String(fill.side).toUpperCase()} {String(fill.quantity ?? "unknown units")} @ {String(fill.price ?? "unknown price")} {String(fill.currency)} · Fees {String(fill.fees ?? "unknown")}</p>
-          <p>Direction · <Badge value={direction.status} /> {direction.reason}</p>
-          <p>Original Plan window · <Badge value={window.status} /> {window.reason}</p>
-          {plan && <p>Price Difference vs Plan · {"reason" in price ? `Unknown · ${price.reason}`
-            : `${price.amount} ${String(fill.currency)} per unit · ${price.basisPoints} bps`}</p>}
-          <p>Execution note · {typeof activity.annotation?.note === "string" ? activity.annotation.note : "No explanation recorded."}</p>
+            ? <time dateTime={fill.occurred_at}>{fill.occurred_at}</time> : "成交时间不可用"} · {String(fill.side).toUpperCase()} {String(fill.quantity ?? "unknown units")} @ {String(fill.price ?? "unknown price")} {String(fill.currency)} · 手续费 {String(fill.fees ?? "unknown")}</p>
+          <p>方向 · <Badge value={direction.status} /> {direction.reason}</p>
+          <p>原交易计划时间窗 · <Badge value={window.status} /> {window.reason}</p>
+          {plan && <p>与计划参考价的差额 · {"reason" in price ? `未知 · ${price.reason}`
+            : `${price.amount} ${String(fill.currency)}/单位 · ${price.basisPoints} 基点`}</p>}
+          <p>执行笔记 · {typeof activity.annotation?.note === "string" ? activity.annotation.note : "未记录任何说明。"}</p>
         </article>;
       })}
       {comparison.rows.length > 6 && <Paginator offset={start} step={6} hasMore={start + 6 < comparison.rows.length} onOffsetChange={setOffset} />}
-      {comparison.excluded > 0 && <Disclosure title="Excluded Activities" variant="compact">
+      {comparison.excluded > 0 && <Disclosure title="已排除的活动" variant="compact">
         <ul>{comparison.exclusions.slice(excludedStart, excludedStart + 6).map(({ identity, reason }, index) =>
           <li key={excludedStart + index}>{identity
             ? `${label(identity)} · ${identity.provider} · ${identity.provider_transaction_id}`
-            : "Unverified activity"} · {reason}</li>)}</ul>
+            : "未核实活动"} · {reason}</li>)}</ul>
         {comparison.excluded > 6 && <Paginator offset={excludedStart} step={6}
           hasMore={excludedStart + 6 < comparison.excluded} onOffsetChange={setExcludedOffset} />}
       </Disclosure>}

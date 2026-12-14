@@ -32,7 +32,7 @@ test("parses canonical field text and humanizes common labels without changing t
   assert.ok(field);
   assert.equal(field.path, "result/quotes/0/last");
   assert.equal(field.fieldKey, "last");
-  assert.equal(field.label, "Last Price");
+  assert.equal(field.label, "最新价格");
   assert.equal(field.scalar, "100");
   assert.equal(field.metadata.instrument_id, "equity:US:AAPL");
   assert.equal(field.metadata.currency, "USD");

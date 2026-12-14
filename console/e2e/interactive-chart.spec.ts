@@ -33,8 +33,8 @@ async function mockChart(page: Page, data: InteractiveTechnicalScene) {
 
 test("interactive technical chart loads indicators, SMC, styles, and drawing controls", async ({ page }) => {
   await mockChart(page, syntheticTechnicalChartScene());
-  await expect(page.getByRole("button", { name: "Open Copilot Panel", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Open Chart", exact: true }).click();
+  await expect(page.getByRole("button", { name: "打开 Copilot 面板", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "打开图表", exact: true }).click();
 
   const chart = page.getByRole("img", { name: /交互价格图/i });
   await expect(chart).toBeVisible();
@@ -75,7 +75,7 @@ test("breaker selection becomes available at flip confirmation and keeps its ori
   smc.breaker_blocks = [breaker]; smc.algorithm_version = "tp_smc_v2";
   scene.algorithm_version = "tp_technical_v5";
   await mockChart(page, scene);
-  await page.getByRole("button", { name: "Open Chart", exact: true }).click();
+  await page.getByRole("button", { name: "打开图表", exact: true }).click();
   await expect(page.getByRole("img", { name: /交互价格图/i })).toBeVisible();
   await expect(page.getByText(/当后续收盘越过原订单块远端/)).toBeVisible();
   await page.getByRole("button", { name: "回看", exact: true }).click();
@@ -111,7 +111,7 @@ test("liquidity events reveal first breach and later retest at their own cutoff"
   }
   smc.algorithm_version = "tp_smc_v3"; scene.algorithm_version = "tp_technical_v6";
   await mockChart(page, scene);
-  await page.getByRole("button", { name: "Open Chart", exact: true }).click();
+  await page.getByRole("button", { name: "打开图表", exact: true }).click();
   await expect(page.getByText(/流动性事件记录首次越界/)).toBeVisible();
   await page.getByRole("button", { name: "回看", exact: true }).click();
   const cutoff = page.getByLabel("历史截止时间 (UTC)");
@@ -123,5 +123,5 @@ test("liquidity events reveal first breach and later retest at their own cutoff"
   await expect(inspector.locator('option[value="liquidity-event-0-2"]')).toHaveCount(0);
   await cutoff.fill(times[2].slice(0, 16));
   await inspector.selectOption("liquidity-event-0-2");
-  await expect(page.getByText(`equal_high break_retest · Level 130 ± 0.2 · Open 132 · Extreme 129 · Close 132 · Breakout ${times[1]}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`equal_high break_retest · 价位 130 ± 0.2 · 开盘 132 · 极值 129 · 收盘 132 · 突破 ${times[1]}`, { exact: true })).toBeVisible();
 });

@@ -30,7 +30,7 @@ function draft() {
 test("Observation seed carries USER judgment and level references with exact provenance", () => {
   const source = draft();
   const seed = observationResearchSeed(source);
-  assert.equal(seed.subject.title, "TEST Research");
+  assert.equal(seed.subject.title, "TEST 研究");
   assert.doesNotMatch(seed.subject.summary, /210|200|170/);
   assert.equal(seed.thesis.statement, source.payload.viewpoints[0].summary);
   assert.doesNotMatch(seed.thesis.statement, /170|Sell the entire/);
@@ -61,7 +61,7 @@ test("Named viewpoints do not become the owner's statement or conditions", () =>
   const seed = observationResearchSeed(value);
   assert.equal(seed.thesis.statement, "");
   assert.equal(seed.plan.conditions.length, 0);
-  assert.ok(seed.warnings.some((item) => item.includes("No USER viewpoint")));
+  assert.ok(seed.warnings.some((item) => item.includes("未识别出本人观点")));
 });
 
 test("Oversized drafts keep a full reference and disclose editor truncation", () => {
@@ -70,6 +70,6 @@ test("Oversized drafts keep a full reference and disclose editor truncation", ()
   const seed = observationResearchSeed(value);
   assert.equal(seed.thesis.statement.length, 8000);
   assert.ok(seed.fullReviewText.includes("x".repeat(9000)));
-  assert.ok(seed.warnings.some((item) => item.includes("editor limit")));
+  assert.ok(seed.warnings.some((item) => item.includes("编辑器字数限制")));
   assert.ok(seed.plan.notes.length <= 8000);
 });

@@ -272,9 +272,15 @@ async def test_copilot_defaults_to_neon_and_returns_only_host_calls(monkeypatch,
         assert response.model == model and response.tool_calls[0].name == "tp_read"
         assert "synthetic-example" not in str(run.await_args.args[1])
         assert "--sandbox" in run.await_args.args[1]
+        args = run.await_args.args[1]
+        schema = json.loads(args[args.index("--json-schema") + 1])
+        assert schema["properties"]["name"]["enum"] == ["FINAL_ANSWER", "tp_read"]
+        with pytest.raises(DataContractError):
+            await provider.complete(ModelRequest(tools=(ModelTool("FINAL_ANSWER"),)))
         with pytest.raises(DataContractError):
             await provider.complete(ModelRequest())
-        run.return_value = _reply({"answer": "ok", "name": "", "arguments": "{}"}, model)
+        final = {"answer": "ok", "name": "FINAL_ANSWER", "arguments": "{}"}
+        run.return_value = _reply(final, model)
         assert (await provider.complete(request)).text == "ok"
         with pytest.raises(DataContractError):
             await provider.complete(ModelRequest(model="unlisted"))

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { MultiSelectAutosuggest } from "../components/multi-select-autosuggest";
 import { ActionGroup, Button, Disclosure, Empty, ErrorNote, FormActions, FormField, Paginator, Select, formatDate, shortId } from "../components/ui";
@@ -24,10 +25,10 @@ function MembershipEditor({ saved, holdings, locked, onSave }: {
   const choices = [...new Set([...holdings, ...saved, ...draft])].sort();
   const changed = JSON.stringify([...draft].sort()) !== JSON.stringify([...saved].sort());
   return <>
-    <p>Review the member set before saving. Clearing every member creates an empty version.</p>
-    {!locked && <MultiSelectAutosuggest label="Membership Instruments" placeholder="Choose held Instruments" closeOnSelect
+    <p>保存前请先检查成员集合。清空所有成员将生成空版本。</p>
+    {!locked && <MultiSelectAutosuggest label="归属标的" placeholder="选择持仓证券" closeOnSelect
       options={choices.map(value => ({ value, label: shortId(value) }))} value={draft} onChange={setDraft} />}
-    <FormActions><Button disabled={locked || !changed} onClick={() => onSave(draft)}>Confirm and Save Membership</Button></FormActions>
+    <FormActions><Button disabled={locked || !changed} onClick={() => onSave(draft)}>确认并保存归属关系</Button></FormActions>
   </>;
 }
 
@@ -80,7 +81,7 @@ export function SavedThemeMembership({ holdings, onUse }: {
         data.expected_version_id !== body.expected_version_id || data.confirmed_by !== "user" ||
         JSON.stringify(data.instrument_ids) !== JSON.stringify([...body.instrument_ids].sort())) throw new Error();
       recorded(data);
-    } catch { setError("Save outcome is unconfirmed. Check the exact receipt."); }
+    } catch { setError("保存结果尚未确认。请检查确切回执。"); }
     finally { setBusy(false); }
   }
   function saveMembers(instrument_ids: string[]) {
@@ -100,42 +101,42 @@ export function SavedThemeMembership({ holdings, onUse }: {
       if (data.status === "RECORDED" && data.version?.theme_subject_id === marker.theme_subject_id
         && data.version.expected_version_id === marker.expected_version_id) recorded(data.version);
       else setReceipt(data);
-    } catch { setError("The exact receipt could not be read."); }
+    } catch { setError("无法读取确切的回执。"); }
     finally { setBusy(false); }
   }
-  return <Disclosure title="Saved Theme Membership" variant="compact" onToggle={setOpen}>
+  return <Disclosure title="已保存主题归属关系" variant="compact" onToggle={setOpen}>
     {marker && <ActionGroup>
-      <Button disabled={busy} onClick={() => { void checkReceipt(); }}>Check Membership Save Receipt</Button>
+      <Button disabled={busy} onClick={() => { void checkReceipt(); }}>检查归属关系保存回执</Button>
       {receipt?.status === "NOT_FOUND" && pending.current && <Button disabled={busy} onClick={() => {
         if (pending.current) void saveExact(pending.current);
-      }}>Retry Exact Membership Save</Button>}
+      }}>重试精确成员保存</Button>}
       {(receipt?.status === "CONFLICT" || (receipt?.status === "NOT_FOUND" && !pending.current)) &&
-        <Button disabled={busy} onClick={() => { clearRecovery(); setSaved(null); read.refresh(); }}>Read Current Membership</Button>}
-      {receipt && <p role="status">Receipt status · {receipt.status}</p>}
+        <Button disabled={busy} onClick={() => { clearRecovery(); setSaved(null); read.refresh(); }}>查看当前归属关系</Button>}
+      {receipt && <p role="status">回执状态 · {displayCode(receipt.status)}</p>}
     </ActionGroup>}
     {error && <ErrorNote>{error}</ErrorNote>}
-    {themes.error && <><ErrorNote>Saved Themes are unavailable.</ErrorNote><Button onClick={themes.refresh}>Retry Saved Themes</Button></>}
-    {!themes.loading && !themes.error && themes.data?.data.items.length === 0 && <Empty>No active Theme Research Subject is saved.</Empty>}
-    <FormField label="Theme Research Subject" required><Select required disabled={!!marker} value={theme} onChange={event => {
+    {themes.error && <><ErrorNote>已保存的主题不可用。</ErrorNote><Button onClick={themes.refresh}>重试已保存的主题</Button></>}
+    {!themes.loading && !themes.error && themes.data?.data.items.length === 0 && <Empty>未保存任何活跃主题研究标的。</Empty>}
+    <FormField label="主题研究标的" required><Select required disabled={!!marker} value={theme} onChange={event => {
       setTheme(event.target.value); setHistoryOffset(0); setPicked(""); setSaved(null); setError("");
-    }}><option value="">Choose a Theme</option>{themes.data?.data.items.map(item =>
+    }}><option value="">选择一个主题</option>{themes.data?.data.items.map(item =>
       <option key={item.theme_subject_id} value={item.theme_subject_id}>{item.title}</option>
     )}</Select></FormField>
     {(offset > 0 || themes.data?.data.has_more) && <Paginator step={100} offset={offset}
       hasMore={themes.data?.data.has_more ?? false} onOffsetChange={setOffset} />}
-    {read.error && theme && <><ErrorNote>Saved membership is unavailable.</ErrorNote><Button onClick={read.refresh}>Retry Membership</Button></>}
+    {read.error && theme && <><ErrorNote>已保存的归属关系不可用。</ErrorNote><Button onClick={read.refresh}>重试归属关系</Button></>}
     {data && <>
-      {saved && <p role="status">Membership saved · {formatDate(saved.created_at)}</p>}
+      {saved && <p role="status">归属关系已保存 · {formatDate(saved.created_at)}</p>}
       {versions.length > 0 && <ActionGroup>
-        <FormField label="Membership Version"><Select value={selected?.version_id ?? ""} disabled={!!marker}
+        <FormField label="归属关系版本"><Select value={selected?.version_id ?? ""} disabled={!!marker}
           onChange={event => setPicked(event.target.value)}>{versions.map(version =>
-            <option value={version.version_id} key={version.version_id}>{formatDate(version.created_at)} · {version.instrument_ids.length} members · {shortId(version.version_id)}</option>
+            <option value={version.version_id} key={version.version_id}>{formatDate(version.created_at)} · {version.instrument_ids.length} 成员 · {shortId(version.version_id)}</option>
           )}</Select></FormField>
-        <Button disabled={!selected || !!marker} onClick={() => { if (selected) onUse(selected); }}>Use Saved Membership</Button>
+        <Button disabled={!selected || !!marker} onClick={() => { if (selected) onUse(selected); }}>使用已保存归属关系</Button>
       </ActionGroup>}
       {(historyOffset > 0 || data.has_more) && <Paginator step={100} offset={historyOffset}
         hasMore={data.has_more} onOffsetChange={setHistoryOffset} />}
-      {selected && <p>{selected.instrument_ids.length ? selected.instrument_ids.map(shortId).join(", ") : "Empty membership"}</p>}
+      {selected && <p>{selected.instrument_ids.length ? selected.instrument_ids.map(shortId).join(", ") : "归属关系为空"}</p>}
       {data.status === "active" && <MembershipEditor key={current?.version_id ?? theme}
         saved={current?.instrument_ids ?? []} holdings={holdings} locked={!!marker || busy || read.loading || !!read.error}
         onSave={saveMembers} />}

@@ -85,7 +85,7 @@ export function CoveredAccountReturns({ series, percent }: {
         {window.recorded_flow_difference_count > window.recorded_flow_differences.length && <p>按估值时间列出前 {window.recorded_flow_differences.length} 项。</p>}
       </>}
       {window.warning_codes.includes("ACCOUNT_AS_OF_FETCH_TIME") && <p>来源未提供独立估值时间，快照采用读取时间。</p>}
-      {window.warning_codes.includes("PARTIAL_DAILY_EQUITY_NAV_VERIFIED") && <p>部分日净值记录的资料完整度为 PARTIAL。本区间已逐点核对券商净资产，并独立核对转账覆盖。</p>}
+      {window.warning_codes.includes("PARTIAL_DAILY_EQUITY_NAV_VERIFIED") && <p>部分日净值记录的资料完整度为「部分可用」。本区间已逐点核对券商净资产，并独立核对转账覆盖。</p>}
       {window.warning_codes.includes("RETROSPECTIVE_ENTRY") && <p>区间含事后归档的估值，用于回看历史收益。</p>}
     </Disclosure>
     {typeof window.window_id === "string" && /^[a-f0-9]{64}$/.test(window.window_id)

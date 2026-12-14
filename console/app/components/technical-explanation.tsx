@@ -21,7 +21,7 @@ export function TechnicalExplanation({ technical, relative }: { technical: strin
     const outcome = await offerTechnicalDraft(prompt, abort.signal);
     if (abort.signal.aborted) return;
     setBusy(false);
-    setMessage(outcome === "accepted" ? "已放入 Copilot 草稿。请核对内容和模型，另点 Send 才会调用模型；结果仍需你审阅。"
+    setMessage(outcome === "accepted" ? "已放入 Copilot 草稿。请核对内容和模型，点击「发送」才会调用模型；结果仍需你审阅。"
       : outcome === "occupied" ? "Copilot 已有草稿、附件或正在进行的操作，内容已保留。处理完成后可重试，也可手动复制下方文本。"
         : "Copilot 尚未就绪、未启用或未配置。可查看面板状态后重试，也可手动复制下方文本；尚未发送。");
   }

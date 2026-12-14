@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getJson, postApi, useApi } from "../lib/api";
 import { historicalTime } from "../lib/historical-trade-plan";
@@ -14,14 +15,14 @@ import { ActionGroup, Button, Card, DescriptionList, Disclosure, Empty, ErrorNot
   FormField, Input, Select, Table, Textarea, formatDate, formatDecimal } from "./ui";
 
 const WARNINGS: Record<string, string> = {
-  OPENING_BASIS_IS_AGGREGATE_LOT: "Opening cost uses one owner-verified aggregate lot. Earlier individual lot order is unavailable.",
-  OPENING_OR_ACTIVITY_COVERAGE_UNVERIFIED: "Opening position or activity coverage needs verification. Monetary attribution is unknown.",
-  ENDING_POSITION_MISMATCH: "Reconstructed shares differ from the saved position. Check missing activity or opening shares.",
-  OPENING_LOTS_MISSING: "A sale exceeds the available recorded opening lots.",
-  FILL_ORDER_UNVERIFIED: "Fills share a timestamp and their order affects this LIFO allocation.",
-  UNSUPPORTED_POSITION_EVENT: "Position-changing activity requires source reconciliation before saving.",
+  OPENING_BASIS_IS_AGGREGATE_LOT: "开仓成本使用一个已验证的汇总仓单。之前的单个仓单订单不可用。",
+  OPENING_OR_ACTIVITY_COVERAGE_UNVERIFIED: "开仓或活动覆盖范围需验证。资金归属未知。",
+  ENDING_POSITION_MISMATCH: "重建的持股与保存的仓位存在差异。请检查遗漏的活动或新开的持股。",
+  OPENING_LOTS_MISSING: "卖出数量超过可用的已记录开仓数量。",
+  FILL_ORDER_UNVERIFIED: "成交记录共享时间戳，且其订单影响此 LIFO 分配。",
+  UNSUPPORTED_POSITION_EVENT: "持仓变更需在保存前进行来源核对。",
 };
-const amount = (value: string | null) => value === null ? "Unknown" : formatDecimal(value);
+const amount = (value: string | null) => value === null ? "未知" : formatDecimal(value);
 
 function sameSleeveScope(left: SleeveScope, right: SleeveScope): boolean {
   return (["provider", "environment", "account_ref", "instrument_id", "currency"] as const)
@@ -60,21 +61,21 @@ function SleeveSourceItem({ source, identity, sale = false }: {
   return <Disclosure title={identity} variant="compact" onToggle={open => {
     if (open) void run(scope); else clear();
   }}>
-    {busy && <p role="status">Reading the recorded source…</p>}
-    {error && <><ErrorNote>The source could not be verified for this sleeve version.</ErrorNote>
-      <Button onClick={() => { void run(scope); }}>Retry Source Read</Button></>}
+    {busy && <p role="status">正在读取记录的源数据…</p>}
+    {error && <><ErrorNote>该子仓版本的来源无法验证。</ErrorNote>
+      <Button onClick={() => { void run(scope); }}>重试 源数据读取</Button></>}
     {facts && <DescriptionList columns={2} items={[
-      { label: "Recorded Source", value: role === "checkpoint" ? "Opening Basis Checkpoint" : role === "buy" ? "Buy Fill" : "Sell Fill" },
-      { label: "Source Time", value: facts.occurred_at ?? facts.effective_at },
-      { label: "Shares", value: facts.quantity ?? "Unknown" },
+      { label: "记录源", value: role === "checkpoint" ? "开仓基准检查点" : role === "buy" ? "买入成交" : "卖出成交" },
+      { label: "来源时间", value: facts.occurred_at ?? facts.effective_at },
+      { label: "股数", value: facts.quantity ?? "未知" },
       ...(role === "checkpoint" ? [
-        { label: "Aggregate Cost Basis", value: `${facts.total_cost_basis} ${facts.currency}` },
-        { label: "Source Reference", value: facts.source_ref },
+        { label: "总成本基础", value: `${facts.total_cost_basis} ${facts.currency}` },
+        { label: "来源引用", value: facts.source_ref },
       ] : [
-        { label: "Fill Price", value: facts.price == null ? "Unknown" : `${facts.price} ${facts.currency}` },
-        { label: "Fees", value: facts.fees == null ? "Unknown" : `${facts.fees} ${facts.currency}` },
+        { label: "成交价", value: facts.price == null ? "未知" : `${facts.price} ${facts.currency}` },
+        { label: "费用", value: facts.fees == null ? "未知" : `${facts.fees} ${facts.currency}` },
       ]),
-      { label: "Ledger Source", value: [facts.source_type, facts.mapping_version].filter(Boolean).join(" · ") },
+      { label: "账目来源", value: [facts.source_type, facts.mapping_version].filter(Boolean).join(" · ") },
     ]} />}
   </Disclosure>;
 }
@@ -90,16 +91,16 @@ function ProjectionWarnings({ projection }: { projection: SleeveProjection }) {
   return <>
     {projection.warning_codes.map(code => <p key={code}>{WARNINGS[code] ?? code}</p>)}
     {gap && <DescriptionList items={[
-      { label: "Unverified Fill Order", value: gap.at },
-      ...(gap.purchase_at ? [{ label: "Purchase Timestamp", value: gap.purchase_at }] : []),
+      { label: "未核实的成交订单", value: gap.at },
+      ...(gap.purchase_at ? [{ label: "购买时间戳", value: gap.purchase_at }] : []),
     ]} />}
-    {event && <Disclosure title="First Position Activity to Verify" variant="compact">
+    {event && <Disclosure title="需验证的首个持仓活动" variant="compact">
       <DescriptionList columns={2} items={[
-        { label: "Activity ID", value: event.activity_id },
-        { label: "Activity Type", value: event.kind.replaceAll("_", " ") },
-        { label: "Recorded Time", value: event.occurred_at },
-        { label: "Recorded Instrument", value: event.instrument_id ?? "Unknown" },
-        { label: "Reported Shares", value: amount(event.quantity) },
+        { label: "活动 ID", value: event.activity_id },
+        { label: "活动类型", value: event.kind.replaceAll("_", " ") },
+        { label: "记录时间", value: event.occurred_at },
+        { label: "记录的标的", value: event.instrument_id ?? "未知" },
+        { label: "报告股数", value: amount(event.quantity) },
       ]} />
     </Disclosure>}
   </>;
@@ -113,26 +114,26 @@ function Projection({ value, source, showWarnings = true }: {
   const sourceItem = (identity: string, sale = false) => <SleeveSourceItem
     key={`${source.fingerprint}:${identity}:${sale}`} source={source} identity={identity} sale={sale} />;
   return <>
-    <p>{value.reconciled ? "Shares reconcile to the saved position." : "Shares need reconciliation before saving."} Cost basis follows LIFO in {currency}.</p>
+    <p>{value.reconciled ? "持股与保存持仓一致。" : "持仓需先核对才能保存。"} 成本基础遵循 LIFO 原则 {currency}.</p>
     {showWarnings && <ProjectionWarnings projection={value} />}
-    <LedgerTable headers={["Sleeve", "Shares", `Book Cost (${currency})`, "Realized P/L Before Fees", "Realized P/L After Fees"]}
+    <LedgerTable headers={["子仓", "股数", `账本成本（${currency})`, "扣费前已实现盈亏", "扣费后已实现盈亏"]}
       rows={value.sleeves.map(row => [SLEEVE_LABELS[row.sleeve], amount(row.quantity), amount(row.cost_basis), amount(row.realized_pnl_before_fees), amount(row.realized_pnl_after_fees)])} />
-    <Disclosure title="Original Lots and Transfer Costs" variant="compact">
-      <LedgerTable headers={["Original Lot", "Sleeve", "Shares", `Book Cost (${currency})`]} rows={value.open_lots.map(lot => [sourceItem(lot.lot_source_id), SLEEVE_LABELS[lot.sleeve], amount(lot.quantity), amount(lot.cost_basis)])} />
+    <Disclosure title="原始批次及划转成本" variant="compact">
+      <LedgerTable headers={["原始批次", "子仓", "股数", `账本成本（${currency})`]} rows={value.open_lots.map(lot => [sourceItem(lot.lot_source_id), SLEEVE_LABELS[lot.sleeve], amount(lot.quantity), amount(lot.cost_basis)])} />
       {value.transfers.map((move, index) => <div key={index}>
-        <p>{formatDate(move.effective_at)} · {SLEEVE_LABELS[move.from_sleeve]} → {SLEEVE_LABELS[move.to_sleeve]} · {move.quantity} shares</p>
-        <LedgerTable headers={["Original Lot", "Moved Shares", `Carried Cost (${currency})`]} rows={move.pieces.map(piece => [sourceItem(piece.lot_source_id), amount(piece.quantity), amount(piece.cost_basis)])} />
+        <p>{formatDate(move.effective_at)} · {SLEEVE_LABELS[move.from_sleeve]} → {SLEEVE_LABELS[move.to_sleeve]} · {move.quantity} 股数</p>
+        <LedgerTable headers={["原始批次", "移转股数", `持有成本（${currency})`]} rows={move.pieces.map(piece => [sourceItem(piece.lot_source_id), amount(piece.quantity), amount(piece.cost_basis)])} />
       </div>)}
     </Disclosure>
-    {Boolean(value.sale_batches?.length) && <Disclosure title="Lots Consumed by Sales" variant="compact" onToggle={setShowSales}>
+    {Boolean(value.sale_batches?.length) && <Disclosure title="被销售消耗的交易量" variant="compact" onToggle={setShowSales}>
       {showSales && value.sale_batches?.map(batch => <div key={batch.occurred_at}>
-        <p>{batch.occurred_at}{batch.sale_source_ids.length > 1 && " · Same-time fills grouped"}</p>
+        <p>{batch.occurred_at}{batch.sale_source_ids.length > 1 && " · 同时成交合并显示"}</p>
         {batch.sale_source_ids.map(identity => sourceItem(identity, true))}
-        {batch.pieces.length > 0 ? <LedgerTable headers={["Original Lot", "Sleeve", "Sold Shares", `Consumed Book Cost (${currency})`]}
+        {batch.pieces.length > 0 ? <LedgerTable headers={["原始批次", "子仓", "卖出股数", `消耗账本成本（${currency})`]}
           rows={batch.pieces.map(piece => [sourceItem(piece.lot_source_id), SLEEVE_LABELS[piece.sleeve], amount(piece.quantity), amount(piece.cost_basis ?? null)])} />
-          : <Empty>No recorded lot could be matched.</Empty>}
+          : <Empty>无法匹配任何已记录的合约单位。</Empty>}
         {!!batch.realized_by_sleeve?.length && <LedgerTable
-          headers={["Sleeve", `Sale P/L Before Fees (${currency})`, `Sale P/L After Fees (${currency})`]}
+          headers={["子仓", `扣费前卖出盈亏（${currency}）`, `扣费后卖出盈亏（${currency}）`]}
           rows={batch.realized_by_sleeve.map(row => [SLEEVE_LABELS[row.sleeve], amount(row.realized_pnl_before_fees), amount(row.realized_pnl_after_fees)])} />}
       </div>)}
     </Disclosure>}
@@ -153,29 +154,29 @@ function SleeveHistory({ scope }: { scope: string }) {
   useEffect(() => { if (exact && data) setLast(data); }, [exact, data]);
   const visible = exact ? data : last;
   const canPage = exact && !read.loading && !read.error;
-  return <Disclosure title="Saved Sleeve Versions" variant="compact" onToggle={setOpened}>
+  return <Disclosure title="已保存子仓版本" variant="compact" onToggle={setOpened}>
     {opened && <>
-      {read.loading && <p role="status">Reading saved versions…</p>}
-      {(read.error || (!read.loading && !exact)) && <><ErrorNote>Saved versions could not be verified for this page.</ErrorNote><Button onClick={read.refresh}>Retry Sleeve History</Button></>}
+      {read.loading && <p role="status">阅读已保存的版本…</p>}
+      {(read.error || (!read.loading && !exact)) && <><ErrorNote>该页面的保存版本无法验证。</ErrorNote><Button onClick={read.refresh}>重试子仓历史</Button></>}
       {visible?.items.map(version => <Disclosure key={version.version_id} title={`${formatDate(version.created_at)} · ${version.version_id}`} variant="compact">
         <DescriptionList items={[
-          { label: "Source Snapshot", value: version.document.source.snapshot_id },
-          { label: "Source Time", value: formatDate(version.document.source.as_of) },
-          { label: "Predecessor", value: version.document.expected_version_id ?? "First version" },
-          { label: "Reviewed Reason", value: version.document.authorization_note },
-          { label: "Cost Policy", value: "LIFO · recorded_lifo_sleeves_v1" },
+          { label: "源快照", value: version.document.source.snapshot_id },
+          { label: "来源时间", value: formatDate(version.document.source.as_of) },
+          { label: "前驱", value: version.document.expected_version_id ?? "首个版本" },
+          { label: "复核原因", value: version.document.authorization_note },
+          { label: "成本政策", value: "LIFO · recorded_lifo_sleeves_v1" },
         ]} />
         <Projection value={version.document.projection} source={version.document.source} />
       </Disclosure>)}
-      {exact && visible?.items.length === 0 && <Empty>No saved sleeve versions.</Empty>}
+      {exact && visible?.items.length === 0 && <Empty>无保存的子仓版本。</Empty>}
       <ActionGroup>
-        <Button disabled={read.loading || offset === 0} onClick={() => setPage({ offset: Math.max(0, offset - 100), cutoff })}>Previous Versions</Button>
+        <Button disabled={read.loading || offset === 0} onClick={() => setPage({ offset: Math.max(0, offset - 100), cutoff })}>历史版本</Button>
         <Button disabled={!canPage || !data?.has_more} onClick={() => {
           if (data) setPage({ offset: offset + 100, cutoff: cutoff || data.as_of });
-        }}>More Versions</Button>
+        }}>更多版本</Button>
         <Button disabled={read.loading} onClick={() => {
           if (cutoff || offset) setPage({ offset: 0, cutoff: "" }); else read.refresh();
-        }}>Refresh Sleeve History</Button>
+        }}>刷新子仓历史</Button>
       </ActionGroup>
     </>}
   </Disclosure>;
@@ -266,18 +267,18 @@ export function PositionSleeves({ active }: { active: boolean }) {
         invalidate();
         return;
       }
-      if (dirty && !window.confirm("A newer sleeve version is available. Read it and discard the current sleeve draft?")) return;
+      if (dirty && !window.confirm("有一个更新的子仓版本可用。阅读并弃用当前的子仓草稿吗？")) return;
       const savedOpening = openingUnchanged && (current?.opening_position_zero ?? false);
       setRead(response.data); setTransfers(current?.transfers ?? []); setOpening(savedOpening);
       setBaseline(sleeveDraftIdentity(current?.transfers ?? [], savedOpening));
       setQuantity(""); setEffective(""); setReason(""); invalidate();
-    } catch { if (version === generation.current) setError("Saved source could not be read. The current draft is preserved."); }
+    } catch { if (version === generation.current) setError("无法读取已保存的源数据。当前草稿已保留。"); }
     finally { if (version === generation.current) setBusy(false); }
   }
   function addTransfer() {
     if (!read || !canEdit) return;
     if (from === to || !/^\d+(?:\.\d+)?$/.test(quantity.trim()) || !/[1-9]/.test(quantity)) {
-      setError("Choose different sleeves and enter a positive share quantity."); return;
+      setError("请选择不同的子仓并输入正的份额数量。"); return;
     }
     const at = effective ? new Date(`${effective}Z`).toISOString() : read.source.as_of;
     setTransfers(old => [...old, { from_sleeve: from, to_sleeve: to, quantity: quantity.trim(), effective_at: at }]);
@@ -299,14 +300,14 @@ export function PositionSleeves({ active }: { active: boolean }) {
       if (response.data.source.scope_hash !== read.source.scope_hash || response.data.source.snapshot_id !== read.source.snapshot_id
         || !sameSleeveScope(response.data.source.scope, read.source.scope)) throw new Error("preview mismatch");
       if (response.data.source.fingerprint !== read.source.fingerprint) {
-        setError("Saved activity changed. Read Saved Position Source again and review it before previewing.");
+        setError("已保存的活动发生变更。请重新阅读已保存的位置来源，并在预览前进行复核。");
         return;
       }
       if (response.data.projection.reconciled && !matchesProjectedTransfers(response.data.projection, transfers)) {
         throw new Error("preview transfer mismatch");
       }
       setPreview(response.data);
-    } catch { setError("Preview could not reconcile these inputs. Read Saved Position Source again and check transfer dates and available shares. The draft is preserved."); }
+    } catch { setError("预览无法整合这些输入。请重新阅读已保存持仓来源，并检查转账日期和可用股数。草稿已保留。"); }
     finally { setBusy(false); }
   }
   async function saveExact(body: SleeveSave, marker: SleeveRecovery) {
@@ -315,7 +316,7 @@ export function PositionSleeves({ active }: { active: boolean }) {
       const response = await postApi<{ data: SleeveVersion }>("/api/portfolio/sleeves/versions", body);
       if (!await matchesSleeveVersion(response.data, marker)) throw new Error("receipt mismatch");
       applyVersion(response.data);
-    } catch { setError("Save outcome is unconfirmed. Check the exact receipt before retrying."); }
+    } catch { setError("保存结果尚未确认。请在重试前检查精确回执。"); }
     finally { setBusy(false); }
   }
   async function save() {
@@ -330,7 +331,7 @@ export function PositionSleeves({ active }: { active: boolean }) {
       pending.current = body; setRecovery(marker); setReceipt(null);
       try { sessionStorage.setItem(SLEEVE_RECOVERY_KEY, JSON.stringify(marker)); } catch { /* Exact retry remains available in this page. */ }
       await saveExact(body, marker);
-    } catch { setError("The allocation could not be prepared for saving. The draft is preserved."); }
+    } catch { setError("分配无法准备保存，草稿已保留。"); }
     finally { setBusy(false); }
   }
   async function checkReceipt() {
@@ -342,93 +343,93 @@ export function PositionSleeves({ active }: { active: boolean }) {
       if (status === "RECORDED" ? !await matchesSleeveVersion(version, recovery)
         : (status !== "NOT_FOUND" && status !== "CONFLICT") || version !== null) throw new Error("receipt mismatch");
       setReceipt(response.data);
-    } catch { setError("The exact sleeve receipt could not be read. Keep this recovery marker and retry the read."); }
+    } catch { setError("无法读取确切的子仓回执。请保留此恢复标记并重新尝试读取。"); }
     finally { setBusy(false); }
   }
-  return <Card kicker="POSITION RESPONSIBILITY" title="Position Sleeves">
-    <p>Assign saved stock and ETF shares to Long Term, Tactical or Unassigned. Sales consume the newest purchase lots first under LIFO. Internal transfers carry the original cost. Each confirmed save records an immutable version.</p>
+  return <Card kicker="持仓责任" title="持仓子仓">
+    <p>将已保存的股票和 ETF 份额分配至长期、战术或未分配类别。销售交易优先消耗最晚购入批次的持仓，遵循 LIFO 原则。内部划转沿用原始成本。每条确认保存记录一个不可变版本。</p>
     {error && <ErrorNote role="alert">{error}</ErrorNote>}
-    {recovery && <Card title="Sleeve Save Recovery">
-      <p>The opaque request identifier is retained across reloads. Check its receipt to recover the saved version.</p>
-      {receipt && <p role="status">Receipt status · {receipt.status}</p>}
+    {recovery && <Card title="子仓保存恢复">
+      <p>透明请求标识符在重新加载时保持不变。请检查其回执以恢复保存版本。</p>
+      {receipt && <p role="status">回执状态 · {displayCode(receipt.status)}</p>}
       <ActionGroup>
-        <Button disabled={busy} onClick={() => { void checkReceipt(); }}>Check Sleeve Receipt</Button>
-        {receipt?.status === "RECORDED" && receipt.version && <Button variant="primary" disabled={busy} onClick={() => applyVersion(receipt.version!)}>Use Recovered Sleeve Version</Button>}
-        {pending.current && receipt?.status === "NOT_FOUND" && <Button disabled={busy} onClick={() => { if (pending.current) void saveExact(pending.current, recovery); }}>Retry Exact Sleeve Save</Button>}
+        <Button disabled={busy} onClick={() => { void checkReceipt(); }}>检查子仓回执</Button>
+        {receipt?.status === "RECORDED" && receipt.version && <Button variant="primary" disabled={busy} onClick={() => applyVersion(receipt.version!)}>使用已恢复的子仓版本</Button>}
+        {pending.current && receipt?.status === "NOT_FOUND" && <Button disabled={busy} onClick={() => { if (pending.current) void saveExact(pending.current, recovery); }}>重试精确子仓保存</Button>}
         {receipt && receipt.status !== "RECORDED" && <Button wrap disabled={busy} onClick={() => {
           pending.current = null; setRecovery(null); setReceipt(null); setPreview(null); setConfirmed(false);
           try { sessionStorage.removeItem(SLEEVE_RECOVERY_KEY); } catch { /* In-memory recovery cleared. */ }
-        }}>Clear Marker and Recheck Current Source</Button>}
+        }}>清除标记并重新检查当前来源</Button>}
       </ActionGroup>
     </Card>}
-    {context.error && <><ErrorNote>Saved position choices could not be read.</ErrorNote><Button onClick={() => context.refresh()}>Retry Saved Positions</Button></>}
-    {context.loading && <p role="status">Reading saved positions…</p>}
-    {!context.loading && catalog && !choices.length && <Empty>No eligible saved stock or ETF position source is available.</Empty>}
-    {Boolean(catalog?.unavailable_count) && <p>Some saved position scopes need source reconciliation.</p>}
-    <FormField label="Snapshot Cutoff Date (UTC)"><Input type="date" value={cutoff} disabled={locked}
+    {context.error && <><ErrorNote>无法读取已保存的持仓选择。</ErrorNote><Button onClick={() => context.refresh()}>重试已保存的位置</Button></>}
+    {context.loading && <p role="status">正在读取已保存的持仓…</p>}
+    {!context.loading && catalog && !choices.length && <Empty>无符合条件的已保存股票或 ETF 持仓来源可用。</Empty>}
+    {Boolean(catalog?.unavailable_count) && <p>部分已保存的持仓范围需要来源核对。</p>}
+    <FormField label="快照截止日期（UTC）"><Input type="date" value={cutoff} disabled={locked}
       onChange={event => setCutoff(event.target.value)} /></FormField>
-    <FormField label="Saved Position" required><Select required value={selection} disabled={locked} onChange={event => {
-      if (dirty && !window.confirm("Switch position and discard the current sleeve draft?")) return;
+    <FormField label="已保存持仓" required><Select required value={selection} disabled={locked} onChange={event => {
+      if (dirty && !window.confirm("是否切换位置并放弃当前子仓草稿？")) return;
       generation.current += 1; setSelection(event.target.value); setRead(null); setTransfers([]); setOpening(false);
       setBaseline(sleeveDraftIdentity([], false)); setQuantity(""); setEffective(""); setReason(""); invalidate();
-    }}><option value="">Choose a saved account and Instrument</option>{choices.map(item => <option key={`${item.snapshot_id}|${item.scope_hash}`} value={`${item.snapshot_id}|${item.scope_hash}`}>
-      {accountLabel(item.scope)} · {item.scope.instrument_id} · {item.quantity} shares · {formatDate(item.as_of)}
+    }}><option value="">选择已保存的账户和标的</option>{choices.map(item => <option key={`${item.snapshot_id}|${item.scope_hash}`} value={`${item.snapshot_id}|${item.scope_hash}`}>
+      {accountLabel(item.scope)} · {item.scope.instrument_id} · {item.quantity} 股数 · {formatDate(item.as_of)}
     </option>)}</Select></FormField>
-    <ActionGroup><Button disabled={locked || !choice} onClick={() => { void loadSource(); }}>{busy ? "Reading…" : "Read Saved Position Source"}</Button><Button disabled={locked} onClick={reloadChoices}>Reload Saved Position Choices</Button></ActionGroup>
+    <ActionGroup><Button disabled={locked || !choice} onClick={() => { void loadSource(); }}>{busy ? "读取中…" : "阅读已保存的持仓来源"}</Button><Button disabled={locked} onClick={reloadChoices}>重新加载已保存的持仓选择</Button></ActionGroup>
     {read && <>
       <DescriptionList items={[
-        { label: "Account / Instrument", value: `${accountLabel(read.source.scope)} · ${read.source.scope.instrument_id}` },
-        { label: "Exact Snapshot", value: read.source.snapshot_id },
-        { label: "Source Window (UTC)", value: `${read.source.source_start} → ${read.source.as_of}` },
-        { label: "Saved Shares / Currency", value: `${read.source.quantity} / ${read.source.scope.currency}` },
-        ...(read.source_projection ? [{ label: "Reconstructed Shares", value: amount(read.source_projection.quantity) }] : []),
-        { label: "Activity / Coverage", value: `${read.source.activity_count} records · ${read.source.coverage_complete ? "Complete recorded window" : "Coverage needs verification"}` },
-        { label: "Opening Basis Checkpoint", value: read.source.checkpoint_id ?? "Owner verification required for a zero opening position" },
-        { label: "Current Version", value: read.latest_version?.version_id ?? "First version" },
-        { label: "Cost Policy", value: "LIFO · recorded_lifo_sleeves_v1" },
+        { label: "账户/标的", value: `${accountLabel(read.source.scope)} · ${read.source.scope.instrument_id}` },
+        { label: "精确快照", value: read.source.snapshot_id },
+        { label: "源窗口（UTC）", value: `${read.source.source_start} → ${read.source.as_of}` },
+        { label: "已保存股数/货币", value: `${read.source.quantity} / ${read.source.scope.currency}` },
+        ...(read.source_projection ? [{ label: "重建股数", value: amount(read.source_projection.quantity) }] : []),
+        { label: "活动/覆盖范围", value: `${read.source.activity_count} 条记录 · ${read.source.coverage_complete ? "记录窗口已完整" : "覆盖范围需要验证"}` },
+        { label: "开仓基准检查点", value: read.source.checkpoint_id ?? "零初始持仓需进行所有者验证" },
+        { label: "当前版本", value: read.latest_version?.version_id ?? "首个版本" },
+        { label: "成本政策", value: "LIFO · recorded_lifo_sleeves_v1" },
       ]} />
       {read.first_coverage_gap && <DescriptionList items={[
-        { label: "First Activity Coverage Gap", value: `${read.first_coverage_gap.start} → ${read.first_coverage_gap.end}` },
+        { label: "首次活动覆盖缺口", value: `${read.first_coverage_gap.start} → ${read.first_coverage_gap.end}` },
       ]} />}
       {read.source.snapshot_warnings.map(code => <p key={code}>{code}</p>)}
-      {read.latest_version && <Disclosure title="Current Saved Allocation" variant="compact"><p>Saved source time · {formatDate(read.latest_version.document.source.as_of)}</p><Projection value={read.latest_version.document.projection} source={read.latest_version.document.source} /></Disclosure>}
+      {read.latest_version && <Disclosure title="当前已保存的分配" variant="compact"><p>保存的源时间 · {formatDate(read.latest_version.document.source.as_of)}</p><Projection value={read.latest_version.document.projection} source={read.latest_version.document.source} /></Disclosure>}
       {read.source_projection && <>
         <ProjectionWarnings projection={read.source_projection} />
-        <Disclosure title="Recorded Lots Before Transfers" variant="compact">
+        <Disclosure title="转账前已记录的交易手数" variant="compact">
           <Projection value={read.source_projection} source={read.source} showWarnings={false} />
         </Disclosure>
       </>}
-      {historicalSource && <p role="status">This snapshot predates the current saved sleeve version. Read a snapshot at or after that version’s source time to continue the allocation.</p>}
-      {!historicalSource && !read.source.checkpoint_id && <FormField label="Opening Position Verification"><Input type="checkbox" checked={opening} disabled={locked} onChange={event => { setOpening(event.target.checked); invalidate(); }} /> I verified zero shares immediately before this source window.</FormField>}
+      {historicalSource && <p role="status">此快照早于当前保存的子仓版本。要继续分配，请阅读该版本源时间点或之后的快照。</p>}
+      {!historicalSource && !read.source.checkpoint_id && <FormField label="开仓前持仓复核"><Input type="checkbox" checked={opening} disabled={locked} onChange={event => { setOpening(event.target.checked); invalidate(); }} /> 我立即在该来源窗口之前核实了零股数。</FormField>}
       {!historicalSource && <>
-      <Card title="Transfer Shares Between Sleeves">
+      <Card title="在子仓间调拨股份">
         <div className={styles.fields}>
-        <FormField label="From Sleeve" required><Select required value={from} disabled={locked} onChange={event => setFrom(event.target.value as Sleeve)}>{Object.entries(SLEEVE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField>
-        <FormField label="To Sleeve" required><Select required value={to} disabled={locked} onChange={event => setTo(event.target.value as Sleeve)}>{Object.entries(SLEEVE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField>
-        <FormField label="Shares to Transfer" required><Input required inputMode="decimal" maxLength={64} value={quantity} disabled={locked} onChange={event => updatePendingTransfer(setQuantity, event.target.value)} /></FormField>
-        <FormField label="Effective Time (UTC)"><Input type="datetime-local" value={effective} disabled={locked} onChange={event => updatePendingTransfer(setEffective, event.target.value)} /></FormField>
+        <FormField label="来自子仓" required><Select required value={from} disabled={locked} onChange={event => setFrom(event.target.value as Sleeve)}>{Object.entries(SLEEVE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField>
+        <FormField label="至子仓" required><Select required value={to} disabled={locked} onChange={event => setTo(event.target.value as Sleeve)}>{Object.entries(SLEEVE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField>
+        <FormField label="转账股数" required><Input required inputMode="decimal" maxLength={64} value={quantity} disabled={locked} onChange={event => updatePendingTransfer(setQuantity, event.target.value)} /></FormField>
+        <FormField label="有效时间（UTC）"><Input type="datetime-local" value={effective} disabled={locked} onChange={event => updatePendingTransfer(setEffective, event.target.value)} /></FormField>
         </div>
-        <p>Leaving the effective time empty uses the exact source cutoff. Fills at that time are processed before transfers. Transfers at the same time follow their listed order.</p>
-        <FormActions><Button disabled={locked || transfers.length >= 500} onClick={addTransfer}>Add Transfer to Draft</Button></FormActions>
+        <p>空置有效时间使用指定的源数据截止时间。该时刻的成交先于划转处理。同一时刻的划转按列出顺序执行。</p>
+        <FormActions><Button disabled={locked || transfers.length >= 500} onClick={addTransfer}>添加转至草稿</Button></FormActions>
       </Card>
-      {transfers.length > 0 && <LedgerTable headers={["Effective Time", "From", "To", "Shares", "Draft Action"]} rows={transfers.map((move, index) => [formatDate(move.effective_at), SLEEVE_LABELS[move.from_sleeve], SLEEVE_LABELS[move.to_sleeve], move.quantity,
-        <Button key={index} variant="danger" disabled={locked} onClick={() => { setTransfers(old => old.filter((_, position) => position !== index)); invalidate(); }}>Remove Transfer {index + 1}</Button>])} />}
-      {pendingTransfer && <p role="status">Add the transfer to the draft or clear its shares and time before previewing or saving.</p>}
-      <FormActions><Button disabled={locked || pendingTransfer} onClick={() => { void calculate(); }}>Preview LIFO Sleeves</Button></FormActions>
-      {preview && <Card title="Review Sleeve Projection">
+      {transfers.length > 0 && <LedgerTable headers={["生效时间", "起始", "截止", "股数", "草稿操作"]} rows={transfers.map((move, index) => [formatDate(move.effective_at), SLEEVE_LABELS[move.from_sleeve], SLEEVE_LABELS[move.to_sleeve], move.quantity,
+        <Button key={index} variant="danger" disabled={locked} onClick={() => { setTransfers(old => old.filter((_, position) => position !== index)); invalidate(); }}>移除调拨 {index + 1}</Button>])} />}
+      {pendingTransfer && <p role="status">添加转单到草稿，或先清除其份额和时间，再预览或保存。</p>}
+      <FormActions><Button disabled={locked || pendingTransfer} onClick={() => { void calculate(); }}>预览 LIFO 子仓</Button></FormActions>
+      {preview && <Card title="复核子仓预测">
         <Projection value={preview.projection} source={preview.source} />
         {preview.projection.reconciled && !preview.projection.basis_verified && <>
-          <p role="status">Share allocation only. This version will save the share quantities and keep costs and realized profit or loss unknown.</p>
-          {!preview.source.coverage_complete && <p>The activity window has a coverage gap.</p>}
-          {!preview.source.checkpoint_id && !opening && <p>Opening shares have not been verified.</p>}
+          <p role="status">仅共享分配。本版本将保存份额数量，但成本及已实现盈亏将保持未知。</p>
+          {!preview.source.coverage_complete && <p>活动窗口存在覆盖缺口。</p>}
+          {!preview.source.checkpoint_id && !opening && <p>未核实的开仓份额。</p>}
         </>}
-        <p>Preview expires {formatDate(preview.expires_at)}.</p>
-        <FormField label="Reason for Saving Sleeves" required><Textarea required maxLength={1000} value={reason} disabled={locked} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></FormField>
-        <FormField label="Confirm This Exact Sleeve Version" required><Input type="checkbox" required checked={confirmed} disabled={locked || pendingTransfer} onChange={event => setConfirmed(event.target.checked)} /></FormField>
-        <FormActions><Button variant="primary" wrap disabled={locked || pendingTransfer || !preview.projection.reconciled || !confirmed || !reason.trim()} onClick={save}>Confirm and Save Sleeve Version</Button></FormActions>
+        <p>预览过期 {formatDate(preview.expires_at)}.</p>
+        <FormField label="保存子仓的原因" required><Textarea required maxLength={1000} value={reason} disabled={locked} onChange={event => { setReason(event.target.value); setConfirmed(false); }} /></FormField>
+        <FormField label="确认此版本的子仓" required><Input type="checkbox" required checked={confirmed} disabled={locked || pendingTransfer} onChange={event => setConfirmed(event.target.checked)} /></FormField>
+        <FormActions><Button variant="primary" wrap disabled={locked || pendingTransfer || !preview.projection.reconciled || !confirmed || !reason.trim()} onClick={save}>确认并保存子仓版本</Button></FormActions>
       </Card>}
       </>}
-      {saved && <Card title="Sleeve Version Saved"><p role="status">{saved.version_id} · {formatDate(saved.created_at)}</p><Projection value={saved.document.projection} source={saved.document.source} /></Card>}
+      {saved && <Card title="子仓版本已保存"><p role="status">{saved.version_id} · {formatDate(saved.created_at)}</p><Projection value={saved.document.projection} source={saved.document.source} /></Card>}
       <SleeveHistory key={`${read.source.scope_hash}:${read.latest_version?.version_id ?? "empty"}`} scope={read.source.scope_hash} />
     </>}
   </Card>;

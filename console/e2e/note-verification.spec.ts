@@ -83,12 +83,12 @@ test("a pinned revision has exactly one comparison through both the Notes handof
   await expect(page).toHaveURL(new RegExp(`note_revision_id=${REVISION}#notes`));
   for (const reload of [false, true]) {
     if (reload) await page.reload();
-    const trigger = page.locator("summary").filter({ hasText: "Check Interpretation, Thesis and Trades" });
+    const trigger = page.locator("summary").filter({ hasText: "检查解读、投资判断和交易记录" });
     await expect(trigger).toHaveCount(1);
-    await expect(page.getByRole("region", { name: "Note Verification", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "笔记验证", exact: true })).toHaveCount(0);
     await trigger.focus();
     await trigger.press("Enter");
-    const comparison = page.getByRole("region", { name: "Note Verification", exact: true });
+    const comparison = page.getByRole("region", { name: "笔记验证", exact: true });
     await expect(comparison).toHaveCount(1);
     await expect(comparison).toContainText("Wait for sustained margin improvement.");
     await trigger.click();
@@ -102,14 +102,14 @@ test("one comparison keeps cited note, Thesis and paged broker facts together wi
   await open(page);
   expect(api.reads.some(path => path.startsWith("/api/research?") || path.startsWith("/api/note-desk/"))).toBe(false);
   const started = performance.now();
-  await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
-  const comparison = page.getByRole("region", { name: "Note Verification", exact: true });
-  const owner = comparison.getByRole("article", { name: "Viewpoint 1" });
+  await page.getByText("检查解读、投资判断和交易记录", { exact: true }).click();
+  const comparison = page.getByRole("region", { name: "笔记验证", exact: true });
+  const owner = comparison.getByRole("article", { name: "观点 1" });
   await expect(owner).toContainText("Bought on improving margins.");
   await expect(owner).toContainText("I bought after operating margins recovered, not because of the analyst target.");
   await expect(owner).not.toContainText("My target is speculative.");
-  await expect(comparison.getByRole("region", { name: "Current Thesis Comparison" })).toContainText("Wait for sustained margin improvement.");
-  const accounts = comparison.getByRole("region", { name: "Saved Trades and Holdings" });
+  await expect(comparison.getByRole("region", { name: "当前投资判断对比" })).toContainText("Wait for sustained margin improvement.");
+  const accounts = comparison.getByRole("region", { name: "已保存的交易和持仓" });
   await expect(accounts.getByRole("article")).toHaveCount(2);
   await expect(accounts.getByRole("article").nth(0)).toContainText("SCHWAB · Shared Reference");
   await expect(accounts.getByRole("article").nth(1)).toContainText("FUTU · Shared Reference");
@@ -128,8 +128,8 @@ test("one comparison keeps cited note, Thesis and paged broker facts together wi
   await comparison.evaluate(element => { element.scrollIntoView({ block: "start" }); window.scrollBy(0, -90); });
   await testInfo.attach("verification-desktop", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("button", { name: "Open navigation panel", exact: true })).toHaveAttribute("aria-expanded", "false");
-  await expect(comparison.getByRole("region", { name: "Current Thesis Comparison" })).toContainText("Wait for sustained margin improvement.");
+  await expect(page.getByRole("button", { name: "打开导航面板", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(comparison.getByRole("region", { name: "当前投资判断对比" })).toContainText("Wait for sustained margin improvement.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await comparison.evaluate(element => { element.scrollIntoView({ block: "start" }); window.scrollBy(0, -90); });
   await testInfo.attach("verification-narrow", { contentType: "image/png", body: await page.screenshot({ animations: "disabled" }) });
@@ -139,13 +139,13 @@ test("explicit Subject selection ignores a late response from the previously sel
   const api = await mock(page, true); api.delayFirstSubject();
   try {
     await open(page);
-    await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
+    await page.getByText("检查解读、投资判断和交易记录", { exact: true }).click();
     expect(api.reads.some(path => path.startsWith("/api/research?"))).toBe(false);
     const selector = page.getByLabel("本篇笔记的研究档案", { exact: true });
     await selector.selectOption(SUBJECT);
     await expect.poll(() => api.reads.some(path => path.includes(`subject_id=${SUBJECT}`) && path.startsWith("/api/research?"))).toBe(true);
     await selector.selectOption(OTHER);
-    const current = page.getByRole("region", { name: "Current Thesis Comparison" });
+    const current = page.getByRole("region", { name: "当前投资判断对比" });
     await expect(current).toContainText("Tactical momentum only.");
     api.release();
     await expect(current).not.toContainText("Wait for sustained margin improvement.");
@@ -156,18 +156,18 @@ test("explicit Subject selection ignores a late response from the previously sel
 test("a failed account page preserves verified facts and retries the same cursor", async ({ page }) => {
   const api = await mock(page); api.mismatch(); api.failPage();
   await open(page);
-  await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
-  const comparison = page.getByRole("region", { name: "Note Verification", exact: true });
-  await expect(comparison).toContainText("Current judgment could not be verified");
+  await page.getByText("检查解读、投资判断和交易记录", { exact: true }).click();
+  const comparison = page.getByRole("region", { name: "笔记验证", exact: true });
+  await expect(comparison).toContainText("该笔记及研究标的的投资判断无法得到验证");
   await expect(comparison).not.toContainText("Tactical momentum only.");
-  const accounts = comparison.getByRole("region", { name: "Saved Trades and Holdings" });
+  const accounts = comparison.getByRole("region", { name: "已保存的交易和持仓" });
   await accounts.getByRole("button", { name: "更多持仓与流水" }).click();
   await expect(accounts).toContainText("保留上一次已核实的记录。");
   await expect(accounts.getByRole("article")).toHaveCount(2);
   await expect(accounts).not.toContainText("101.50");
-  await expect(comparison.getByRole("article", { name: "Viewpoint 1" })).toContainText("Bought on improving margins.");
+  await expect(comparison.getByRole("article", { name: "观点 1" })).toContainText("Bought on improving margins.");
   api.recover();
-  await comparison.getByRole("button", { name: "Reload Current Thesis" }).click();
+  await comparison.getByRole("button", { name: "重新加载当前投资判断" }).click();
   await expect(comparison).toContainText("Wait for sustained margin improvement.");
   await accounts.getByRole("button", { name: "重新读取账户记录" }).click();
   await expect(accounts).toContainText("101.50");
@@ -180,11 +180,11 @@ test("a failed account page preserves verified facts and retries the same cursor
 test("account facts from a different note revision never enter the comparison", async ({ page }) => {
   const api = await mock(page); api.mismatchAccount();
   await open(page);
-  await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
-  const accounts = page.getByRole("region", { name: "Saved Trades and Holdings" });
+  await page.getByText("检查解读、投资判断和交易记录", { exact: true }).click();
+  const accounts = page.getByRole("region", { name: "已保存的交易和持仓" });
   await expect(accounts.getByRole("button", { name: "重新读取账户记录" })).toBeVisible();
   await expect(accounts.getByRole("article")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Current Thesis Comparison" })).toContainText("Wait for sustained margin improvement.");
+  await expect(page.getByRole("region", { name: "当前投资判断对比" })).toContainText("Wait for sustained margin improvement.");
   expect(api.writes).toEqual([]);
 });
 
@@ -222,8 +222,8 @@ test("reads the selected fill cycle beside an unlinked note without recording a 
     } } });
   });
   await open(page);
-  await page.getByText("Check Interpretation, Thesis and Trades", { exact: true }).click();
-  const facts = page.getByRole("region", { name: "Note Verification" }).getByRole("region", { name: "Saved Trades and Holdings" });
+  await page.getByText("检查解读、投资判断和交易记录", { exact: true }).click();
+  const facts = page.getByRole("region", { name: "笔记验证" }).getByRole("region", { name: "已保存的交易和持仓" });
   await expect(facts.getByRole("button", { name: "查看成交复盘" })).toBeVisible();
   expect(reads).toBe(0);
   await facts.getByRole("button", { name: "查看成交复盘" }).click();
@@ -234,7 +234,7 @@ test("reads the selected fill cycle beside an unlinked note without recording a 
   await expect(cycle.getByRole("row").filter({ hasText: "当前成交" })).toContainText("fill-a");
   await expect(cycle).toContainText("receipt-source");
   await cycle.getByText("带到投研对话", { exact: true }).click();
-  const draft = await cycle.getByRole("textbox", { name: "Selected Review Materials" }).inputValue();
+  const draft = await cycle.getByRole("textbox", { name: "已选复核材料" }).inputValue();
   expect(JSON.parse(draft.split("\n").find(line => line.startsWith("{"))!)).toEqual({
     provider: fill.provider, account_ref: fill.account_ref, provider_transaction_id: fill.provider_transaction_id,
   });
@@ -244,9 +244,9 @@ test("reads the selected fill cycle beside an unlinked note without recording a 
       writeText: async (value: string) => { document.documentElement.dataset.syntheticCopy = value; },
     } });
   });
-  await cycle.getByRole("button", { name: "Copy for External Discussion" }).click();
+  await cycle.getByRole("button", { name: "复制用于外部讨论" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-synthetic-copy", draft);
-  await expect(cycle.getByRole("button", { name: "Prefill Copilot Draft" })).toBeVisible();
+  await expect(cycle.getByRole("button", { name: "预填 Copilot 草稿" })).toBeVisible();
   await facts.getByRole("button", { name: "收起成交复盘" }).click();
   await expect(cycle).toHaveCount(0);
   await facts.getByRole("button", { name: "查看成交复盘" }).click();

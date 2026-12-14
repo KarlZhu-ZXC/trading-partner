@@ -123,52 +123,52 @@ async function mock(page: Page, options: { loseSave?: boolean; failPreview?: boo
 }
 async function draft(page: Page) {
   await page.goto("/portfolio#sleeves");
-  await page.getByRole("combobox", { name: "Saved Position", exact: true }).selectOption(`${source.snapshot_id}|${scope_hash}`);
-  await page.getByRole("button", { name: "Read Saved Position Source", exact: true }).click();
-  await page.getByLabel("Opening Position Verification").check();
-  await page.getByRole("textbox", { name: "Shares to Transfer", exact: true }).fill("5");
-  await page.getByRole("button", { name: "Add Transfer to Draft", exact: true }).click();
+  await page.getByRole("combobox", { name: "已保存持仓", exact: true }).selectOption(`${source.snapshot_id}|${scope_hash}`);
+  await page.getByRole("button", { name: "阅读已保存的持仓来源", exact: true }).click();
+  await page.getByLabel("开仓前持仓复核").check();
+  await page.getByRole("textbox", { name: "转账股数", exact: true }).fill("5");
+  await page.getByRole("button", { name: "添加转至草稿", exact: true }).click();
 }
 async function confirm(page: Page) {
-  await page.getByRole("textbox", { name: "Reason for Saving Sleeves", exact: true }).fill("Reviewed exact synthetic LIFO allocation.");
-  await expect(page.getByRole("button", { name: "Confirm and Save Sleeve Version", exact: true })).toBeDisabled();
-  await page.getByRole("checkbox", { name: "Confirm This Exact Sleeve Version", exact: true }).check();
-  await page.getByRole("button", { name: "Confirm and Save Sleeve Version", exact: true }).click();
+  await page.getByRole("textbox", { name: "保存子仓的原因", exact: true }).fill("Reviewed exact synthetic LIFO allocation.");
+  await expect(page.getByRole("button", { name: "确认并保存子仓版本", exact: true })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "确认此版本的子仓", exact: true }).check();
+  await page.getByRole("button", { name: "确认并保存子仓版本", exact: true }).click();
 }
 
 test("LIFO preview and immutable revisions use exact source and explicit owner save", async ({ page }) => {
   const api = await mock(page);
   await draft(page);
-  await expect(page.getByText("Reconstructed Shares", { exact: true })).toBeVisible();
-  const sourceLots = page.locator("summary").filter({ hasText: "Recorded Lots Before Transfers" });
+  await expect(page.getByText("重建股数", { exact: true })).toBeVisible();
+  const sourceLots = page.locator("summary").filter({ hasText: "转账前已记录的交易手数" });
   await sourceLots.press("Enter");
-  await page.locator("summary").filter({ hasText: "Lots Consumed by Sales" }).press("Enter");
+  await page.locator("summary").filter({ hasText: "被销售消耗的交易量" }).press("Enter");
   await page.locator("summary").filter({ hasText: "synthetic-sale" }).press("Enter");
   await expect(page.getByText("252.01 USD", { exact: true })).toBeVisible();
   expect(api.previews).toHaveLength(0);
   expect(api.saves).toHaveLength(0);
   await sourceLots.press("Enter");
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Review Sleeve Projection", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "复核子仓预测", exact: true })).toBeVisible();
   expect(api.saves).toHaveLength(0);
-  const preview = page.getByRole("heading", { name: "Review Sleeve Projection", exact: true }).locator("xpath=ancestor::section[1]");
-  await preview.locator("summary").filter({ hasText: "Original Lots and Transfer Costs" }).click();
+  const preview = page.getByRole("heading", { name: "复核子仓预测", exact: true }).locator("xpath=ancestor::section[1]");
+  await preview.locator("summary").filter({ hasText: "原始批次及划转成本" }).click();
   await expect(preview.getByText("synthetic-newest-buy", { exact: true })).toBeVisible();
-  await preview.getByText("Lots Consumed by Sales", { exact: true }).click();
+  await preview.getByText("被销售消耗的交易量", { exact: true }).click();
   await expect(preview.getByText("synthetic-sale", { exact: true })).toBeVisible();
   expect(api.paths.filter(path => path.endsWith("/source-item"))).toHaveLength(1);
   await preview.getByText("synthetic-sale", { exact: true }).click();
   await expect(preview.getByText("252.01 USD", { exact: true })).toBeVisible();
-  await expect(preview.getByRole("row").filter({ hasText: "synthetic-consumed-buy" })).toContainText("Unassigned");
-  await expect(preview.getByRole("region", { name: /Consumed Book Cost/ })
+  await expect(preview.getByRole("row").filter({ hasText: "synthetic-consumed-buy" })).toContainText("未分配");
+  await expect(preview.getByRole("region", { name: /消耗账本成本（/ })
     .getByRole("cell", { name: "1,000", exact: true })).toBeVisible();
-  const salePnl = preview.getByRole("region", { name: /Sale P\/L After Fees \(USD\)/ });
+  const salePnl = preview.getByRole("region", { name: /扣费后卖出盈亏（USD）/ });
   await expect(salePnl.getByRole("cell", { name: "250", exact: true })).toBeVisible();
-  await expect(salePnl.getByRole("cell", { name: "Unknown", exact: true })).toBeVisible();
-  const confirmVersion = page.getByRole("checkbox", { name: "Confirm This Exact Sleeve Version", exact: true });
-  const saveVersion = page.getByRole("button", { name: "Confirm and Save Sleeve Version", exact: true });
-  const transferShares = page.getByRole("textbox", { name: "Shares to Transfer", exact: true });
-  await page.getByRole("textbox", { name: "Reason for Saving Sleeves", exact: true }).fill("Reviewed the displayed allocation.");
+  await expect(salePnl.getByRole("cell", { name: "未知", exact: true })).toBeVisible();
+  const confirmVersion = page.getByRole("checkbox", { name: "确认此版本的子仓", exact: true });
+  const saveVersion = page.getByRole("button", { name: "确认并保存子仓版本", exact: true });
+  const transferShares = page.getByRole("textbox", { name: "转账股数", exact: true });
+  await page.getByRole("textbox", { name: "保存子仓的原因", exact: true }).fill("Reviewed the displayed allocation.");
   await confirmVersion.check();
   await expect(saveVersion).toBeEnabled();
   await transferShares.fill("2");
@@ -179,15 +179,15 @@ test("LIFO preview and immutable revisions use exact source and explicit owner s
   await transferShares.clear();
   await expect(saveVersion).toBeDisabled();
   await confirm(page);
-  await expect(page.getByRole("heading", { name: "Sleeve Version Saved", exact: true })).toBeVisible();
-  const saved = page.getByRole("heading", { name: "Sleeve Version Saved", exact: true }).locator("xpath=ancestor::section[1]");
-  await saved.getByText("Lots Consumed by Sales", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "子仓版本已保存", exact: true })).toBeVisible();
+  const saved = page.getByRole("heading", { name: "子仓版本已保存", exact: true }).locator("xpath=ancestor::section[1]");
+  await saved.getByText("被销售消耗的交易量", { exact: true }).click();
   await saved.getByText("synthetic-consumed-buy", { exact: true }).click();
   await expect(saved.getByText("199.01 USD", { exact: true })).toBeVisible();
   expect(api.previews[0].transfers).toEqual([{ from_sleeve: "UNASSIGNED", to_sleeve: "TACTICAL", quantity: "5", effective_at: at }]);
   expect(api.versions[0].document.policy).toBe("recorded_lifo_sleeves_v1");
-  await page.getByRole("button", { name: "Remove Transfer 1", exact: true }).click();
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
+  await page.getByRole("button", { name: "移除调拨 1", exact: true }).click();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
   await confirm(page);
   await expect.poll(() => api.saves.length).toBe(2);
   expect(api.previews[1].expected_version_id).toBe(api.versions[1].version_id);
@@ -199,10 +199,10 @@ test("lost save recovers after reload through an opaque receipt with one write",
   await page.setViewportSize({ width: 390, height: 844 });
   const api = await mock(page, { loseSave: true });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
   await confirm(page);
-  await expect(page.getByRole("heading", { name: "Sleeve Save Recovery", exact: true })).toBeVisible();
-  await expect(page.getByRole("alert").filter({ hasText: "Save outcome is unconfirmed" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "子仓保存恢复", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "保存结果尚未确认" })).toBeVisible();
   const marker = await page.evaluate(() => sessionStorage.getItem("trading-partner-sleeve-recovery"));
   expect(JSON.parse(marker!)).toMatchObject({ slot_key, request_id: api.saves[0].request_id });
   await page.reload();
@@ -212,9 +212,9 @@ test("lost save recovers after reload through an opaque receipt with one write",
       ...version, document: { ...version.document, source: { ...version.document.source, fingerprint: "d".repeat(64) } },
     } } } });
   }, { times: 1 });
-  await page.getByRole("button", { name: "Check Sleeve Receipt", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "exact sleeve receipt could not be read" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Recovered Sleeve Version", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "检查子仓回执", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "无法读取确切的子仓回执" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用已恢复的子仓版本", exact: true })).toHaveCount(0);
   expect(JSON.parse(marker!)).toMatchObject({
     source_fingerprint: source.fingerprint, allocation_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
@@ -225,14 +225,14 @@ test("lost save recovers after reload through an opaque receipt with one write",
       ...version, document: { ...version.document, transfers, projection: projection(transfers) },
     } } } });
   }, { times: 1 });
-  await page.getByRole("button", { name: "Check Sleeve Receipt", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "exact sleeve receipt could not be read" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Recovered Sleeve Version", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "检查子仓回执", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "无法读取确切的子仓回执" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用已恢复的子仓版本", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner-sleeve-recovery"))).toBe(marker);
-  await page.getByRole("button", { name: "Check Sleeve Receipt", exact: true }).click();
-  await page.getByRole("button", { name: "Use Recovered Sleeve Version", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Sleeve Version Saved", exact: true })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Saved Position", exact: true })).toHaveValue(`${source.snapshot_id}|${scope_hash}`);
+  await page.getByRole("button", { name: "检查子仓回执", exact: true }).click();
+  await page.getByRole("button", { name: "使用已恢复的子仓版本", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "子仓版本已保存", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "已保存持仓", exact: true })).toHaveValue(`${source.snapshot_id}|${scope_hash}`);
   expect(api.saves).toHaveLength(1);
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner-sleeve-recovery"))).toBeNull();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
@@ -241,37 +241,37 @@ test("lost save recovers after reload through an opaque receipt with one write",
 test("source conflict preserves draft across tabs and changes require a fresh preview", async ({ page }) => {
   const api = await mock(page, { failPreview: true });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "draft is preserved" })).toBeVisible();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "草稿已保留" })).toBeVisible();
   await page.getByRole("tab", { name: "持仓", exact: true }).click();
   await page.getByRole("tab", { name: "仓位职责", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Remove Transfer 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除调拨 1", exact: true })).toBeVisible();
   await page.route("**/api/console/api/portfolio/sleeves/preview", async route => {
     const transfers = (route.request().postDataJSON().transfers as SleeveTransfer[])
       .map(move => ({ ...move, quantity: "6" }));
     await route.fulfill({ json: { data: { source, projection: projection(transfers) } } });
   }, { times: 1 });
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "draft is preserved" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Review Sleeve Projection", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await page.getByRole("button", { name: "Remove Transfer 1", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Review Sleeve Projection", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "草稿已保留" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "复核子仓预测", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await page.getByRole("button", { name: "移除调拨 1", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "复核子仓预测", exact: true })).toHaveCount(0);
   expect(api.saves).toHaveLength(0);
 });
 
 test("a preview cannot replace the ledger evidence already read for the same snapshot", async ({ page }) => {
   const api = await mock(page, { changedPreviewSource: true });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Saved activity changed" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove Transfer 1", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm and Save Sleeve Version", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Read Saved Position Source", exact: true }).click();
-  await expect(page.getByText("4 records · Complete recorded window")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove Transfer 1", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Review Sleeve Projection", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "已保存的活动发生变更。请重新阅读已保存的位置来源，并在预览前进行复核" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除调拨 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认并保存子仓版本", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "阅读已保存的持仓来源", exact: true }).click();
+  await expect(page.getByText("4 条记录 · 记录窗口已完整")).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除调拨 1", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "复核子仓预测", exact: true })).toBeVisible();
   expect(api.previews).toHaveLength(2);
   expect(api.previews[0]).toMatchObject({ source_fingerprint: source.fingerprint });
   expect(api.previews[1]).toEqual({ ...api.previews[0], source_fingerprint: "d".repeat(64) });
@@ -282,18 +282,18 @@ test("a preview cannot replace the ledger evidence already read for the same sna
 test("historical choices keep an exact source selected when choices reload", async ({ page }) => {
   const api = await mock(page);
   await page.goto("/portfolio#sleeves");
-  await page.getByLabel("Snapshot Cutoff Date (UTC)").fill("2026-11-01");
+  await page.getByLabel("快照截止日期（UTC）").fill("2026-11-01");
   const historical = page.waitForResponse(response => response.url().includes("/sleeves/context?through=2026-11-01"));
-  await page.getByRole("button", { name: "Reload Saved Position Choices" }).click();
+  await page.getByRole("button", { name: "重新加载已保存的持仓选择" }).click();
   await historical;
-  const position = page.getByRole("combobox", { name: "Saved Position", exact: true });
+  const position = page.getByRole("combobox", { name: "已保存持仓", exact: true });
   const identity = `${source.snapshot_id}|${scope_hash}`;
   await position.selectOption(identity);
-  await page.getByRole("button", { name: "Read Saved Position Source" }).click();
+  await page.getByRole("button", { name: "阅读已保存的持仓来源" }).click();
   await expect(page.getByText(source.snapshot_id, { exact: true })).toBeVisible();
-  await page.getByLabel("Snapshot Cutoff Date (UTC)").fill("");
+  await page.getByLabel("快照截止日期（UTC）").fill("");
   const latest = page.waitForResponse(response => response.url().endsWith("/sleeves/context"));
-  await page.getByRole("button", { name: "Reload Saved Position Choices" }).click();
+  await page.getByRole("button", { name: "重新加载已保存的持仓选择" }).click();
   await latest;
   await expect(position).toHaveValue(identity);
   expect(api.saves).toHaveLength(0);
@@ -303,14 +303,14 @@ test("a snapshot before the saved allocation remains readable and cannot stage a
   const options = { versionSourceTime: undefined as string | undefined };
   const api = await mock(page, options);
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
   await confirm(page);
-  await expect(page.getByRole("heading", { name: "Sleeve Version Saved" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "子仓版本已保存" })).toBeVisible();
   options.versionSourceTime = "2026-11-01T12:00:00.000001Z";
-  await page.getByRole("button", { name: "Read Saved Position Source" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "This snapshot predates" })).toBeVisible();
-  await expect(page.getByText("Reconstructed Shares", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Preview LIFO Sleeves" })).toHaveCount(0);
+  await page.getByRole("button", { name: "阅读已保存的持仓来源" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "此快照早于当前保存的子仓版本。要继续分配，请阅读该版本源时间点或之后的快照" })).toBeVisible();
+  await expect(page.getByText("重建股数", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "预览 LIFO 子仓" })).toHaveCount(0);
   expect(api.previews).toHaveLength(1);
   expect(api.saves).toHaveLength(1);
 });
@@ -319,23 +319,23 @@ test("an earlier opening window needs fresh verification and retains saved trans
   const options = { sourceStart: undefined as string | undefined, wrongVersionAccount: false };
   const api = await mock(page, options);
   await draft(page);
-  const calculate = page.getByRole("button", { name: "Preview LIFO Sleeves" });
+  const calculate = page.getByRole("button", { name: "预览 LIFO 子仓" });
   await calculate.click();
   await confirm(page);
-  await expect(page.getByRole("heading", { name: "Sleeve Version Saved" })).toBeVisible();
-  const read = page.getByRole("button", { name: "Read Saved Position Source" });
-  const opening = page.getByLabel("Opening Position Verification");
+  await expect(page.getByRole("heading", { name: "子仓版本已保存" })).toBeVisible();
+  const read = page.getByRole("button", { name: "阅读已保存的持仓来源" });
+  const opening = page.getByLabel("开仓前持仓复核");
   await read.click();
   await expect(opening).toBeChecked();
   options.wrongVersionAccount = true;
   await read.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Saved source could not be read" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove Transfer 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "无法读取已保存的源数据。当前草稿已保留" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除调拨 1", exact: true })).toBeVisible();
   options.wrongVersionAccount = false;
   options.sourceStart = "2026-09-30T00:00:00Z";
   await read.click();
   await expect(opening).not.toBeChecked();
-  await expect(page.getByRole("button", { name: "Remove Transfer 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除调拨 1", exact: true })).toBeVisible();
   await calculate.click();
   await expect.poll(() => api.previews.length).toBe(2);
   expect(api.previews[1]).toMatchObject({ opening_position_zero: false, transfers: api.previews[0].transfers });
@@ -345,12 +345,12 @@ test("an earlier opening window needs fresh verification and retains saved trans
 test("a coverage gap is disclosed before saving a share-only allocation", async ({ page }) => {
   const api = await mock(page, { coverageGap: true });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Share allocation only" })).toBeVisible();
-  await expect(page.getByText("The activity window has a coverage gap.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "预览 LIFO 子仓" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "仅共享分配。本版本将保存份额数量，但成本及已实现盈亏将保持未知" })).toBeVisible();
+  await expect(page.getByText("活动窗口存在覆盖缺口。", { exact: true })).toBeVisible();
   expect(api.saves).toHaveLength(0);
   await confirm(page);
-  await expect(page.getByRole("heading", { name: "Sleeve Version Saved" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "子仓版本已保存" })).toBeVisible();
   expect(api.versions[0].document.projection.sleeves.every(row => row.cost_basis === null)).toBe(true);
 });
 
@@ -370,14 +370,14 @@ test("sleeve history retries the same cutoff while keeping the last page visible
     return route.fulfill({ json: { data: { scope_hash, offset, as_of: cutoff ?? at, items, has_more: offset === 0 } } });
   });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves" }).click();
+  await page.getByRole("button", { name: "预览 LIFO 子仓" }).click();
   await confirm(page);
-  await expect(page.getByRole("heading", { name: "Sleeve Version Saved" })).toBeVisible();
-  await page.locator("summary").filter({ hasText: "Saved Sleeve Versions" }).click();
-  await page.getByRole("button", { name: "More Versions" }).click();
-  await expect(page.getByRole("button", { name: "Retry Sleeve History" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "子仓版本已保存" })).toBeVisible();
+  await page.locator("summary").filter({ hasText: "已保存子仓版本" }).click();
+  await page.getByRole("button", { name: "更多版本" }).click();
+  await expect(page.getByRole("button", { name: "重试子仓历史" })).toBeVisible();
   await expect(page.locator("summary").filter({ hasText: api.versions[0].version_id })).toBeVisible();
-  await page.getByRole("button", { name: "Retry Sleeve History" }).click();
+  await page.getByRole("button", { name: "重试子仓历史" }).click();
   await expect(page.locator("summary").filter({ hasText: "journal_older_sleeve" })).toBeVisible();
   expect(attempts).toEqual([at, at]);
 });
@@ -385,25 +385,25 @@ test("sleeve history retries the same cutoff while keeping the last page visible
 test("unverified fill order shows the original timestamp and keeps save disabled", async ({ page }) => {
   const api = await mock(page, { ambiguousFillOrder: true });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves", exact: true }).click();
-  await expect(page.getByText("Unverified Fill Order", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "预览 LIFO 子仓", exact: true }).click();
+  await expect(page.getByText("未核实的成交订单", { exact: true })).toBeVisible();
   await expect(page.getByText(at, { exact: true })).toBeVisible();
-  await page.getByRole("textbox", { name: "Reason for Saving Sleeves" }).fill("Synthetic review.");
-  await page.getByRole("checkbox", { name: "Confirm This Exact Sleeve Version" }).check();
-  await expect(page.getByRole("button", { name: "Confirm and Save Sleeve Version" })).toBeDisabled();
+  await page.getByRole("textbox", { name: "保存子仓的原因" }).fill("Synthetic review.");
+  await page.getByRole("checkbox", { name: "确认此版本的子仓" }).check();
+  await expect(page.getByRole("button", { name: "确认并保存子仓版本" })).toBeDisabled();
   expect(api.saves).toHaveLength(0);
 });
 
 test("an unsupported position activity identifies the exact saved transfer", async ({ page }) => {
   const api = await mock(page, { unsupportedEvent: true });
   await draft(page);
-  await page.getByRole("button", { name: "Preview LIFO Sleeves" }).click();
-  const trigger = page.locator("summary").filter({ hasText: "First Position Activity to Verify" });
+  await page.getByRole("button", { name: "预览 LIFO 子仓" }).click();
+  const trigger = page.locator("summary").filter({ hasText: "需验证的首个持仓活动" });
   await trigger.press("Enter");
   const detail = trigger.locator("xpath=parent::details");
   await expect(detail).toContainText("synthetic-opening-transfer");
   await expect(detail).toContainText(at);
-  await expect(detail).toContainText("Unknown");
-  await expect(page.getByRole("button", { name: "Confirm and Save Sleeve Version" })).toBeDisabled();
+  await expect(detail).toContainText("未知");
+  await expect(page.getByRole("button", { name: "确认并保存子仓版本" })).toBeDisabled();
   expect(api.saves).toHaveLength(0);
 });

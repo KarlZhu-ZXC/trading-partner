@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { postApi } from "../lib/api";
 import { cashClassifications, coveredTransferPage, returnWindowRequest, type ReturnEvidenceWindow } from "../lib/covered-return-window";
 import { useCashEvidencePages } from "../lib/use-cash-evidence-pages";
@@ -17,14 +18,14 @@ export function CoveredTransferEvidence({ series, window, transferFree = false }
     );
     const result = coveredTransferPage(response.data, window, offset);
     if (!result || (transferFree && result.rows.some(row => row.classification !== "INTERNAL_MOVEMENT"))) {
-      throw new Error("Transfer evidence scope mismatch");
+      throw new Error("证据范围传递不匹配");
     }
     const previousExternal = earlier.filter(row => row.classification === "EXTERNAL_TRANSFER").length;
     const currentExternal = result.rows.filter(row => row.classification === "EXTERNAL_TRANSFER");
     if (currentExternal.some((row, index) => row.provider_transaction_id !== window.external_flow_ids[previousExternal + index])
       || (offset + result.rows.length === result.total
         && previousExternal + currentExternal.length !== window.external_flow_ids.length)) {
-      throw new Error("Transfer evidence does not match the saved window");
+      throw new Error("转账证据与已保存的时间窗口不匹配");
     }
     return result;
   });
@@ -38,7 +39,7 @@ export function CoveredTransferEvidence({ series, window, transferFree = false }
     {rows.length > 0 && <ul aria-label="区间现金流水">{rows.map(flow => <li key={flow.provider_transaction_id}>
       {flow.occurred_at} · {flow.cash_amount ?? "金额未知"} {flow.currency} · <span>{flow.provider_transaction_id}</span>
       {flow.classification &&
-        <span> · {cashClassifications[flow.classification]} · {flow.source_type} · {flow.mapping_version}</span>}
+        <span> · {cashClassifications[flow.classification]} · {displayCode(flow.source_type)} · {flow.mapping_version}</span>}
       {flow.instrument_id && <span> · {flow.instrument_id}</span>}
       {flow.quantity && <span> · 股数 {flow.quantity}</span>}
     </li>)}</ul>}

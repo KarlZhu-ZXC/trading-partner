@@ -19,13 +19,13 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
     const timeout = window.setTimeout(resolve, milliseconds);
     signal.addEventListener("abort", () => {
       window.clearTimeout(timeout);
-      reject(new DOMException("Aborted", "AbortError"));
+      reject(new DOMException("已中止", "AbortError"));
     }, { once: true });
   });
 }
 
 async function readJsonWithRetry<T>(route: string, signal: AbortSignal): Promise<T> {
-  let latestError: unknown = new Error("Unable to connect to the local API");
+  let latestError: unknown = new Error("无法连接到本地 API");
   for (let attempt = 0; attempt < READ_RETRY_DELAYS_MS.length; attempt += 1) {
     await abortableDelay(READ_RETRY_DELAYS_MS[attempt], signal);
     try {
@@ -57,7 +57,7 @@ async function consoleSessionToken(): Promise<string> {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const payload = (await response.json()) as { token?: unknown };
         if (typeof payload.token !== "string" || payload.token.length < 32) {
-          throw new Error("Local Console returned an invalid session token");
+          throw new Error("本地控制台返回了无效的会话令牌");
         }
         return payload.token;
       })
@@ -107,7 +107,7 @@ export function useApi<T>(
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError")) return;
-        setError(cause instanceof Error ? cause.message : "Unable to connect to the local API");
+        setError(cause instanceof Error ? cause.message : "无法连接到本地 API");
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -145,7 +145,7 @@ export async function authenticatedFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   if (!route.startsWith("/") || /^\/\//u.test(route)) {
-    throw new Error("Console API routes must be same-origin relative paths");
+    throw new Error("控制台 API 路由必须是同源的相对路径");
   }
   const target = `${API_BASE}${route}`;
 

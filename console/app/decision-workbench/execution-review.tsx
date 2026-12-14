@@ -83,7 +83,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
 
   function open(activity: Row) {
     if (pending || busy) return;
-    if (draft && !window.confirm("Discard the current execution review draft?")) return;
+    if (draft && !window.confirm("是否删除当前的执行复核草稿？")) return;
     const annotation = latestActivityAnnotation(annotations, activity);
     const linkedSubject = annotation?.status === "LINKED_DECISION_PLAN" && typeof annotation.subject_id === "string" ? annotation.subject_id : "";
     const selectedDecision = !annotation && recordedDecision?.subjectId === subjectId
@@ -125,7 +125,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
       marker = await journalReceiptMarker("execution", request);
       retained = rememberJournalMarker(marker);
     }
-    catch { setError("Could not retain the request marker. Check Journal Save Recovery and tab storage before saving."); locked.current = false; setBusy(false); return; }
+    catch { setError("无法保留请求标记。请在保存前检查日志保存恢复及标签存储。"); locked.current = false; setBusy(false); return; }
     setPending(request);
     try {
       const response = await authenticatedFetch("/api/activity-annotations", {
@@ -139,7 +139,7 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
           setPending(null);
           setVersionConflict(conflict);
           if (conflict) onSaved();
-          else setError("The review was rejected. Check the selected relationship and try again.");
+          else setError("复核被拒请检查所选关系并重新尝试。");
           return;
         }
         throw new Error();
@@ -148,9 +148,9 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
       if (!(await verifyExecutionSave(marker, receipt))) throw new Error();
       releaseJournalRequest("execution", request.idempotency_key);
       setPending(null); setDraft(null);
-      setMessage("Execution review saved. The original broker activity is unchanged; the exact relationship is available for review.");
+      setMessage("成交复核已保存。原始券商活动保持不变，精确关系可供复核。");
       onSaved();
-    } catch { setError(`Save outcome is unconfirmed. You can check the original receipt or retry the same request. ${retained ? "After a reload, Journal checks its original receipt." : "Tab storage is unavailable. Inspect saved activity before recording again after a reload."}`); }
+    } catch { setError(`保存结果尚未确认。您可以查看原始回执或重新提交相同请求。 ${retained ? "重新加载后，日志将检查其原始回执。" : "标签存储不可用。重新加载后，记录前请先查看已保存的活动。"}`); }
     finally { locked.current = false; setBusy(false); }
   }
 
@@ -164,16 +164,16 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
       const response = await postApi<Row>("/api/investment-process/receipts/read", journalReceiptRequest(marker));
       const saved = await verifyJournalReceipt(marker, response);
       if (!saved) {
-        setError("No saved receipt was found for this request. Check again or retry the same execution review.");
+        setError("未找到此请求的保存回执。请重新检查或重新提交相同的执行复核。");
         return;
       }
-      if (saved.anchor.kind !== "activity") throw new Error("Unexpected receipt scope.");
+      if (saved.anchor.kind !== "activity") throw new Error("回执范围异常。");
       releaseJournalRequest("execution", marker.id);
       setPending(null); setDraft(null); setError(null);
       setRecovered({ id: saved.id, anchor: saved.anchor });
       onSaved();
     } catch {
-      setError("The original receipt could not be verified. Your submitted review is still here.");
+      setError("无法验证原始回执。您提交的复核仍在此处。");
     } finally {
       locked.current = false;
       setCheckingReceipt(false);
@@ -186,14 +186,14 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
     <p>记录可能不全。未关联不代表计划外交易。不会刷新券商或下单。</p>
     {!available && <ErrorNote>成交、判断或标注未完整加载，请重新读取日志后核对。</ErrorNote>}
     {message && <p role="status">{message}</p>}
-    {recovered && <section aria-label="Recovered Execution Review">
-      <p role="status">Saved record verified · {recovered.id}</p>
-      <p>Opening the fill shows its current recorded relationship.</p>
-      <InvestmentProcessEntry anchor={recovered.anchor} viewLabel="View Recovered Fill" />
-      <Button onClick={() => setRecovered(null)}>Dismiss Receipt</Button>
+    {recovered && <section aria-label="恢复执行复核">
+      <p role="status">已核对保存记录 · {recovered.id}</p>
+      <p>查看成交记录可查看其当前关联关系。</p>
+      <InvestmentProcessEntry anchor={recovered.anchor} viewLabel="查看已恢复的成交" />
+      <Button onClick={() => setRecovered(null)}>取消回执</Button>
     </section>}
     <ErrorNote role="alert">{error}</ErrorNote>
-    {rows.length === 0 ? <Empty>No saved fills are visible in this scope.</Empty> : <>
+    {rows.length === 0 ? <Empty>本范围内无可见的已保存成交。</Empty> : <>
       {rows.slice(offset, offset + 6).map(activity => {
         const annotation = latestActivityAnnotation(annotations, activity);
         return <article key={activityKey(activity)!} tabIndex={-1} data-review-fill={activityKey(activity)}>
@@ -202,80 +202,80 @@ export function ExecutionReview({ transactions, annotations, decisions, subjectI
             { label: "账户与来源", value: `${accountLabel(activity)} · ${text(activity.provider)}` },
             { label: "价格与时间", value: `${text(activity.price)} ${text(activity.currency)} · ${formatDate(activity.occurred_at)}` },
           ]} />
-          <Badge value={annotation ? text(annotation.status) : "RELATIONSHIP NOT RECORDED"} />{" "}
-          <Button disabled={!available || busy || Boolean(pending)} onClick={() => open(activity)}>Review This Fill</Button>
+          <Badge value={annotation ? text(annotation.status) : "关系未记录"} />{" "}
+          <Button disabled={!available || busy || Boolean(pending)} onClick={() => open(activity)}>复核此成交</Button>
           <InvestmentProcessEntry anchor={{ kind: "activity", provider: String(activity.provider), account_ref: String(activity.account_ref), provider_transaction_id: String(activity.provider_transaction_id) }} />
         </article>;
       })}
-      <Paginator offset={offset} step={6} hasMore={offset + 6 < rows.length} onOffsetChange={setOffset} summary={<small>{offset + 1}–{Math.min(offset + 6, rows.length)} of {rows.length} visible fills</small>} />
+      <Paginator offset={offset} step={6} hasMore={offset + 6 < rows.length} onOffsetChange={setOffset} summary={<small>{offset + 1}–{Math.min(offset + 6, rows.length)} 共 {rows.length} 可见成交</small>} />
     </>}
-    {draft && <section aria-label="Review Selected Fill">
-      <h3>Review Selected Fill</h3>
+    {draft && <section aria-label="复核选定成交">
+      <h3>复核选定成交</h3>
       <DescriptionList columns={2} items={[
-        { label: "Exact Activity", value: `${text(draft.activity.provider)} · ${accountLabel(draft.activity)} · ${text(draft.activity.provider_transaction_id)}` },
+        { label: "精确活动", value: `${text(draft.activity.provider)} · ${accountLabel(draft.activity)} · ${text(draft.activity.provider_transaction_id)}` },
         { label: "价格与时间", value: `${text(draft.activity.side)} ${text(draft.activity.quantity)} @ ${text(draft.activity.price)} ${text(draft.activity.currency)} · ${formatDate(draft.activity.occurred_at)}` },
-        ...(savedLink ? [{ label: "Linked Research Subject", value: text(savedLink.subject_id) }] : []),
-        ...(savedLink?.trade_plan_id ? [{ label: "Linked Trade Plan", value: `${text(savedLink.trade_plan_id)} · v${text(savedLink.trade_plan_version)}` }] : []),
+        ...(savedLink ? [{ label: "关联研究标的", value: text(savedLink.subject_id) }] : []),
+        ...(savedLink?.trade_plan_id ? [{ label: "关联交易计划", value: `${text(savedLink.trade_plan_id)} · v${text(savedLink.trade_plan_version)}` }] : []),
       ]} />
-      {foreignLink ? <><p>This fill is linked to another Research Subject. Open that Subject to edit the relationship.</p>
-        <Button disabled={busy || Boolean(pending)} onClick={() => onOpenSubject(draft.subjectId)}>Open Linked Research Subject</Button></>
-        : !sameScope && <ErrorNote>The visible scope changed. Return to this activity's original scope or discard this draft.</ErrorNote>}
-      {(annotationChanged || versionConflict) && !pending && <section aria-label="Saved Fill Review Changed">
-        <ErrorNote>The saved review changed. Your draft note is still here.</ErrorNote>
+      {foreignLink ? <><p>此成交与另一个研究标的相关联。请打开该标的以编辑其关系。</p>
+        <Button disabled={busy || Boolean(pending)} onClick={() => onOpenSubject(draft.subjectId)}>打开关联的研究标的</Button></>
+        : !sameScope && <ErrorNote>可见范围已变更。返回到该活动的原始范围，或放弃此草稿。</ErrorNote>}
+      {(annotationChanged || versionConflict) && !pending && <section aria-label="已保存成交复核已变更">
+        <ErrorNote>已保存的复核内容已更改。您的草稿笔记仍在此处。</ErrorNote>
         {newerAnnotation && available ? <>
           <DescriptionList columns={2} items={[
-            { label: "Saved Version", value: `v${text(newerAnnotation.version)} · ${text(newerAnnotation.status)}` },
-            { label: "Saved Decision", value: text(newerAnnotation.decision_id) },
-            { label: "Saved Trade Plan", value: newerAnnotation.trade_plan_id ? `${text(newerAnnotation.trade_plan_id)} · v${text(newerAnnotation.trade_plan_version)}` : "None" },
-            { label: "Saved Note", value: text(newerAnnotation.note) },
+            { label: "已保存版本", value: `v${text(newerAnnotation.version)} · ${text(newerAnnotation.status)}` },
+            { label: "已保存决策", value: text(newerAnnotation.decision_id) },
+            { label: "已保存的交易计划", value: newerAnnotation.trade_plan_id ? `${text(newerAnnotation.trade_plan_id)} · v${text(newerAnnotation.trade_plan_version)}` : "无" },
+            { label: "已保存笔记", value: text(newerAnnotation.note) },
           ]} />
-          <Button disabled={busy || !sameScope} onClick={() => useLatestAnnotation(newerAnnotation)}>Use Saved Relationship and Keep Draft Note</Button>
-        </> : <Button disabled={busy} onClick={onSaved}>Reload Saved Fill Review</Button>}
+          <Button disabled={busy || !sameScope} onClick={() => useLatestAnnotation(newerAnnotation)}>使用已保存的关系并保留草稿笔记</Button>
+        </> : <Button disabled={busy} onClick={onSaved}>重新加载已保存的成交复核</Button>}
       </section>}
-      <FormField label="Relationship" required><Select required disabled={busy || Boolean(pending) || !sameScope} value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })}>
-        <option value="LINKED_DECISION_PLAN">Link to a reviewed Decision</option>
-        <option value="UNPLANNED">Explicitly mark as unplanned</option>
-        <option value="CASH_MANAGEMENT">Cash management</option>
-        <option value="TRANSFER_OR_CORPORATE_ACTION">Transfer or corporate action</option>
-        <option value="PROVIDER_CORRECTION">Provider correction</option>
+      <FormField label="关系" required><Select required disabled={busy || Boolean(pending) || !sameScope} value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })}>
+        <option value="LINKED_DECISION_PLAN">链接至已复核的决策</option>
+        <option value="UNPLANNED">明确标记为未计划</option>
+        <option value="CASH_MANAGEMENT">现金管理</option>
+        <option value="TRANSFER_OR_CORPORATE_ACTION">转股或公司行动</option>
+        <option value="PROVIDER_CORRECTION">服务商修正</option>
       </Select></FormField>
       {draft.status === "LINKED_DECISION_PLAN" && <>
-        {!draft.subjectId && <p>Select a Research Subject in the Journal, then reopen this fill to choose its Decision.</p>}
-        <FormField label="Original Decision" required><Select required value={draft.decisionId} disabled={busy || Boolean(pending) || !sameScope} onChange={e => setDraft({ ...draft, decisionId: e.target.value })}>
-          <option value="">Choose a Decision to read</option>
-          {selection && (foreignLink || !decisions.some(row => row.entity_id === selection)) && <option value={selection}>Selected Decision</option>}
+        {!draft.subjectId && <p>在日志中选择一个研究标的，然后重新打开此成交以选定其决策。</p>}
+        <FormField label="原始决策" required><Select required value={draft.decisionId} disabled={busy || Boolean(pending) || !sameScope} onChange={e => setDraft({ ...draft, decisionId: e.target.value })}>
+          <option value="">请选择一个决策进行查看</option>
+          {selection && (foreignLink || !decisions.some(row => row.entity_id === selection)) && <option value={selection}>选定决策</option>}
           {draft.subjectId === subjectId && decisions.map(row => <option key={text(row.entity_id)} value={text(row.entity_id)}>{text(row.title)} · {formatDate(row.occurred_at)}</option>)}
         </Select></FormField>
-        {!foreignLink && <p>Review the selected Decision or choose one from this Research Subject's history.</p>}
-        {selection && read.loading && <p role="status">Reading the original Decision…</p>}
-        {selection && (read.error || (!read.loading && !replay)) && <><ErrorNote>The exact Decision could not be verified.</ErrorNote><Button onClick={read.refresh}>Retry Decision Read</Button></>}
+        {!foreignLink && <p>请查看所选决策，或从该研究标的的历史记录中选择一个。</p>}
+        {selection && read.loading && <p role="status">正在阅读原始决策…</p>}
+        {selection && (read.error || (!read.loading && !replay)) && <><ErrorNote>无法验证确切的决策。</ErrorNote><Button onClick={read.refresh}>重试决策读取</Button></>}
         {replay && !read.loading && !read.error && <>
           <h4>{text(replay.title)}</h4><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text(replay.rationale)}</p>
-          <p>Decided {text(replay.cutoff)} · recorded {text(replay.recorded_at)}</p>
-          {recordedTime !== null && fillTime !== null && recordedTime > fillTime && <p>This Decision was recorded after the fill. Linking it now does not establish that a plan was recorded before execution.</p>}
+          <p>已决定 {text(replay.cutoff)} · 已记录 {text(replay.recorded_at)}</p>
+          {recordedTime !== null && fillTime !== null && recordedTime > fillTime && <p>该决策在成交后才被记录。现在关联它，并不能证明交易计划在执行前已被记录。</p>}
           <HistoricalTradePlan replay={replay} subjectId={draft.subjectId} decisionId={draft.decisionId} />
           {planNeedsVerification ? <>
-            <ErrorNote>Verify the original Trade Plan for this fill before confirming.</ErrorNote>
-            <Button onClick={read.refresh}>Retry Decision and Plan Read</Button>
-          </> : <p>{planId ? `Plan saved with this fill · ${text(planId)} · v${text(planVersion)}`
-            : "This review saves the Decision link without a Trade Plan version."}</p>}
-          {differentLinkedPlan && <Disclosure title="Existing Fill Plan Link" variant="compact">
-            <p>Saving this note keeps the fill linked to {text(savedLink.trade_plan_id)} · v{text(savedLink.trade_plan_version)}.</p>
+            <ErrorNote>在确认成交前，请先核实该笔成交的原始交易计划。</ErrorNote>
+            <Button onClick={read.refresh}>重试决策与计划阅读</Button>
+          </> : <p>{planId ? `本成交已保存于交易计划 · ${text(planId)} · v${text(planVersion)}`
+            : "此复核保存了无交易计划版本的决策链接。"}</p>}
+          {differentLinkedPlan && <Disclosure title="现有成交计划链接" variant="compact">
+            <p>保存此笔记将使成交与之关联 {text(savedLink.trade_plan_id)} · v{text(savedLink.trade_plan_version)}.</p>
             <ReadLinkedPlan anchor={{ kind: "activity", provider: String(draft.activity.provider),
               account_ref: String(draft.activity.account_ref), provider_transaction_id: String(draft.activity.provider_transaction_id) }}
               instrument={draft.activity.instrument_id} source={{ plan_id: savedLink.trade_plan_id,
                 plan_version: savedLink.trade_plan_version, subject_id: savedLink.subject_id,
                 annotation_version: savedLink.version, recorded_at: savedLink.created_at }} />
           </Disclosure>}
-          <Disclosure title="Historical Coverage" variant="compact"><DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label, value: text(value) }))} /></Disclosure>
+          <Disclosure title="历史覆盖范围" variant="compact"><DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label, value: text(value) }))} /></Disclosure>
         </>}
       </>}
-      <FormField label="Execution Note"><Textarea maxLength={2000} value={draft.note} disabled={busy || Boolean(pending) || !sameScope} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="What matched the plan, or why did execution differ?" /></FormField>
-      {pending && <Button variant="primary" disabled={busy} onClick={() => { void checkReceipt(); }}>{checkingReceipt ? "Checking Receipt…" : "Check Original Receipt"}</Button>}{" "}
-      <Button variant={pending ? undefined : "primary"} disabled={busy || (!pending && !canConfirm)} onClick={() => { void save(); }}>{pending ? "Retry Same Execution Review" : busy ? "Saving Review…" : "Confirm Execution Review"}</Button>{" "}
-      <Button disabled={busy || Boolean(pending)} onClick={() => { setDraft(null); setError(null); }}>Close Fill Review</Button>
+      <FormField label="执行笔记"><Textarea maxLength={2000} value={draft.note} disabled={busy || Boolean(pending) || !sameScope} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="与计划相符，或执行为何存在差异？" /></FormField>
+      {pending && <Button variant="primary" disabled={busy} onClick={() => { void checkReceipt(); }}>{checkingReceipt ? "核对回执…" : "核对原始回执"}</Button>}{" "}
+      <Button variant={pending ? undefined : "primary"} disabled={busy || (!pending && !canConfirm)} onClick={() => { void save(); }}>{pending ? "重试相同执行复核" : busy ? "保存复核…" : "确认执行复核"}</Button>{" "}
+      <Button disabled={busy || Boolean(pending)} onClick={() => { setDraft(null); setError(null); }}>关闭成交复核</Button>
     </section>}
-    <QuickLink href="#reviews">Review Outcomes & Follow-Up</QuickLink>
-    <QuickLink href="/portfolio#performance">Review Portfolio Performance</QuickLink>
+    <QuickLink href="#reviews">复核结果及后续跟进</QuickLink>
+    <QuickLink href="/portfolio#performance">查看组合表现</QuickLink>
   </Card>;
 }

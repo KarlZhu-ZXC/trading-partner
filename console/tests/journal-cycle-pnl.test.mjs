@@ -5,8 +5,8 @@ import { closedCyclePnl, cyclePnlPresentation } from "../app/lib/journal-cycle-p
 test("cycle money requires a native currency and preserves exact amounts", () => {
   const net = { currency: "USD", net_realized_pnl: "9007199254740993.01" };
   assert.equal(cyclePnlPresentation(net).value, "$9,007,199,254,740,993.01");
-  assert.equal(cyclePnlPresentation({ ...net, currency: null }).value, "Unavailable");
-  assert.equal(cyclePnlPresentation({ ...net, net_realized_pnl: " " }).value, "Unavailable");
+  assert.equal(cyclePnlPresentation({ ...net, currency: null }).value, "不可用");
+  assert.equal(cyclePnlPresentation({ ...net, net_realized_pnl: " " }).value, "不可用");
   assert.equal(cyclePnlPresentation({ ...net, net_realized_pnl: "0" }).value, "$0.00");
   assert.equal(cyclePnlPresentation({ currency: "EUR", gross_realized_pnl: "-2" }).tone, "negative");
 });

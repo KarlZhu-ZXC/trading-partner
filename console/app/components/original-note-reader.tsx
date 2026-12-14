@@ -75,9 +75,9 @@ export function OriginalNotePassage({ reader, coverage, reading = false, resumab
       <Button size="sm" onClick={() => jump(resume.block, resume.offset)}>回到上次读到的位置 · 第 {resume.block + 1} 段</Button>}
     {reading && block > 1 && <Button size="sm" onClick={() => jump(0)}>第一段</Button>}
     {block > 0 && <Button wrap onClick={() => jump(block - 1)}>上一段</Button>}
-    {blocks.length > (reading ? 1 : 0) && <FormField label={reading ? "选择段落" : coverage === "FULL" ? "Attributed Section" : "Cached Original Text"}>
+    {blocks.length > (reading ? 1 : 0) && <FormField label={reading ? "选择段落" : coverage === "FULL" ? "归属章节" : "缓存原始文本"}>
       <Select value={block} onChange={event => jump(Number(event.target.value))}>
-        {blocks.map(row => <option key={String(row.index)} value={Number(row.index)}>{reading ? ["第 " + (Number(row.index) + 1) + " 段", text(row.section_date, "日期未标明"), author(row.speaker_label), author(row.speaker_kind)].filter((v, i, a) => a.indexOf(v) === i).join(" · ") : [text(row.section_date, "Undated"), text(row.speaker_label), text(row.speaker_kind)].join(" · ")}</option>)}
+        {blocks.map(row => <option key={String(row.index)} value={Number(row.index)}>{reading ? ["第 " + (Number(row.index) + 1) + " 段", text(row.section_date, "日期未标明"), author(row.speaker_label), author(row.speaker_kind)].filter((v, i, a) => a.indexOf(v) === i).join(" · ") : [text(row.section_date, "无日期"), text(row.speaker_label), text(row.speaker_kind)].join(" · ")}</option>)}
       </Select>
     </FormField>}
     {passage && <>
@@ -107,7 +107,7 @@ export function OriginalNoteDisclosure({ revision, scope, className }: {
   revision: string; scope?: NoteScope; className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  return <Disclosure title="Read Original Note" variant="compact" className={className} onToggle={setOpen}>
+  return <Disclosure title="阅读笔记原文" variant="compact" className={className} onToggle={setOpen}>
     {open && <ReadOriginalNote revision={revision} scope={scope} />}
   </Disclosure>;
 }

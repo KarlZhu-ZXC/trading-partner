@@ -28,7 +28,7 @@ export function chartStructures(timeframe: TechnicalChartTimeframe, cutoff?: str
     ...smc.liquidity_levels.flatMap((level, index) => (level.events ?? []).map((event, position) => ({
       id: `liquidity-event-${index}-${position}`, kind: `${level.kind} ${event.kind}`,
       occurred_at: event.bar_at, confirmed_at: event.bar_at, status: "observed",
-      values: `Level ${level.price} ± ${level.tolerance} · Open ${event.open_price} · Extreme ${event.extreme_price} · Close ${event.close_price}${event.breakout_at ? ` · Breakout ${event.breakout_at}` : ""}`,
+      values: `价位 ${level.price} ± ${level.tolerance} · 开盘 ${event.open_price} · 极值 ${event.extreme_price} · 收盘 ${event.close_price}${event.breakout_at ? ` · 突破 ${event.breakout_at}` : ""}`,
     }))),
   ];
   const bound = cutoff ? chartCutoffTime(cutoff) : null;
@@ -65,8 +65,8 @@ function contextHasDateLabelTimes(value: ChartResearchContext): boolean {
     || entry.code === "FUTURES_DAILY_DATE_ONLY_COMPLETION_UNKNOWN") ?? false;
 }
 export function stageChartResearchContext(storage: StorageLike, value: ChartResearchContext): string {
-  if (!validDisclosures(value.disclosures)) throw new Error("Invalid chart disclosures.");
-  if (value.cutoff && contextHasDateLabelTimes(value)) throw new Error("Historical cutoff is unavailable for source date labels.");
+  if (!validDisclosures(value.disclosures)) throw new Error("图表披露无效。");
+  if (value.cutoff && contextHasDateLabelTimes(value)) throw new Error("来源只提供日期，无法确定历史截止时间。");
   storage.setItem(KEY + value.id, JSON.stringify(value));
   return `/research?subject_id=${encodeURIComponent(value.subject_id)}&instrument_id=${encodeURIComponent(value.instrument_id)}&chart_context=${encodeURIComponent(value.id)}`;
 }
@@ -103,17 +103,17 @@ export function chartSceneMatches(scene: InteractiveTechnicalScene, instrumentId
 
 export function chartResearchProvenance(value: ChartResearchContext): string {
   const dateLabels = contextHasDateLabelTimes(value);
-  if (value.cutoff && dateLabels) throw new Error("Historical cutoff is unavailable for source date labels.");
+  if (value.cutoff && dateLabels) throw new Error("来源只提供日期，无法确定历史截止时间。");
   return [
-    "Chart context — derived evidence for user review, not a confirmed judgment or trading instruction.",
-    `Instrument: ${value.instrument_id}; Subject: ${value.subject_id}`,
-    `Snapshot: ${value.snapshot_as_of}; Algorithms: ${value.algorithm_version} / ${value.smc_algorithm_version}`,
-    `Source interval: ${value.interval}; Adjustment basis: ${value.price_basis}; Cutoff: ${value.cutoff ?? "snapshot"}`,
-    `Structure: ${value.structure.kind}; Values: ${value.structure.values}`,
+    "图表信息仅作为复核依据，未确认投资判断或交易指令。",
+    `标的： ${value.instrument_id}，研究档案： ${value.subject_id}`,
+    `快照： ${value.snapshot_as_of}，算法： ${value.algorithm_version} / ${value.smc_algorithm_version}`,
+    `原始周期： ${value.interval}，调整依据： ${value.price_basis}，截止时间： ${value.cutoff ?? "snapshot"}`,
+    `结构： ${value.structure.kind}，值： ${value.structure.values}`,
     dateLabels
-      ? `Occurrence label: ${value.structure.occurred_at}; Confirmation label: ${value.structure.confirmed_at}; Status at snapshot: ${value.structure.status}. These labels do not establish observation or confirmation availability times.`
-      : `Occurred: ${value.structure.occurred_at}; Confirmed: ${value.structure.confirmed_at}; Status at snapshot: ${value.structure.status}`,
-    "Historical invalidation/mitigation/sweep status is not reconstructed.",
-    ...(value.disclosures?.length ? ["Chart Caveats:", ...value.disclosures.map((entry) => `${entry.message} [${entry.code}]`)] : []),
+      ? `发生标签： ${value.structure.occurred_at}，确认标签： ${value.structure.confirmed_at}，快照状态： ${value.structure.status}。这些日期标签不能证明当时已经可以读取观察或确认结果。`
+      : `发生时间： ${value.structure.occurred_at}，已确认： ${value.structure.confirmed_at}，快照状态： ${value.structure.status}`,
+    "没有重建历史上的失效、缓解或扫单状态。",
+    ...(value.disclosures?.length ? ["图表注意事项：", ...value.disclosures.map((entry) => `${entry.message} [${entry.code}]`)] : []),
   ].join("\n");
 }

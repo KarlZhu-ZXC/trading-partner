@@ -96,7 +96,7 @@ test("manual assumptions retain attributed sources and drafts across collapse an
   await expect(page.getByLabel("关键假设 1")).toHaveValue("Synthetic demand hypothesis");
   await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const body = await page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("我的结论").inputValue();
+  const body = await page.getByRole("region", { name: "个人结论" }).getByLabel("我的结论").inputValue();
   for (const text of ["Synthetic demand hypothesis", "QUOTED_AUTHOR", "Synthetic quoted researcher", revision, "文本偏移 0", "Synthetic opposition remains unknown", "未读取 / 已跳过"]) expect(body).toContain(text);
   expect(state.writes).toEqual([]);
   expect(state.privateReads).toEqual([revision]);
@@ -141,7 +141,7 @@ test("technical failures do not block assumptions and late responses do not cros
   await page.getByLabel("关键假设 1").fill("Synthetic reasoning survives technical failure");
   await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("我的结论");
+  const conclusion = page.getByRole("region", { name: "个人结论" }).getByLabel("我的结论");
   await expect(conclusion).toHaveValue(/Synthetic reasoning survives technical failure/);
   expect(await conclusion.inputValue()).toContain("读取失败");
   expect(await conclusion.inputValue()).not.toContain("日线：趋势 UP");

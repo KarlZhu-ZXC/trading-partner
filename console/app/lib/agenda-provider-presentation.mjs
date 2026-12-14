@@ -1,13 +1,13 @@
 const limitationLabels = {
-  CNINFO_OLDER_OBSERVATION_IGNORED: "An older observation arrived later; the more recently observed appointment was retained.",
-  CNINFO_OBSERVATION_CONFLICT: "Conflicting appointments share the same observation time; the saved appointment was retained. Sync again to verify.",
-  CNINFO_RESERVATION_CURRENT_ONLY: "CNINFO supplies the current appointment page only.",
-  CNINFO_RESERVATION_RECENT_FOUR_PERIODS: "CNINFO coverage is limited to up to four recent report periods.",
-  CNINFO_RESERVATION_OBSERVED_TIME_ONLY: "CNINFO timestamps record local observation, not source publication.",
-  CNINFO_RESERVATION_REVISION_HISTORY_INCOMPLETE: "CNINFO does not provide complete appointment revision history.",
-  CNINFO_RESERVATION_SCHEDULE_UNAVAILABLE: "No usable CNINFO appointment date was returned; a future filing may still exist.",
-  CNINFO_RESERVATION_ALREADY_DISCLOSED: "CNINFO marks the report as disclosed; this sync does not confirm its outcome.",
-  CNINFO_RESERVATION_OUTSIDE_WINDOW: "The CNINFO appointment falls outside the requested date window.",
+  CNINFO_OLDER_OBSERVATION_IGNORED: "较早的观察结果后来到达，保留了最近一次观察到的预约。",
+  CNINFO_OBSERVATION_CONFLICT: "存在冲突的预约共享相同观察时间，已保存的预约被保留。再次同步以确认。",
+  CNINFO_RESERVATION_CURRENT_ONLY: "CNINFO 仅提供当前预约页面。",
+  CNINFO_RESERVATION_RECENT_FOUR_PERIODS: "CNINFO 的覆盖范围限制在最近四个报告期以内。",
+  CNINFO_RESERVATION_OBSERVED_TIME_ONLY: "CNINFO 时间戳记录本地观测，而非来源发布。",
+  CNINFO_RESERVATION_REVISION_HISTORY_INCOMPLETE: "巨潮资讯不提供完整的会议安排修订历史。",
+  CNINFO_RESERVATION_SCHEDULE_UNAVAILABLE: "未返回可用的巨潮资讯预约日期，未来提交的文件仍可能存在。",
+  CNINFO_RESERVATION_ALREADY_DISCLOSED: "巨潮资讯标记报告为已披露，本次同步不确认其结果。",
+  CNINFO_RESERVATION_OUTSIDE_WINDOW: "CNINFO 的预约时间超出请求日期范围。",
 };
 
 /** Preserve unknown codes so a new backend limitation cannot disappear. @param {string} code */
@@ -41,10 +41,10 @@ export function agendaWindowLabel(item) {
   if (String(item.source_vendor).toLowerCase() === "cninfo") {
     const start = shanghaiDay(item.window_start);
     const end = shanghaiDay(item.window_end);
-    if (!start || !end) return "Appointment date unavailable";
-    return `${start === end ? start : `${start} → ${end}`} (date only, Asia/Shanghai)`;
+    if (!start || !end) return "预约日期不可用";
+    return `${start === end ? start : `${start} → ${end}`} （仅日期，上海时区）`;
   }
   const start = typeof item.window_start === "string" && item.window_start ? item.window_start : "—";
   const end = typeof item.window_end === "string" && item.window_end ? item.window_end : "—";
-  return start === "—" && end === "—" ? "None" : `${start} → ${end}`;
+  return start === "—" && end === "—" ? "无" : `${start} → ${end}`;
 }

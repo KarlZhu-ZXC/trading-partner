@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useLayoutEffect, useRef, useState } from "react";
 import { reveal } from "../lib/reading-focus";
 import { ActionButton, Badge, Disclosure, ErrorNote, FormActions, Button, Input, Select, Textarea } from "../components/ui";
@@ -166,7 +167,7 @@ export function ThesisEditor({
   const primaryTargets = relationshipTargets.filter((item) => text(item.role) === "primary");
   const roleFields = <>
     <Field label="判断角色" required><Select value={draft.thesisRole} required onChange={(event) => onChange({ ...draft, thesisRole: event.target.value, parentThesisId: event.target.value === "sub" ? draft.parentThesisId : "" })}>{THESIS_ROLES.map((value) => <option key={value} value={value}>{optionLabel(value)}</option>)}</Select></Field>
-    {draft.thesisRole === "sub" && <Field label="上级主判断" required><Select value={draft.parentThesisId} required onChange={(event) => onChange({ ...draft, parentThesisId: event.target.value, rivalThesisIds: draft.rivalThesisIds.filter((id) => id !== event.target.value) })}><option value="">选择上级主判断</option>{primaryTargets.map((item) => <option key={text(item.thesis_id)} value={text(item.thesis_id)}>{text(item.title, "Unnamed PRIMARY")} · {text(item.status)}</option>)}</Select></Field>}
+    {draft.thesisRole === "sub" && <Field label="上级主判断" required><Select value={draft.parentThesisId} required onChange={(event) => onChange({ ...draft, parentThesisId: event.target.value, rivalThesisIds: draft.rivalThesisIds.filter((id) => id !== event.target.value) })}><option value="">选择上级主判断</option>{primaryTargets.map((item) => <option key={text(item.thesis_id)} value={text(item.thesis_id)}>{text(item.title, "未命名 主要内容")} · {displayCode(text(item.status))}</option>)}</Select></Field>}
   </>;
   function updateAssumption(index: number, key: keyof ThesisDraft["assumptions"][number], value: string) {
     const assumptions = draft.assumptions.map((item, itemIndex) => itemIndex === index ? { ...item, [key]: value } : item);
@@ -205,7 +206,7 @@ export function ThesisEditor({
       <Disclosure title="判断关系、信心与评级" defaultOpen={Boolean(thesisId)}>
         <div className="research-form-grid">
         {!showRoleNextToStatus && roleFields}
-        <Field label="竞争性判断" className="research-field-wide"><div className="research-thesis-relation-options">{relationshipTargets.length === 0 ? <span className="muted">暂无其他判断。</span> : relationshipTargets.map((item) => { const id = text(item.thesis_id); const disabled = id === draft.parentThesisId; return <label key={id}><Input type="checkbox" checked={draft.rivalThesisIds.includes(id)} disabled={disabled} onChange={(event) => onChange({ ...draft, rivalThesisIds: event.target.checked ? [...draft.rivalThesisIds, id] : draft.rivalThesisIds.filter((value) => value !== id) })} /><span>{text(item.title, "Unnamed Thesis")} · {text(item.role).toUpperCase()} · {text(item.status)}</span></label>; })}</div><small>可关联相互竞争的解释或相反的判断。已选上级判断不能同时作为竞争性判断。</small></Field>
+        <Field label="竞争性判断" className="research-field-wide"><div className="research-thesis-relation-options">{relationshipTargets.length === 0 ? <span className="muted">暂无其他判断。</span> : relationshipTargets.map((item) => { const id = text(item.thesis_id); const disabled = id === draft.parentThesisId; return <label key={id}><Input type="checkbox" checked={draft.rivalThesisIds.includes(id)} disabled={disabled} onChange={(event) => onChange({ ...draft, rivalThesisIds: event.target.checked ? [...draft.rivalThesisIds, id] : draft.rivalThesisIds.filter((value) => value !== id) })} /><span>{text(item.title, "未命名投资判断")} · {text(item.role).toUpperCase()} · {displayCode(text(item.status))}</span></label>; })}</div><small>可关联相互竞争的解释或相反的判断。已选上级判断不能同时作为竞争性判断。</small></Field>
         <Field label="信心水平" required><Select value={draft.confidenceBand} required onChange={(event) => onChange({ ...draft, confidenceBand: event.target.value })}>{CONFIDENCE_BANDS.map((value) => <option key={value} value={value}>{optionLabel(value)}</option>)}</Select></Field>
         <Field label="评级" required><Select value={draft.rating} required onChange={(event) => onChange({ ...draft, rating: event.target.value })}>{RATINGS.map((value) => <option key={value} value={value}>{optionLabel(value)}</option>)}</Select></Field>
         </div>

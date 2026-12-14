@@ -112,18 +112,18 @@ async function openValuation(page: Page) {
 
 async function fillAssumptions(page: Page) {
   const panel = page.locator("#research-panel-valuation");
-  await panel.getByLabel("Business Model").selectOption("operating_company");
-  for (const [label, value] of [["EPS Normalization Factor", "1"], ["Normalization Sensitivity Step", "0.1"], ["P/E Multiple", "20"], ["P/E Sensitivity Step", "2"], ["Assumption Rationale", assumptions.rationale]]) await panel.getByLabel(label).fill(value);
+  await panel.getByLabel("商业模式").selectOption("operating_company");
+  for (const [label, value] of [["每股收益归一化因子", "1"], ["归一化敏感性步骤", "0.1"], ["市盈率倍数", "20"], ["市盈率敏感度步长", "2"], ["假设理由", assumptions.rationale]]) await panel.getByLabel(label).fill(value);
 }
 
 test("historical valuation explicitly requests the fiscal year and filing cutoff", async ({ page }) => {
   const api = await mock(page);
   const panel = await openValuation(page);
-  await panel.getByText("Historical Filing", { exact: true }).click();
-  const retrieve = panel.getByRole("button", { name: "Retrieve Historical Filing", exact: true });
-  await panel.getByLabel("Fiscal Year End").fill("2024-01-28");
+  await panel.getByText("历史申报文件", { exact: true }).click();
+  const retrieve = panel.getByRole("button", { name: "获取历史申报", exact: true });
+  await panel.getByLabel("财政年度结束日").fill("2024-01-28");
   await expect(retrieve).toBeDisabled();
-  await panel.getByLabel(/^\*?\s*Filings Through/).fill("2025-02-26");
+  await panel.getByLabel(/^\*?\s*申报截止日/).fill("2025-02-26");
   await retrieve.click();
   await expect(panel.getByText("synthetic-historical-filing", { exact: true })).toBeVisible();
   await expect(panel.getByText("2025-02-26 (UTC)", { exact: true })).toBeVisible();
@@ -133,18 +133,18 @@ test("historical valuation explicitly requests the fiscal year and filing cutoff
 test("filing comparison preserves both reported share bases and the active valuation source", async ({ page }) => {
   const api = await mock(page);
   const panel = await openValuation(page);
-  await panel.getByRole("button", { name: "Retrieve SEC Annual EPS", exact: true }).click();
+  await panel.getByRole("button", { name: "获取 SEC 年度每股收益", exact: true }).click();
   await expect(panel.getByText("synthetic-sec-accession", { exact: true }).first()).toBeVisible();
-  await panel.getByText("Historical Filing", { exact: true }).click();
-  await panel.getByLabel("Fiscal Year End").fill("2024-01-28");
-  await panel.getByLabel(/^\*?\s*Filings Through/).fill("2025-02-26");
-  await panel.getByText("Compare With Earlier Filing", { exact: true }).click();
-  await panel.getByLabel("Earlier Filings Through (UTC)").fill("2024-02-21");
-  await panel.getByRole("button", { name: "Compare Filing Cutoffs", exact: true }).click();
-  const comparison = panel.getByRole("region", { name: "Historical Filing Comparison" });
-  await expect(comparison).toContainText("10-for-1 split");
-  await expect(comparison.getByRole("link", { name: "Earlier filing" })).toHaveAttribute("href", /issuer_htm\.xml$/);
-  await comparison.getByText("Split-Day Price Basis", { exact: true }).click();
+  await panel.getByText("历史申报文件", { exact: true }).click();
+  await panel.getByLabel("财政年度结束日").fill("2024-01-28");
+  await panel.getByLabel(/^\*?\s*申报截止日/).fill("2025-02-26");
+  await panel.getByText("与前期申报对比", { exact: true }).click();
+  await panel.getByRole("textbox", { name: "对比申报截止日（UTC）", exact: true }).fill("2024-02-21");
+  await panel.getByRole("button", { name: "比对申报截止日期", exact: true }).click();
+  const comparison = panel.getByRole("region", { name: "历史申报对比" });
+  await expect(comparison).toContainText("1 股拆为 10 股");
+  await expect(comparison.getByRole("link", { name: "先前申报" })).toHaveAttribute("href", /issuer_htm\.xml$/);
+  await comparison.getByText("拆股日价格核对", { exact: true }).click();
   await expect(comparison).toContainText("2024-06-10");
   await expect(comparison).toContainText("12.5 USD");
   await expect(comparison).toContainText("RequestRehab");
@@ -163,21 +163,21 @@ test("historical price comparison converts an agreed chain and withholds a dispu
   const api = await mock(page);
   const panel = await openValuation(page);
   expect(api.posts).toHaveLength(0);
-  await panel.getByText("Compare Historical Prices", { exact: true }).click();
-  const earlier = panel.getByLabel("Earlier Trading Session");
+  await panel.getByText("对比历史价格", { exact: true }).click();
+  const earlier = panel.getByLabel("前一交易会话");
   await earlier.fill("2021-07-19");
-  await panel.getByLabel("Later Trading Session").fill("2024-06-10");
-  const compare = panel.getByRole("button", { name: "Compare Prices", exact: true });
+  await panel.getByLabel("后续交易时段").fill("2024-06-10");
+  const compare = panel.getByRole("button", { name: "比较价格", exact: true });
   await compare.click();
-  const result = panel.getByRole("region", { name: "Historical Price Comparison" });
-  await expect(result).toContainText("40-for-1");
+  const result = panel.getByRole("region", { name: "历史价格对比" });
+  await expect(result).toContainText("1 股拆为 40 股");
   await expect(result).toContainText("18.77975 USD");
-  await expect(result.getByRole("row", { name: /2024-06-10/ })).toContainText("Agrees");
+  await expect(result.getByRole("row", { name: /2024-06-10/ })).toContainText("一致");
   expect(api.posts[0].body).toEqual({ start_session: "2021-07-19", end_session: "2024-06-10" });
   await earlier.fill("2020-01-02");
   await expect(result).toHaveCount(0);
   await compare.click();
-  await expect(result).toContainText("The split reports disagree");
+  await expect(result).toContainText("该区间内的拆分报告存在分歧。转换后的收盘价不可用");
   await expect(result).not.toContainText("18.77975");
 });
 
@@ -189,23 +189,23 @@ test("valuation separates explicit source, string assumptions, compute, and revi
   expect(api.reads.some((path) => path.endsWith("/valuation"))).toBe(false);
   await page.getByRole("tab", { name: "估值", exact: true }).click();
   const panel = page.locator("#research-panel-valuation");
-  await expect(panel.getByText("No source loaded. Retrieval occurs only when requested.")).toBeVisible();
+  await expect(panel.getByText("无数据源加载。仅在请求时才进行检索。")).toBeVisible();
   expect(api.posts).toHaveLength(0);
-  await expect(panel.getByLabel("P/E Multiple")).toHaveValue("");
-  await panel.getByRole("button", { name: "Retrieve SEC Annual EPS", exact: true }).click();
+  await expect(panel.getByLabel("市盈率倍数")).toHaveValue("");
+  await panel.getByRole("button", { name: "获取 SEC 年度每股收益", exact: true }).click();
   await expect(panel.getByText("synthetic-sec-accession", { exact: true }).first()).toBeVisible();
   await expect(panel.getByText("reported diluted EPS", { exact: false }).first()).toBeVisible();
   await fillAssumptions(page);
-  await panel.getByRole("button", { name: "Calculate Scenarios", exact: true }).click();
-  const computed = panel.locator("summary").filter({ hasText: "Computed Scenarios" }).locator("xpath=..");
+  await panel.getByRole("button", { name: "计算情景", exact: true }).click();
+  const computed = panel.locator("summary").filter({ hasText: "计算情景" }).locator("xpath=..");
   await expect(computed.locator("tbody tr")).toHaveCount(9);
   expect(api.posts.find((request) => request.path.endsWith("/calculate"))?.body.assumptions).toEqual(assumptions);
-  await expect(panel.getByRole("button", { name: "Save Valuation Version", exact: true })).toBeDisabled();
-  await panel.getByLabel("Save Authorization Note").fill("Save these synthetic assumptions only");
-  await expect(panel.getByRole("button", { name: "Save Valuation Version", exact: true })).toBeDisabled();
-  await panel.getByRole("checkbox", { name: /I reviewed these source facts/ }).check();
-  await panel.getByRole("button", { name: "Save Valuation Version", exact: true }).click();
-  await expect(panel.getByText(/Saved an immutable valuation version/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "保存估值版本", exact: true })).toBeDisabled();
+  await panel.getByLabel("保存授权说明").fill("Save these synthetic assumptions only");
+  await expect(panel.getByRole("button", { name: "保存估值版本", exact: true })).toBeDisabled();
+  await panel.getByRole("checkbox", { name: /我已复核了这些来源事实、假设和情景，现授权保存此版本/ }).check();
+  await panel.getByRole("button", { name: "保存估值版本", exact: true }).click();
+  await expect(panel.getByText(/保存了一个不可变的估值版本。这并不表示投资判断或授权交易/)).toBeVisible();
   const saved = api.posts.find((request) => request.path.endsWith("/versions"));
   expect(saved?.body.confirmed).toBe(true);
   expect(saved?.body.supersedes_version_id).toBeNull();
@@ -217,22 +217,22 @@ test("saved assumption restore pins exact prior version and switching subjects c
   const api = await mock(page); const panel = await openValuation(page);
   const previous = panel.locator("summary").filter({ hasText: oldVersion.version_id }).locator("xpath=..");
   await previous.locator("summary").first().click();
-  await previous.getByRole("button", { name: "Restore Assumptions From This Version" }).click();
-  await expect(panel.getByLabel("P/E Multiple")).toHaveValue("20");
-  await expect(panel.getByText(`New version will supersede exactly ${oldVersion.version_id}.`)).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Calculate Scenarios", exact: true })).toBeDisabled();
+  await previous.getByRole("button", { name: "从本版本恢复假设" }).click();
+  await expect(panel.getByLabel("市盈率倍数")).toHaveValue("20");
+  await expect(panel.getByText(`新版本将完全取代旧版本 ${oldVersion.version_id}.`)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "计算情景", exact: true })).toBeDisabled();
   expect(api.posts).toHaveLength(0);
-  await panel.getByRole("button", { name: "Retrieve SEC Annual EPS", exact: true }).click();
-  await expect(panel.getByRole("button", { name: "Calculate Scenarios", exact: true })).toBeEnabled();
-  await panel.getByRole("button", { name: "Calculate Scenarios", exact: true }).click();
-  await panel.getByLabel("Save Authorization Note").fill("Append to exact restored version");
-  await panel.getByRole("checkbox", { name: /I reviewed these source facts/ }).check();
-  await panel.getByRole("button", { name: "Save Valuation Version", exact: true }).click();
+  await panel.getByRole("button", { name: "获取 SEC 年度每股收益", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "计算情景", exact: true })).toBeEnabled();
+  await panel.getByRole("button", { name: "计算情景", exact: true }).click();
+  await panel.getByLabel("保存授权说明").fill("Append to exact restored version");
+  await panel.getByRole("checkbox", { name: /我已复核了这些来源事实、假设和情景，现授权保存此版本/ }).check();
+  await panel.getByRole("button", { name: "保存估值版本", exact: true }).click();
   await expect.poll(() => api.posts.find((request) => request.path.endsWith("/versions"))?.body.supersedes_version_id).toBe(oldVersion.version_id);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
   await page.getByRole("tab", { name: "估值", exact: true }).click();
-  await expect(panel.getByLabel("P/E Multiple")).toHaveValue("");
-  await expect(panel.getByText("No source loaded. Retrieval occurs only when requested.")).toBeVisible();
+  await expect(panel.getByLabel("市盈率倍数")).toHaveValue("");
+  await expect(panel.getByText("无数据源加载。仅在请求时才进行检索。")).toBeVisible();
   await expect(panel.getByText(oldVersion.version_id, { exact: true })).toHaveCount(0);
 });
 
@@ -251,22 +251,22 @@ test("a newer valuation method remains readable as an exact archived result", as
   await summary.click();
   const archive = summary.locator("xpath=..");
   await expect(archive.getByText("123.456789012345 USD", { exact: true })).toBeVisible();
-  await expect(archive.getByRole("button", { name: "Restore Assumptions From This Version" })).toHaveCount(0);
-  await archive.getByText("Saved Source, Assumptions & Sensitivity", { exact: true }).click();
+  await expect(archive.getByRole("button", { name: "从本版本恢复假设" })).toHaveCount(0);
+  await archive.getByText("已保存的来源、假设及敏感性分析", { exact: true }).click();
   await expect(archive.locator("pre")).toContainText('"future_input": "42"');
   expect(api.posts).toEqual([]);
 });
 
 test("late source response cannot populate another subject", async ({ page }) => {
   const api = await mock(page, true); const panel = await openValuation(page);
-  await panel.getByRole("button", { name: "Retrieve SEC Annual EPS", exact: true }).click();
+  await panel.getByRole("button", { name: "获取 SEC 年度每股收益", exact: true }).click();
   await expect.poll(() => api.posts.length).toBe(1);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
   await page.getByRole("tab", { name: "估值", exact: true }).click();
   api.release();
-  await expect(panel.getByText("No source loaded. Retrieval occurs only when requested.")).toBeVisible();
+  await expect(panel.getByText("无数据源加载。仅在请求时才进行检索。")).toBeVisible();
   await expect(panel.getByText("synthetic-sec-accession", { exact: true })).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "Calculate Scenarios", exact: true })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "计算情景", exact: true })).toBeDisabled();
 });
 
 test("calibration keeps not-due NO_ACTION and missing baseline separate from failure verdicts", async ({ page }) => {
@@ -275,14 +275,14 @@ test("calibration keeps not-due NO_ACTION and missing baseline separate from fai
   const panel = page.locator("#research-panel-calibration");
   await expect(panel.getByText("NOT_DUE", { exact: true })).toBeVisible();
   await expect(panel.getByText("Wait for evidence · no_action", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Open Scorecards" })).toHaveAttribute("href", `/scorecards?subject_id=${A}`);
+  await expect(panel.getByRole("link", { name: "打开评分卡" })).toHaveAttribute("href", `/scorecards?subject_id=${A}`);
   for (const title of ["事实预测与结果", "计划条件观察", "执行纪律", "可归因交易结果"]) await panel.locator("summary").filter({ hasText: title }).click();
-  await expect(panel.getByText("UNKNOWN", { exact: true })).toHaveCount(4);
+  await expect(panel.getByText("未知", { exact: true })).toHaveCount(4);
   await expect(panel.getByText("ATTRIBUTION_NOT_AVAILABLE", { exact: true })).toBeVisible();
   await expect(panel.getByText(/^(FAILED|PASS|WIN|LOSS)$/)).toHaveCount(0);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
   await page.getByRole("tab", { name: "校准", exact: true }).click();
-  await expect(panel.getByText(/No user-reviewed Decision yet/)).toBeVisible();
+  await expect(panel.getByText(/尚未有用户复核的决策。请在完成判断复核（包括“无操作”）后返回/)).toBeVisible();
   await expect(panel.getByText("NOT_DUE", { exact: true })).toHaveCount(0);
   expect(api.posts).toHaveLength(0);
 });
@@ -291,32 +291,32 @@ test("calibration keeps not-due NO_ACTION and missing baseline separate from fai
 test("bank valuation uses a dedicated SEC source and explicit common-share confirmation", async ({ page }) => {
   const api = await mock(page);
   const panel = await openValuation(page);
-  await panel.getByLabel("Valuation Method").selectOption("bank");
-  await panel.getByRole("button", { name: "Retrieve SEC Common Book" }).click();
-  await expect(panel.getByText("Preferred Stock Carrying Amount", { exact: true })).toBeVisible();
-  await panel.getByLabel("Business Model").selectOption("bank");
-  await panel.getByLabel("Price-to-Book Multiple").fill("1.5");
-  await panel.getByLabel("Multiple Sensitivity Step").fill("0.5");
-  await panel.getByLabel("Assumption Rationale").fill("Synthetic bank scenario");
-  const calculate = panel.getByRole("button", { name: "Calculate Scenarios" });
+  await panel.getByLabel("估值方法").selectOption("bank");
+  await panel.getByRole("button", { name: "获取 SEC 通用持股簿" }).click();
+  await expect(panel.getByText("优先股账面价值", { exact: true })).toBeVisible();
+  await panel.getByLabel("商业模式").selectOption("bank");
+  await panel.getByLabel("市净率倍数").fill("1.5");
+  await panel.getByLabel("多情景敏感性分析").fill("0.5");
+  await panel.getByLabel("假设理由").fill("Synthetic bank scenario");
+  const calculate = panel.getByRole("button", { name: "计算情景" });
   await expect(calculate).toBeDisabled();
-  await panel.getByLabel("I confirm the common shares have the same economic rights.").check();
+  await panel.getByLabel("我确认普通股具有相同的经济权利。").check();
   await calculate.click();
   await expect(panel.getByText("9.0000 USD", { exact: true })).toBeVisible();
   expect(api.posts[0].body).toEqual({ purpose: "bank_book" });
   expect(api.posts[1].body).toMatchObject({ source_token: "source_bank", assumptions: { common_share_basis_confirmed: true, pb_multiple: "1.5" } });
-  await panel.getByLabel("Valuation Method").selectOption("insurance");
-  await expect(panel.getByText("Preferred Stock Carrying Amount", { exact: true })).toHaveCount(0);
-  await panel.getByRole("button", { name: "Retrieve SEC Common Book" }).click();
-  await expect(panel.getByText("Accumulated Other Comprehensive Income (Loss)", { exact: true })).toBeVisible();
+  await panel.getByLabel("估值方法").selectOption("insurance");
+  await expect(panel.getByText("优先股账面价值", { exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "获取 SEC 通用持股簿" }).click();
+  await expect(panel.getByText("累计其他综合收益（损失）", { exact: true })).toBeVisible();
   expect(api.posts[2].body).toEqual({ purpose: "insurance_book" });
-  await panel.getByLabel("Valuation Method").selectOption("insurance_ex_aoci");
-  await panel.getByLabel("Business Model").selectOption("insurance");
-  await panel.getByLabel("Price-to-Book Multiple").fill("1.5");
-  await panel.getByLabel("Multiple Sensitivity Step").fill("0.5");
-  await panel.getByLabel("I confirm the common shares have the same economic rights.").check();
+  await panel.getByLabel("估值方法").selectOption("insurance_ex_aoci");
+  await panel.getByLabel("商业模式").selectOption("insurance");
+  await panel.getByLabel("市净率倍数").fill("1.5");
+  await panel.getByLabel("多情景敏感性分析").fill("0.5");
+  await panel.getByLabel("我确认普通股具有相同的经济权利。").check();
   await calculate.click();
-  await expect(panel.getByText("Common Book per Share Excluding AOCI", { exact: true })).toBeVisible();
+  await expect(panel.getByText("每股普通股账面价值（不含 AOCI）", { exact: true })).toBeVisible();
   await expect(panel.getByText("9.2500 USD", { exact: true })).toBeVisible();
   expect(api.posts[3].body).toMatchObject({ source_token: "source_insurer", assumptions: {
     method: "insurance_common_book_excluding_aoci_price_to_book_v1",
@@ -326,17 +326,17 @@ test("bank valuation uses a dedicated SEC source and explicit common-share confi
 test("REIT valuation links the annual filing and computes from reported diluted FFO", async ({ page }) => {
   const api = await mock(page);
   const panel = await openValuation(page);
-  await panel.getByLabel("Valuation Method").selectOption("reit");
-  await panel.getByRole("button", { name: "Retrieve SEC Annual FFO" }).click();
-  await expect(panel.getByRole("link", { name: "SEC Annual Report" })).toBeVisible();
-  await expect(panel.getByText("425000 thousand USD", { exact: true })).toBeVisible();
-  await expect(panel.getByText("100000000 shares", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Assumes conversion of the dilutive preferred shares", { exact: true })).toBeVisible();
-  await panel.getByLabel("Business Model").selectOption("reit");
-  await panel.getByLabel("Price-to-FFO Multiple").fill("12");
-  await panel.getByLabel("Multiple Sensitivity Step").fill("1");
-  await panel.getByLabel("Assumption Rationale").fill("Synthetic REIT scenario");
-  await panel.getByRole("button", { name: "Calculate Scenarios" }).click();
+  await panel.getByLabel("估值方法").selectOption("reit");
+  await panel.getByRole("button", { name: "获取 SEC 年度 FFO" }).click();
+  await expect(panel.getByRole("link", { name: "SEC 年度报告" })).toBeVisible();
+  await expect(panel.getByText("425000 千USD", { exact: true })).toBeVisible();
+  await expect(panel.getByText("100000000 股", { exact: true })).toBeVisible();
+  await expect(panel.getByText("假设可转换的劣后优先股的转换", { exact: true })).toBeVisible();
+  await panel.getByLabel("商业模式").selectOption("reit");
+  await panel.getByLabel("市价与 FFO 比率（P/FFO）").fill("12");
+  await panel.getByLabel("多情景敏感性分析").fill("1");
+  await panel.getByLabel("假设理由").fill("Synthetic REIT scenario");
+  await panel.getByRole("button", { name: "计算情景" }).click();
   await expect(panel.getByText("51.0000 USD", { exact: true })).toBeVisible();
   expect(api.posts[0].body).toEqual({ purpose: "reit_ffo" });
   expect(api.posts[1].body).toMatchObject({ source_token: "source_ffo", assumptions: { pffo_multiple: "12" } });
@@ -360,13 +360,13 @@ test("REIT evidence shows the numerator bridge and combined share and unit denom
     } } });
   });
   const panel = await openValuation(page);
-  await panel.getByLabel("Valuation Method").selectOption("reit");
-  await panel.getByRole("button", { name: "Retrieve SEC Annual FFO" }).click();
-  await expect(panel.getByText("Reported Diluted FFO per Share and Unit")).toBeVisible();
-  await expect(panel.getByText("440 before dilution + 60 Teraco minority FFO")).toBeVisible();
-  await expect(panel.getByText("100 thousand shares and units")).toBeVisible();
-  await expect(panel.getByText("90 basic + 10 dilutive")).toBeVisible();
-  await expect(panel.getByRole("link", { name: "SEC Annual Report" })).toHaveAttribute("href", document);
+  await panel.getByLabel("估值方法").selectOption("reit");
+  await panel.getByRole("button", { name: "获取 SEC 年度 FFO" }).click();
+  await expect(panel.getByText("披露的稀释后每股及每单位 FFO")).toBeVisible();
+  await expect(panel.getByText("440 稀释前 + 60 Teraco 少数股东 FFO")).toBeVisible();
+  await expect(panel.getByText("100 千股及单位")).toBeVisible();
+  await expect(panel.getByText("90 基本股数 + 10 稀释股数")).toBeVisible();
+  await expect(panel.getByRole("link", { name: "SEC 年度报告" })).toHaveAttribute("href", document);
 });
 
 test("REIT evidence links both the annual report and the checked earnings exhibit", async ({ page }) => {
@@ -383,12 +383,12 @@ test("REIT evidence links both the annual report and the checked earnings exhibi
     } },
   } }));
   const panel = await openValuation(page);
-  await panel.getByLabel("Valuation Method").selectOption("reit");
-  await panel.getByRole("button", { name: "Retrieve SEC Annual FFO" }).click();
-  await expect(panel.getByRole("link", { name: "SEC Annual Report" })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "SEC Earnings Exhibit" })).toHaveAttribute("href", exhibit);
-  await expect(panel.getByText(/Accepted 2026-02-01T10:00:00/)).toBeVisible();
-  await expect(panel.getByText(/7 thousand USD from exchangeable operating partnership units/)).toBeVisible();
+  await panel.getByLabel("估值方法").selectOption("reit");
+  await panel.getByRole("button", { name: "获取 SEC 年度 FFO" }).click();
+  await expect(panel.getByRole("link", { name: "SEC 年度报告" })).toBeVisible();
+  await expect(panel.getByRole("link", { name: "SEC 收益公告" })).toHaveAttribute("href", exhibit);
+  await expect(panel.getByText(/已接受 2026-02-01T10:00:00/)).toBeVisible();
+  await expect(panel.getByText(/7 千美元来自可交换经营合伙单位/)).toBeVisible();
 });
 
 test("discounted cash flow uses a matched filing and explicit equity assumptions", async ({ page }) => {
@@ -409,19 +409,19 @@ test("discounted cash flow uses a matched filing and explicit equity assumptions
   await page.goto(`/research#subject-${A}`);
   await page.getByRole("tab", { name: "估值", exact: true }).click();
   const panel = page.locator("#research-panel-valuation");
-  await panel.getByRole("button", { name: "Retrieve SEC Annual EPS" }).click();
-  await panel.getByLabel("Valuation Method").selectOption("dcf");
-  await panel.getByLabel("Business Model").selectOption("operating_company");
-  await panel.getByLabel("Annual Growth (%)").fill("0");
-  await panel.getByLabel("Cost of Equity (%)").fill("10");
-  await panel.getByLabel("Terminal Growth (%)").fill("0");
-  await panel.getByLabel("Assumption Rationale").fill("Synthetic stable cash flow");
-  const calculate = panel.getByRole("button", { name: "Calculate Scenarios" });
+  await panel.getByRole("button", { name: "获取 SEC 年度每股收益" }).click();
+  await panel.getByLabel("估值方法").selectOption("dcf");
+  await panel.getByLabel("商业模式").selectOption("operating_company");
+  await panel.getByLabel("年增长率（%）").fill("0");
+  await panel.getByLabel("权益成本（%）").fill("10");
+  await panel.getByLabel("终端增长率（%）").fill("0");
+  await panel.getByLabel("假设理由").fill("Synthetic stable cash flow");
+  const calculate = panel.getByRole("button", { name: "计算情景" });
   await expect(calculate).toBeDisabled();
-  await panel.getByRole("checkbox", { name: /Equity Cash Flow Assumptions/ }).check();
+  await panel.getByRole("checkbox", { name: /股权现金流假设/ }).check();
   await calculate.click();
   await expect(panel.getByText("10.0000 USD", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Productive asset purchases (including reported intangibles)", { exact: true })).toHaveCount(2);
+  await expect(panel.getByText("有产生成效的资产购买（包括已报告的无形资产）", { exact: true })).toHaveCount(2);
 });
 
 
@@ -439,7 +439,7 @@ test("the insurance book source links the matched SEC preferred-share exhibit", 
     } },
   } } }));
   const panel = await openValuation(page);
-  await panel.getByLabel("Valuation Method").selectOption("insurance_ex_aoci");
-  await panel.getByRole("button", { name: "Retrieve SEC Common Book" }).click();
+  await panel.getByLabel("估值方法").selectOption("insurance_ex_aoci");
+  await panel.getByRole("button", { name: "获取 SEC 通用持股簿" }).click();
   await expect(panel.getByRole("link", { name: /No preferential shares/ })).toHaveAttribute("href", url);
 });

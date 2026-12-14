@@ -43,7 +43,7 @@ export function requireCycleOverrideReceipt(value: unknown, request: CycleAdjust
   const receipt = object(value);
   if (!matchingRevision(receipt, request) || !matchingIntent(receipt, request) || typeof receipt.override_id !== "string"
     || !receipt.override_id.trim() || receipt.override_id === "trade_cycle_override_preview") {
-    throw new Error("The saved revision could not be verified. It may have been recorded. Your reviewed draft and original request key are retained. Inspect the durable Cycle records or explicitly retry this same reviewed request.");
+    throw new Error("暂时无法核实修订是否已保存。已保留了复核草稿和原请求标识。请先核对交易周期记录，必要时再按原请求重试。");
   }
   return receipt;
 }
@@ -54,7 +54,7 @@ export function requireCycleOverridePreview(value: unknown, request: CycleAdjust
   const impacts = preview.impacts;
   const cycles = object(preview.effective_projection).cycles;
   const originalCycles = object(preview.algorithm_projection).cycles;
-  const invalid = () => new Error("The preview did not match the requested Cycle correction or its effective projection was incomplete. Reload durable Cycle context, review the draft, and request a new Preview; nothing was applied.");
+  const invalid = () => new Error("预览与本次周期修正不符或结果不完整，未应用任何更改。请重新读取周期记录，核对草稿后再预览。");
   if (!Array.isArray(revisions) || !Array.isArray(impacts) || revisions.length !== impacts.length
     || !Array.isArray(cycles) || !Array.isArray(originalCycles) || originalCycles.length === 0) throw invalid();
   const proposed = revisions.map(object).flatMap((revision, index) => revision.override_id === "trade_cycle_override_preview" ? [index] : []);

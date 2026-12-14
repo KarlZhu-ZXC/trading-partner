@@ -5,7 +5,7 @@ type CycleCounts = {
 };
 
 export const CYCLE_ACTIVITY_COUNTS_HELP =
-  "Counts trade records: the initial buy is excluded; the final sale is included.";
+  "交易记录计数：初始买入被排除，最终卖出被包含。";
 
 function count(value: unknown): string {
   const parsed = typeof value === "number"

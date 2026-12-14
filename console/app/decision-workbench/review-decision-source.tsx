@@ -30,8 +30,8 @@ function DecisionNote({ replay, decisionId }: { replay: Dict; decisionId: string
     return source.kind === "OBSERVATION" && source.source_id === revision
       && recorded !== null && recorded <= cutoff && (row.fact_at === null || (fact !== null && fact <= cutoff));
   });
-  if (!visible) return <p>The linked note version could not be verified at the Decision cutoff.</p>;
-  return <Disclosure title="Read Original Decision Note" variant="compact" onToggle={setOpen}>
+  if (!visible) return <p>在决策截止时无法验证所链接的笔记版本。</p>;
+  return <Disclosure title="阅读原始决策笔记" variant="compact" onToggle={setOpen}>
     {open && <DecisionNotePassages revision={revision} decisionId={decisionId} cutoff={text(replay.cutoff)} />}
   </Disclosure>;
 }
@@ -58,39 +58,39 @@ function ExactDecisionSource({ binding, item }: { binding: DecisionSourceIdentit
   }, [opened, attempt, subjectId, decisionId, firstSeenAt]);
   const coverage = record(data?.coverage);
   const coverageMissing = Object.keys(coverage).length === 0 || Object.values(coverage).some(value => !["COMPLETE", "NOT_APPLICABLE"].includes(String(value)));
-  return <section aria-label={`Original Decision ${decisionId}`}>
-    <ActionGroup className="page-actions"><Button disabled={opened && busy} onClick={() => { if (opened) setAttempt(value => value + 1); else setOpened(true); }}>{opened && busy ? "Reading Original Decision…" : opened ? "Reload Original Decision" : "Review Original Decision"}</Button>
-      {opened && <Button onClick={() => { setOpened(false); setData(null); }}>Close Original Decision</Button>}</ActionGroup>
+  return <section aria-label={`原始决策 ${decisionId}`}>
+    <ActionGroup className="page-actions"><Button disabled={opened && busy} onClick={() => { if (opened) setAttempt(value => value + 1); else setOpened(true); }}>{opened && busy ? "阅读原始决策…" : opened ? "重新加载原决策" : "复核原始决策"}</Button>
+      {opened && <Button onClick={() => { setOpened(false); setData(null); }}>关闭原决策</Button>}</ActionGroup>
     {opened && <>
-      {item && <p>Review item {item.reviewItemId} · v{item.reviewItemVersion} · first observed {firstSeenAt}.</p>}
-      {busy && <p role="status">Reading the exact saved Decision…</p>}
+      {item && <p>复核项目 {item.reviewItemId} · v{item.reviewItemVersion} · 首次观察时间 {firstSeenAt}.</p>}
+      {busy && <p role="status">正在读取指定的已保存决策…</p>}
       {failed && <ErrorNote role="alert">{data
-        ? "Reload failed. The last verified original Decision is still shown. Reload to retry."
-        : "The original Decision is unavailable or does not match this source. Reload to retry."}</ErrorNote>}
+        ? "重新加载失败。最后已验证的原始决策仍显示。重新加载以重试。"
+        : "原始决策不可用或与本来源不匹配。请重新加载以尝试。"}</ErrorNote>}
       {data && <>
         <h4>{text(data.title)}</h4><p>{text(data.rationale)}</p>
         <DescriptionList columns={2} items={[
-          { label: "Research Subject", value: subjectId }, { label: "Original Decision", value: decisionId },
-          { label: "Decision Cutoff", value: text(data.cutoff) }, { label: "Recorded At", value: text(data.recorded_at) },
+          { label: "研究标的", value: subjectId }, { label: "原始决策", value: decisionId },
+          { label: "决策截止时间", value: text(data.cutoff) }, { label: "记录时间", value: text(data.recorded_at) },
         ]} />
-        <p>This is the original Decision and its pinned historical context. Later evidence and today’s Thesis are outside this view. A backdated Decision uses its event time as the cutoff; its rationale remains saved record context.</p>
-        {coverageMissing && <ErrorNote>Historical coverage is incomplete or unavailable. Missing history does not mean there was no evidence or no unresolved question.</ErrorNote>}
+        <p>这是原始决策及其固定的历史背景。后续证据和今日的投资判断超出了此视图范围。回溯型决策以事件时间作为截止点，其理由仍保持为已保存的记录背景。</p>
+        {coverageMissing && <ErrorNote>历史覆盖不完整或不可用。缺少历史记录并不意味着没有证据或没有未解决的问题。</ErrorNote>}
         <DecisionNote key={JSON.stringify([data.external_note_revision_id, data.cutoff])} replay={data} decisionId={decisionId} />
-        <section aria-label="Original Pinned Theses"><h4>Pinned Thesis Revisions & Assumptions</h4>
-          {rows(data.revisions).length === 0 ? <Empty>No pinned Thesis revision is available at this cutoff.</Empty> : rows(data.revisions).map(revision => <Disclosure key={text(revision.revision_id)} title={text(revision.statement)} description={`Thesis ${text(revision.thesis_id)} · v${text(revision.revision_no)} · ${text(revision.revision_id)}`}>
-            <p>{text(revision.rationale)}</p><p>Confirmed {text(revision.confirmed_at)} · {text(revision.confirmed_by)}</p>
-            <p>Original invalidation check: {text(revision.invalidation_check_note, "Not recorded")}</p>
-            {rows(revision.assumptions).length === 0 && <p>No assumptions are available for this pinned revision.</p>}
+        <section aria-label="原始固定投资判断"><h4>已固定的投资判断修订及假设</h4>
+          {rows(data.revisions).length === 0 ? <Empty>在此截止时间点，没有已固定的投资判断修订版本。</Empty> : rows(data.revisions).map(revision => <Disclosure key={text(revision.revision_id)} title={text(revision.statement)} description={`投资判断 ${text(revision.thesis_id)} · v${text(revision.revision_no)} · ${text(revision.revision_id)}`}>
+            <p>{text(revision.rationale)}</p><p>已确认 {text(revision.confirmed_at)} · {text(revision.confirmed_by)}</p>
+            <p>原始无效性检查： {text(revision.invalidation_check_note, "未记录")}</p>
+            {rows(revision.assumptions).length === 0 && <p>此已固定的修订版本中没有可用的假设。</p>}
             <ReplayThesisDefinitions revision={revision} cutoff={data.cutoff} />
           </Disclosure>)}
         </section>
         <HistoricalTradePlan replay={data} subjectId={subjectId} decisionId={decisionId} />
-        <Disclosure title="Historical Coverage & Exclusions" variant="compact">
+        <Disclosure title="历史覆盖范围及排除项" variant="compact">
           <DescriptionList columns={2} items={Object.entries(coverage).map(([label, value]) => ({ label, value: text(value) }))} />
           {Array.isArray(data.warnings) && data.warnings.length > 0 && <ul>{data.warnings.map((warning, index) => <li key={index}>{text(warning)}</li>)}</ul>}
           {rows(data.excluded_references).map((item, index) => <p key={index}>{text(item.reference_id)} · {text(item.reason)}</p>)}
         </Disclosure>
-        {item && <p>Use the reminder’s separate review action to decide whether to supersede this Decision.</p>}
+        {item && <p>使用提醒中的独立复核操作，决定是否取代此决策。</p>}
       </>}
     </>}
   </section>;
@@ -99,7 +99,7 @@ function ExactDecisionSource({ binding, item }: { binding: DecisionSourceIdentit
 export function ReviewDecisionSource({ item }: { item: Dict }) {
   if (item.source_type !== "DECISION_REVIEW_DUE") return null;
   const binding = reviewDecisionBinding(item);
-  return binding ? <ExactDecisionSource key={JSON.stringify(binding)} binding={binding} item={binding} /> : <ErrorNote>The reminder’s exact Decision source is incomplete. Refresh the review queue before reading it.</ErrorNote>;
+  return binding ? <ExactDecisionSource key={JSON.stringify(binding)} binding={binding} item={binding} /> : <ErrorNote>提醒中的决策来源信息不完整。阅读前请先刷新复核队列。</ErrorNote>;
 }
 
 export function FollowUpDecisionSource({ subjectId, decisionId, firstSeenAt }: DecisionSourceIdentity) {

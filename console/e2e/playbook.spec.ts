@@ -42,13 +42,13 @@ async function mock(page: Page, interrupted?: "lost" | "mismatched") {
 }
 
 async function draft(page: Page) {
-  await page.getByRole("button", { name: "New Playbook", exact: true }).click();
-  await page.getByLabel("Playbook Name").fill("Synthetic reusable process");
-  await page.getByLabel("Applicability").fill("Review a dated company release.");
-  await page.getByLabel("Rules").fill("Read the original release.\nState the invalidation condition.");
-  await page.getByLabel("Reason for Saving").fill("Owner reviewed this synthetic version.");
-  await expect(page.getByRole("button", { name: "Confirm and Save Playbook Version", exact: true })).toBeDisabled();
-  await page.getByLabel("Confirm This Exact Version").check();
+  await page.getByRole("button", { name: "新建经验手册", exact: true }).click();
+  await page.getByLabel("经验手册名称").fill("Synthetic reusable process");
+  await page.getByLabel("适用范围").fill("Review a dated company release.");
+  await page.getByLabel("规则").fill("Read the original release.\nState the invalidation condition.");
+  await page.getByLabel("保存原因").fill("Owner reviewed this synthetic version.");
+  await expect(page.getByRole("button", { name: "确认并保存经验手册版本", exact: true })).toBeDisabled();
+  await page.getByLabel("确认此版本").check();
 }
 
 test("independent Playbook saves immutable revisions through explicit owner confirmation", async ({ page }) => {
@@ -56,15 +56,15 @@ test("independent Playbook saves immutable revisions through explicit owner conf
   await page.goto("/playbook");
   await draft(page);
   expect(api.requests).toHaveLength(0);
-  await page.getByRole("button", { name: "Confirm and Save Playbook Version", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Playbook Version Saved", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "确认并保存经验手册版本", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "经验手册版本保存", exact: true })).toBeVisible();
   expect(api.requests).toHaveLength(1);
   await page.locator("summary").filter({ hasText: "Synthetic reusable process" }).click();
-  await page.getByRole("button", { name: "Revise This Version", exact: true }).click();
-  await page.getByLabel("Rules").fill("Inspect original evidence and contrary facts.");
-  await page.getByLabel("Reason for Saving").fill("Revise after explicit owner review.");
-  await page.getByLabel("Confirm This Exact Version").check();
-  await page.getByRole("button", { name: "Confirm and Save Playbook Version", exact: true }).click();
+  await page.getByRole("button", { name: "修订此版本", exact: true }).click();
+  await page.getByLabel("规则").fill("Inspect original evidence and contrary facts.");
+  await page.getByLabel("保存原因").fill("Revise after explicit owner review.");
+  await page.getByLabel("确认此版本").check();
+  await page.getByRole("button", { name: "确认并保存经验手册版本", exact: true }).click();
   await expect.poll(() => api.requests.length).toBe(2);
   expect(api.requests[1].supersedes_version_id).toBe(api.versions[1].version_id);
   expect(api.versions[1].snapshot.rules).toContain("Read the original release.");
@@ -76,10 +76,10 @@ test("a lost save response recovers its exact receipt after reload without anoth
   const api = await mock(page, "lost");
   await page.goto("/playbook");
   await draft(page);
-  await page.getByRole("button", { name: "Confirm and Save Playbook Version", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Playbook Save Recovery", exact: true })).toBeVisible();
-  await expect(page.getByRole("alert").filter({ hasText: "Save outcome is unconfirmed" })).toBeVisible();
-  const clear = page.getByRole("button", { name: "Clear Recovery Marker After Reviewing History", exact: true });
+  await page.getByRole("button", { name: "确认并保存经验手册版本", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "经验手册保存恢复", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "保存结果尚未确认" })).toBeVisible();
+  const clear = page.getByRole("button", { name: "复核历史后清除恢复标记", exact: true });
   await clear.scrollIntoViewIfNeeded();
   await expect(clear).toBeInViewport({ ratio: 1 });
   const marker = await page.evaluate(() => sessionStorage.getItem("trading-partner-playbook-recovery"));
@@ -88,15 +88,15 @@ test("a lost save response recovers its exact receipt after reload without anoth
   await page.route("**/api/playbook/receipts/*", route => route.fulfill({
     json: { request_id: "console-playbook-00000000-0000-4000-8000-000000000002", data: api.versions[0] },
   }), { times: 1 });
-  await page.getByRole("button", { name: "Check Playbook Receipt", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "The receipt could not be read" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Recovered Playbook Receipt", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "检查经验手册回执", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "回执无法读取。原始请求仍处于待处理状态" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用已恢复的经验手册回执", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner-playbook-recovery"))).toBe(marker);
-  await page.getByRole("button", { name: "Check Playbook Receipt", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Use Recovered Playbook Receipt", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "检查经验手册回执", exact: true }).click();
+  await expect(page.getByRole("button", { name: "使用已恢复的经验手册回执", exact: true })).toBeVisible();
   expect(api.requests).toHaveLength(1);
-  await page.getByRole("button", { name: "Use Recovered Playbook Receipt", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Playbook Version Saved", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "使用已恢复的经验手册回执", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "经验手册版本保存", exact: true })).toBeVisible();
   expect(api.requests).toHaveLength(1);
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner-playbook-recovery"))).toBeNull();
 });
@@ -105,16 +105,16 @@ test("edited Playbook requires reconfirmation and a mismatched response preserve
   const api = await mock(page, "mismatched");
   await page.goto("/playbook");
   await draft(page);
-  await page.getByLabel("Playbook Name").fill("Revised synthetic title");
-  const save = page.getByRole("button", { name: "Confirm and Save Playbook Version", exact: true });
+  await page.getByLabel("经验手册名称").fill("Revised synthetic title");
+  const save = page.getByRole("button", { name: "确认并保存经验手册版本", exact: true });
   await expect(save).toBeDisabled();
-  await page.getByLabel("Confirm This Exact Version").check();
+  await page.getByLabel("确认此版本").check();
   await save.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Save outcome is unconfirmed" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Playbook Version Saved" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Check Playbook Receipt" }).click();
-  await page.getByRole("button", { name: "Use Recovered Playbook Receipt" }).click();
-  await expect(page.getByRole("heading", { name: "Playbook Version Saved" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "保存结果尚未确认" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "经验手册版本保存" })).toHaveCount(0);
+  await page.getByRole("button", { name: "检查经验手册回执" }).click();
+  await page.getByRole("button", { name: "使用已恢复的经验手册回执" }).click();
+  await expect(page.getByRole("heading", { name: "经验手册版本保存" })).toBeVisible();
   expect(api.requests).toHaveLength(1);
 });
 
@@ -137,13 +137,13 @@ test("Playbook history keeps the original cutoff when a newer version arrives be
   });
   await page.goto("/playbook");
   await expect(page.getByText("Original first page", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Next 100" }).click();
+  await page.getByRole("button", { name: "后 100 条" }).click();
   await expect(page.getByText("Original first page", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Retry Playbook Page" }).click();
+  await page.getByRole("button", { name: "重试经验手册页面" }).click();
   await expect(page.getByText("Original second page", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Previous 100" }).click();
+  await page.getByRole("button", { name: "前 100 条" }).click();
   await expect(page.getByText("Original first page", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Refresh Playbook", exact: true }).click();
+  await page.getByRole("button", { name: "刷新经验手册", exact: true }).click();
   await expect(page.getByText("Refreshed first page", { exact: true })).toBeVisible();
   expect(reads).toEqual([null, original, original, original, null]);
   expect(api.requests).toEqual([]);

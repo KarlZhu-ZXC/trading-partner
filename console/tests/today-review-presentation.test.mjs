@@ -27,10 +27,10 @@ const group = (id, title, priority, source, reasonTitle, reasonDetail, subjectTi
 });
 
 test("sourceLabel covers daily review source families, including research questions", () => {
-  assert.equal(sourceLabel("OBSERVATION_REVIEW_DUE"), "Notes");
-  assert.equal(sourceLabel("MONITOR_ALERT"), "Monitoring");
-  assert.equal(sourceLabel("OPEN_QUESTION_DUE"), "Research");
-  assert.equal(sourceLabel("BROKER_ACTION"), "Broker");
+  assert.equal(sourceLabel("OBSERVATION_REVIEW_DUE"), "笔记");
+  assert.equal(sourceLabel("MONITOR_ALERT"), "监控");
+  assert.equal(sourceLabel("OPEN_QUESTION_DUE"), "研究");
+  assert.equal(sourceLabel("BROKER_ACTION"), "券商");
 });
 
 test("filterReviewGroups matches group, instrument, subject, reason, detail, and human source text", () => {

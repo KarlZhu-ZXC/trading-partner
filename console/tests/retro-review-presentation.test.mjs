@@ -8,5 +8,5 @@ test("actionable overdue work precedes conflicts and completed work without muta
 });
 test("finding comparison shows only changed human-readable fields including removed links", () => {
   const result = findingChoiceChanges({ status: "ACCEPTED", followup: "QUESTION", question_id: "question_old", note: "same" }, { status: "ACCEPTED", followup: "DEFER", note: "same" });
-  assert.deepEqual(result, [{ field: "Follow-up choice", saved: "Confirmed question", draft: "Deferred" }, { field: "Linked question", saved: "question_old", draft: "Not recorded" }]);
+  assert.deepEqual(result, [{ field: "后续选择", saved: "确认问题", draft: "已暂缓" }, { field: "关联问题", saved: "question_old", draft: "未记录" }]);
 });

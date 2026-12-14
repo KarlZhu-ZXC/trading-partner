@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useActiveTarget } from "../lib/reading-target";
 import { asRecord } from "../lib/coerce";
 
@@ -155,15 +156,15 @@ function isAbortError(error: unknown): boolean {
 }
 
 function initialTitle(conversation: AgentConversation): string {
-  return conversation.title || "Untitled conversation";
+  return conversation.title || "未命名对话";
 }
 
 function statusLabel(status: AgentStatus | null, loading: boolean): string {
-  if (loading) return "CHECKING";
-  if (!status) return "OFFLINE";
-  if (!status.enabled) return "DISABLED";
-  if (!status.configured) return "SETUP REQUIRED";
-  return "READY";
+  if (loading) return "检查中";
+  if (!status) return "离线";
+  if (!status.enabled) return "未启用";
+  if (!status.configured) return "需要配置";
+  return "已就绪";
 }
 
 function AgentFailureNotification({
@@ -179,7 +180,7 @@ function AgentFailureNotification({
 }) {
   return (
     <section
-      aria-label="Copilot Provider Error Notification"
+      aria-label="Copilot 服务异常通知"
       className="agent-failure-notification"
       role="alert"
     >
@@ -187,10 +188,10 @@ function AgentFailureNotification({
         <TriangleAlert aria-hidden="true" size={14} />
         <div><strong>{notice.title}</strong><code>{notice.code}</code></div>
         <IconButton
-          aria-label="Dismiss Provider Error Notification"
+          aria-label="取消服务商错误通知"
           className="agent-failure-dismiss"
           onClick={onDismiss}
-          title="Dismiss Notification"
+          title="关闭通知"
           type="button"
         >
           <X aria-hidden="true" size={12} />
@@ -198,20 +199,20 @@ function AgentFailureNotification({
       </header>
       <p>{notice.explanation}</p>
       <dl>
-        {notice.provider_id && <div><dt>Provider</dt><dd>{notice.provider_id}</dd></div>}
-        {notice.model && <div><dt>Model</dt><dd>{notice.model}</dd></div>}
+        {notice.provider_id && <div><dt>服务商</dt><dd>{notice.provider_id}</dd></div>}
+        {notice.model && <div><dt>模型</dt><dd>{notice.model}</dd></div>}
         {notice.http_status !== null && (
-          <div><dt>HTTP Status</dt><dd>{notice.http_status}</dd></div>
+          <div><dt>HTTP 状态</dt><dd>{displayCode(notice.http_status)}</dd></div>
         )}
         {notice.retryable !== null && (
-          <div><dt>Retryable</dt><dd>{notice.retryable ? "Yes" : "No"}</dd></div>
+          <div><dt>可重试</dt><dd>{notice.retryable ? "是" : "否"}</dd></div>
         )}
-        {notice.attempts !== null && <div><dt>Attempts</dt><dd>{notice.attempts}</dd></div>}
+        {notice.attempts !== null && <div><dt>尝试次数</dt><dd>{notice.attempts}</dd></div>}
       </dl>
       <footer>
-        <span>{notice.next_action}</span>
+        <span>{displayCode(notice.next_action)}</span>
         <Button className="agent-failure-retry" disabled={disabled} onClick={onRetry} size="sm" type="button">
-          <RefreshCw aria-hidden="true" size={11} /> Retry Turn
+          <RefreshCw aria-hidden="true" size={11} /> 重试本轮
         </Button>
       </footer>
     </section>
@@ -282,7 +283,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     reducer: {
       completedSourceLinks: "safe",
       artifactLinks: "safe",
-      pendingActionFallback: "This action requires an explicit decision.",
+      pendingActionFallback: "此操作需要明确的决策。",
     },
   });
 
@@ -331,7 +332,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   );
   const providerOptions = useMemo(() => configuredProviderOptions.length ? [{
     id: "auto",
-    provider: "Auto",
+    provider: "自动",
     model: "",
     api_style: "auto",
     reasoning_mode: "none",
@@ -538,7 +539,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       })
       .catch((error) => {
         if (controller.signal.aborted || isAbortError(error)) return;
-        setProviderModelsError("Live model list unavailable; using the configured default.");
+        setProviderModelsError("实时模型列表不可用，将使用配置的默认值。");
         setProviderCatalogs((current) => {
           const next = { ...current };
           delete next[selectedProviderId];
@@ -639,15 +640,15 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       if (copyResetTimer.current !== null) window.clearTimeout(copyResetTimer.current);
       copyResetTimer.current = window.setTimeout(() => setCopiedMessageId(null), 1_600);
     } catch (error) {
-      setActionError(errorText(error, "Unable to copy this message"));
+      setActionError(errorText(error, "无法复制此消息"));
     }
   }
 
   async function editMessage(message: AgentMessage) {
-    if (associationPrepared || hasAssociationReceipt(message.model_receipt)) { setActionError("Prepare the exact field and assumptions again to start another association review. The saved prompt cannot be resent as ordinary chat."); return; }
-    if (asRecord(asRecord(message.model_receipt).research).question_context) { setActionError("Reopen the saved question to prepare a version-bound prompt."); return; }
+    if (associationPrepared || hasAssociationReceipt(message.model_receipt)) { setActionError("请重新准备指定的字段和假设，以启动另一轮关联复核。已保存的提示无法像普通聊天一样重新发送。"); return; }
+    if (asRecord(asRecord(message.model_receipt).research).question_context) { setActionError("重新打开已保存的问题以准备版本绑定的提示。"); return; }
     if (composer.trim() && (reviewedDraftKind.current === "process" || composer.trimStart().startsWith(PROCESS_PROMPT_PREFIX))) {
-      setActionError("Send or clear the prepared review draft before editing an earlier prompt.");
+      setActionError("发送或清除已准备的复核草稿后再编辑之前的提示。");
       return;
     }
     setQuestionPrepared(null);
@@ -660,7 +661,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       try {
         setComposerImages(await Promise.all(message.attachments.map(restoreImageAttachment)));
       } catch (error) {
-        setActionError(errorText(error, "Unable to reload the attached image."));
+        setActionError(errorText(error, "无法重新加载所附图像。"));
       } finally {
         setActionBusy(null);
       }
@@ -676,12 +677,12 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setActionError("Neon CLI 仅支持文字。请先选择支持图片的模型。");
       return;
     }
-    if (associationPrepared) { setActionError("Association review sends only the exact prepared material; attachments are unavailable."); return; }
+    if (associationPrepared) { setActionError("关联复核仅发送已准备好的材料，附件不可用。"); return; }
     if (files.length === 0) return;
     setActionError(null);
     const remainingSlots = AGENT_IMAGE_MAX_COUNT - composerImages.length;
     if (files.length > remainingSlots) {
-      setActionError(`You can attach up to ${AGENT_IMAGE_MAX_COUNT} images.`);
+      setActionError(`可附加最多 ${AGENT_IMAGE_MAX_COUNT} 图片。`);
       return;
     }
     const remainingBytes = AGENT_IMAGE_MAX_TOTAL_BYTES
@@ -693,13 +694,13 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
         const image = await readImageFile(file);
         usedBytes += image.byte_size;
         if (usedBytes > remainingBytes) {
-          throw new Error("Attached images must total 4 MB or less.");
+          throw new Error("所附图片总大小不得超过4 MB。");
         }
         added.push(image);
       }
       setComposerImages((current) => [...current, ...added]);
     } catch (error) {
-      setActionError(errorText(error, "Unable to attach this image"));
+      setActionError(errorText(error, "无法附加此图片"));
     }
   }
 
@@ -740,23 +741,23 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
 
   async function retryMessage(message: AgentMessage) {
     if (actionBusy || selectedStreaming || durableTurnActive) return;
-    if (associationPrepared || hasAssociationReceipt(message.model_receipt)) { setActionError("Use the failed-turn retry to retain its exact authorization, or prepare new association material."); return; }
+    if (associationPrepared || hasAssociationReceipt(message.model_receipt)) { setActionError("请重试失败的对话以沿用原授权，或重新准备关联材料。"); return; }
     const turn = selectedTurns.find((item) => item.conversation_id === selectedId && item.assistant_message_id === message.message_id);
     const original = selectedMessages.find((item) =>
       item.message_id === turn?.user_message_id && item.role === "USER" && item.conversation_id === selectedId);
     if (!original) {
-      setActionError("The original prompt for this response could not be verified.");
+      setActionError("此响应的原始提示无法验证。");
       return;
     }
-    if (hasAssociationReceipt(original.model_receipt)) { setActionError("Use the failed-turn retry to retain its exact authorization, or prepare new association material."); return; }
-    if (asRecord(asRecord(original.model_receipt).research).question_context) { setActionError("Use the failed-turn retry or reopen the saved question to retain its exact context."); return; }
+    if (hasAssociationReceipt(original.model_receipt)) { setActionError("请重试失败的对话以沿用原授权，或重新准备关联材料。"); return; }
+    if (asRecord(asRecord(original.model_receipt).research).question_context) { setActionError("使用失败重试或重新打开保存的问题以保留其完整上下文。"); return; }
     setActionBusy("resend");
     setActionError(null);
     try {
       const attachments = await Promise.all(original.attachments.map(restoreImageAttachment));
       await sendMessage(original.content, attachments, researchConfigFromReceipt(original.model_receipt));
     } catch (error) {
-      setActionError(errorText(error, "Unable to retry the original prompt."));
+      setActionError(errorText(error, "无法重试原始提示。"));
     } finally {
       setActionBusy(null);
     }
@@ -786,7 +787,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       );
       await reloadDurableConversation(selectedId);
     } catch (error) {
-      setActionError(errorText(error, "Unable to reconnect to this turn"));
+      setActionError(errorText(error, "无法重新连接到此交易"));
       await reloadDurableConversation(selectedId);
     } finally {
       setActionBusy(null);
@@ -810,7 +811,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setPreferenceDraft(value);
       setPreferencesOpen(false);
     } catch (error) {
-      setActionError(errorText(error, "Unable to save Copilot preferences"));
+      setActionError(errorText(error, "无法保存 Copilot 偏好设置"));
       await loadPreferences();
     } finally {
       setActionBusy(null);
@@ -826,7 +827,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setPreferences(value);
       setPreferenceDraft(value);
     } catch (error) {
-      setActionError(errorText(error, "Unable to reset Copilot preferences"));
+      setActionError(errorText(error, "无法重置 Copilot 偏好设置"));
       await loadPreferences();
     } finally {
       setActionBusy(null);
@@ -839,7 +840,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     try {
       setStatus(await fetchAgentStatus(signal));
     } catch (error) {
-      if (!isAbortError(error)) setStatusError(errorText(error, "Unable to read Copilot status"));
+      if (!isAbortError(error)) setStatusError(errorText(error, "无法读取 Copilot 状态"));
     } finally {
       if (!signal?.aborted) setStatusLoading(false);
     }
@@ -852,7 +853,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setPreferences(value);
       setPreferenceDraft(value);
     } catch (error) {
-      if (!isAbortError(error)) setActionError(errorText(error, "Unable to load Copilot preferences"));
+      if (!isAbortError(error)) setActionError(errorText(error, "无法加载 Copilot 偏好设置"));
     } finally {
       if (!signal?.aborted) setPreferencesLoading(false);
     }
@@ -869,7 +870,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
         return items[0]?.conversation_id ?? null;
       });
     } catch (error) {
-      if (!isAbortError(error)) setConversationsError(errorText(error, "Unable to load sessions"));
+      if (!isAbortError(error)) setConversationsError(errorText(error, "无法加载会话"));
     } finally {
       if (!signal?.aborted) setConversationsLoading(false);
     }
@@ -898,7 +899,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setMetrics((current) => ({ ...current, [conversationId]: nextMetrics }));
     } catch (error) {
       if (!isAbortError(error) && conversationId === selectedId) {
-        setMessagesError(errorText(error, "Unable to load session messages"));
+        setMessagesError(errorText(error, "无法加载会话消息"));
       }
     } finally {
       if (refreshControllers.current.get(conversationId) === controller) {
@@ -989,7 +990,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   useEffect(() => { setAssociationConsent(false); setContributorConsent(false); }, [selectedProviderId, selectedModelName, selectedReasoningEffort]);
   useEffect(() => {
     if (!associationPrepared) return;
-    const timer = window.setTimeout(() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); setActionError("Prepared association material expired and was cleared. Return to the selected field and prepare it again."); }, Math.max(0, Date.parse(associationPrepared.expires_at) - Date.now()));
+    const timer = window.setTimeout(() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); setActionError("已过期的关联材料已清除。请返回所选字段重新准备。"); }, Math.max(0, Date.parse(associationPrepared.expires_at) - Date.now()));
     return () => window.clearTimeout(timer);
   }, [associationPrepared]);
 
@@ -999,13 +1000,13 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     researchOverride?: CopilotResearchConfig,
   ) {
     if (contentOverride === undefined && questionPrepared && Date.now() >= Date.parse(questionPrepared.expires_at)) {
-      setActionError("Prepared question expired. Clear it and prepare Research again."); return;
+      setActionError("准备问题已过期。请清除并重新准备研究。"); return;
     }
     if (selectedProviderId === "agy" && (attachmentsOverride ?? composerImages).length) {
       setActionError("请选择支持图片的模型或移除附件。");
       return;
     }
-    if (associationPrepared && (contentOverride !== undefined || Date.now() >= Date.parse(associationPrepared.expires_at) || composer !== associationPrepared.prompt || !associationConsent || selectedProviderId === "auto" || !selectedProviderId || !selectedModelName || associationNeedsContributorConsent(selectedModelName) && !contributorConsent || composerImages.length || questionPrepared)) { setActionError("Review the exact prepared material, select a specific provider and model, and authorize private content before sending."); return; }
+    if (associationPrepared && (contentOverride !== undefined || Date.now() >= Date.parse(associationPrepared.expires_at) || composer !== associationPrepared.prompt || !associationConsent || selectedProviderId === "auto" || !selectedProviderId || !selectedModelName || associationNeedsContributorConsent(selectedModelName) && !contributorConsent || composerImages.length || questionPrepared)) { setActionError("复核已准备的材料，选择特定服务商和模型，并授权私有内容后方可发送。"); return; }
     const outgoingResearch = associationPrepared ? { ...researchConfig, research_mode: "research" as const, association_context_token: associationPrepared.association_context_token, private_content_authorized: associationConsent, contributor_training_opt_in: contributorConsent } : contentOverride !== undefined ? researchOverride : questionPrepared
       ? { ...researchConfig, question_context_token: questionPrepared.question_context_token }
       : researchConfig;
@@ -1013,7 +1014,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       !Number.isInteger(outgoingResearch.research_max_seconds) || outgoingResearch.research_max_seconds < 30 || outgoingResearch.research_max_seconds > 600 ||
       !Number.isInteger(outgoingResearch.research_max_model_calls) || outgoingResearch.research_max_model_calls < 1 || outgoingResearch.research_max_model_calls > 16 ||
       !Number.isInteger(outgoingResearch.research_max_tool_calls) || outgoingResearch.research_max_tool_calls < 1 || outgoingResearch.research_max_tool_calls > 48
-    )) { setActionError("Research budget must use whole numbers: 30–600 seconds, 1–16 model calls, and 1–48 tool calls."); return; }
+    )) { setActionError("研究预算必须为整数：30–600秒，1–16次模型调用，1–48次工具调用。"); return; }
     const content = associationPrepared ? associationPrepared.prompt : (contentOverride ?? composer).trim();
     const outgoingImages = contentOverride === undefined ? composerImages : attachmentsOverride ?? [];
     if (
@@ -1033,7 +1034,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setActionBusy("new");
       setActionError(null);
       try {
-        const title = content.split("\n", 1)[0].trim().slice(0, 72) || "New conversation";
+        const title = content.split("\n", 1)[0].trim().slice(0, 72) || "新对话";
         const conversation = await createAgentConversation(title);
         conversationId = conversation.conversation_id;
         setConversations((current) => [conversation, ...current.filter(
@@ -1041,7 +1042,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
         )]);
         setSelectedId(conversationId);
       } catch (error) {
-        setActionError(errorText(error, "Unable to create a session"));
+        setActionError(errorText(error, "无法创建会话"));
         return;
       } finally {
         setActionBusy(null);
@@ -1103,7 +1104,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       });
       await reloadDurableConversation(selectedId);
     } catch (error) {
-      setActionError(errorText(error, `Unable to ${decision} this action`));
+      setActionError(errorText(error, `无法 ${decision} 此操作`));
     } finally {
       setActionBusy(null);
     }
@@ -1126,7 +1127,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
           item.action_id === reissued.action.action_id ? reissued.action : item),
       }));
     } catch (error) {
-      setActionError(errorText(error, "Unable to resume this confirmation"));
+      setActionError(errorText(error, "无法继续此确认"));
       await reloadDurableConversation(selectedId);
     } finally {
       setActionBusy(null);
@@ -1137,7 +1138,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     if (!selectedId || actionBusy) return;
     const turnId = selectedStream?.turnId ?? latestTurn?.turn_id;
     if (!turnId) {
-      setActionError("The durable turn is still starting; try cancel again in a moment.");
+      setActionError("持续的转向仍处于起步阶段，稍后尝试取消一次。");
       return;
     }
     setActionBusy(`cancel:${turnId}`);
@@ -1155,11 +1156,11 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
         phase: "complete",
         draft: "",
         error: null,
-        pendingSummary: "This turn was cancelled. No new tool call will be started.",
+        pendingSummary: "本次操作已被取消。将不会启动新的工具调用。",
       });
       await reloadDurableConversation(selectedId);
     } catch (error) {
-      setActionError(errorText(error, "Unable to cancel this turn"));
+      setActionError(errorText(error, "无法取消此轮操作"));
       await reloadDurableConversation(selectedId);
     } finally {
       setActionBusy(null);
@@ -1178,7 +1179,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       setSelectedId(conversation.conversation_id);
       setHistoryOpen(false);
     } catch (error) {
-      setActionError(errorText(error, "Unable to create a session"));
+      setActionError(errorText(error, "无法创建会话"));
     } finally {
       setActionBusy(null);
     }
@@ -1192,7 +1193,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       await archiveAgentConversation(selectedConversation.conversation_id, selectedConversation.version);
       await loadConversations();
     } catch (error) {
-      setActionError(errorText(error, "Unable to archive this session"));
+      setActionError(errorText(error, "无法归档此会话"));
       await loadConversations();
     } finally {
       setActionBusy(null);
@@ -1206,11 +1207,11 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   }
 
   const disabledReason = !status
-    ? statusError || "Waiting for Copilot runtime diagnostics."
+    ? statusError || "正在等待 Copilot 运行时诊断。"
     : !status.enabled
-      ? "Copilot runtime is disabled."
+      ? "Copilot 尚未启用。"
       : !status.configured
-        ? "Copilot endpoint is not configured."
+        ? "Copilot 端点未配置。"
         : null;
   const canSend = Boolean(
     !disabledReason
@@ -1233,23 +1234,23 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
             disabled={Boolean(selectedStreaming || durableTurnActive || actionBusy !== null || composerComposing)}
             title="仅在输入框中插入完整证券标识，不会添加笔记、账户或成交内容"
             onClick={() => insertPastedText(reading.instrument + " ")}>插入标的 · {reading.instrument}（{reading.source}）</Button>}
-        {!associationPrepared && <CopilotResearchControls config={researchConfig} disabled={Boolean(associationPrepared || selectedStreaming || durableTurnActive || actionBusy)} onChange={(value) => { if (questionPrepared && value.research_mode === "standard") { setActionError("Clear the prepared question before switching to Chat."); return; } setResearchConfig(value); }} />}
-        {associationPrepared && <section aria-label="Association Send Authorization"><p>Selected field and {associationPrepared.context.targets.length} assumptions · expires {displayDate(associationPrepared.expires_at)}. Only the exact read-only material below goes to the selected model; no tools, conversation history or attachments are included.</p><p>Choose a specific provider and model. Changing the selection clears consent.</p><label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={associationConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setAssociationConsent(event.target.checked)} />Allow this exact private material to be sent to {selectedProviderId && selectedProviderId !== "auto" ? selectedProviderId : "the selected provider"} / {selectedModelName || "select a model"}</label>{associationNeedsContributorConsent(selectedModelName) && <label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={contributorConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setContributorConsent(event.target.checked)} />I opt in to Contributor training for this send.</label>}<Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); }}>Clear Prepared Association</Button></section>}
-        {questionPrepared && <div role="status"><p>Prepared Question · v{questionPrepared.context.question_version} · cutoff {questionPrepared.context.evidence_cutoff}</p><p>The exact question is read-only here. Send starts Research; it will not answer or close the saved question.</p><Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setQuestionPrepared(null); setComposer(""); }}>Clear Prepared Question</Button></div>}
+        {!associationPrepared && <CopilotResearchControls config={researchConfig} disabled={Boolean(associationPrepared || selectedStreaming || durableTurnActive || actionBusy)} onChange={(value) => { if (questionPrepared && value.research_mode === "standard") { setActionError("切换到聊天前，请先清除已准备的问题。"); return; } setResearchConfig(value); }} />}
+        {associationPrepared && <section aria-label="关联发送授权"><p>选定字段和 {associationPrepared.context.targets.length} 假设 · 过期 {displayDate(associationPrepared.expires_at)}仅以下指定的只读材料会传递给选定模型，不包含任何工具、对话历史或附件。</p><p>请选择特定服务商和模型。更改选择将清除同意。</p><label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={associationConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setAssociationConsent(event.target.checked)} />允许将本次选定的私密材料发送至 {selectedProviderId && selectedProviderId !== "auto" ? selectedProviderId : "所选服务商"} / {selectedModelName || "选择一个模型"}</label>{associationNeedsContributorConsent(selectedModelName) && <label><RequiredMark /><Input type="checkbox" required aria-required="true" checked={contributorConsent} disabled={Boolean(selectedStreaming || durableTurnActive)} onChange={event => setContributorConsent(event.target.checked)} />我同意将本次材料用于贡献者训练。</label>}<Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setAssociationPrepared(null); setComposer(""); setAssociationConsent(false); setContributorConsent(false); }}>清除待发送的关联</Button></section>}
+        {questionPrepared && <div role="status"><p>准备问题 · v{questionPrepared.context.question_version} · 截止日期 {questionPrepared.context.evidence_cutoff}</p><p>此处只能查看原问题。发送后会启动研究，已保存的问题仍保持原状态。</p><Button type="button" disabled={Boolean(selectedStreaming || durableTurnActive)} onClick={() => { setQuestionPrepared(null); setComposer(""); }}>清除待发送的问题</Button></div>}
         {editingMessageId && (
           <div className="agent-composer-editing" role="status">
-            Editing an earlier prompt. Send creates a new durable turn.
-            <Button aria-label="Cancel Editing" onClick={() => { setEditingMessageId(null); setComposer(""); setComposerImages([]); }} size="sm" type="button">Cancel</Button>
+            正在编辑先前的消息。发送后将新增一轮对话并保存。
+            <Button aria-label="取消编辑" onClick={() => { setEditingMessageId(null); setComposer(""); setComposerImages([]); }} size="sm" type="button">取消</Button>
           </div>
         )}
         <div className="agent-rail-composer-frame">
           {composerImages.length > 0 && (
-            <div className="agent-composer-images" aria-label="Attached Images">
+            <div className="agent-composer-images" aria-label="附加图片">
               {composerImages.map((image) => (
                 <div className="agent-composer-image" key={image.id}>
-                  <img alt={image.name || "Image to send"} src={image.data_url} />
+                  <img alt={image.name || "要发送的图片"} src={image.data_url} />
                   <IconButton
-                    aria-label={`Remove ${image.name || "attached image"}`}
+                    aria-label={`移除 ${image.name || "附加图片"}`}
                     onClick={() => setComposerImages((current) => current.filter((item) => item.id !== image.id))}
                     type="button"
                   >
@@ -1261,7 +1262,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
           )}
           <Textarea
             appearance="embedded"
-            aria-label="Message Copilot"
+            aria-label="给 Copilot 发消息"
             readOnly={Boolean(questionPrepared || associationPrepared)}
             disabled={Boolean(disabledReason) || selectedStreaming || durableTurnActive || actionBusy !== null}
             onChange={(event) => { setComposer(event.target.value); if (!event.target.value.trim()) reviewedDraftKind.current = null; }}
@@ -1269,7 +1270,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
             onCompositionStart={() => setComposerComposing(true)}
             onKeyDown={handleComposerKeyDown}
             onPaste={handleComposerPaste}
-            placeholder={disabledReason ?? (durableTurnActive ? "Current turn is still running…" : "Ask Copilot…")}
+            placeholder={disabledReason ?? (durableTurnActive ? "正在处理上一条消息…" : "向 Copilot 提问…")}
             rows={3}
             ref={composerRef}
             value={composer}
@@ -1283,7 +1284,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                 disabled={providerModelsLoading}
                 onClick={() => setModelCatalogRetry((current) => current + 1)}
               >
-                Retry Model List
+                重新加载模型列表
               </Button>
             </div>
           )}
@@ -1291,7 +1292,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
             <div className="agent-composer-options">
               <Input
                 accept="image/png,image/jpeg"
-                aria-label="Choose Images"
+                aria-label="选择图片"
                 className="agent-image-file-input"
                 multiple
                 onChange={handleImageInput}
@@ -1299,20 +1300,20 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                 type="file"
               />
               <Button
-                aria-label="Attach Images"
+                aria-label="添加图片"
                 className="agent-composer-attach"
                 disabled={Boolean(associationPrepared) || selectedStreaming || durableTurnActive || actionBusy !== null}
                 onClick={() => imageInputRef.current?.click()}
-                title="Attach PNG or JPEG images"
+                title="添加 PNG 或 JPEG 图片"
                 type="button"
               >
                 <ImagePlus aria-hidden="true" size={13} />
-                <span>Image</span>
+                <span>图片</span>
               </Button>
               <label className="agent-model-select agent-provider-select">
-                <span className="sr-only">Copilot Provider</span>
+                <span className="sr-only">Copilot 服务</span>
                 <Select
-                  aria-label="Copilot Provider"
+                  aria-label="Copilot 服务"
                   disabled={selectedStreaming || providerOptions.length < 2}
                   onChange={(event) => selectProvider(event.target.value)}
                   value={selectedProviderId}
@@ -1324,16 +1325,16 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                 <ChevronDown aria-hidden="true" size={13} />
               </label>
               <label className="agent-model-select agent-model-name-select">
-                <span className="sr-only">Copilot Model</span>
+                <span className="sr-only">Copilot 模型</span>
                 <Select
-                  aria-label="Copilot Model"
+                  aria-label="Copilot 模型"
                   disabled={selectedProviderId === "auto" || selectedStreaming || providerModelsLoading || providerModelOptions.length < 2}
                   onChange={(event) => selectModel(event.target.value)}
                   value={selectedModelName}
                 >
-                  {selectedProviderId === "auto" && <option value="">Routed Automatically</option>}
+                  {selectedProviderId === "auto" && <option value="">自动选择</option>}
                   {selectedProviderId !== "auto" && providerModelsLoading && providerModelOptions.length === 0 && (
-                    <option value="">Loading models…</option>
+                    <option value="">加载模型中…</option>
                   )}
                   {providerModelOptions.map((option) => (
                     <option key={option.id} value={option.id}>{option.label}</option>
@@ -1343,16 +1344,16 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
               </label>
               {selectedProviderId !== "auto" && reasoningOptions.length > 0 && (
                 <label className="agent-model-select agent-reasoning-select">
-                  <span className="sr-only">Reasoning Effort</span>
+                  <span className="sr-only">推理强度</span>
                   <Select
-                    aria-label="Reasoning Effort"
+                    aria-label="推理强度"
                     disabled={selectedStreaming}
                     onChange={(event) => selectReasoningEffort(event.target.value)}
                     value={selectedReasoningEffort}
                   >
-                    <option value="">Auto</option>
+                    <option value="">自动</option>
                     {reasoningOptions.map((effort) => (
-                      <option key={effort} value={effort}>{effort[0].toUpperCase() + effort.slice(1)}</option>
+                      <option key={effort} value={effort}>{({ minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" } as Record<string, string>)[effort] ?? effort}</option>
                     ))}
                   </Select>
                   <ChevronDown aria-hidden="true" size={13} />
@@ -1361,17 +1362,17 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
             </div>
             {selectedStreaming || durableTurnActive ? (
               <IconButton
-                aria-label="Cancel Current Copilot Turn"
+                aria-label="取消当前 Copilot 请求"
                 className="agent-rail-stop"
                 disabled={actionBusy !== null}
                 onClick={() => void cancelCurrentTurn()}
-                title="Cancel the Durable Server Turn"
+                title="取消服务端正在处理的请求"
                 type="button"
               >
                 <Square aria-hidden="true" size={12} />
               </IconButton>
             ) : (
-              <IconButton aria-label="Send Message" className="agent-rail-send" disabled={!canSend} type="submit"><ArrowUp aria-hidden="true" size={15} /></IconButton>
+              <IconButton aria-label="发送消息" className="agent-rail-send" disabled={!canSend} type="submit"><ArrowUp aria-hidden="true" size={15} /></IconButton>
             )}
           </div>
         </div>
@@ -1382,7 +1383,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
   return (
     <>
       <aside
-        aria-label="Copilot Rail"
+        aria-label="Copilot 侧栏"
         aria-labelledby="console-agent-heading"
         aria-modal={overlayViewport && !collapsed ? true : undefined}
         className={`agent-rail${collapsed ? " collapsed" : ""}`}
@@ -1392,7 +1393,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       >
         {!collapsed && !overlayViewport && (
           <ResizeHandle
-            aria-label="Resize Copilot Panel"
+            aria-label="调整 Copilot 面板宽度"
             aria-orientation="vertical"
             aria-valuemax={maximumRailWidth()}
             aria-valuemin={AGENT_RAIL_MIN_WIDTH}
@@ -1401,7 +1402,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
             onKeyDown={handleRailResizeKeyDown}
             onPointerDown={beginRailResize}
             role="separator"
-            title="Drag to resize · Arrow keys adjust width"
+            title="拖动可调整大小 · 使用方向键调整宽度"
             type="button"
           >
             <GripVertical aria-hidden="true" size={13} />
@@ -1410,21 +1411,21 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
         {collapsed ? (
           <div className="agent-rail-collapsed-control">
             <IconButton
-              aria-label="Open Copilot Panel"
+              aria-label="打开 Copilot 面板"
               className="agent-rail-icon-button"
               onClick={() => onCollapsedChange(false)}
-              title="Open Copilot Panel"
+              title="打开 Copilot 面板"
               type="button"
             >
               <PanelRightOpen aria-hidden="true" size={17} />
             </IconButton>
-            <span className="agent-rail-collapsed-label">COPILOT</span>
+            <span className="agent-rail-collapsed-label">Copilot</span>
           </div>
         ) : (
           <>
             <header className="agent-rail-header">
               <div className="agent-rail-heading">
-                <p className="card-kicker">LOCAL RUNTIME</p>
+                <p className="card-kicker">本机运行环境</p>
                 <h2 id="console-agent-heading">Copilot</h2>
               </div>
               <div className="agent-rail-header-actions">
@@ -1432,42 +1433,42 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                   <Badge value={statusLabel(status, statusLoading)} tone={statusTone === "attention" ? "warn" : "good"} />
                 </span>
                 <IconButton
-                  aria-label="Copilot Preferences"
+                  aria-label="Copilot 偏好设置"
                   aria-expanded={preferencesOpen}
                   className={`agent-rail-icon-button${preferencesOpen ? " active" : ""}`}
                   disabled={preferencesLoading}
                   onClick={() => { setPreferencesOpen((current) => !current); setHistoryOpen(false); }}
-                  title="Presentation Preferences"
+                  title="展示偏好"
                   type="button"
                 >
                   <Settings2 aria-hidden="true" size={14} />
                 </IconButton>
                 <IconButton
-                  aria-label={focusMode ? "Exit Copilot Focus View" : "Expand Copilot Focus View"}
+                  aria-label={focusMode ? "退出 Copilot 专注视图" : "展开 Copilot 专注视图"}
                   aria-pressed={focusMode}
                   className="agent-rail-icon-button"
                   disabled={overlayViewport}
                   onClick={() => setFocusMode((current) => !current)}
-                  title={focusMode ? "Exit focus view" : "Focus view · 46% width"}
+                  title={focusMode ? "退出专注视图" : "专注视图 · 宽度 46%"}
                   type="button"
                 >
                   {focusMode ? <Minimize2 aria-hidden="true" size={14} /> : <Maximize2 aria-hidden="true" size={14} />}
                 </IconButton>
                 <IconButton
-                  aria-label="Refresh Copilot Status"
+                  aria-label="刷新 Copilot 状态"
                   className="agent-rail-icon-button"
                   disabled={statusLoading}
                   onClick={() => void loadStatus()}
-                  title="Refresh Status"
+                  title="刷新状态"
                   type="button"
                 >
                   <RefreshCw aria-hidden="true" size={14} />
                 </IconButton>
                 <IconButton
-                  aria-label="Collapse Copilot Panel"
+                  aria-label="收起 Copilot 面板"
                   className="agent-rail-icon-button"
                   onClick={() => onCollapsedChange(true)}
-                  title="Collapse Copilot Panel"
+                  title="收起 Copilot 面板"
                   type="button"
                 >
                   <PanelRightClose aria-hidden="true" size={16} />
@@ -1483,7 +1484,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                 type="button"
               >
                 <MessageSquarePlus aria-hidden="true" size={14} />
-                New Session
+                新建会话
               </Button>
               <Button
                 aria-expanded={historyOpen}
@@ -1492,18 +1493,18 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                 type="button"
               >
                 <History aria-hidden="true" size={14} />
-                History
+                历史
                 {historyOpen ? <ChevronUp aria-hidden="true" size={12} /> : <ChevronDown aria-hidden="true" size={12} />}
               </Button>
               <Button
                 className="agent-rail-toolbar-button"
                 disabled={!selectedConversation || actionBusy !== null}
                 onClick={() => setArchiveConfirmation(true)}
-                title="Archive This Session"
+                title="归档此会话"
                 type="button"
               >
                 <Archive aria-hidden="true" size={13} />
-                Archive
+                归档
               </Button>
             </div>
 
@@ -1520,49 +1521,49 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
               {!!runtimeComponents.length && !historyOpen && !preferencesOpen && (
                 <Disclosure
                   className="agent-component-status"
-                  title={`Runtime Components · ${runtimeComponents.filter(([, value]) => value.running).length}/${runtimeComponents.length} supervised`}
+                  title={`运行时组件 · ${runtimeComponents.filter(([, value]) => value.running).length}/${runtimeComponents.length} 人工监督`}
                   variant="compact"
                 >
                   {runtimeComponents.map(([key, value]) => (
                     <span className={value.running ? "running" : "stopped"} key={key}>
                       <strong>{key.replaceAll("_", " ")}</strong>
                       <small>{value.running
-                        ? `RUNNING · PID ${value.pid ?? "—"}${value.start_time ? ` · ${displayDate(value.start_time)}` : ""}`
+                        ? `运行中 · 进程 ID ${value.pid ?? "—"}${value.start_time ? ` · ${displayDate(value.start_time)}` : ""}`
                         : value.installed
                           ? `STOPPED · ${value.last_error ?? `EXIT ${value.last_exit ?? "—"}`}`
-                          : "NOT INSTALLED"}</small>
+                          : "未安装"}</small>
                     </span>
                   ))}
                 </Disclosure>
               )}
               {preferencesOpen && preferenceDraft ? (
-                <section className="agent-preferences" aria-label="Copilot Presentation Preferences">
+                <section className="agent-preferences" aria-label="Copilot 展示偏好">
                   <header>
-                    <div><p className="card-kicker">PRESENTATION ONLY</p><h3>Copilot Preferences</h3></div>
+                    <div><p className="card-kicker">仅影响展示</p><h3>Copilot 偏好设置</h3></div>
                     <small>v{preferenceDraft.version}</small>
                   </header>
-                  <p>Controls wording and presentation across Console. It cannot store prices, positions, orders, or research state.</p>
+                  <p>统一控制台中的措辞与展示方式。它无法存储价格、持仓、订单或研究状态。</p>
                   <div className="agent-preferences-grid">
-                    <label><span><b className="required-mark" aria-hidden="true">*</b>Language</span><Select required value={preferenceDraft.language} onChange={(event) => updatePreferenceDraft("language", event.target.value as AgentPreferences["language"])}><option value="zh-CN">Simplified Chinese</option><option value="en">English</option></Select></label>
-                    <label><span><b className="required-mark" aria-hidden="true">*</b>Answer Density</span><Select required value={preferenceDraft.response_density} onChange={(event) => updatePreferenceDraft("response_density", event.target.value as AgentPreferences["response_density"])}><option value="compact">Compact</option><option value="standard">Standard</option><option value="detailed">Detailed</option></Select></label>
-                    <label><span><b className="required-mark" aria-hidden="true">*</b>Risk Wording</span><Select required value={preferenceDraft.risk_style} onChange={(event) => updatePreferenceDraft("risk_style", event.target.value as AgentPreferences["risk_style"])}><option value="balanced">Balanced</option><option value="cautious">Cautious</option><option value="direct">Direct</option></Select></label>
-                    <label className="wide"><span>Preferred Source Codes</span><Input onChange={(event) => updatePreferenceDraft("preferred_source_codes", event.target.value.split(",").map((item) => item.trim()).filter(Boolean).slice(0, 32))} placeholder="SEC, FRED, YAHOO" value={preferenceDraft.preferred_source_codes.join(", ")} /></label>
-                    <label className="toggle"><Input checked={preferenceDraft.default_chart} onChange={(event) => updatePreferenceDraft("default_chart", event.target.checked)} type="checkbox" /><span>Prefer a Chart When Useful</span></label>
-                    <div className="agent-preference-default"><span>Web Search Background</span><strong>ON BY DEFAULT</strong></div>
+                    <label><span><b className="required-mark" aria-hidden="true">*</b>语言</span><Select required value={preferenceDraft.language} onChange={(event) => updatePreferenceDraft("language", event.target.value as AgentPreferences["language"])}><option value="zh-CN">简体中文</option><option value="en">英文</option></Select></label>
+                    <label><span><b className="required-mark" aria-hidden="true">*</b>回答密度</span><Select required value={preferenceDraft.response_density} onChange={(event) => updatePreferenceDraft("response_density", event.target.value as AgentPreferences["response_density"])}><option value="compact">紧凑模式</option><option value="standard">标准</option><option value="detailed">详细</option></Select></label>
+                    <label><span><b className="required-mark" aria-hidden="true">*</b>风险用语</span><Select required value={preferenceDraft.risk_style} onChange={(event) => updatePreferenceDraft("risk_style", event.target.value as AgentPreferences["risk_style"])}><option value="balanced">平衡</option><option value="cautious">谨慎</option><option value="direct">直接</option></Select></label>
+                    <label className="wide"><span>首选源代码</span><Input onChange={(event) => updatePreferenceDraft("preferred_source_codes", event.target.value.split(",").map((item) => item.trim()).filter(Boolean).slice(0, 32))} placeholder="SEC, FRED, YAHOO" value={preferenceDraft.preferred_source_codes.join(", ")} /></label>
+                    <label className="toggle"><Input checked={preferenceDraft.default_chart} onChange={(event) => updatePreferenceDraft("default_chart", event.target.checked)} type="checkbox" /><span>在有用时优先使用图表</span></label>
+                    <div className="agent-preference-default"><span>网页搜索背景</span><strong>默认启用</strong></div>
                   </div>
                   <FormActions className="agent-preferences-actions">
-                    <Button size="sm" disabled={actionBusy !== null} onClick={() => void resetPreferences()} type="button"><RotateCcw aria-hidden="true" size={12} /> Reset</Button>
-                    <Button className="primary" size="sm" disabled={actionBusy !== null} onClick={() => void savePreferences()} type="button"><Check aria-hidden="true" size={12} /> Save</Button>
+                    <Button size="sm" disabled={actionBusy !== null} onClick={() => void resetPreferences()} type="button"><RotateCcw aria-hidden="true" size={12} /> 重置</Button>
+                    <Button className="primary" size="sm" disabled={actionBusy !== null} onClick={() => void savePreferences()} type="button"><Check aria-hidden="true" size={12} /> 保存</Button>
                   </FormActions>
                 </section>
               ) : historyOpen ? (
-                <div className="agent-rail-history" aria-label="Copilot Session History">
+                <div className="agent-rail-history" aria-label="Copilot 历史会话">
                   {conversationsLoading ? (
-                    <div className="agent-rail-empty">Loading sessions…</div>
+                    <div className="agent-rail-empty">加载会话中…</div>
                   ) : conversationsError ? (
                     <div className="agent-rail-empty error">{conversationsError}</div>
                   ) : conversations.length === 0 ? (
-                    <div className="agent-rail-empty">No sessions yet. Start typing below.</div>
+                    <div className="agent-rail-empty">尚无会话。请在下方开始输入。</div>
                   ) : conversations.map((conversation) => (
                     <SelectableRow
                       selected={conversation.conversation_id === selectedId}
@@ -1573,28 +1574,28 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                       type="button"
                     >
                       <span>{initialTitle(conversation)}</span>
-                      <small>{conversation.status} · {displayDate(conversation.updated_at)}</small>
+                      <small>{displayCode(conversation.status)} · {displayDate(conversation.updated_at)}</small>
                     </SelectableRow>
                   ))}
                 </div>
               ) : (
                 <>
                   {selectedMetrics && (
-                    <div className="agent-metrics" aria-label="Conversation Usage">
-                      <span><strong>{selectedMetrics.model_calls}</strong> Model Calls</span>
-                      <span><strong>{selectedMetrics.total_tokens.toLocaleString("en-US")}</strong> tokens · reported usage</span>
-                      <span><strong>{selectedMetrics.web_search_calls + selectedMetrics.web_extractor_calls}</strong> Web Calls</span>
-                      <span><strong>{(selectedMetrics.latency_ms / 1000).toFixed(1)}s</strong> Model Time</span>
-                      {selectedMetrics.truncated && <small>Bounded sample</small>}
+                    <div className="agent-metrics" aria-label="会话用量">
+                      <span><strong>{selectedMetrics.model_calls}</strong> 模型调用</span>
+                      <span><strong>{selectedMetrics.total_tokens.toLocaleString("en-US")}</strong> 令牌 · 报告使用量</span>
+                      <span><strong>{selectedMetrics.web_search_calls + selectedMetrics.web_extractor_calls}</strong> 网络调用</span>
+                      <span><strong>{(selectedMetrics.latency_ms / 1000).toFixed(1)}s</strong> 模型时间</span>
+                      {selectedMetrics.truncated && <small>有界样本</small>}
                     </div>
                   )}
                   {selectedMetrics && <CopilotResearchProfiles profiles={selectedMetrics.research_profiles} />}
                   {!selectedConversation ? (
-                    <div className="agent-rail-empty">Ask a durable research or portfolio question. A session starts on first send.</div>
+                    <div className="agent-rail-empty">提出一个已保存的研究或投资组合问题。首次发送即启动会话。</div>
                   ) : messagesLoading && selectedMessages.length === 0 ? (
-                    <div className="agent-rail-empty">Loading messages…</div>
+                    <div className="agent-rail-empty">加载消息中…</div>
                   ) : selectedMessages.length === 0 && !selectedStream ? (
-                    <div className="agent-rail-empty">This session is ready. Ask about research, monitors, or current facts.</div>
+                    <div className="agent-rail-empty">本会话已准备就绪。可咨询关于研究、监控或当前事实的信息。</div>
                   ) : (
                     <>
                       {selectedMessages.map((message) => (
@@ -1613,14 +1614,14 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                       {selectedStream?.research && selectedStream.phase !== "complete" && <CopilotResearchProgress research={selectedStream.research} />}
                       {selectedStream?.draft && (
                         <article className="agent-rail-message assistant live">
-                          <header><span>Copilot · {selectedStream.phase === "tool" ? "tool status" : "streaming"}</span><span className="agent-rail-live">LIVE</span></header>
+                          <header><span>Copilot · {selectedStream.phase === "tool" ? "tool status" : "streaming"}</span><span className="agent-rail-live">实时</span></header>
                           <AgentMessageContent content={selectedStream.draft} />
                           <AgentArtifactGallery urls={selectedStream.artifactUrls} />
                         </article>
                       )}
                       {!!selectedStream?.sourceUrls.length && (
-                        <div className="agent-rail-source-block" aria-label="Current Web Sources">
-                          <span>Current Sources</span>
+                        <div className="agent-rail-source-block" aria-label="本次网络来源">
+                          <span>当前数据来源</span>
                           {selectedStream.sourceUrls.map((url, index) => (
                             <TextLink href={url} key={url} rel="noopener noreferrer" target="_blank">
                               <ExternalLink aria-hidden="true" size={10} /> {index + 1}. {new URL(url).hostname}
@@ -1632,32 +1633,32 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                   )}
 
                   {selectedStreaming && (
-                    <div className="agent-rail-tool-state"><Wrench aria-hidden="true" size={13} /> {selectedStream?.phase === "tool" ? "Tool call in progress…" : "Waiting for Copilot…"}</div>
+                    <div className="agent-rail-tool-state"><Wrench aria-hidden="true" size={13} /> {selectedStream?.phase === "tool" ? "工具调用中…" : "等待 Copilot…"}</div>
                   )}
                   {!selectedStreaming && durableTurnActive && (
                     <div className="agent-rail-tool-state">
                       <Wrench aria-hidden="true" size={13} />
-                      <span>{latestTurn?.status === "WAITING_TOOL" ? "Tool work continues on the server…" : "This turn continues on the server…"}</span>
-                      <Button disabled={actionBusy !== null} onClick={() => void reconnectCurrentTurn()} size="sm" type="button">Reconnect</Button>
+                      <span>{latestTurn?.status === "WAITING_TOOL" ? "工具在服务器端继续运行中…" : "此轮操作在服务器端继续进行…"}</span>
+                      <Button disabled={actionBusy !== null} onClick={() => void reconnectCurrentTurn()} size="sm" type="button">重新连接</Button>
                     </div>
                   )}
                   {!durableTurnActive && !failureNotice && latestTurn?.status === "FAILED" && latestTurn.error_code && (
                     <div className="agent-rail-error agent-turn-failed" role="status">
-                      <span>Last Turn Failed · {latestTurn.error_code}</span>
+                      <span>上一轮操作失败 · {latestTurn.error_code}</span>
                       <Button disabled={Boolean(disabledReason || selectedStreaming || actionBusy)} onClick={() => void retryFailedTurn()} size="sm" type="button">
-                        <RefreshCw aria-hidden="true" size={11} /> Retry Turn
+                        <RefreshCw aria-hidden="true" size={11} /> 重试本轮
                       </Button>
                     </div>
                   )}
                   {!!unlinkedReceipts.length && (
                     <div className="agent-rail-receipts">
-                      <p className="card-kicker">UNLINKED TOOL RECEIPTS · {unlinkedReceipts.length}</p>
+                      <p className="card-kicker">未关联工具回执 · {unlinkedReceipts.length}</p>
                       {unlinkedReceipts.map((receipt) => <AgentReceiptCard key={receipt.receipt_id} receipt={receipt} />)}
                     </div>
                   )}
                   {actionablePending ? (
-                    <div className="agent-rail-pending" role="group" aria-label="Pending Action Confirmation">
-                      <strong>Confirm Exact Action</strong>
+                    <div className="agent-rail-pending" role="group" aria-label="确认待执行操作">
+                      <strong>确认本次操作</strong>
                       <p>{actionablePending.presented_summary}</p>
                       <small>{actionablePending.capability}.{actionablePending.operation}</small>
                       {!!actionablePending.confirmation_details.length && (
@@ -1667,18 +1668,18 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                           ))}
                         </dl>
                       )}
-                      <small>Expires {displayDate(actionablePending.expires_at)}</small>
+                      <small>到期时间 {displayDate(actionablePending.expires_at)}</small>
                       {actionableToken ? (
                         <div className="agent-rail-pending-actions">
-                          <Button disabled={actionBusy !== null} onClick={() => void decidePendingAction("confirm")} size="sm" type="button"><Check aria-hidden="true" size={13} /> Confirm</Button>
-                          <Button className="reject" disabled={actionBusy !== null} onClick={() => void decidePendingAction("reject")} size="sm" type="button"><X aria-hidden="true" size={13} /> Reject</Button>
+                          <Button disabled={actionBusy !== null} onClick={() => void decidePendingAction("confirm")} size="sm" type="button"><Check aria-hidden="true" size={13} /> 确认</Button>
+                          <Button className="reject" disabled={actionBusy !== null} onClick={() => void decidePendingAction("reject")} size="sm" type="button"><X aria-hidden="true" size={13} /> 拒绝</Button>
                         </div>
                       ) : (
-                        <Button className="agent-rail-resume-action" disabled={actionBusy !== null} onClick={() => void resumePendingAction()} size="sm" type="button">Resume Confirmation</Button>
+                        <Button className="agent-rail-resume-action" disabled={actionBusy !== null} onClick={() => void resumePendingAction()} size="sm" type="button">恢复确认</Button>
                       )}
                     </div>
                   ) : selectedStream?.pendingSummary ? (
-                    <div className="agent-rail-pending status"><strong>Action Status</strong><span>{selectedStream.pendingSummary}</span></div>
+                    <div className="agent-rail-pending status"><strong>操作状态</strong><span>{selectedStream.pendingSummary}</span></div>
                   ) : null}
                   {messagesError && <div className="agent-rail-error" role="alert">{messagesError}</div>}
                   {actionError && <div className="agent-rail-error" role="alert">{actionError}</div>}
@@ -1694,7 +1695,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       </aside>
       {collapsed && (
         <Button
-          aria-label="Open Copilot Panel"
+          aria-label="打开 Copilot 面板"
           className="agent-rail-mobile-tab"
           onClick={() => onCollapsedChange(false)}
           type="button"
@@ -1705,9 +1706,9 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       )}
       <ConfirmationDialog
         open={archiveConfirmation}
-        title="Archive Copilot Conversation"
-        description={`Archive “${selectedConversation ? initialTitle(selectedConversation) : "this conversation"}”? Messages and receipts remain durable and read-only.`}
-        confirmLabel="Archive Conversation"
+        title="归档 Copilot 对话"
+        description={`确认归档“${selectedConversation ? initialTitle(selectedConversation) : "当前对话"}”？消息和回执将继续保留，仅供查阅。`}
+        confirmLabel="归档对话"
         tone="warning"
         busy={actionBusy === "archive"}
         onCancel={() => setArchiveConfirmation(false)}

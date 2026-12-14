@@ -49,19 +49,19 @@ async function fixture(page: Page, options: { disabled?: boolean; zero?: boolean
 }
 async function prepare(page: Page, count = 1) {
   const panel = page.locator("#research-section-evidence-impact");
-  await panel.getByRole("button", { name: "Link Evidence to Thesis" }).click();
-  await panel.getByLabel("Thesis Revision and Assumption").selectOption({ index: 1 }); await panel.getByLabel("Evidence Source").selectOption({ index: 1 }); await panel.getByLabel("判断依据").fill("Original synthetic draft");
-  await panel.getByRole("button", { name: "Inspect Source Fields" }).click(); await panel.getByRole("button", { name: "Use This Field" }).click();
-  await panel.getByText("Prepare Association Suggestions", { exact: true }).click();
+  await panel.getByRole("button", { name: "将证据关联到投资判断" }).click();
+  await panel.getByLabel("投资判断修订与假设").selectOption({ index: 1 }); await panel.getByLabel("证据来源").selectOption({ index: 1 }); await panel.getByLabel("判断依据").fill("Original synthetic draft");
+  await panel.getByRole("button", { name: "检查源字段" }).click(); await panel.getByRole("button", { name: "使用此字段" }).click();
+  await panel.getByText("准备关联建议", { exact: true }).click();
   for (let index = 1; index <= count; index++) await panel.getByRole("checkbox", { name: new RegExp(`Synthetic premise ${index}$`) }).check();
-  await panel.getByRole("button", { name: "Read and Prepare Material", exact: true }).click(); await expect(panel.getByLabel("Exact Association Material")).toHaveValue(PROMPT);
+  await panel.getByRole("button", { name: "阅读并准备材料", exact: true }).click(); await expect(panel.getByLabel("精确关联材料")).toHaveValue(PROMPT);
   return panel;
 }
 async function send(page: Page) {
-  await page.getByRole("button", { name: "Prepare Copilot Draft", exact: true }).click();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue(PROMPT); await expect(page.getByRole("button", { name: "Send Message", exact: true })).toBeDisabled();
-  await page.getByRole("checkbox", { name: /Allow this exact private material/ }).check(); await page.getByRole("button", { name: "Send Message", exact: true }).click();
-  await page.getByRole("button", { name: "Review Link Suggestions" }).click(); await page.getByRole("button", { name: "Read Saved Suggestions" }).click();
+  await page.getByRole("button", { name: "准备 Copilot 草稿", exact: true }).click();
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(PROMPT); await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled();
+  await page.getByRole("checkbox", { name: /允许将本次选定的私密材料/ }).check(); await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await page.getByRole("button", { name: "查看链接建议" }).click(); await page.getByRole("button", { name: "阅读已保存建议" }).click();
 }
 
 test("exact private material needs separate consent; three suggestions import one server-bound draft then only Propose", async ({ page }) => {
@@ -70,10 +70,10 @@ test("exact private material needs separate consent; three suggestions import on
   expect(api.sends()).toHaveLength(1); const body = api.sends()[0].body;
   expect(body).toMatchObject({ content: PROMPT, association_context_token: "synthetic-association-token", private_content_authorized: true, contributor_training_opt_in: false, model_id: "fixture", model: "synthetic", research_mode: "research" });
   expect(body).not.toHaveProperty("ephemeral_context"); expect(body).not.toHaveProperty("external_message_ref"); expect(body).not.toHaveProperty("attachments");
-  await expect(page.getByRole("article", { name: /Association Suggestion/ })).toHaveCount(3);
-  await expect(page.getByRole("button", { name: "Edit This Prompt and Resend" })).toHaveCount(0); await expect(page.getByRole("button", { name: "Retry the Prompt for This Response" })).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /关联建议/ })).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "编辑此提示并重新发送" })).toHaveCount(0); await expect(page.getByRole("button", { name: "重试这条消息" })).toHaveCount(0);
   let dialogs = 0; page.on("dialog", async dialog => { dialogs++; await dialog.dismiss(); });
-  await page.getByRole("article", { name: "Association Suggestion 2", exact: true }).getByRole("button", { name: "Use Suggestion in Link Draft" }).click();
+  await page.getByRole("article", { name: "关联建议 2", exact: true }).getByRole("button", { name: "将建议填入关联草稿" }).click();
   await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 2"); expect(dialogs).toBe(0); expect(api.candidates()).toEqual([]);
   await panel.getByLabel("判断依据").fill("Owner reviewed the synthetic suggestion"); await panel.getByRole("button", { name: "提交提议" }).click();
   await expect.poll(() => api.candidates().length).toBe(1); const candidate = api.candidates()[0].body;
@@ -83,41 +83,41 @@ test("exact private material needs separate consent; three suggestions import on
 
 test("edited drafts require explicit replacement; a newer server version blocks Propose without losing text", async ({ page }) => {
   const api = await fixture(page), panel = await prepare(page); await send(page); await panel.getByLabel("判断依据").fill("Owner changed the draft while waiting");
-  const dismissHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.dismiss(); resolve(); })); await page.getByRole("button", { name: "Use Suggestion in Link Draft" }).click(); await dismissHandled; await expect(panel.getByLabel("判断依据")).toHaveValue("Owner changed the draft while waiting");
-  const acceptHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.accept(); resolve(); })); await page.getByRole("button", { name: "Use Suggestion in Link Draft" }).click(); await acceptHandled; await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 1");
-  api.advanceVersion(); await panel.getByRole("button", { name: "提交提议" }).click(); await expect(panel.getByRole("alert")).toContainText("active link changed"); await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 1"); expect(api.candidates()).toEqual([]);
+  const dismissHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.dismiss(); resolve(); })); await page.getByRole("button", { name: "将建议填入关联草稿" }).click(); await dismissHandled; await expect(panel.getByLabel("判断依据")).toHaveValue("Owner changed the draft while waiting");
+  const acceptHandled = new Promise<void>(resolve => page.once("dialog", async dialog => { await dialog.accept(); resolve(); })); await page.getByRole("button", { name: "将建议填入关联草稿" }).click(); await acceptHandled; await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 1");
+  api.advanceVersion(); await panel.getByRole("button", { name: "提交提议" }).click(); await expect(panel.getByRole("alert")).toContainText("现有关联已变更"); await expect(panel.getByLabel("判断依据")).toHaveValue("Synthetic suggested rationale 1"); expect(api.candidates()).toEqual([]);
 });
 
 test("Contributor consent is separate and model changes clear both consents; clearing preparation sends nothing", async ({ page }) => {
-  const api = await fixture(page); await prepare(page); await page.getByRole("button", { name: "Prepare Copilot Draft" }).click();
-  const model = page.getByRole("combobox", { name: "Copilot Model", exact: true }); await expect(model).toHaveValue("synthetic");
-  await page.getByRole("checkbox", { name: /Allow this exact private material/ }).check(); await model.selectOption("synthetic-contributor"); await expect(page.getByRole("checkbox", { name: /Allow this exact private material/ })).not.toBeChecked();
-  await page.getByRole("checkbox", { name: /Allow this exact private material/ }).check(); await expect(page.getByRole("button", { name: "Send Message", exact: true })).toBeDisabled(); await page.getByRole("checkbox", { name: /I opt in to Contributor training/ }).check(); await expect(page.getByRole("button", { name: "Send Message", exact: true })).toBeEnabled();
-  await model.selectOption("synthetic"); await expect(page.getByRole("checkbox", { name: /Allow this exact private material/ })).not.toBeChecked();
-  await page.getByRole("button", { name: "Clear Prepared Association" }).click(); await expect(page.getByLabel("Message Copilot")).toHaveValue(""); expect(api.sends()).toEqual([]); expect(api.candidates()).toEqual([]);
+  const api = await fixture(page); await prepare(page); await page.getByRole("button", { name: "准备 Copilot 草稿" }).click();
+  const model = page.getByRole("combobox", { name: "Copilot 模型", exact: true }); await expect(model).toHaveValue("synthetic");
+  await page.getByRole("checkbox", { name: /允许将本次选定的私密材料/ }).check(); await model.selectOption("synthetic-contributor"); await expect(page.getByRole("checkbox", { name: /允许将本次选定的私密材料/ })).not.toBeChecked();
+  await page.getByRole("checkbox", { name: /允许将本次选定的私密材料/ }).check(); await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled(); await page.getByRole("checkbox", { name: /我同意将本次材料用于贡献者训练/ }).check(); await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled();
+  await model.selectOption("synthetic"); await expect(page.getByRole("checkbox", { name: /允许将本次选定的私密材料/ })).not.toBeChecked();
+  await page.getByRole("button", { name: "清除待发送的关联" }).click(); await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(""); expect(api.sends()).toEqual([]); expect(api.candidates()).toEqual([]);
 });
 
 test("occupied and unavailable Copilot retain material; expired preparation clears without sending", async ({ page }) => {
-  const api = await fixture(page); const panel = await prepare(page); await page.getByRole("button", { name: "Prepare Copilot Draft" }).click(); await expect(page.getByLabel("Message Copilot")).toHaveValue(PROMPT);
-  await page.getByRole("button", { name: "Prepare Copilot Draft" }).click(); await expect(panel.getByText(/Copilot already contains a draft/)).toBeVisible(); expect(api.sends()).toEqual([]);
-  const second = await page.context().newPage(); const disabledApi = await fixture(second, { disabled: true }); const disabledPanel = await prepare(second); await second.getByRole("button", { name: "Prepare Copilot Draft" }).click(); await expect(disabledPanel.getByText(/Copilot is unavailable/)).toBeVisible(); expect(disabledApi.sends()).toEqual([]); await second.close();
-  const expired = await page.context().newPage(); const expiredApi = await fixture(expired, { shortExpiry: true }); const expiryPanel = await prepare(expired); await expect(expiryPanel.getByText(/Prepared material expired/)).toBeVisible(); await expect(expiryPanel.getByLabel("Exact Association Material")).toHaveCount(0); expect(expiredApi.sends()).toEqual([]); await expired.close();
+  const api = await fixture(page); const panel = await prepare(page); await page.getByRole("button", { name: "准备 Copilot 草稿" }).click(); await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(PROMPT);
+  await page.getByRole("button", { name: "准备 Copilot 草稿" }).click(); await expect(panel.getByText(/Copilot 中已包含草稿或正在进行的操作。其内容及本链接草稿已保留。请完成或清除它，然后重新尝试/)).toBeVisible(); expect(api.sends()).toEqual([]);
+  const second = await page.context().newPage(); const disabledApi = await fixture(second, { disabled: true }); const disabledPanel = await prepare(second); await second.getByRole("button", { name: "准备 Copilot 草稿" }).click(); await expect(disabledPanel.getByText(/Copilot 不可用/)).toBeVisible(); expect(disabledApi.sends()).toEqual([]); await second.close();
+  const expired = await page.context().newPage(); const expiredApi = await fixture(expired, { shortExpiry: true }); const expiryPanel = await prepare(expired); await expect(expiryPanel.getByText(/材料已过期/)).toBeVisible(); await expect(expiryPanel.getByLabel("精确关联材料")).toHaveCount(0); expect(expiredApi.sends()).toEqual([]); await expired.close();
 });
 
 test("durable reload requires only an explicit read; zero, failure and unavailable results remain distinct", async ({ page }) => {
   const api = await fixture(page, { saved: true, zero: true, failRead: true });
-  expect(api.reads.filter(path => path.endsWith("/association-suggestions"))).toHaveLength(0); await page.getByRole("button", { name: "Read Saved Suggestions" }).click(); await expect(page.locator("#association-suggestion-results").getByRole("alert")).toContainText("Synthetic result unavailable"); await expect(page.getByText(/No association was suggested/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Read Saved Suggestions" }).click(); await expect(page.getByText(/No association was suggested/)).toBeVisible(); await page.reload(); await expect(page.getByRole("button", { name: "Read Saved Suggestions" })).toBeVisible(); await expect(page.getByText(/No association was suggested/)).toHaveCount(0); expect(api.sends()).toEqual([]); expect(api.candidates()).toEqual([]);
-  const stale = await page.context().newPage(); const staleApi = await fixture(stale, { saved: true, unavailable: true }); await stale.getByRole("button", { name: "Read Saved Suggestions" }).click(); await expect(stale.getByRole("button", { name: "Use Suggestion in Link Draft" })).toBeDisabled(); expect(staleApi.sends()).toEqual([]); await stale.close();
+  expect(api.reads.filter(path => path.endsWith("/association-suggestions"))).toHaveLength(0); await page.getByRole("button", { name: "阅读已保存建议" }).click(); await expect(page.locator("#association-suggestion-results").getByRole("alert")).toContainText("Synthetic result unavailable"); await expect(page.getByText(/未建议任何关联关系。这是最终结果，未进行草稿修改/)).toHaveCount(0);
+  await page.getByRole("button", { name: "阅读已保存建议" }).click(); await expect(page.getByText(/未建议任何关联关系。这是最终结果，未进行草稿修改/)).toBeVisible(); await page.reload(); await expect(page.getByRole("button", { name: "阅读已保存建议" })).toBeVisible(); await expect(page.getByText(/未建议任何关联关系。这是最终结果，未进行草稿修改/)).toHaveCount(0); expect(api.sends()).toEqual([]); expect(api.candidates()).toEqual([]);
+  const stale = await page.context().newPage(); const staleApi = await fixture(stale, { saved: true, unavailable: true }); await stale.getByRole("button", { name: "阅读已保存建议" }).click(); await expect(stale.getByRole("button", { name: "将建议填入关联草稿" })).toBeDisabled(); expect(staleApi.sends()).toEqual([]); await stale.close();
 });
 
 
 test("ordinary messages keep their edit and resend actions", async ({ page }) => {
   const api = await fixture(page, { ordinary: true });
-  await page.getByRole("button", { name: "Open Copilot Panel", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Edit This Prompt and Resend" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Retry the Prompt for This Response" })).toBeEnabled();
-  await page.getByRole("button", { name: "Edit This Prompt and Resend" }).click();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("Ordinary synthetic question");
+  await page.getByRole("button", { name: "打开 Copilot 面板", exact: true }).click();
+  await expect(page.getByRole("button", { name: "编辑此提示并重新发送" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "重试这条消息" })).toBeEnabled();
+  await page.getByRole("button", { name: "编辑此提示并重新发送" }).click();
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("Ordinary synthetic question");
   expect(api.sends()).toEqual([]);
 });

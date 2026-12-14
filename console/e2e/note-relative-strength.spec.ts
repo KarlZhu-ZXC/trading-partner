@@ -107,7 +107,7 @@ test("comparison is explicit, shares one complete window and carries source basi
   await expect(closes.getByRole("row").last()).toContainText("2026-10-09T20:00:00.000Z");
   await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("我的结论");
+  const conclusion = page.getByRole("region", { name: "个人结论" }).getByLabel("我的结论");
   await expect(conclusion).toHaveValue(new RegExp(revision));
   expect(await conclusion.inputValue()).toContain("synthetic-relative-v1");
   expect(await conclusion.inputValue()).toContain("笔记版本收录时点");
@@ -144,7 +144,7 @@ test("changing the window rejects a late result and missing sessions remain unav
   await expect(summary).not.toContainText("10.000000 个百分点");
   await page.getByText("我的结论", { exact: true }).first().click();
   await page.getByRole("button", { name: "附到我的结论", exact: true }).click();
-  const conclusion = page.getByRole("region", { name: "Personal Conclusion" }).getByLabel("我的结论");
+  const conclusion = page.getByRole("region", { name: "个人结论" }).getByLabel("我的结论");
   await expect(conclusion).toHaveValue(/未前移窗口/);
 });
 

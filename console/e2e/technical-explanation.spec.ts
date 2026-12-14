@@ -86,10 +86,10 @@ test("first lazy prefill waits for durable context, preserves edits, and explici
   expect(state.reads.some(path => path.startsWith("/api/agent/"))).toBe(false);
   await prefill(page).click();
   await expect.poll(() => state.reads.some(path => path.endsWith("/pending-actions"))).toBe(true);
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("");
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("");
   expect(state.agentWrites()).toEqual([]);
   hydration.release();
-  const composer = page.getByLabel("Message Copilot");
+  const composer = page.getByLabel("给 Copilot 发消息");
   await expect(composer).toHaveValue(visiblePrompt);
   const edited = `Owner edited request\n${visiblePrompt}`;
   await composer.fill(edited);
@@ -103,7 +103,7 @@ test("first lazy prefill waits for durable context, preserves edits, and explici
   });
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(PRIVATE_NOTE);
   // Native activation preserves the selected source passage while submitting the form.
-  await page.getByRole("button", { name: "Send Message", exact: true }).evaluate(element => (element as HTMLButtonElement).click());
+  await page.getByRole("button", { name: "发送消息", exact: true }).evaluate(element => (element as HTMLButtonElement).click());
   await expect.poll(() => state.agentWrites().length).toBe(1);
   const body = state.agentWrites()[0].body;
   expect(body.content).toBe(edited);
@@ -120,7 +120,7 @@ test("disabled Copilot keeps the visible prompt and sends nothing", async ({ pag
   await prefill(page).click();
   await expect(page.getByText(/Copilot 尚未就绪、未启用或未配置/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "将预填给 Copilot 的技术上下文", exact: true })).toHaveValue(visiblePrompt);
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("");
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("");
   expect(state.agentWrites()).toEqual([]);
 });
 
@@ -133,12 +133,12 @@ test("replacing the technical source while lazy loading aborts the stale offer",
   await page.getByRole("button", { name: "读取技术摘要", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "将预填给 Copilot 的技术上下文", exact: true })).toHaveValue(/REPLACED_SOURCE/);
   ready.release();
-  await expect(page.getByRole("combobox", { name: "Copilot Model", exact: true })).toHaveValue("synthetic");
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("");
-  await expect(page.getByRole("button", { name: "Send Message", exact: true })).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "Copilot 模型", exact: true })).toHaveValue("synthetic");
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeDisabled();
   expect(state.agentWrites()).toEqual([]);
   await prefill(page).click();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue(/REPLACED_SOURCE/);
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(/REPLACED_SOURCE/);
   expect(state.agentWrites()).toEqual([]);
 });
 
@@ -146,15 +146,15 @@ test("an attached image prevents replacing an otherwise empty composer", async (
   const state = await mock(page);
   await openTechnical(page);
   await prefill(page).click();
-  const composer = page.getByLabel("Message Copilot");
+  const composer = page.getByLabel("给 Copilot 发消息");
   await expect(composer).toHaveValue(/SYNTHETIC_B3_PROVIDER/);
   await composer.fill("");
   await page.locator('#console-agent-panel input[type="file"]').setInputFiles({ name: "synthetic-b3.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6jYQAAAAASUVORK5CYII=", "base64") });
-  await expect(page.getByRole("button", { name: "Remove synthetic-b3.png", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除 synthetic-b3.png", exact: true })).toBeVisible();
   await prefill(page).click();
   await expect(page.getByText(/Copilot 已有草稿、附件或正在进行的操作/)).toBeVisible();
   await expect(composer).toHaveValue("");
-  await expect(page.getByRole("button", { name: "Remove synthetic-b3.png", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除 synthetic-b3.png", exact: true })).toBeVisible();
   expect(state.agentWrites()).toEqual([]);
 });
 
@@ -164,10 +164,10 @@ test("a pending action discovered during initial hydration blocks the first pref
   await openTechnical(page);
   await prefill(page).click();
   await expect.poll(() => state.reads.some(path => path.endsWith("/pending-actions"))).toBe(true);
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("");
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("");
   hydration.release();
-  await expect(page.getByRole("group", { name: "Pending Action Confirmation", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "确认待执行操作", exact: true })).toBeVisible();
   await expect(page.getByText(/Copilot 已有草稿、附件或正在进行的操作/)).toBeVisible();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("");
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("");
   expect(state.agentWrites()).toEqual([]);
 });

@@ -37,7 +37,7 @@ export function HealthSummary({ data, inventory, loading, error, requested }: {
   const scheduler = maintenance?.monitor_scheduler_loaded;
   const exit = maintenance?.monitor_scheduler_last_exit_code;
   const scanComplete = Array.isArray(quality?.issues) && Array.isArray(quality?.account_snapshots);
-  return <Card kicker="LOCAL STATUS" title="系统健康中心">
+  return <Card kicker="本机状态" title="系统健康中心">
     {missing.length > 0 && <ErrorNote role="alert">暂不可用 · {missing.map(key => missingLabels[key] ?? "本地状态").join("、")}</ErrorNote>}
     <DescriptionList columns={3} items={[
       { label: "应用与构建", value: String(identity?.application_version ?? "未知"),

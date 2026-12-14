@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChartCandlestick, Download, Eraser, History, PencilRuler, RotateCcw } from "lucide-react";
 import { ChartBarTable, ChartReadout, type DisplayBar } from "./chart-readout";
@@ -519,7 +520,7 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
       const drawings = collectUserDrawings(overlays, new Set(data.map((bar) => bar.timestamp)));
       canvasCallback.current({ drawings, cutoff: cutoff || null, error: null });
     } catch (cause) {
-      canvasCallback.current({ drawings: [], cutoff: cutoff || null, error: cause instanceof Error ? cause.message : "Drawing unavailable." });
+      canvasCallback.current({ drawings: [], cutoff: cutoff || null, error: cause instanceof Error ? cause.message : "画布不可用。" });
     }
   }
 
@@ -796,11 +797,11 @@ export function InteractiveTechnicalChart({ scene, onSelectStructure, onContextR
       {savedEvents && !archivedMarkers && !dateLabelTimes && scene.bars_interval === "1d" && scene.as_of &&
         <SavedChartEvents key={[scene.instrument_id, scene.as_of, scene.price_basis, cutoff].join("|")} scene={scene} cutoff={cutoff} ready={Boolean(ready)} locate={locateEvent} />}
       <div className={styles.inspector}>
-        <label><span>检查图表结构</span><Select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">选择图层或结构</option>{structures.map((row) => <option key={row.id} value={row.id}>{row.kind} · {row.occurred_at}</option>)}</Select></label>
+        <label><span>检查图表结构</span><Select value={selectedId ?? ""} onChange={(event) => setSelectedId(event.target.value || null)}><option value="">选择图层或结构</option>{structures.map((row) => <option key={row.id} value={row.id}>{displayCode(row.kind)} · {row.occurred_at}</option>)}</Select></label>
         {selected && <div>
-          <p>{selected.kind} · {selected.values}</p>
+          <p>{displayCode(selected.kind)} · {selected.values}</p>
           <p>{dateLabelTimes ? "发生日期标签" : "发生"} {selected.occurred_at} · {dateLabelTimes ? "确认日期标签" : "确认"} {selected.confirmed_at}</p>
-          <p>快照状态 {selected.status}</p>
+          <p>快照状态 {displayCode(selected.status)}</p>
           {onSelectStructure && <Button onClick={() => onSelectStructure(selected, cutoff || null)}>带入研究草稿</Button>}
         </div>}
         {sessionDetail}

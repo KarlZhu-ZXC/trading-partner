@@ -51,7 +51,7 @@ function AnalysisContext({ revision, observedAt, instrumentId, sources, onSummar
         arguments: { instrument_id: instrumentId, intervals: ["1d", "1w"], lookback_sessions: 1000, include_bars: false },
       }, { signal: abort.signal });
       if (request !== generation.current) return;
-      if (!matchingAnalysisResult(response.result, instrumentId)) throw new Error("Unavailable");
+      if (!matchingAnalysisResult(response.result, instrumentId)) throw new Error("不可用");
       setResult(response.result); setStatus("已读取。");
     } catch {
       if (request !== generation.current) return;

@@ -27,27 +27,27 @@ export function buildDecisionRationale(
 ): string {
   if (manualSourceReview) {
     return [
-      "Manual Source Review",
-      `Action: ${selectedAction}`,
-      `Reason: ${reason}`,
-      `Review Due: ${decisionReviewDate || "Not Set"}`,
-      ...(decisionSourceNote ? ["", `Source Note Revision: ${decisionSourceNote}`] : []),
+      "人工来源复核",
+      `操作： ${selectedAction}`,
+      `理由： ${reason}`,
+      `待复核： ${decisionReviewDate || "未设置"}`,
+      ...(decisionSourceNote ? ["", `来源笔记修订： ${decisionSourceNote}`] : []),
       "",
-      "This independent Decision does not adopt or close the Observation review.",
-      "This Decision Record does not submit, modify, or authorize an order.",
+      "此独立决策未采纳或关闭观察复核。",
+      "此决策记录不会提交、修改或授权订单。",
     ].join("\n");
   }
   return [
     "Strategy: strategy_v1",
-    `Current Scenario: ${decisionScenario}`,
-    `Action: ${selectedAction}`,
-    `Reason: ${reason}`,
-    `Review Due: ${decisionReviewDate || "Not Set"}`,
+    `当前情景： ${decisionScenario}`,
+    `操作： ${selectedAction}`,
+    `理由： ${reason}`,
+    `待复核： ${decisionReviewDate || "未设置"}`,
     "",
     ...scenarioLines,
-    ...(decisionSourceNote ? ["", `Source Note Revision: ${decisionSourceNote}`] : []),
+    ...(decisionSourceNote ? ["", `来源笔记修订： ${decisionSourceNote}`] : []),
     "",
-    "This Decision Record does not submit, modify, or authorize an order.",
+    "此决策记录不会提交、修改或授权订单。",
   ].join("\n");
 }
 

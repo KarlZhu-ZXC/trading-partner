@@ -33,10 +33,10 @@ test("late records, observation instruments, uncertain ends and missing links ne
   const mixed = comparePlanExecution(decision, original, [item, item, { ...fill("bad"), annotation: null }, fill("foreign", { account_ref: "x" }), fill("valid")], true);
   assert.equal(mixed.excluded, 4); assert.equal(mixed.complete, false); assert.equal(mixed.groups[0].fills, 1);
   assert.deepEqual(mixed.exclusions.map(({ identity, reason }) => [identity.provider_transaction_id, reason]), [
-    ["one", "Activity identity is missing or duplicated."],
-    ["one", "Activity identity is missing or duplicated."],
-    ["bad", "The saved relationship to this Decision is unavailable."],
-    ["foreign", "The exact activity source is unavailable."],
+    ["one", "流水标识缺失或重复。"],
+    ["one", "流水标识缺失或重复。"],
+    ["bad", "无法读取与此决策的关联记录。"],
+    ["foreign", "无法核实该笔流水的来源。"],
   ]);
 });
 
@@ -50,13 +50,13 @@ test("native fill price differences use the exact prior Plan reference and the f
     { amount: "-1.125", basisPoints: "-112.50" });
   assert.deepEqual(check(decision, original, fill("precise", { price: "9007199254740993.000000000000000002" })),
     { amount: "0.000000000000000001", basisPoints: "0.00" });
-  assert.match(check(decision, priced, fill("foreign", { price: "101.125", currency: "HKD" })).reason, /currencies differ/);
+  assert.match(check(decision, priced, fill("foreign", { price: "101.125", currency: "HKD" })).reason, /币种不同/);
   const changed = { ...buy, annotation: {
     ...buy.annotation, trade_plan_id: plan.plan_id, trade_plan_version: plan.version + 1,
   } };
   const mismatch = comparePlanExecution(decision, priced, [changed], true).rows[0];
   assert.equal(mismatch.direction.status, "MATCH");
   assert.equal(mismatch.window.status, "UNKNOWN");
-  assert.match(mismatch.price.reason, /exact original Plan/);
-  assert.match(check(decision, { ...priced, plan: { ...priced.plan, reference_price_at: at } }, buy).reason, /unavailable when/);
+  assert.match(mismatch.price.reason, /原始交易计划版本无法核实/);
+  assert.match(check(decision, { ...priced, plan: { ...priced.plan, reference_price_at: at } }, buy).reason, /还没有可用价格/);
 });

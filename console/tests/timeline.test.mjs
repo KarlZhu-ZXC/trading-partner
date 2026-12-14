@@ -21,7 +21,7 @@ test("missing dates and out-of-order source pages remain visible in their origin
     { occurredAt: "2026-10-22T15:00:00Z" },
   ];
   const groups = groupTimelineEntries(entries, "UTC");
-  assert.equal(groups[1].label, "Date unavailable");
+  assert.equal(groups[1].label, "日期不可用");
   assert.equal(new Set(groups.map(group => group.key)).size, groups.length);
   assert.deepEqual(groups.flatMap(group => group.entries), entries);
   assert.deepEqual(groupTimelineEntries([]), []);

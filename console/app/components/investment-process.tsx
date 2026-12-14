@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { authenticatedFetch, listOf, postApi, useApi } from "../lib/api";
 import { asObject, textDash as text } from "../lib/coerce";
@@ -27,17 +28,17 @@ import styles from "../styles/investment-process.module.css";
 type Row = Record<string, unknown>;
 type DecisionAnchor = Extract<ProcessAnchor, { kind: "decision" }>;
 const previewQuoteGaps: Record<string, string> = {
-  EXACT_ORDER_RECEIPT_UNAVAILABLE: "An exact local order receipt is unavailable.",
-  ORDER_SCOPE_MISMATCH: "The order and fill details do not agree.",
-  PREVIEW_QUOTE_BASIS_UNAVAILABLE: "The original order-side quote and its timestamp basis could not be verified.",
-  PREVIEW_QUOTE_TIME_UNVERIFIED: "A verified preview quote within 60 seconds before the fill is required.",
-  FILL_OR_QUOTE_PRICE_UNAVAILABLE: "The fill or preview price is unavailable.",
-  PREVIEW_QUOTE_READ_UNAVAILABLE: "The saved preview quote could not be read.",
+  EXACT_ORDER_RECEIPT_UNAVAILABLE: "无法获取指定的本地订单回执。",
+  ORDER_SCOPE_MISMATCH: "订单和成交详情不一致。",
+  PREVIEW_QUOTE_BASIS_UNAVAILABLE: "原始订单侧报价及其时间戳依据无法验证。",
+  PREVIEW_QUOTE_TIME_UNVERIFIED: "在成交前60秒内必须提供已验证的预览报价。",
+  FILL_OR_QUOTE_PRICE_UNAVAILABLE: "成交价或预览价不可用。",
+  PREVIEW_QUOTE_READ_UNAVAILABLE: "已保存的预览报价无法读取。",
 };
-const previewReferenceTypes: Record<string, string> = { bid: "Bid", ask: "Ask", last: "Last trade" };
+const previewReferenceTypes: Record<string, string> = { bid: "买一价", ask: "卖一价", last: "最近成交" };
 const previewReferenceTimes: Record<string, string> = {
-  provider_quote_time: "Broker quote time", provider_trade_time: "Broker trade time",
-  local_retrieval_time: "Local retrieval time",
+  provider_quote_time: "券商报价时间", provider_trade_time: "券商交易时间",
+  local_retrieval_time: "本地检索时间",
 };
 
 function DecisionLinks({ decision, onNavigate }: { decision: ProcessDecision; onNavigate: (anchor: DecisionAnchor) => void }) {
@@ -55,19 +56,19 @@ function DecisionLinks({ decision, onNavigate }: { decision: ProcessDecision; on
     && Array.isArray(data.follow_ups) && (data.offset ?? 0) === (page?.offset ?? 0)
     && (!page || cutoff !== null && cutoff === historicalTime(page.asOf));
   const links = ready ? [
-    ...(data.predecessor ? [{ label: "Earlier Decision", row: data.predecessor }] : []),
-    ...data.follow_ups.map(row => ({ label: "Follow-Up Decision", row })),
+    ...(data.predecessor ? [{ label: "先前决策", row: data.predecessor }] : []),
+    ...data.follow_ups.map(row => ({ label: "跟进决策", row })),
   ].filter(({ row }) => row?.subject_id === subject_id && row.decision_id !== decision_id
     && processAnchorKey({ ...anchor, decision_id: row.decision_id })) : [];
-  return <Disclosure title="Linked Decisions" variant="compact" onToggle={setOpen}>
-    {open && (read.loading ? <p role="status">Reading saved Decision links…</p>
-      : read.error || !ready ? <><ErrorNote>Decision links are unavailable.</ErrorNote><Button onClick={read.refresh}>Retry Decision Links</Button></>
+  return <Disclosure title="关联决策" variant="compact" onToggle={setOpen}>
+    {open && (read.loading ? <p role="status">阅读已保存的决策链接…</p>
+      : read.error || !ready ? <><ErrorNote>决策链接不可用。</ErrorNote><Button onClick={read.refresh}>重试决策链接</Button></>
       : <>
-        {data.coverage === "PARTIAL" && <p>Only part of the saved links could be verified in this read.</p>}
-        {links.length === 0 && <Empty>No earlier or follow-up Decision is available in this read.</Empty>}
+        {data.coverage === "PARTIAL" && <p>仅部分已保存的链接在此阅读中可验证。</p>}
+        {links.length === 0 && <Empty>此阅读中没有更早或后续的决策记录。</Empty>}
         {links.map(({ label, row }) => <article key={row.decision_id} className={styles.activity}>
-          <p>{label} · {formatDate(row.decided_at)} · {row.decision_type}</p>
-          <Button wrap onClick={() => onNavigate({ ...anchor, decision_id: row.decision_id })}>View {row.title}</Button>
+          <p>{label} · {formatDate(row.decided_at)} · {displayCode(row.decision_type)}</p>
+          <Button wrap onClick={() => onNavigate({ ...anchor, decision_id: row.decision_id })}>查看 {row.title}</Button>
         </article>)}
         {typeof data.as_of === "string" && cutoff !== null && (page?.offset || data.has_more) ? <Paginator
           offset={page?.offset ?? 0} step={20} hasMore={data.has_more === true}
@@ -90,21 +91,21 @@ function SavedConclusions({ revision, cutoff }: { revision: string; cutoff: Proc
     row.entry_kind === "PERSONAL_CONCLUSION" && row.note_revision_id === revision && typeof row.journal_id === "string"
     && (!cutoff || withinCutoff(row.created_at, cutoff.decided_at))
   );
-  return <Disclosure title="Saved Conclusions & Position Assumptions" variant="compact" onToggle={expanded => {
+  return <Disclosure title="已保存的结论与持仓假设" variant="compact" onToggle={expanded => {
     setOpen(expanded);
     if (!expanded) setSelected(null);
   }}>
-    {open && (read.loading ? <p role="status">Reading saved conclusion titles…</p>
-      : read.error || !ready ? <><ErrorNote>Conclusion history is unavailable.</ErrorNote><Button onClick={read.refresh}>Retry Conclusion History</Button></>
+    {open && (read.loading ? <p role="status">正在读取已保存的结论标题…</p>
+      : read.error || !ready ? <><ErrorNote>结论历史不可用。</ErrorNote><Button onClick={read.refresh}>重试结论历史</Button></>
       : <>
-        <p>Personal records for this note version. An attached position scenario records the assumptions you saved.</p>
-        {cutoff && <p>Records saved by {formatDate(cutoff.decided_at)}.</p>}
-        {note.discussion_coverage === "PARTIAL" && <p>Only part of the note’s saved history is available here.</p>}
-        {!conclusions.length && <Empty>No conclusion for this revision in the available history.</Empty>}
+        <p>此笔记版本的个人记录。附加的位置情景记录了你保存的假设。</p>
+        {cutoff && <p>由谁保存记录 {formatDate(cutoff.decided_at)}.</p>}
+        {note.discussion_coverage === "PARTIAL" && <p>此处仅能查看笔记保存历史的部分内容。</p>}
+        {!conclusions.length && <Empty>此修订版在历史记录中无结论。</Empty>}
         {conclusions.map(row => <article key={String(row.journal_id)}>
           <strong>{text(row.title)}</strong> · {formatDate(row.created_at)}
           <Button wrap aria-expanded={selected === row.journal_id} onClick={() => setSelected(selected === row.journal_id ? null : String(row.journal_id))}>
-            {selected === row.journal_id ? "Close Saved Conclusion" : "Read Saved Conclusion"}
+            {selected === row.journal_id ? "关闭已保存的结论" : "阅读已保存的结论"}
           </Button>
           {selected === row.journal_id && <SavedNoteEntry revision={revision} journal={row} label="Conclusion" conclusionScope={cutoff} />}
         </article>)}
@@ -114,9 +115,9 @@ function SavedConclusions({ revision, cutoff }: { revision: string; cutoff: Proc
 
 function OriginalNote({ revision, coverage, cutoff }: { revision: string; coverage: unknown; cutoff: ProcessDecision | null }) {
   const reader = useOriginalNote(revision, cutoff ? note => matchesConclusionScope(note, cutoff) : undefined, cutoff?.decision_id);
-  return <section aria-label={coverage === "FULL" ? "Original Private Note" : "Cached Original Note"}>
+  return <section aria-label={coverage === "FULL" ? "原始私人笔记" : "缓存原始笔记"}>
     <OriginalNotePassage reader={reader} coverage={coverage} />
-    <Button wrap onClick={reader.reload}>Reload Original Note</Button>
+    <Button wrap onClick={reader.reload}>重新加载原始笔记</Button>
   </section>;
 }
 
@@ -130,25 +131,25 @@ function OriginalDecision({ decision, activities, complete, window, reviews, rea
   const planConflict = replay?.trade_plan_id !== undefined
     && (replay.trade_plan_id !== decision.trade_plan_id || replay.trade_plan_version !== decision.trade_plan_version);
   const original = ready && !planConflict ? historicalTradePlan(replay, { subjectId: decision.subject_id, decisionId: decision.decision_id }) : null;
-  const planDetail = planConflict ? <ErrorNote>The retrieved Plan reference differs from the version saved with this Decision.</ErrorNote>
+  const planDetail = planConflict ? <ErrorNote>获取到的交易计划参考号与本决策保存版本不一致。</ErrorNote>
     : <HistoricalTradePlan replay={replay} subjectId={decision.subject_id} decisionId={decision.decision_id} />;
-  return <section aria-label="Original Decision and Plan" data-reading-section="decision" className={styles.section}>
-    <h3>Original Decision &amp; Plan</h3>
+  return <section aria-label="原始决策与计划" data-reading-section="decision" className={styles.section}>
+    <h3>原始决策与计划</h3>
     <DescriptionList columns={2} items={[
-      { label: "Decision Time", value: decision.decided_at },
-      { label: "Recorded At", value: decision.recorded_at },
-      { label: "Research Subject", value: decision.subject_id },
-      { label: "Saved Action", value: visibleRecord ? decision.decision_type : "Recorded later" },
+      { label: "决策时间", value: decision.decided_at },
+      { label: "记录时间", value: decision.recorded_at },
+      { label: "研究标的", value: decision.subject_id },
+      { label: "已保存操作", value: visibleRecord ? decision.decision_type : "稍后记录" },
       ...(visibleRecord ? [{
-        label: "Original Review Due",
-        value: historicalTime(decision.review_due_at) !== null ? formatDate(decision.review_due_at) : "Not recorded",
+        label: "原始复核截止日期",
+        value: historicalTime(decision.review_due_at) !== null ? formatDate(decision.review_due_at) : "未记录",
       }] : []),
     ]} />
-    {read.loading && <p role="status">Reading the original judgment and exact Plan version…</p>}
-    {!read.loading && !ready && <><ErrorNote>The original Decision could not be verified. Saved activities remain available.</ErrorNote><Button onClick={read.refresh}>Retry Original Decision</Button></>}
+    {read.loading && <p role="status">正在阅读原始判断和确切的计划版本…</p>}
+    {!read.loading && !ready && <><ErrorNote>原始决策无法验证，已保存的活动仍可查看。</ErrorNote><Button onClick={read.refresh}>重新读取原决策</Button></>}
     {ready && <>
       {visibleRecord ? <p className={styles.prose}>{text(replay.rationale)}</p>
-        : <p>The Decision was entered after this cutoff. Its later references identify the earlier records below.</p>}
+        : <p>该决策提交时间晚于此截止时间。其后续引用指向下文的早期记录。</p>}
       {visibleRecord && <>
         {decision.decision_type.toLowerCase() === "no_action" && <p role="note">
           本次明确选择不行动 · {decision.review_due_at ? "复查时间 " + formatDate(decision.review_due_at) : "未指定复查时间"}。对照原理由与后续证据，缺少记录时保持未判定。
@@ -156,16 +157,16 @@ function OriginalDecision({ decision, activities, complete, window, reviews, rea
         <DecisionPlaybook decision={decision} />
         <CitedReviewActions rationale={replay.rationale} cutoff={decision.recorded_at} />
       </>}
-      <Disclosure title="Original Thesis & Sources" variant="compact">
-        {listOf<Row>(replay, "revisions").map(row => <article key={text(row.revision_id)}><p className={styles.prose}>{text(row.statement)}</p><small>{text(row.revision_id)} · Confirmed {formatDate(row.confirmed_at)} by {text(row.confirmed_by)}</small>
+      <Disclosure title="原始投资判断及来源" variant="compact">
+        {listOf<Row>(replay, "revisions").map(row => <article key={text(row.revision_id)}><p className={styles.prose}>{text(row.statement)}</p><small>{text(row.revision_id)} · 已确认 {formatDate(row.confirmed_at)} 由 {text(row.confirmed_by)}</small>
           <ReplayThesisDefinitions revision={row} cutoff={replay.cutoff} /></article>)}
         {listOf<Row>(replay, "sources").map(row => <ReplaySource key={replaySourceIdentity(row.source)}
           row={row} subjectId={decision.subject_id} cutoff={replay.cutoff} />)}
-        {listOf<Row>(replay, "impacts").map(row => <p key={text(row.impact_id)}>{text(row.stance)} · {text(row.rationale)} · {text(row.assumption_id)} · {text(row.confirmed_by)} · {formatDate(row.confirmed_at)}</p>)}
+        {listOf<Row>(replay, "impacts").map(row => <p key={text(row.impact_id)}>{displayCode(text(row.stance))} · {text(row.rationale)} · {text(row.assumption_id)} · {text(row.confirmed_by)} · {formatDate(row.confirmed_at)}</p>)}
         <DescriptionList items={Object.entries(asObject(replay.coverage)).map(([label, value]) => ({ label, value: text(value) }))} />
-        <p>Missing historical sources remain unavailable. Later information does not reconstruct what was known then.</p>
+        <p>历史数据源仍不可用。后续信息无法还原当时已知的内容。</p>
       </Disclosure>
-      {!planConflict && asObject(replay.coverage).trade_plan === "COMPLETE" ? <Disclosure title="Historical Trade Plan" meta={`v${decision.trade_plan_version}`} variant="compact">{planDetail}</Disclosure> : planDetail}
+      {!planConflict && asObject(replay.coverage).trade_plan === "COMPLETE" ? <Disclosure title="历史交易计划" meta={`v${decision.trade_plan_version}`} variant="compact">{planDetail}</Disclosure> : planDetail}
       {window === "followup" && <DecisionFollowup decision={decision} revisions={listOf<Row>(replay, "revisions")} />}
     </>}
     {window === "followup" && <PlanExecutionComparison decision={decision} activities={activities} complete={complete}
@@ -234,10 +235,10 @@ function BrokerExecutionTime({ anchor, fill, marketConfigured }: {
     } catch (cause) {
       if (controller.signal.aborted) return;
       if (cause instanceof Error && cause.message === schwabAuthorizationUnavailable) {
-        setError(schwabAuthorizationUnavailable);
+        setError("无法验证 Schwab 授权。请在系统页检查 Schwab 登录状态。");
       } else {
-        setError(includeMarket ? "The SIP comparison could not be verified."
-          : "A unique Schwab execution time could not be verified for this fill.");
+        setError(includeMarket ? "无法验证 SIP 对比结果。"
+          : "无法验证此成交的唯一 Schwab 执行时间。");
       }
     }
     finally { if (!controller.signal.aborted) setBusy(false); }
@@ -245,26 +246,26 @@ function BrokerExecutionTime({ anchor, fill, marketConfigured }: {
   const quote = data?.market_quote_range;
   return <div>
     <ActionGroup>
-      <Button busy={busy} onClick={() => { void read(); }}>Read Schwab Execution Time</Button>
-      {marketConfigured && <Button disabled={busy} onClick={() => { void read(true); }}>Compare with SIP Quotes</Button>}
+      <Button busy={busy} onClick={() => { void read(); }}>读取 Schwab 执行时间</Button>
+      {marketConfigured && <Button disabled={busy} onClick={() => { void read(true); }}>与 SIP 报价对比</Button>}
     </ActionGroup>
-    {error && <ErrorNote>{error}{data && " Showing the last verified broker time."}</ErrorNote>}
+    {error && <ErrorNote>{error}{data && " 显示最后已验证的券商时间。"}</ErrorNote>}
     {data && <DescriptionList columns={2} items={[
-      { label: "Schwab Execution Leg Time", value: data.executed_at, detail: data.fractional_digits ? `${data.fractional_digits} reported fractional digits` : "Reported to the second" },
-      { label: "Match to Saved Fill", value: data.matched_by === "EXACT_TIMESTAMP" ? "Same timestamp" : "Same second", detail: `Order detail read ${formatDate(data.observed_at)}` },
+      { label: "Schwab 执行腿时间", value: data.executed_at, detail: data.fractional_digits ? `${data.fractional_digits} 报告小数位数` : "已报告至第二级" },
+      { label: "匹配至已保存成交", value: data.matched_by === "EXACT_TIMESTAMP" ? "相同时间戳" : "同一秒", detail: `读取订单详情 ${formatDate(data.observed_at)}` },
     ]} />}
-    {data?.market_quote_unavailable && <ErrorNote>The SIP quote window could not be verified.</ErrorNote>}
+    {data?.market_quote_unavailable && <ErrorNote>SIP 报价窗口无法验证。</ErrorNote>}
     {quote?.source === "alpaca_sip" && <DescriptionList columns={2} items={[
-      { label: `Alpaca SIP ${quote.side === "ask" ? "Ask" : "Bid"} Range`,
+      { label: `Alpaca SIP ${quote.side === "ask" ? "卖一价" : "买一价"} 范围`,
         value: `${quote.low}–${quote.high} USD` },
       ...(quote.adverse_price_difference_low != null && quote.adverse_price_difference_high != null
         && quote.adverse_basis_points_low != null && quote.adverse_basis_points_high != null ? [{
-          label: "Fill vs Published Quote Range",
-          value: `${quote.adverse_price_difference_low} to ${quote.adverse_price_difference_high} USD per share`,
-          detail: `${formatDecimal(quote.adverse_basis_points_low, 2)} to ${formatDecimal(quote.adverse_basis_points_high, 2)} bps · Positive is adverse · Excludes fees`,
+          label: "成交价与公开报价范围",
+          value: `${quote.adverse_price_difference_low} 至 ${quote.adverse_price_difference_high} 美元/股`,
+          detail: `${formatDecimal(quote.adverse_basis_points_low, 2)} 至 ${formatDecimal(quote.adverse_basis_points_high, 2)} 基点 · 正值表示不利 · 未计费用`,
         }] : []),
-      { label: "Comparison Window", value: `${quote.window_start} → ${quote.window_end}` },
-      { label: "Opening Quote", value: quote.opening_quote_at, detail: `${quote.updates} updates in window` },
+      { label: "对比视图", value: `${quote.window_start} → ${quote.window_end}` },
+      { label: "开盘报价", value: quote.opening_quote_at, detail: `${quote.updates} 视图中的更新` },
     ]} />}
   </div>;
 }
@@ -294,55 +295,55 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
   const observed = historicalTime(sourceNote?.observed_at), decided = historicalTime(decision?.decided_at);
   const sourceTime = historicalTime(sourceNote?.source_timestamp);
   const timingReason = !sourceNote || decided === null ? null
-    : observed === null ? "The system observation time could not be verified."
-    : observed > decided ? "The system first observed this note version after the Decision time."
-    : sourceNote.source_timestamp == null ? "Source time was not recorded. Eligibility uses the system observation time."
-    : sourceTime === null ? "The original source time could not be verified."
-    : sourceTime > decided ? "The original source time is later than the Decision time."
+    : observed === null ? "系统观察时间无法验证。"
+    : observed > decided ? "系统在决策时间之后首次观察到此笔记版本。"
+    : sourceNote.source_timestamp == null ? "未记录来源时间。资格判定使用系统观察时间。"
+    : sourceTime === null ? "原始源时间无法验证。"
+    : sourceTime > decided ? "原始数据时间晚于决策时间。"
     : null;
   const sourceOpen = Boolean(note && sourceRevision === note.note_revision_id);
   const reviews = detail.reviews.filter(row => Boolean(decisionId) && listOf<string>(row, "decision_ids").includes(decisionId));
   const incomplete = Object.values(detail.coverage).some(value => ["PARTIAL", "UNAVAILABLE"].includes(value));
   return <>
-    <p className={styles.meta}>{cutoffOnly ? `Records available by ${formatDate(decision?.decided_at)}` : <>Read {formatDate(detail.generated_at)} · {incomplete ? "Some sources are incomplete or unavailable" : "Saved relationships loaded"}</>}</p>
-    {decision && <FormField label="Replay Period"><Select value={window} onChange={event => { setSourceRevision(null); setWindow(event.target.value as ReplayWindow); }}>
-      <option value="followup">Full Process and Follow-Up</option><option value="cutoff">At Decision Time</option>
+    <p className={styles.meta}>{cutoffOnly ? `按以下方式查看记录： ${formatDate(decision?.decided_at)}` : <>阅读 {formatDate(detail.generated_at)} · {incomplete ? "部分来源不完整或不可用" : "已加载保存的关系"}</>}</p>
+    {decision && <FormField label="回放周期"><Select value={window} onChange={event => { setSourceRevision(null); setWindow(event.target.value as ReplayWindow); }}>
+      <option value="followup">完整流程及后续跟进</option><option value="cutoff">在决策时刻</option>
     </Select></FormField>}
-    <section aria-label="Original Basis" data-reading-section="basis" className={styles.section}>
-      <h3>Original Basis</h3>
+    <section aria-label="原始依据" data-reading-section="basis" className={styles.section}>
+      <h3>原始依据</h3>
       {note ? <>
         <strong>{text(note.title)}</strong>
-        <p>Version {text(note.version)} · Observed {formatDate(note.observed_at)} · Source {formatDate(note.source_timestamp)} · <Badge value={text(note.coverage)} /></p>
-        {decision && <small>Decision {decision.decided_at} · Observed {text(note.observed_at)} · Source {text(note.source_timestamp, "Unavailable")}</small>}
+        <p>版本 {text(note.version)} · 观察中 {formatDate(note.observed_at)} · 来源 {formatDate(note.source_timestamp)} · <Badge value={text(note.coverage)} /></p>
+        {decision && <small>决策 {decision.decided_at} · 观察中 {text(note.observed_at)} · 来源 {text(note.source_timestamp, "不可用")}</small>}
         <small>{text(note.note_revision_id)}</small>
         <ActionGroup className={styles.actions}>
           <Button wrap aria-expanded={sourceOpen} onClick={() => setSourceRevision(sourceOpen ? null : text(note.note_revision_id))}>
-            {sourceOpen ? "Close Original Note" : note.coverage === "FULL" ? "Read Original Private Note" : "Read Cached Original Text"}
+            {sourceOpen ? "关闭原始笔记" : note.coverage === "FULL" ? "读取原始私人笔记" : "读取缓存的原始文本"}
           </Button>
-          <QuickLink href={`/decision-workbench?note_revision_id=${encodeURIComponent(text(note.note_revision_id))}#notes`}>Open Note Review in Journal</QuickLink>
+          <QuickLink href={`/decision-workbench?note_revision_id=${encodeURIComponent(text(note.note_revision_id))}#notes`}>在日志中打开笔记复核</QuickLink>
         </ActionGroup>
         {sourceOpen && <OriginalNote key={text(note.note_revision_id)} revision={text(note.note_revision_id)} coverage={note.coverage}
           cutoff={cutoffOnly ? decision : null} />}
         {note.coverage === "FULL" && <SavedConclusions
           key={`conclusions-${text(note.note_revision_id)}-${cutoffOnly ? decision?.decision_id : "followup"}`}
           revision={text(note.note_revision_id)} cutoff={cutoffOnly ? decision ?? null : null} />}
-      </> : <Empty>{cutoffOnly ? "No linked note version could be verified by this cutoff." : detail.coverage.note === "UNAVAILABLE" ? "The exact linked note is unavailable. Other saved records remain visible." : "No exact source-note link is recorded for this activity."}</Empty>}
+      </> : <Empty>{cutoffOnly ? "无法验证此截止日期的关联笔记版本。" : detail.coverage.note === "UNAVAILABLE" ? "精确关联的笔记不可用。其他已保存记录仍可见。" : "此活动未记录确切的源笔记链接。"}</Empty>}
       {timingReason && <p>{timingReason}</p>}
     </section>
-    {(detail.decisions.length > 1 || (needsChoice && detail.decisions.length > 0)) && <FormField label="Saved Decision" required><Select required value={decisionId} onChange={event => { setChosen(event.target.value); setWindow("followup"); setSourceRevision(null); }}>
-      <option value="">Choose one recorded Decision</option>
+    {(detail.decisions.length > 1 || (needsChoice && detail.decisions.length > 0)) && <FormField label="已保存决策" required><Select required value={decisionId} onChange={event => { setChosen(event.target.value); setWindow("followup"); setSourceRevision(null); }}>
+      <option value="">选择一个已记录的决策</option>
       {detail.decisions.map(row => <option key={row.decision_id} value={row.decision_id}>{cutoffOnly ? row.decision_id : row.title} · {formatDate(row.decided_at)} · {row.subject_id}</option>)}
     </Select></FormField>}
-    {decision && <><h3>{cutoffOnly && !withinCutoff(decision.recorded_at, decision.decided_at) ? "Decision Recorded Later" : decision.title}</h3><OriginalDecision key={`${decision.subject_id}:${decision.decision_id}`} decision={decision} window={window} activities={activities} reviews={reviews} readAt={detail.generated_at}
+    {decision && <><h3>{cutoffOnly && !withinCutoff(decision.recorded_at, decision.decided_at) ? "决策记录延迟" : decision.title}</h3><OriginalDecision key={`${decision.subject_id}:${decision.decision_id}`} decision={decision} window={window} activities={activities} reviews={reviews} readAt={detail.generated_at}
       complete={["decisions", "activities", "annotations"].every(key => detail.coverage[key] === "COMPLETE")} /></>}
     {decision && !cutoffOnly && <DecisionLinks key={decisionId} decision={decision} onNavigate={onNavigate} />}
-    {detail.decisions.length === 0 && <Empty>{["PARTIAL", "UNAVAILABLE"].includes(detail.coverage.decisions) ? "Decision relationships could not be verified. Reload to check the saved relationship." : detail.anchor.kind === "note" ? "No Decision is linked to this note version. You can finish your review here." : "This activity has no recorded Decision link."}</Empty>}
-    {selectionUnavailable && <p role="status">The selected Decision is no longer available in this read.</p>}
-    {needsChoice && detail.decisions.length > 0 && <p>Choose a Decision to see its execution and period reviews.</p>}
+    {detail.decisions.length === 0 && <Empty>{["PARTIAL", "UNAVAILABLE"].includes(detail.coverage.decisions) ? "无法验证决策关系。重新加载以检查已保存的关系。" : detail.anchor.kind === "note" ? "该笔记版本未关联任何决策。您可在此完成复核。" : "该活动无记录的决策关联。"}</Empty>}
+    {selectionUnavailable && <p role="status">所选的决策在此阅读中已不可用。</p>}
+    {needsChoice && detail.decisions.length > 0 && <p>请选择一个决策以查看其执行情况及周期复核。</p>}
     {!needsChoice && !cutoffOnly && <>
-    <section aria-label="Related Execution" data-reading-section="execution" className={styles.section}>
-      <h3>Execution</h3>
-      {activities.length === 0 && <Empty>No exact linked activities are available in this read.</Empty>}
+    <section aria-label="相关执行" data-reading-section="execution" className={styles.section}>
+      <h3>执行</h3>
+      {activities.length === 0 && <Empty>此阅读中没有可用的精确关联活动。</Empty>}
       {activities.slice(offset, offset + 6).map(row => {
         const tx = row.transaction, annotation = row.annotation;
         const quote = row.execution_quote;
@@ -355,38 +356,37 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
           ? <BrokerExecutionTime anchor={row.identity} fill={tx} marketConfigured={row.market_quote_configured === true} />
           : null;
         return <article className={styles.activity} key={processAnchorKey(row.identity)}>
-          {detail.anchor.kind === "activity" && processAnchorKey(row.identity) === anchorKey && <strong>Selected Fill</strong>}
+          {detail.anchor.kind === "activity" && processAnchorKey(row.identity) === anchorKey && <strong>已选成交</strong>}
           <DescriptionList columns={2} items={[
-            { label: "Account / Provider", value: `${accountLabel(row.identity)} · ${row.identity.provider}` },
-            { label: "Exact Activity", value: row.identity.provider_transaction_id },
-            ...(tx?.kind === "trade" ? [{ label: "Source Order", value: row.provider_order_id ?? "Unavailable" }] : []),
-            { label: "Instrument", value: tx ? text(tx.instrument_id) : "Unavailable" },
-            { label: "Execution", value: tx ? `${text(tx.side ?? tx.kind)} ${text(tx.quantity)} @ ${text(tx.price)} ${text(tx.currency)}` : "Saved activity unavailable" },
-            { label: "Occurred At", value: filled === null ? "Unavailable" : text(tx?.occurred_at) },
-            { label: "Fees", value: tx?.fees == null ? "Unavailable" : `${text(tx.fees)} ${text(tx.currency)}` },
-            { label: "Source", value: tx ? text(tx.source_type) : "Unavailable" },
-            { label: "Relationship", value: annotation ? `${text(annotation.status)} · v${text(annotation.version)}` : detail.coverage.annotations === "COMPLETE" ? "Not recorded" : "Unverified" },
+            { label: "账户 / 服务商", value: `${accountLabel(row.identity)} · ${row.identity.provider}` },
+            { label: "精确活动", value: row.identity.provider_transaction_id },
+            ...(tx?.kind === "trade" ? [{ label: "来源订单", value: row.provider_order_id ?? "不可用" }] : []),
+            { label: "标的", value: tx ? text(tx.instrument_id) : "不可用" },
+            { label: "执行", value: tx ? `${displayCode(tx.side ?? tx.kind)} ${text(tx.quantity)} @ ${text(tx.price)} ${text(tx.currency)}` : "已无法获取保存的活动" },
+            { label: "发生时间", value: filled === null ? "不可用" : text(tx?.occurred_at) },
+            { label: "费用", value: tx?.fees == null ? "不可用" : `${text(tx.fees)} ${text(tx.currency)}` },
+            { label: "来源", value: tx ? text(tx.source_type) : "不可用" },
+            { label: "关系", value: annotation ? `${text(annotation.status)} · v${text(annotation.version)}` : detail.coverage.annotations === "COMPLETE" ? "未记录" : "未核实" },
           ]} />
-          {hasOrder && <Disclosure variant="compact" title="Saved Order Timeline">
+          {hasOrder && <Disclosure variant="compact" title="保存订单时间线">
             <DescriptionList items={[
-              { label: "Preview Created", value: order.preview_created_at },
-              { label: "Broker Ledger Transaction Time", value: text(tx?.occurred_at) },
-              { label: "Local Submit Acknowledgment", value: order.acknowledged_at },
-              { label: "Saved Preview Reference", value: order.reference_price ? `${order.reference_price} USD · ${order.reference_at}` : "Unavailable" },
-              { label: "Reference Price Basis", value: previewReferenceTypes[order.reference_price_basis ?? ""] ?? "Unverified" },
-              { label: "Reference Timestamp Basis", value: previewReferenceTimes[order.reference_time_basis ?? ""] ?? "Unverified" },
+              { label: "预览创建", value: order.preview_created_at },
+              { label: "券商账本交易时间", value: text(tx?.occurred_at) },
+              { label: "本地提交确认", value: order.acknowledged_at },
+              { label: "保存预览参考", value: order.reference_price ? `${order.reference_price} USD · ${order.reference_at}` : "不可用" },
+              { label: "参考价格基准", value: previewReferenceTypes[order.reference_price_basis ?? ""] ?? "未核实" },
+              { label: "参考时间戳基准", value: previewReferenceTimes[order.reference_time_basis ?? ""] ?? "未核实" },
             ]} />
             {executionTime}
           </Disclosure>}
-          {quote && <p>Slippage vs Saved Preview Quote · {quote.adverse_price_difference} {text(tx?.currency)} per unit
-            · {formatDecimal(quote.adverse_basis_points, 2)} bps adverse · Schwab {quote.quote_side} {quote.quote_price} at {formatDate(quote.quote_at)}</p>}
-          {row.execution_quote_gap && <p>Slippage vs Saved Preview Quote · {previewQuoteGaps[row.execution_quote_gap] ?? "Unavailable"}</p>}
+          {quote && <p>相对预览报价的滑点 · {quote.adverse_price_difference} {text(tx?.currency)}/单位 · {formatDecimal(quote.adverse_basis_points, 2)} 基点（正值不利） · Schwab {displayCode(quote.quote_side)} {quote.quote_price} 在 {formatDate(quote.quote_at)}</p>}
+          {row.execution_quote_gap && <p>相对预览报价的滑点 · {previewQuoteGaps[row.execution_quote_gap] ?? "不可用"}</p>}
           {!hasOrder && executionTime}
           {annotation && <>
-            <p>Linked Decision: {text(annotation.decision_id, "Not recorded")} · Relationship recorded {formatDate(annotation.created_at)}</p>
-            {recorded !== null && filled !== null && recorded > filled && <p>The Decision was recorded after this fill.</p>}
+            <p>关联决策： {text(annotation.decision_id, "未记录")} · 关系已记录 {formatDate(annotation.created_at)}</p>
+            {recorded !== null && filled !== null && recorded > filled && <p>该决策在本次成交之后被记录。</p>}
             {annotation.trade_plan_id != null && <>
-              <p>Annotation Plan reference: {text(annotation.trade_plan_id)} · v{text(annotation.trade_plan_version)}</p>
+              <p>注解计划参考： {text(annotation.trade_plan_id)} · v{text(annotation.trade_plan_version)}</p>
               {tx && <ReadLinkedPlan anchor={row.identity} instrument={tx.instrument_id}
                 source={{ plan_id: annotation.trade_plan_id, plan_version: annotation.trade_plan_version,
                   annotation_version: annotation.version, subject_id: annotation.subject_id, recorded_at: annotation.created_at }} />}
@@ -396,28 +396,28 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
           {tx && !cutoffOnly && <FillCycleReview fill={tx} />}
         </article>;
       })}
-      {activities.length > 6 && <Paginator offset={offset} step={6} hasMore={offset + 6 < activities.length} onOffsetChange={offset => setSelectedPage({ detail, decisionId, offset })} summary={<span>{offset + 1}–{Math.min(offset + 6, activities.length)} of {activities.length} linked activities</span>} />}
+      {activities.length > 6 && <Paginator offset={offset} step={6} hasMore={offset + 6 < activities.length} onOffsetChange={offset => setSelectedPage({ detail, decisionId, offset })} summary={<span>{offset + 1}–{Math.min(offset + 6, activities.length)} 共 {activities.length} 关联活动</span>} />}
     </section>
-    <section aria-label="Related Period Reviews" data-reading-section="reviews" className={styles.section}>
-      <h3>Period Reviews &amp; Follow-Up</h3>
-      {reviews.length > 0 && <p>The original snapshot for each period included this Decision. Its review and action items cover the whole period.</p>}
-      {reviews.length === 0 && <Empty>No period review with that recorded Decision reference is available in this bounded read.</Empty>}
+    <section aria-label="相关时间段复核" data-reading-section="reviews" className={styles.section}>
+      <h3>周期复核及跟进</h3>
+      {reviews.length > 0 && <p>每个时期的原始快照均包含此决策。其复核及行动项涵盖整个时期。</p>}
+      {reviews.length === 0 && <Empty>该记录决策引用无对应的周期复核，在此受限读取中不可用。</Empty>}
       {reviews.map(row => <article key={text(row.run_id)} className={styles.activity}>
         <p>{formatDate(row.period_start)} → {formatDate(row.period_end)} · <Badge value={text(row.status)} /></p>
-        <small>Generated {formatDate(row.generated_at)} · {text(row.run_id)}</small>
-        <p>Human review: {text(row.review_status, "No available review")} · {formatDate(row.reviewed_at)}</p>
+        <small>生成时间 {formatDate(row.generated_at)} · {text(row.run_id)}</small>
+        <p>人工复核： {displayCode(text(row.review_status, "无可用复核"))} · {formatDate(row.reviewed_at)}</p>
         {row.review_note != null && <p className={styles.prose}>{text(row.review_note)}</p>}
         <ul>{listOf<string>(row, "action_items").map((item, index) => <li key={index}>{item}</li>)}</ul>
         {typeof row.run_id === "string" && typeof row.review_id === "string" && typeof row.review_version === "number"
           && <OriginalPeriodReview runId={row.run_id} reviewId={row.review_id} version={row.review_version} cutoff={detail.generated_at} />}
       </article>)}
-      <ActionGroup className={styles.actions}><QuickLink href="/decision-workbench#reviews">Open Review Actions</QuickLink>
-        <QuickLink href="/portfolio#performance">Review Portfolio Performance</QuickLink></ActionGroup>
+      <ActionGroup className={styles.actions}><QuickLink href="/decision-workbench#reviews">打开复核操作</QuickLink>
+        <QuickLink href="/portfolio#performance">查看组合表现</QuickLink></ActionGroup>
     </section>
     </>}
-    {!cutoffOnly && <Disclosure title="Data Coverage" defaultOpen={incomplete}>
+    {!cutoffOnly && <Disclosure title="数据覆盖范围" defaultOpen={incomplete}>
       <DescriptionList items={Object.entries(detail.coverage).map(([label, value]) => ({ label, value: <Badge value={value} /> }))} />
-      <p>This local read covers up to 20 Decisions, 100 linked activities and 50 related period reviews. Each fill retains its recorded currency.</p>
+      <p>本本地读取包含最多20个决策、100个关联活动和50个相关时期复核。每笔成交保留其记录的货币单位。</p>
       {detail.warnings.map(code => <p key={code}>{code.replaceAll("_", " ")}</p>)}
     </Disclosure>}
   </>;
@@ -448,13 +448,13 @@ export default function InvestmentProcessReader({ anchor: source, expectedDecisi
       method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ anchor: requestedAnchor }),
     }).then(async response => {
-      if (!response.ok) throw new Error("Process read unavailable");
+      if (!response.ok) throw new Error("流程读取不可用");
       const payload = asObject(await response.json());
-      if (!matchesProcess(payload.data, requestedAnchor)) throw new Error("Process scope mismatch");
+      if (!matchesProcess(payload.data, requestedAnchor)) throw new Error("处理范围不匹配");
       if (processAnchorKey(requestedAnchor) === startingKey
         && decidedAt !== undefined && recordedAt !== undefined
         && !matchesExpectedDecision(payload.data, { predecessorId, decidedAt, recordedAt })) {
-        throw new Error("Decision source mismatch");
+        throw new Error("决策来源不匹配");
       }
       if (controller.signal.aborted) return;
       setDetail(payload.data);
@@ -481,11 +481,11 @@ export default function InvestmentProcessReader({ anchor: source, expectedDecisi
     navigating.current = true;
     setDestination(target && processAnchorKey(target) !== processAnchorKey(source) ? target : null);
   }
-  return <div ref={region} tabIndex={-1} role="region" aria-label="Investment Process Details"><Card title="Investment Process" className={styles.detail}>
-    {destination && <ActionGroup className={styles.actions}><Button onClick={() => navigate(null)}>Return to Starting Record</Button></ActionGroup>}
-    {loading && <p role="status">Reading saved investment records…</p>}
-    {error && <ErrorNote>The process could not be refreshed. {current ? "Previously loaded context remains below." : "Reload to try again."}</ErrorNote>}
+  return <div ref={region} tabIndex={-1} role="region" aria-label="投资流程详情"><Card title="投资流程" className={styles.detail}>
+    {destination && <ActionGroup className={styles.actions}><Button onClick={() => navigate(null)}>返回起始记录</Button></ActionGroup>}
+    {loading && <p role="status">正在读取已保存的投资记录…</p>}
+    {error && <ErrorNote>无法刷新该进程。 {current ? "之前加载的上下文仍显示如下。" : "重新加载尝试再次操作。"}</ErrorNote>}
     {current && <ProcessContent key={processAnchorKey(anchor)} detail={current} onNavigate={navigate} />}
-    <Button wrap disabled={loading} onClick={() => setNonce(value => value + 1)}>Reload Investment Process</Button>
+    <Button wrap disabled={loading} onClick={() => setNonce(value => value + 1)}>重新加载投资流程</Button>
   </Card></div>;
 }

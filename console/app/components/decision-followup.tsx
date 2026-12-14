@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useState } from "react";
 import { useApi } from "../lib/api";
 import { asObject, textDash as text } from "../lib/coerce";
@@ -48,29 +49,29 @@ export function DecisionFollowup({ decision, revisions }: { decision: ProcessDec
       history.set(key, events);
     }
   }
-  return <Disclosure title="Later Evidence for Original Assumptions" variant="compact">
-    {!opened ? <Button onClick={() => setOpened(true)}>Read Later Evidence</Button> : read.loading ? <p role="status">Reading later confirmations…</p>
-      : !valid || read.error ? <><ErrorNote>Later evidence could not be verified for these assumptions.</ErrorNote><Button onClick={read.refresh}>Retry Later Evidence</Button></>
-      : <section aria-label="Later Assumption Changes">
-        <p>After {formatDate(data.cutoff)} through {formatDate(data.as_of)} · <Badge value={text(data.coverage)} /></p>
+  return <Disclosure title="针对原始假设的后续证据" variant="compact">
+    {!opened ? <Button onClick={() => setOpened(true)}>阅读稍后 证据</Button> : read.loading ? <p role="status">阅读后续确认…</p>
+      : !valid || read.error ? <><ErrorNote>这些假设的后续证据无法得到验证。</ErrorNote><Button onClick={read.refresh}>稍后重试 证据</Button></>
+      : <section aria-label="后续假设变更">
+        <p>之后 {formatDate(data.cutoff)} 截至 {formatDate(data.as_of)} · <Badge value={text(data.coverage)} /></p>
         {history.size > 0 && <section aria-label="原假设的证据变更">
           <h4>原假设的证据变更</h4>
           <p>按确认时间排列本次可见的证据关联。撤回只影响对应的关联，假设本身需单独审阅。</p>
           {Array.from(history, ([key, events]) => <p key={key}><strong>{targets.get(key)}</strong> · {events.join(" → ")}</p>)}
         </section>}
-        {(data.changes as ProcessRow[]).length === 0 && <Empty>{data.coverage === "COMPLETE" ? "No later confirmation was recorded for these original assumptions in this read." : "No verified later confirmation in the available history."}</Empty>}
+        {(data.changes as ProcessRow[]).length === 0 && <Empty>{data.coverage === "COMPLETE" ? "这些原始假设在本次阅读中未记录任何后续确认。" : "历史记录中无已验证的后续确认。"}</Empty>}
         {(data.changes as ProcessRow[]).map(row => {
           const snap = asObject(row.source_snapshot), source = asObject(row.source);
           const readable = Boolean(row.source_snapshot && row.source_locator && row.source_reviewed_as_of)
             && withinCutoff(row.source_reviewed_as_of, row.confirmed_at)
             && typeof source.kind === "string" && typeof source.source_id === "string";
           return <article key={`${row.impact_id}:${row.version}`}>
-            <strong>{row.state === "RETRACTED" ? "Retracted" : text(row.stance)} · v{text(row.version)}</strong>
-            <p>Confirmed {formatDate(row.confirmed_at)} by {text(row.confirmed_by)} · {text(row.thesis_revision_id)} / {text(row.assumption_id)}</p>
+            <strong>{row.state === "RETRACTED" ? "已撤回" : text(row.stance)} · v{text(row.version)}</strong>
+            <p>已确认 {formatDate(row.confirmed_at)} 由 {text(row.confirmed_by)} · {text(row.thesis_revision_id)} / {text(row.assumption_id)}</p>
             <p>{text(row.rationale)}</p>
-            <p>{text(source.kind)} · {[source.source_id, source.monitor_id, source.rule_code].filter(Boolean).join(" / ")}</p>
-            {row.source_snapshot ? <p>{text(snap.title)} · {text(snap.origin)} · Fact {formatDate(snap.fact_at)} · Recorded {formatDate(snap.recorded_at)}</p>
-              : <p>Source metadata at confirmation is unavailable.</p>}
+            <p>{displayCode(text(source.kind))} · {[source.source_id, source.monitor_id, source.rule_code].filter(Boolean).join(" / ")}</p>
+            {row.source_snapshot ? <p>{text(snap.title)} · {text(snap.origin)} · 事实 {formatDate(snap.fact_at)} · 已记录 {formatDate(snap.recorded_at)}</p>
+              : <p>确认时源元数据不可用。</p>}
             {readable && <SavedEvidenceLocation subjectId={decision.subject_id} source={{
               kind: String(source.kind), source_id: String(source.source_id),
               monitor_id: typeof source.monitor_id === "string" ? source.monitor_id : null,
@@ -78,7 +79,7 @@ export function DecisionFollowup({ decision, revisions }: { decision: ProcessDec
             }} locator={row.source_locator} asOf={row.source_reviewed_as_of} />}
           </article>;
         })}
-        {data.coverage === "PARTIAL" && <p>Some original sources or history are missing. This read includes up to 50 matching changes from 500 saved confirmations.</p>}
+        {data.coverage === "PARTIAL" && <p>部分原始数据或历史记录缺失。本次读取包含来自500条已保存确认中的最多50个匹配变更。</p>}
       </section>}
   </Disclosure>;
 }

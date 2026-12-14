@@ -9,7 +9,7 @@ export type ButtonVariant = "primary" | "secondary" | "danger";
 export type ControlSize = "sm" | "md";
 type ButtonProps = ComponentProps<"button"> & { variant?: ButtonVariant; size?: ControlSize; busy?: boolean; busyLabel?: string; wrap?: boolean };
 
-export function Button({ variant = "secondary", size = "md", busy = false, busyLabel = "Working…", disabled, className = "", children, type = "button", wrap = false, ...props }: ButtonProps) {
+export function Button({ variant = "secondary", size = "md", busy = false, busyLabel = "处理中…", disabled, className = "", children, type = "button", wrap = false, ...props }: ButtonProps) {
   return <button {...props} type={type} disabled={disabled || busy} aria-busy={busy || undefined} className={`${controlStyles.button} ${controlStyles[variant]} ${controlStyles[size]} ${wrap ? controlStyles.wrap : ""} ${className}`}>
     {busy && <LoaderCircle className={controlStyles.spinner} aria-hidden="true" />}{busy ? busyLabel : children}
   </button>;
@@ -44,7 +44,7 @@ export function Textarea({ className = "", appearance = "default", ...props }: C
 export function FilterBar({ className = "", children, ...props }: ComponentProps<"section">) {
   return <section {...props} className={`${controlStyles.filterBar} ${className}`}>{children}</section>;
 }
-export function DateRange({ startLabel = "Start Date", endLabel = "End Date", start, end, onStartChange, onEndChange, invalid = false }: { startLabel?: string; endLabel?: string; start: string; end: string; onStartChange: (value: string) => void; onEndChange: (value: string) => void; invalid?: boolean }) {
+export function DateRange({ startLabel = "开始日期", endLabel = "结束日期", start, end, onStartChange, onEndChange, invalid = false }: { startLabel?: string; endLabel?: string; start: string; end: string; onStartChange: (value: string) => void; onEndChange: (value: string) => void; invalid?: boolean }) {
   return <><label className={controlStyles.field}><span><b className="required-mark" aria-hidden="true">*</b>{startLabel}</span><Input type="date" required value={start} aria-invalid={invalid} onChange={(e) => onStartChange(e.target.value)} /></label><label className={controlStyles.field}><span><b className="required-mark" aria-hidden="true">*</b>{endLabel}</span><Input type="date" required value={end} aria-invalid={invalid} onChange={(e) => onEndChange(e.target.value)} /></label></>;
 }
 export function SelectableRow({ selected, className = "", type = "button", ...props }: ComponentProps<"button"> & { selected?: boolean }) {
@@ -66,7 +66,7 @@ export function CardLink({ children, className = "", ...props }: ComponentProps<
 
 export function Tag({ children }: { children: ReactNode }) { return <span className={controlStyles.tag}>{children}</span>; }
 export function FilterChip({ children, onRemove, label, title }: { children: ReactNode; onRemove: () => void; label: string; title?: string }) {
-  return <span className={controlStyles.chip} title={title}><span>{children}</span><IconButton size="sm" aria-label={`Remove ${label}`} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X aria-hidden="true" /></IconButton></span>;
+  return <span className={controlStyles.chip} title={title}><span>{children}</span><IconButton size="sm" aria-label={`移除 ${label}`} onClick={(event) => { event.stopPropagation(); onRemove(); }}><X aria-hidden="true" /></IconButton></span>;
 }
 export function Table({ className = "", ...props }: ComponentProps<"table">) { return <table {...props} className={`${controlStyles.table} ${className}`} />; }
 

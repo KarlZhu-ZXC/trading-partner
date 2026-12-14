@@ -9,12 +9,12 @@ function upper(value: unknown, fallback = "UNKNOWN"): string {
 }
 
 export const BEHAVIOR_PRIMARY_METRICS = [
-  { name: "closed_active_trade_cycles", label: "Closed Active Cycles", kind: "count" },
-  { name: "win_rate", label: "Win Rate", kind: "rate" },
-  { name: "payoff_ratio", label: "Payoff Ratio · Amount", kind: "payoff_amount" },
-  { name: "return_payoff_ratio", label: "Payoff Ratio · Return %", kind: "payoff_return" },
-  { name: "plan_coverage", label: "Plan Coverage", kind: "rate" },
-  { name: "pre_fill_decision_coverage", label: "Pre-Fill Decision Coverage", kind: "rate" },
+  { name: "closed_active_trade_cycles", label: "已平仓的主动交易周期", kind: "count" },
+  { name: "win_rate", label: "胜率", kind: "rate" },
+  { name: "payoff_ratio", label: "收益比 · 金额", kind: "payoff_amount" },
+  { name: "return_payoff_ratio", label: "收益比率 · 收益率 %", kind: "payoff_return" },
+  { name: "plan_coverage", label: "交易计划覆盖范围", kind: "rate" },
+  { name: "pre_fill_decision_coverage", label: "成交决策覆盖范围", kind: "rate" },
 ] as const;
 
 export const BEHAVIOR_SECONDARY_METRICS = [
@@ -61,11 +61,11 @@ export function metricLabel(name: string): string {
 
 export function exclusionLabel(code: string): string {
   const known: Record<string, string> = {
-    FEES_UNAVAILABLE: "Fees unavailable",
-    CYCLE_INCOMPLETE: "Incomplete Cycle",
-    CLASSIFICATION_EXCLUDED: "Classification excluded",
-    MISSING_PLAN: "No eligible pre-period Plan",
-    MISSING_DECISION: "No eligible pre-fill Decision",
+    FEES_UNAVAILABLE: "费用未知",
+    CYCLE_INCOMPLETE: "交易周期不完整",
+    CLASSIFICATION_EXCLUDED: "分类被排除",
+    MISSING_PLAN: "无符合条件的前期交易计划",
+    MISSING_DECISION: "没有符合条件的成交前决策",
   };
   return known[code] ?? metricLabel(code);
 }
@@ -87,9 +87,7 @@ function metricPercent(value: unknown): string {
 
 function metricSampleLabel(metric: Dict, singular: string): string {
   const count = metricNumber(metric.denominator ?? metric.avg_count ?? metric.sample_count);
-  const plural = singular === "loss" ? "losses" : `${singular}s`;
-  if (count == null) return `— ${plural}`;
-  return `${metricInteger(count)} ${count === 1 ? singular : plural}`;
+  return `${count == null ? "—" : metricInteger(count)} 个${singular === "loss" ? "亏损" : "盈利"}周期`;
 }
 
 function metricDuration(value: unknown): string {
@@ -124,7 +122,7 @@ export function ratePresentation(metric: Dict): BehaviorMetricPresentation {
   }
   const calculated = numerator / denominator;
   if (Math.abs(calculated - wireValue) > 1e-9) {
-    return { result: "—", formula: `${formula} · payload value does not match`, status: "INCONSISTENT" };
+    return { result: "—", formula: `${formula} · 负载值不一致`, status: "INCONSISTENT" };
   }
   return { result: `${(calculated * 100).toFixed(1)}%`, formula: `${formula} = ${(calculated * 100).toFixed(1)}%`, status };
 }
@@ -142,8 +140,8 @@ export function payoffPresentation(summary: Dict, basis: "amount" | "return"): B
   const lossCount = metricSampleLabel(avgLoss, "loss");
   const absoluteLoss = decimalText(avgLoss.value)?.replace(/^-/, "");
   const formula = isReturn
-    ? `Return %: ${metricPercent(avgWin.value)} avg win return (${winCount}) ÷ ${metricPercent(loss || null)} abs avg loss return (${lossCount})`
-    : `Amount: ${metricMoney(avgWin.value, avgWin)} avg win (${winCount}) ÷ ${metricMoney(absoluteLoss, avgLoss)} abs avg loss (${lossCount})`;
+    ? `收益率： ${metricPercent(avgWin.value)} 平均盈利收益率（${winCount}） ÷ ${metricPercent(loss || null)} 平均亏损收益率绝对值（${lossCount}）`
+    : `金额： ${metricMoney(avgWin.value, avgWin)} 平均盈利（${winCount}） ÷ ${metricMoney(absoluteLoss, avgLoss)} 平均亏损绝对值（${lossCount}）`;
   const status = combinedMetricStatus(payoff, avgWin, avgLoss);
   if (!isReturn && status === "AVAILABLE") {
     const currency = metricCurrency(avgWin);
@@ -158,7 +156,7 @@ export function payoffPresentation(summary: Dict, basis: "amount" | "return"): B
   }
   const calculated = win / loss;
   if (Math.abs(calculated - wireValue) > 1e-9) {
-    return { result: "—", formula: `${formula} · payload value does not match`, status: "INCONSISTENT" };
+    return { result: "—", formula: `${formula} · 负载值不一致`, status: "INCONSISTENT" };
   }
   return { result: `${calculated.toFixed(2)}x`, formula: `${formula} = ${calculated.toFixed(2)}x`, status };
 }
@@ -167,7 +165,7 @@ export function countPresentation(metric: Dict): BehaviorMetricPresentation {
   const status = metricBaseStatus(metric);
   return {
     result: metricInteger(metric.numerator),
-    formula: `${metricInteger(metric.numerator)} counted ÷ ${metricInteger(metric.denominator)} selected`,
+    formula: `${metricInteger(metric.numerator)} 已计入 ÷ ${metricInteger(metric.denominator)} 已选`,
     status,
   };
 }
@@ -176,16 +174,16 @@ export function secondaryMetricPresentation(name: string, metric: Dict): Behavio
   const status = metricBaseStatus(metric);
   if (status === "NOT_SUPPORTED" || status === "UNAVAILABLE") return {
     result: "—",
-    formula: "Not computable from current durable facts",
+    formula: "无法从当前持久事实中计算得出",
     status,
   };
   if (BEHAVIOR_RATE_METRICS.has(name)) return ratePresentation(metric);
   if (BEHAVIOR_RETURN_METRICS.has(name)) {
-    const side = name === "avg_win_return" ? "winning" : "losing";
+    const side = name === "avg_win_return" ? "盈利" : "亏损";
     const average = metricPercent(metric.value);
     return {
       result: status === "AVAILABLE" ? average : "—",
-      formula: `${metricPercent(metric.numerator)} total ${side} returns ÷ ${metricInteger(metric.denominator)} ${side} Cycles${average === "—" ? "" : ` = ${average}`}`,
+      formula: `${metricPercent(metric.numerator)} 合计 ${side} 收益 ÷ ${metricInteger(metric.denominator)} ${side} 交易周期${average === "—" ? "" : ` = ${average}`}`,
       status,
     };
   }
@@ -193,29 +191,29 @@ export function secondaryMetricPresentation(name: string, metric: Dict): Behavio
     const result = metricMoney(metric.value, metric);
     return {
       result,
-      formula: `${metricMoney(metric.numerator, metric)} total ÷ ${metricInteger(metric.denominator)} Cycles`,
+      formula: `${metricMoney(metric.numerator, metric)} 总数 ÷ ${metricInteger(metric.denominator)} 交易周期`,
       status: result === "—" ? "UNAVAILABLE" : status,
     };
   }
   if (BEHAVIOR_DURATION_METRICS.has(name)) return {
     result: status === "AVAILABLE" ? metricDuration(metric.value) : "—",
     formula: name === "median_holding_duration"
-      ? `Median of ${metricInteger(metric.denominator)} Cycles`
-      : `${metricDuration(metric.numerator)} total ÷ ${metricInteger(metric.denominator)} Cycles`,
+      ? `中位数 ${metricInteger(metric.denominator)} 交易周期`
+      : `${metricDuration(metric.numerator)} 总数 ÷ ${metricInteger(metric.denominator)} 交易周期`,
     status,
   };
   if (BEHAVIOR_AVERAGE_METRICS.has(name)) {
     const average = metricNumber(metric.value);
     return {
       result: status === "AVAILABLE" && average != null ? average.toFixed(2) : "—",
-      formula: `${metricInteger(metric.numerator)} attempts ÷ ${metricInteger(metric.denominator)} Cycles${average == null ? "" : ` = ${average.toFixed(2)}`}`,
+      formula: `${metricInteger(metric.numerator)} 尝试次数 ÷ ${metricInteger(metric.denominator)} 交易周期${average == null ? "" : ` = ${average.toFixed(2)}`}`,
       status,
     };
   }
   return {
     result: status === "AVAILABLE" ? metricInteger(metric.value) : "—",
     formula: metric.denominator == null
-      ? `${metricInteger(metric.numerator)} observations`
+      ? `${metricInteger(metric.numerator)} 条观察记录`
       : `${metricInteger(metric.numerator)} ÷ ${metricInteger(metric.denominator)}`,
     status,
   };

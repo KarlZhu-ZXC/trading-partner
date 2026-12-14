@@ -24,18 +24,18 @@ async function mock(page: Page, mode: "normal" | "partial" | "failed" = "normal"
 test("Today Review groups instruments, preserves scope links and hides deferred/reviewed rows", async ({ page }) => {
   const api = await mock(page); await page.goto("/?review_window=today");
   const card = page.locator("#today-review");
-  await expect(card.getByRole("heading", { name: "Today Review", exact: true })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "今日复核", exact: true })).toBeVisible();
   const single = card.locator("article").filter({ has: page.getByText("Single Scope Instrument", { exact: true }) });
-  await expect(single.getByRole("link", { name: "Quick Review", exact: true })).toHaveAttribute("href", "/research?subject_id=case_one&section=quick-review");
+  await expect(single.getByRole("link", { name: "快速复核", exact: true })).toHaveAttribute("href", "/research?subject_id=case_one&section=quick-review");
   const multi = card.locator("article").filter({ has: page.getByText("Multiple Scope Instrument", { exact: true }) });
-  await expect(multi.getByRole("link", { name: "Quick Review", exact: true })).toHaveCount(0);
+  await expect(multi.getByRole("link", { name: "快速复核", exact: true })).toHaveCount(0);
   await expect(multi.getByRole("link", { name: "Second Research", exact: true })).toHaveAttribute("href", "/research?subject_id=case_two&section=quick-review&keep=opaque");
   await expect(card.getByText("Deferred Instrument", { exact: true })).not.toBeVisible();
   await expect(card.getByText("Reviewed Instrument", { exact: true })).not.toBeVisible();
   await expect(card.getByText("Broker connection needs attention", { exact: false })).toBeVisible();
-  await card.getByText("Deferred · 1", { exact: true }).click();
+  await card.getByText("延期 · 1", { exact: true }).click();
   await expect(card.getByText("Deferred Instrument", { exact: true })).toBeVisible();
-  await card.getByRole("button", { name: "Refresh Today Review", exact: true }).click();
+  await card.getByRole("button", { name: "刷新今日复核", exact: true }).click();
   await expect.poll(() => api.reads.filter((path) => path === "/api/review-digest").length).toBe(2);
   expect(api.writes).toEqual([]);
   await expect(page.getByRole("heading", { name: "View Inbox", exact: true })).toHaveCount(0);
@@ -44,28 +44,28 @@ test("Today Review groups instruments, preserves scope links and hides deferred/
 test("Partial digest never implies the review queue is clear", async ({ page }) => {
   await mock(page, "partial"); await page.goto("/?review_window=today");
   const card = page.locator("#today-review");
-  await expect(card.getByText(/Some review sources are incomplete or unavailable/)).toBeVisible();
-  await expect(card.getByText("No active review items in the available sources.")).toHaveCount(0);
+  await expect(card.getByText(/部分复核来源不完整或不可用/)).toBeVisible();
+  await expect(card.getByText("可用来源中没有活跃的复核项目。")).toHaveCount(0);
 });
 test("Digest read failure offers refresh without an all-clear claim", async ({ page }) => {
   await mock(page, "failed"); await page.goto("/?review_window=today");
   const card = page.locator("#today-review");
   await expect(card.getByText("Synthetic review source unavailable")).toBeVisible();
-  await expect(card.getByRole("button", { name: "Refresh Today Review" })).toBeEnabled();
-  await expect(card.getByText("No active review items in the available sources.")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "刷新今日复核" })).toBeEnabled();
+  await expect(card.getByText("可用来源中没有活跃的复核项目。")).toHaveCount(0);
 });
 
 test("Daily filters retain exact scope links and keep operational actions visible", async ({ page }) => {
   const api = await mock(page); await page.goto("/?review_window=today");
   const card = page.locator("#today-review");
-  await card.getByLabel("Search Reviews", { exact: true }).fill("Multiple Scope");
+  await card.getByLabel("搜索复核", { exact: true }).fill("Multiple Scope");
   await expect(card.getByText("Single Scope Instrument", { exact: true })).not.toBeVisible();
   await expect(card.getByRole("link", { name: "Second Research", exact: true })).toHaveAttribute("href", "/research?subject_id=case_two&section=quick-review&keep=opaque");
-  await expect(card.getByRole("region", { name: "Other Actions" }).getByText(/Broker connection needs attention/)).toBeVisible();
-  await card.getByRole("combobox", { name: "Priority", exact: true }).selectOption("DUE");
-  await expect(card.getByText(/No active reviews match/)).toBeVisible();
-  await expect(card.getByText("No active review items in the available sources.")).toHaveCount(0);
-  await card.getByRole("button", { name: "Reset Filters", exact: true }).click();
+  await expect(card.getByRole("region", { name: "其他操作" }).getByText(/Broker connection needs attention/)).toBeVisible();
+  await card.getByRole("combobox", { name: "优先级", exact: true }).selectOption("DUE");
+  await expect(card.getByText(/无符合当前筛选条件的活跃复核/)).toBeVisible();
+  await expect(card.getByText("可用来源中没有活跃的复核项目。")).toHaveCount(0);
+  await card.getByRole("button", { name: "重置筛选条件", exact: true }).click();
   await expect(card.getByText("Single Scope Instrument", { exact: true })).toBeVisible();
   expect(api.reads.filter((path) => path === "/api/review-digest")).toHaveLength(1);
   expect(api.writes).toEqual([]);
@@ -74,16 +74,16 @@ test("Daily filters retain exact scope links and keep operational actions visibl
 test("Refresh failures preserve filtered reviews and overview with retry controls", async ({ page }) => {
   const api = await mock(page); await page.goto("/?review_window=today");
   const card = page.locator("#today-review");
-  await card.getByLabel("Search Reviews", { exact: true }).fill("Multiple Scope");
+  await card.getByLabel("搜索复核", { exact: true }).fill("Multiple Scope");
   api.failDigest();
-  await card.getByRole("button", { name: "Refresh Today Review", exact: true }).click();
+  await card.getByRole("button", { name: "刷新今日复核", exact: true }).click();
   await expect(card.getByText("Synthetic review source unavailable")).toBeVisible();
   await expect(card.getByText("Multiple Scope Instrument", { exact: true })).toBeVisible();
-  await expect(card.getByLabel("Search Reviews", { exact: true })).toHaveValue("Multiple Scope");
+  await expect(card.getByLabel("搜索复核", { exact: true })).toHaveValue("Multiple Scope");
   api.failOverview();
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(page.getByText("Synthetic overview unavailable", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Operations & Workflow", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "运行状态与待办", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "重新读取概况", exact: true })).toBeEnabled();
   expect(api.writes).toEqual([]);
 });

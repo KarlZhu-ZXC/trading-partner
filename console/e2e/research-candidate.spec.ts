@@ -92,10 +92,10 @@ const observationResearchDraft = {
 };
 
 const importedPlanNotes = [
-  `Observation revision: ${SOURCE_REVISION_ID} (v4)\nAnalysis: ESCALATED_REVIEW · qwen3.8-max · review_019ff000-0000-7000-8000-000000000007`,
-  "USER thesis text: wait for a confirmed breakout.\nDirection: SIDEWAYS; horizon: medium.\nStructure: Range remains intact.\nSource blocks: 1, 2",
-  "UPSIDE · REVIEW\nCondition: Close above resistance.\nConfirmation: Confirm with a second close.\nLoss boundary: Return to range.\n\nSIDEWAYS · NO_ACTION\nCondition: Remain in range.\nConfirmation: Review next catalyst.\nLoss boundary: No loss boundary yet.\n\nPULLBACK · REVIEW\nCondition: Hold support.\nConfirmation: Check volume.\nLoss boundary: Support failure.\n\nINVALIDATION · REVIEW\nCondition: Thesis breaks.\nConfirmation: Reassess evidence.\nLoss boundary: Retire the Thesis.",
-  "Parsed change summary\nUSER sees a range-top setup that still needs confirmation.\n\nParsed level references (verify speaker, date, and role before use)\n- USER reference level 180; verify speaker and date.\n\nCatalyst references\n- Next earnings call\n\nMissing evidence\n- Volume confirmation\n\nContradictions to review\n- Analyst view differs from USER view.",
+  `观察复核： ${SOURCE_REVISION_ID} (v4)\n分析：ESCALATED_REVIEW · qwen3.8-max · review_019ff000-0000-7000-8000-000000000007`,
+  "USER thesis text: wait for a confirmed breakout.\n方向：SIDEWAYS，持有周期：medium。\n结构：Range remains intact.\n原文段落：1, 2",
+  "UPSIDE · REVIEW\n条件：Close above resistance.\n确认依据：Confirm with a second close.\n损失边界：Return to range.\n\nSIDEWAYS · NO_ACTION\n条件：Remain in range.\n确认依据：Review next catalyst.\n损失边界：No loss boundary yet.\n\nPULLBACK · REVIEW\n条件：Hold support.\n确认依据：Check volume.\n损失边界：Support failure.\n\nINVALIDATION · REVIEW\n条件：Thesis breaks.\n确认依据：Reassess evidence.\n损失边界：Retire the Thesis.",
+  "变化摘要\nUSER sees a range-top setup that still needs confirmation.\n\n解析层级引用（使用前请核实发言者、日期和角色）\n- USER reference level 180; verify speaker and date.\n\n催化事件引用\n- Next earnings call\n\n缺少证据\n- Volume confirmation\n\n与复核内容矛盾\n- Analyst view differs from USER view.",
 ].join("\n\n");
 
 function researchPayload(includeCandidate: boolean, created = false, existingPlan = false) {
@@ -269,8 +269,8 @@ test("Reject Candidate submits the exact rationale and removes the reviewed Cand
   await expect(page.getByText("Test Thesis Revision", { exact: false }).first()).toBeVisible();
 
   const card = page.locator(".research-candidate").first();
-  await card.getByLabel("Candidate Rejection Reason").fill("Evidence does not support this revision.");
-  await card.getByRole("button", { name: "Reject Candidate" }).click();
+  await card.getByLabel("拒绝候选项的原因").fill("Evidence does not support this revision.");
+  await card.getByRole("button", { name: "拒绝候选项" }).click();
 
   await expect(page.locator(".research-candidate")).toHaveCount(0);
   expect(api.decisionBodies).toEqual([{
@@ -293,7 +293,7 @@ test("a lost Subject creation response resumes the original note after reload", 
   const api = await mockResearchApi(page, true, false, false, undefined, "after-save");
   await page.goto(`/research?draft=thesis&note_revision_id=${SOURCE_REVISION_ID}`);
   await page.locator(".research-editor-card").getByRole("button", { name: "新建研究档案" }).click();
-  await expect(page.getByText(/Save outcome is unconfirmed/)).toBeVisible();
+  await expect(page.getByText(/保存结果尚未确认/)).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "核对档案保存结果" }).click();
   const editor = page.getByRole("region", { name: "新建研究判断", exact: true });
@@ -310,7 +310,7 @@ test("an interrupted Subject request is retried explicitly with the original pay
   const editor = page.locator(".research-editor-card");
   await editor.getByRole("textbox", { name: /标题$/ }).fill("My reviewed scope");
   await editor.getByRole("button", { name: "新建研究档案" }).click();
-  await expect(page.getByText(/Save outcome is unconfirmed/)).toBeVisible();
+  await expect(page.getByText(/保存结果尚未确认/)).toBeVisible();
   await page.getByRole("button", { name: "核对档案保存结果" }).click();
   await expect(page.getByText(/暂时未查到本次请求对应的档案/)).toBeVisible();
   expect(api.decisionBodies).toHaveLength(1);
@@ -324,8 +324,8 @@ test("Reject Candidate keeps a failed decision error on its own card", async ({ 
   await mockResearchApi(page, false);
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   const card = page.locator(".research-candidate").first();
-  await card.getByLabel("Candidate Rejection Reason").fill("The evidence is incomplete.");
-  await card.getByRole("button", { name: "Reject Candidate" }).click();
+  await card.getByLabel("拒绝候选项的原因").fill("The evidence is incomplete.");
+  await card.getByRole("button", { name: "拒绝候选项" }).click();
 
   await expect(card.getByRole("alert")).toContainText("CANDIDATE_REJECT_FAILED");
   await expect(card).toBeVisible();
@@ -335,9 +335,9 @@ test("Observation without a Subject opens one prefilled Research draft", async (
   await mockResearchApi(page, true);
   await page.goto("/research?create=observation&instrument_id=equity%3AUS%3AAFRM&title=AFRM");
 
-  await expect(page.getByLabel("标题")).toHaveValue("AFRM Research");
+  await expect(page.getByLabel("标题")).toHaveValue("AFRM 研究");
   await expect(page.getByLabel("主要标的代码")).toHaveValue("equity:US:AFRM");
-  await expect(page.getByLabel("摘要")).toHaveValue(/evolving external observations/);
+  await expect(page.getByLabel("摘要")).toHaveValue(/基本面、催化事件、估值、市场结构以及不断变化的外部观察/);
   await expect(page.getByRole("button", { name: "新建研究档案" })).toBeVisible();
 });
 
@@ -366,8 +366,8 @@ test("Creating an Observation Research Subject opens a USER Thesis draft and pre
   await expect(statement).toHaveValue("USER thesis text: wait for a confirmed breakout.");
   await expect(statement).not.toHaveValue(/External Analyst/);
   await expect(page.getByText("USER reference level 180; verify speaker and date.", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Bound Thesis")).not.toBeVisible();
-  await expect(page.getByLabel("Risk Budget %")).not.toBeVisible();
+  await expect(page.getByLabel("关联的投资判断")).not.toBeVisible();
+  await expect(page.getByLabel("风险预算 %")).not.toBeVisible();
   expect(api.decisionBodies).toHaveLength(1);
   expect((api.decisionBodies[0] as { arguments?: { request?: { operation?: string } } }).arguments?.request?.operation).toBe("create");
 
@@ -379,12 +379,12 @@ test("Creating an Observation Research Subject opens a USER Thesis draft and pre
   expect(api.decisionBodies).toHaveLength(1);
   expect(api.decisionBodies.some((body) => (body as { arguments?: { request?: { operation?: string } } }).arguments?.request?.operation === "thesis_revision")).toBe(false);
 
-  if (!await page.getByRole("button", { name: "Use Review in Plan Draft", exact: true }).isVisible())
-    await page.getByText("Optional Trade Plan", { exact: true }).click();
-  await page.getByRole("button", { name: "Use Review in Plan Draft", exact: true }).click();
-  await expect(page.getByLabel("Plan Notes")).toHaveValue(/USER thesis text: wait for a confirmed breakout/);
-  await expect(page.getByLabel("Condition Meaning")).toHaveCount(4);
-  await expect(page.getByLabel("Condition Meaning").first()).toHaveValue(/Close above resistance/);
+  if (!await page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true }).isVisible())
+    await page.getByText("可选交易计划", { exact: true }).click();
+  await page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true }).click();
+  await expect(page.getByLabel("计划备注")).toHaveValue(/USER thesis text: wait for a confirmed breakout/);
+  await expect(page.getByLabel("条件说明")).toHaveCount(4);
+  await expect(page.getByLabel("条件说明").first()).toHaveValue(/Close above resistance/);
   expect(api.decisionBodies.every((body) => (body as { arguments?: { request?: { operation?: string } } }).arguments?.request?.operation === "create")).toBe(true);
 });
 
@@ -411,7 +411,7 @@ test("edited note Thesis survives cancelled subject switch, refresh and editor c
   let switchPrompt = "";
   page.once("dialog", async dialog => { switchPrompt = dialog.message(); await dialog.dismiss(); });
   await page.getByText(other.subject.title, { exact: true }).click();
-  expect(switchPrompt).toContain("unsaved Thesis changes");
+  expect(switchPrompt).toContain("未保存的投资判断更改");
   await expect(page).toHaveURL(new RegExp(`#subject-${EXISTING_PLAN_SUBJECT_ID}$`));
   await expect(statement).toHaveValue(revised);
   const cancelledRefresh = new Promise<string>(resolve => {
@@ -472,9 +472,9 @@ test("a full note can propose an active Thesis directly without a model or Plan"
   const editor = page.getByRole("region", { name: "新建研究判断", exact: true });
   await expect(editor.getByLabel("判断内容")).toHaveValue("");
   await expect(editor.getByText("拟定状态 · 草稿", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Bound Thesis")).not.toBeVisible();
+  await expect(page.getByLabel("关联的投资判断")).not.toBeVisible();
   await editor.getByLabel("判断内容").fill("Wait for another quarter of operating evidence.");
-  await editor.locator("summary").filter({ hasText: "Read Original Note" }).press("Enter");
+  await editor.locator("summary").filter({ hasText: "阅读笔记原文" }).press("Enter");
   await expect(editor.getByText("Synthetic original source.", { exact: true })).toBeVisible();
   await editor.getByRole("button", { name: "继续阅读本段" }).click();
   await expect(editor.getByRole("alert")).toContainText("笔记原文读取失败");
@@ -499,8 +499,8 @@ test("a full note can propose an active Thesis directly without a model or Plan"
   await propose.click();
   await page.getByRole("button", { name: "查看已存提议", exact: true }).click();
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner:note-thesis-draft:v1"))).toBeNull();
-  const review = page.getByRole("region", { name: "Candidate Review Details" });
-  const original = review.locator("summary").filter({ hasText: "Read Original Note" });
+  const review = page.getByRole("region", { name: "候选复核详情" });
+  const original = review.locator("summary").filter({ hasText: "阅读笔记原文" });
   await expect(original).toBeVisible();
   await expect(review.getByText("Synthetic original source.", { exact: true })).toHaveCount(0);
   instrument = "equity:US:MSFT";
@@ -510,7 +510,7 @@ test("a full note can propose an active Thesis directly without a model or Plan"
   instrument = observationResearchDraft.source.instrument_id;
   await review.getByRole("button", { name: "重试读取原文" }).click();
   await expect(review.getByText("Synthetic original source.", { exact: true })).toBeVisible();
-  const confirm = page.getByRole("button", { name: "Confirm Candidate", exact: true });
+  const confirm = page.getByRole("button", { name: "确认候选项", exact: true });
   await expect(confirm).toBeVisible();
   expect(api.decisionBodies).toHaveLength(1);
   expect(api.decisionBodies[0]).toMatchObject({ tool_name: "research_judgment_propose", arguments: { request: {
@@ -539,7 +539,7 @@ test("a note draft retries its exact source without reloading Research", async (
   await expect(page.getByText("Original note temporarily unavailable", { exact: false })).toBeVisible();
   const retry = page.getByRole("button", { name: "重试读取原笔记" });
   await retry.click();
-  await expect(page.getByText(/did not match the requested Observation revision/)).toBeVisible();
+  await expect(page.getByText(/研究源修订版本与请求的观察修订版本不匹配/)).toBeVisible();
   await expect(page.getByRole("region", { name: "新建研究判断", exact: true })).toHaveCount(0);
   await retry.click();
   const editor = page.getByRole("region", { name: "新建研究判断", exact: true });
@@ -548,12 +548,12 @@ test("a note draft retries its exact source without reloading Research", async (
   const statement = editor.getByLabel("判断内容");
   await statement.fill("Keep this judgment while checking the original note.");
   const propose = editor.getByRole("button", { name: "提交提议" });
-  await page.getByRole("button", { name: "Open Research Page Actions", exact: true }).click();
+  await page.getByRole("button", { name: "打开研究页操作", exact: true }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
   await expect(retry).toBeVisible();
   await expect(propose).toBeDisabled();
   await retry.click();
-  await expect(page.getByText(/did not match the requested Observation revision/)).toBeVisible();
+  await expect(page.getByText(/研究源修订版本与请求的观察修订版本不匹配/)).toBeVisible();
   await expect(propose).toBeDisabled();
   await expect(statement).toHaveValue("Keep this judgment while checking the original note.");
   await retry.click();
@@ -597,7 +597,7 @@ test("a note draft waits for explicit selection among matching Subjects", async 
   await expect(page).toHaveURL(new RegExp(`#subject-${SUBJECT_ID}$`));
   detailArchived = true;
   await page.reload();
-  await expect(page.getByRole("alert").filter({ hasText: "no longer eligible for this note" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "所选研究标的已变更，不再符合此笔记的要求" })).toBeVisible();
   await expect(editor).toHaveCount(0);
   detailArchived = false;
   await page.reload();
@@ -605,25 +605,25 @@ test("a note draft waits for explicit selection among matching Subjects", async 
   const editedStatement = "My original reasoning stays in this editor.";
   await editor.getByLabel("判断内容").fill(editedStatement);
   detailUnavailable = true;
-  await page.getByRole("button", { name: "Open Research Page Actions", exact: true }).click();
+  await page.getByRole("button", { name: "打开研究页操作", exact: true }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
-  await expect(editor.getByRole("alert")).toContainText("could not be verified");
+  await expect(editor.getByRole("alert")).toContainText("无法验证");
   await expect(editor.getByRole("button", { name: "提交提议" })).toBeDisabled();
   await expect(editor.getByLabel("判断内容")).toHaveValue(editedStatement);
   detailUnavailable = false;
   detailArchived = true;
-  await page.getByRole("button", { name: "Open Research Page Actions", exact: true }).click();
+  await page.getByRole("button", { name: "打开研究页操作", exact: true }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
-  await expect(editor.getByRole("alert")).toContainText("Your edits are still here");
+  await expect(editor.getByRole("alert")).toContainText("你的编辑内容仍保留在此");
   await expect(editor.getByRole("button", { name: "提交提议" })).toBeDisabled();
   await expect(editor.getByLabel("判断内容")).toHaveValue(editedStatement);
   detailArchived = false;
-  await page.getByRole("button", { name: "Open Research Page Actions", exact: true }).click();
+  await page.getByRole("button", { name: "打开研究页操作", exact: true }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
   await expect(editor.getByRole("button", { name: "提交提议" })).toBeEnabled();
   await expect(editor.getByLabel("判断内容")).toHaveValue(editedStatement);
   secondAvailable = false;
-  await page.getByRole("button", { name: "Open Research Page Actions", exact: true }).click();
+  await page.getByRole("button", { name: "打开研究页操作", exact: true }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
   const retryLibrary = page.getByRole("button", { name: "重新读取档案列表", exact: true });
   await expect(retryLibrary).toBeVisible();
@@ -637,9 +637,9 @@ test("a note draft waits for explicit selection among matching Subjects", async 
   await editor.getByRole("button", { name: "取消", exact: true }).click();
   await page.getByRole("button", { name: "放弃修改", exact: true }).click();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Use Review in Thesis", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "在投资判断中使用复核", exact: true })).toBeVisible();
   await expect(editor).toHaveCount(0);
-  await page.getByRole("button", { name: "Use Review in Thesis", exact: true }).click();
+  await page.getByRole("button", { name: "在投资判断中使用复核", exact: true }).click();
   await expect(editor).toBeVisible();
   secondAvailable = false;
   await page.reload();
@@ -665,7 +665,7 @@ test("a note draft waits for a successful exact Subject read before opening", as
   const editor = page.getByRole("region", { name: "新建研究判断", exact: true });
   await expect(page.getByText(/Subject state unavailable/)).toBeVisible();
   await expect(editor).toHaveCount(0);
-  await expect(page.getByText("Read Original Note", { exact: true })).toBeVisible();
+  await expect(page.getByText("阅读笔记原文", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "重新读取档案详情" }).click();
   await expect(editor.getByLabel("判断内容")).toHaveValue(/confirmed breakout/);
   await expect(page).toHaveURL(new RegExp(`draft_subject=${EXISTING_PLAN_SUBJECT_ID}`));
@@ -676,36 +676,36 @@ test("a note draft waits for a successful exact Subject read before opening", as
 test("Observation Review carryover is disabled for a Research Subject with the wrong Instrument", async ({ page }) => {
   await mockResearchApi(page, true);
   await page.goto(`/research?note_revision_id=${SOURCE_REVISION_ID}#subject-${SUBJECT_ID}`);
-  await expect(page.getByText("INSTRUMENT CHECK REQUIRED", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Review in Thesis", exact: true })).toBeDisabled();
-  await page.getByText("Optional Trade Plan", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Use Review in Plan Draft", exact: true })).toBeDisabled();
+  await expect(page.getByText("标的检查必需", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "在投资判断中使用复核", exact: true })).toBeDisabled();
+  await page.getByText("可选交易计划", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true })).toBeDisabled();
 });
 
 test("Existing Plan Review carryover preserves numeric fields and deduplicates notes and conditions", async ({ page }) => {
   const api = await mockResearchApi(page, true, true);
   await page.goto(`/research?note_revision_id=${SOURCE_REVISION_ID}#subject-${EXISTING_PLAN_SUBJECT_ID}`);
-  if (!await page.getByRole("button", { name: "Use Review in Plan Draft", exact: true }).isVisible())
-    await page.getByText("Optional Trade Plan", { exact: true }).click();
-  await page.getByRole("button", { name: "Use Review in Plan Draft", exact: true }).click();
+  if (!await page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true }).isVisible())
+    await page.getByText("可选交易计划", { exact: true }).click();
+  await page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true }).click();
 
-  await expect(page.getByRole("spinbutton", { name: "Reference Price", exact: true })).toHaveValue("100");
-  await expect(page.getByLabel("Target Position %")).toHaveValue("20");
-  await expect(page.getByLabel("Max Position %")).toHaveValue("30");
-  await expect(page.getByLabel("Risk Budget %")).toHaveValue("5");
-  await expect(page.getByLabel("Stop Price")).toHaveValue("90");
-  await expect(page.getByLabel("Plan Notes")).toHaveValue(importedPlanNotes);
-  await expect(page.getByLabel("Condition Code")).toHaveCount(4);
-  await expect(page.getByLabel("Condition Code").first()).toHaveValue(`obs_upside_${SOURCE_TOKEN}`);
+  await expect(page.getByRole("spinbutton", { name: "参考价格", exact: true })).toHaveValue("100");
+  await expect(page.getByLabel("目标持仓比例 %")).toHaveValue("20");
+  await expect(page.getByLabel("最大持仓比例%")).toHaveValue("30");
+  await expect(page.getByLabel("风险预算 %")).toHaveValue("5");
+  await expect(page.getByLabel("止损价")).toHaveValue("90");
+  await expect(page.getByLabel("计划备注")).toHaveValue(importedPlanNotes);
+  await expect(page.getByLabel("条件代码")).toHaveCount(4);
+  await expect(page.getByLabel("条件代码").first()).toHaveValue(`obs_upside_${SOURCE_TOKEN}`);
   expect(api.decisionBodies).toHaveLength(0);
 
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Plan Editor Open", exact: true })).toHaveCount(0);
-  if (!await page.getByRole("button", { name: "Use Review in Plan Draft", exact: true }).isVisible())
-    await page.getByText("Optional Trade Plan", { exact: true }).click();
-  await page.getByRole("button", { name: "Use Review in Plan Draft", exact: true }).click();
-  await expect(page.getByLabel("Plan Notes")).toHaveValue(importedPlanNotes);
-  await expect(page.getByLabel("Condition Code")).toHaveCount(4);
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(page.getByRole("button", { name: "计划编辑器打开", exact: true })).toHaveCount(0);
+  if (!await page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true }).isVisible())
+    await page.getByText("可选交易计划", { exact: true }).click();
+  await page.getByRole("button", { name: "在交易计划草稿中使用复核", exact: true }).click();
+  await expect(page.getByLabel("计划备注")).toHaveValue(importedPlanNotes);
+  await expect(page.getByLabel("条件代码")).toHaveCount(4);
 });
 
 
@@ -726,8 +726,8 @@ test("a note draft proposes a new Thesis without a Plan or position budget", asy
   await page.reload();
   await expect(editor.getByRole("textbox", { name: "判断内容", exact: true })).toHaveValue(/USER thesis text/);
   expect(api.decisionBodies).toHaveLength(1);
-  await expect(page.getByLabel("Bound Thesis")).not.toBeVisible();
-  await expect(page.getByLabel("Risk Budget %")).not.toBeVisible();
+  await expect(page.getByLabel("关联的投资判断")).not.toBeVisible();
+  await expect(page.getByLabel("风险预算 %")).not.toBeVisible();
   await editor.getByRole("button", { name: "提交提议", exact: true }).click();
   await expect.poll(() => api.decisionBodies.length).toBe(2);
   expect(api.decisionBodies[1]).toMatchObject({ tool_name: "research_judgment_propose", arguments: { request: {
@@ -769,7 +769,7 @@ test("draft activation stays in Thesis and requires a separate exact confirmatio
   await expect(review).toBeInViewport();
   expect(api.decisionBodies).toHaveLength(1);
   expect(api.decisionBodies[0]).toMatchObject({ tool_name: "research_judgment_propose", arguments: { request: { thesis_id: "thesis_existing", payload: { replaces_revision_no: 1, thesis_status: "active", statement: candidate.payload.statement } } } });
-  await review.getByRole("button", { name: "Confirm Candidate", exact: true }).click();
+  await review.getByRole("button", { name: "确认候选项", exact: true }).click();
   await expect.poll(() => api.decisionBodies.length).toBe(2);
   expect(api.decisionBodies[1]).toMatchObject({ tool_name: "research_judgment_confirm", arguments: { request: { candidate_id: CANDIDATE_ID, action: "confirm", reviewed_by: "user" } } });
   await expect(page.getByText("The newly confirmed statement", { exact: true })).toBeVisible();
@@ -785,9 +785,9 @@ test("refresh exposes a newer Thesis without replacing the open draft or its bas
   const statement = editor.getByRole("textbox", { name: "判断内容", exact: true });
   await statement.fill("Unsubmitted revision based on the previous judgment.");
   api.advanceDraft();
-  await page.getByRole("button", { name: "Open Research Page Actions", exact: true }).click();
+  await page.getByRole("button", { name: "打开研究页操作", exact: true }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Thesis v2 is now current" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "投资判断 v2 现已更新" })).toBeVisible();
   await expect(editor.getByText("基于判断 v1")).toBeVisible();
   await expect(statement).toHaveValue("Unsubmitted revision based on the previous judgment.");
   await expect(editor.getByRole("button", { name: "提交提议", exact: true })).toBeDisabled();
@@ -800,12 +800,12 @@ test("a recovered Thesis receipt opens only its exact pending candidate without 
   await page.goto(`/research?subject_id=${EXISTING_PLAN_SUBJECT_ID}&section=thesis`);
   await page.getByRole("button", { name: "提议启用判断", exact: true }).click();
   await page.getByRole("button", { name: "提交提议", exact: true }).click();
-  await expect(page.getByText(/Save outcome is unconfirmed/)).toBeVisible();
+  await expect(page.getByText(/保存结果尚未确认/)).toBeVisible();
   await expect(page.getByRole("button", { name: "提交提议", exact: true })).toBeDisabled();
   await page.reload();
   await page.getByRole("button", { name: "核对已存提议", exact: true }).click();
-  await expect(page.getByText(`Candidate ${CANDIDATE_ID} · PROPOSED.`, { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Confirm Candidate", exact: true })).toHaveCount(2);
+  await expect(page.getByText(`候选项 ${CANDIDATE_ID} · 已提出。`, { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认候选项", exact: true })).toHaveCount(2);
   const review = page.getByRole("button", { name: "查看已存提议", exact: true });
   await review.focus();
   await page.keyboard.press("Enter");
@@ -813,7 +813,7 @@ test("a recovered Thesis receipt opens only its exact pending candidate without 
   await expect(exact).toBeFocused();
   await expect(exact).toBeInViewport();
   expect(api.decisionBodies).toHaveLength(1);
-  await exact.getByRole("button", { name: "Confirm Candidate", exact: true }).click();
+  await exact.getByRole("button", { name: "确认候选项", exact: true }).click();
   await expect.poll(() => api.decisionBodies.length).toBe(2);
   expect(api.decisionBodies[1]).toMatchObject({ tool_name: "research_judgment_confirm", arguments: { request: {
     candidate_id: CANDIDATE_ID, action: "confirm", reviewed_by: "user",
@@ -827,10 +827,10 @@ test("an explicit retry sends the original Thesis proposal and request identity"
   await page.getByRole("button", { name: "提议启用判断", exact: true }).click();
   await page.getByRole("button", { name: "提交提议", exact: true }).click();
   await page.getByRole("button", { name: "核对已存提议", exact: true }).click();
-  await expect(page.getByText(/No receipt was found yet/)).toBeVisible();
+  await expect(page.getByText(/尚未找到回执。原始请求在您清除此标记后仍可能完成/)).toBeVisible();
   expect(api.decisionBodies).toHaveLength(1);
   await page.getByRole("button", { name: "重试原提议", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Confirm Candidate", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认候选项", exact: true })).toBeVisible();
   expect(api.decisionBodies).toEqual([api.decisionBodies[0], api.decisionBodies[0]]);
 });
 
@@ -840,10 +840,10 @@ test("a lost Thesis confirmation opens its exact historical revision after refre
   await page.getByRole("button", { name: "提议启用判断", exact: true }).click();
   await page.getByRole("button", { name: "提交提议", exact: true }).click();
   const staleCandidate = page.getByRole("article").filter({ hasText: CANDIDATE_ID });
-  await staleCandidate.getByRole("button", { name: "Confirm Candidate", exact: true }).click();
+  await staleCandidate.getByRole("button", { name: "确认候选项", exact: true }).click();
   await expect.poll(() => api.decisionBodies.length).toBe(2);
   await expect(page.getByRole("button", { name: "核对已存提议" })).toBeEnabled();
-  for (const action of ["Confirm Candidate", "Reject Candidate", "Withdraw Proposal"]) {
+  for (const action of ["确认候选项", "拒绝候选项", "撤回提案"]) {
     await expect(staleCandidate.getByRole("button", { name: action, exact: true })).toBeDisabled();
   }
   await page.reload();
@@ -855,7 +855,7 @@ test("a lost Thesis confirmation opens its exact historical revision after refre
       receipt: { candidate_id: CANDIDATE_ID, status: "confirmed" } } });
   }, { times: 1 });
   await check.click();
-  await expect(page.getByText("The proposal is confirmed. Its exact Thesis revision is unavailable. Check the saved proposal again.")).toBeVisible();
+  await expect(page.getByText("该提案已确认。其指定的投资判断修订版本不可用。请再次检查已保存的提案。")).toBeVisible();
   await expect(page.getByRole("button", { name: "读取已确认版本", exact: true })).toHaveCount(0);
   expect(api.decisionBodies).toHaveLength(2);
   await page.reload();
@@ -864,7 +864,7 @@ test("a lost Thesis confirmation opens its exact historical revision after refre
   expect(new URL((await recovered).url()).searchParams.get("key")).toBe(checkedKey);
   await expect(page.getByRole("heading", { name: "已存提议" })).toBeVisible();
   await page.getByRole("button", { name: "读取已确认版本", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Confirmed Thesis Revision" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "确认投资判断修订" })).toBeVisible();
   await expect(page.getByText(CONFIRMED_REVISION_ID, { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("revision_id")).toBe(CONFIRMED_REVISION_ID);
   expect(api.decisionBodies).toHaveLength(2);

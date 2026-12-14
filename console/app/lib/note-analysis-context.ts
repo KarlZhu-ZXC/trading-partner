@@ -27,7 +27,7 @@ export type AnalysisTechnicalResult = {
 };
 export const analysisValue = (value: unknown): string => value == null || value === "" ? "未知 / 不可用" : String(value);
 export function analysisSourceLabel(source: AnalysisSource): string {
-  return `${source.label} · 作者归属 ${source.attribution} · 笔记版本 ${source.revision}${source.blockIndex == null ? "" : ` · 段落 ${source.blockIndex}`}${source.textOffset == null ? "" : ` · 文本偏移 ${source.textOffset}`}${source.journalId ? ` · Journal ${source.journalId}` : ""}`;
+  return `${source.label} · 作者归属 ${source.attribution} · 笔记版本 ${source.revision}${source.blockIndex == null ? "" : ` · 段落 ${source.blockIndex}`}${source.textOffset == null ? "" : ` · 文本偏移 ${source.textOffset}`}${source.journalId ? ` · 日志 ${source.journalId}` : ""}`;
 }
 export function assumptionsSummary(rows: AnalysisAssumption[]): string {
   if (!rows.length) return "我的判断依据：未填写 / 已跳过。";

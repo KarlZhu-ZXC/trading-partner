@@ -10,12 +10,12 @@ const INSURANCE_METHOD = "insurance_common_book_price_to_book_v1";
 const INSURANCE_EX_AOCI_METHOD = "insurance_common_book_excluding_aoci_price_to_book_v1";
 const REIT_METHOD = "reit_reported_diluted_ffo_multiple_v1";
 const METHODS = {
-  eps: { code: "normalized_diluted_eps_pe_v1", title: "Normalized EPS × P/E", model: "operating_company", modelLabel: "Operating Company", purpose: null, sourceLabel: "Retrieve SEC Annual EPS" },
-  dcf: { code: DCF_METHOD, title: "Five-Year Discounted Equity Cash Flow", model: "operating_company", modelLabel: "Operating Company", purpose: null, sourceLabel: "Retrieve SEC Annual EPS" },
-  bank: { code: BANK_METHOD, title: "Bank Common Book × P/B", model: "bank", modelLabel: "Bank", purpose: "bank_book", sourceLabel: "Retrieve SEC Common Book" },
-  insurance: { code: INSURANCE_METHOD, title: "Insurance Common Book × P/B", model: "insurance", modelLabel: "Insurance", purpose: "insurance_book", sourceLabel: "Retrieve SEC Common Book" },
-  insurance_ex_aoci: { code: INSURANCE_EX_AOCI_METHOD, title: "Insurance Common Book Excluding AOCI × P/B", model: "insurance", modelLabel: "Insurance", purpose: "insurance_book", sourceLabel: "Retrieve SEC Common Book" },
-  reit: { code: REIT_METHOD, title: "REIT Reported FFO × P/FFO", model: "reit", modelLabel: "REIT", purpose: "reit_ffo", sourceLabel: "Retrieve SEC Annual FFO" },
+  eps: { code: "normalized_diluted_eps_pe_v1", title: "归一化每股收益 × 市盈率", model: "operating_company", modelLabel: "运营公司", purpose: null, sourceLabel: "获取 SEC 年度每股收益" },
+  dcf: { code: DCF_METHOD, title: "五年折现股权现金流", model: "operating_company", modelLabel: "运营公司", purpose: null, sourceLabel: "获取 SEC 年度每股收益" },
+  bank: { code: BANK_METHOD, title: "银行通用账簿 × 市净率", model: "bank", modelLabel: "银行", purpose: "bank_book", sourceLabel: "获取 SEC 通用持股簿" },
+  insurance: { code: INSURANCE_METHOD, title: "保险通用账簿 × P/B", model: "insurance", modelLabel: "保险", purpose: "insurance_book", sourceLabel: "获取 SEC 通用持股簿" },
+  insurance_ex_aoci: { code: INSURANCE_EX_AOCI_METHOD, title: "排除 AOCI 的保险通用账簿 × P/B", model: "insurance", modelLabel: "保险", purpose: "insurance_book", sourceLabel: "获取 SEC 通用持股簿" },
+  reit: { code: REIT_METHOD, title: "REIT 每股 FFO × 市价与 FFO 比率", model: "reit", modelLabel: "REIT", purpose: "reit_ffo", sourceLabel: "获取 SEC 年度 FFO" },
 } as const;
 type Method = keyof typeof METHODS;
 const supportedMethod = (code: string) => Object.values(METHODS).some(method => method.code === code);
@@ -66,30 +66,30 @@ type Snapshot = { method: string; normalized_eps?: string; cash_source?: CashSou
 type SavedVersion = { version_id: string; created_at: string; supersedes_version_id: string | null; snapshot: Snapshot };
 type History = { items: SavedVersion[]; version_identity: unknown };
 const emptyAssumptions = (): Assumptions => ({ normalization_factor: "", normalization_step: "", pe_multiple: "", pe_step: "", business_model: "", rationale: "" });
-const dcfFields = [["growth_percent", "Annual Growth (%)"], ["discount_percent", "Cost of Equity (%)"], ["terminal_percent", "Terminal Growth (%)"]] as const;
+const dcfFields = [["growth_percent", "年增长率（%）"], ["discount_percent", "权益成本（%）"], ["terminal_percent", "终端增长率（%）"]] as const;
 const emptyDcf = () => ({ growth_percent: "", discount_percent: "", terminal_percent: "", equity_cash_flow_assumptions_confirmed: false });
 const emptyBook = () => ({ pb_multiple: "", pb_step: "", common_share_basis_confirmed: false });
-const bookFields = [["pb_multiple", "Price-to-Book Multiple"], ["pb_step", "Multiple Sensitivity Step"]] as const;
+const bookFields = [["pb_multiple", "市净率倍数"], ["pb_step", "多情景敏感性分析"]] as const;
 const numericFields = [
-  ["normalization_factor", "EPS Normalization Factor"], ["normalization_step", "Normalization Sensitivity Step"],
-  ["pe_multiple", "P/E Multiple"], ["pe_step", "P/E Sensitivity Step"],
+  ["normalization_factor", "每股收益归一化因子"], ["normalization_step", "归一化敏感性步骤"],
+  ["pe_multiple", "市盈率倍数"], ["pe_step", "市盈率敏感度步长"],
 ] as const;
 
 function unpack<T>(response: unknown): T {
   const value = (response as { data?: T } | null)?.data;
-  if (value == null) throw new Error("The response did not contain valuation data.");
+  if (value == null) throw new Error("响应中未包含估值数据。");
   return value;
 }
 
 function capitalSpendingLabel(source: CashSource) {
-  if (source.capital_expenditure_concept === "us-gaap:PaymentsToAcquireProductiveAssets") return "Productive asset purchases (including reported intangibles)";
-  if (!source.capital_expenditure_concept || source.capital_expenditure_concept === "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment") return "Property, plant and equipment purchases";
-  return "Reported capital spending";
+  if (source.capital_expenditure_concept === "us-gaap:PaymentsToAcquireProductiveAssets") return "有产生成效的资产购买（包括已报告的无形资产）";
+  if (!source.capital_expenditure_concept || source.capital_expenditure_concept === "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment") return "固定资产购置";
+  return "报告的资本支出";
 }
 
 function CashFlowFacts({ source }: { source: CashSource }) {
   return <DescriptionList columns={2} items={[
-    { label: "Reported Operating Cash", value: `${source.operating_cash_flow} USD` },
+    { label: "报告营业现金", value: `${source.operating_cash_flow} USD` },
     { label: capitalSpendingLabel(source), value: `${source.capital_expenditure} USD`, detail: source.capital_expenditure_concept },
   ]} />;
 }
@@ -104,49 +104,49 @@ function SourceFacts({ source }: { source: Source }) {
   const book = source.book_source;
   const ffo = source.ffo_source;
   const shareAndUnitBasis = hasShareAndUnitBasis(source);
-  const scaleLabel = { "1": "", "1000": "thousand ", "1000000": "million " } as Record<string, string>;
+  const scaleLabel = { "1": "", "1000": "千", "1000000": "百万" } as Record<string, string>;
   const ffoScale = scaleLabel[ffo?.ffo_reported_multiplier ?? ""];
   const shareScale = scaleLabel[ffo?.shares_reported_multiplier ?? ""];
   const preferredExhibit = book?.preferred_stock_evidence_url;
   const verifiedExhibit = preferredExhibit?.match(/^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/\d+\/(\d{18})\/[a-zA-Z0-9_.-]+\.htm$/);
   const preferredSource = verifiedExhibit && verifiedExhibit[1] === source.accession.replaceAll("-", "")
-    ? <TextLink href={preferredExhibit!} target="_blank" rel="noreferrer">{book?.preferred_stock_concept ?? "SEC Exhibit"}</TextLink>
+    ? <TextLink href={preferredExhibit!} target="_blank" rel="noreferrer">{book?.preferred_stock_concept ?? "SEC 附件"}</TextLink>
     : book?.preferred_stock_concept;
   return <DescriptionList columns={2} items={[
     ...(book ? [
-      { label: "Parent Stockholders’ Equity", value: `${formatDecimal(book.parent_stockholders_equity)} USD` },
-      { label: "Preferred Stock Carrying Amount", value: `${formatDecimal(book.preferred_stock_carrying_amount)} USD`, detail: preferredSource },
-      { label: "Period-End Common Shares", value: formatDecimal(book.common_shares_outstanding) },
-      ...(book.accumulated_other_comprehensive_income == null ? [] : [{ label: "Accumulated Other Comprehensive Income (Loss)", value: `${formatDecimal(book.accumulated_other_comprehensive_income)} USD`, detail: "Included in reported parent equity" }]),
+      { label: "母公司股东权益", value: `${formatDecimal(book.parent_stockholders_equity)} USD` },
+      { label: "优先股账面价值", value: `${formatDecimal(book.preferred_stock_carrying_amount)} USD`, detail: preferredSource },
+      { label: "期末普通股数", value: formatDecimal(book.common_shares_outstanding) },
+      ...(book.accumulated_other_comprehensive_income == null ? [] : [{ label: "累计其他综合收益（损失）", value: `${formatDecimal(book.accumulated_other_comprehensive_income)} USD`, detail: "包含在已报告的母公司股权中" }]),
     ] : ffo ? [
       {
-        label: shareAndUnitBasis ? "Reported Diluted FFO per Share and Unit" : "Reported Diluted FFO per Common Share",
+        label: shareAndUnitBasis ? "披露的稀释后每股及每单位 FFO" : "披露的稀释后每股 FFO",
         value: `${ffo.ffo_per_diluted_common_share} USD`,
-        detail: <><TextLink href={ffo.document_url} target="_blank" rel="noreferrer">SEC Annual Report</TextLink>
-          {ffo.ffo_exhibit_url && <> · <TextLink href={ffo.ffo_exhibit_url} target="_blank" rel="noreferrer">SEC Earnings Exhibit</TextLink>
+        detail: <><TextLink href={ffo.document_url} target="_blank" rel="noreferrer">SEC 年度报告</TextLink>
+          {ffo.ffo_exhibit_url && <> · <TextLink href={ffo.ffo_exhibit_url} target="_blank" rel="noreferrer">SEC 收益公告</TextLink>
             {ffo.ffo_exhibit_accession && ` · ${ffo.ffo_exhibit_accession}`}
-            {ffo.ffo_exhibit_accepted_at && ` · Accepted ${ffo.ffo_exhibit_accepted_at}`}</>}</>,
+            {ffo.ffo_exhibit_accepted_at && ` · 已接受 ${ffo.ffo_exhibit_accepted_at}`}</>}</>,
       },
       ...(ffo.diluted_ffo_reported && ffoScale !== undefined
-        ? [{ label: "FFO Reconciliation Amount", value: `${ffo.diluted_ffo_reported} ${ffoScale}USD`,
-          detail: ffo.reported_input_precision === "rounded_millions" ? "Reconciliation amount and weighted average shares are rounded to millions."
+        ? [{ label: "FFO 核对金额", value: `${ffo.diluted_ffo_reported} ${ffoScale}USD`,
+          detail: ffo.reported_input_precision === "rounded_millions" ? "披露金额和加权平均股数均以百万为单位取整。"
             : shareAndUnitBasis && ffo.ffo_before_dilution_reported && ffo.ffo_add_back_reported
-            ? `${ffo.ffo_before_dilution_reported} before dilution + ${ffo.ffo_add_back_reported} ${ffo.dilution_basis === "assumed_share_settled_put" ? "Teraco minority FFO" : "Series E preferred distributions"}`
-            : ffo.operating_unit_ffo_reported ? `Includes ${ffo.operating_unit_ffo_reported} thousand USD from exchangeable operating partnership units` : undefined }] : []),
+            ? `${ffo.ffo_before_dilution_reported} 稀释前 + ${ffo.ffo_add_back_reported} ${ffo.dilution_basis === "assumed_share_settled_put" ? "Teraco 少数股东 FFO" : "E 系列优先股分配额"}`
+            : ffo.operating_unit_ffo_reported ? `包含 ${ffo.operating_unit_ffo_reported} ${ffoScale}美元来自可交换经营合伙单位` : undefined }] : []),
       ...(ffo.diluted_common_shares_reported && shareScale !== undefined
         ? [{
-          label: shareAndUnitBasis ? "Weighted Average Diluted Shares and Units" : "Weighted Average Diluted Shares",
-          value: `${ffo.diluted_common_shares_reported} ${shareScale}${shareAndUnitBasis ? "shares and units" : "shares"}`,
+          label: shareAndUnitBasis ? "加权平均稀释后股数和单位" : "加权平均稀释后股数",
+          value: `${ffo.diluted_common_shares_reported} ${shareScale}${shareAndUnitBasis ? "股及单位" : "股"}`,
           detail: shareAndUnitBasis && ffo.basic_shares_and_units_reported && ffo.dilutive_shares_and_units_reported
-            ? `${ffo.basic_shares_and_units_reported} basic + ${ffo.dilutive_shares_and_units_reported} dilutive`
-            : ffo.dilution_basis === "if_converted_preferred_shares" ? "Assumes conversion of the dilutive preferred shares" : undefined,
+            ? `${ffo.basic_shares_and_units_reported} 基本股数 + ${ffo.dilutive_shares_and_units_reported} 稀释股数`
+            : ffo.dilution_basis === "if_converted_preferred_shares" ? "假设可转换的劣后优先股的转换" : undefined,
         }] : []),
-    ] : [{ label: "Annual Diluted EPS", value: `${source.eps_diluted} ${source.currency}`, detail: `${source.unit} · ${source.share_basis}` }]),
-    { label: "Reporting Period", value: `${source.period_start} → ${source.period_end}` },
-    { label: "Filing", value: `${source.filing_form} · ${source.filed_at}`, detail: source.accession },
-    { label: "Filing Cutoff", value: source.filings_through ? `${source.filings_through} (UTC)` : formatDate(source.as_of), detail: source.source },
-    ...(!book && !ffo ? [{ label: "Reported Shares", value: source.shares_outstanding ?? "Unavailable", detail: source.shares_period_end ?? "No share-count date" }] : []),
-    { label: "Source Limitations", value: source.warning_codes.join(" · ") || "No additional source warnings" },
+    ] : [{ label: "年度稀释后每股收益", value: `${source.eps_diluted} ${source.currency}`, detail: `${source.unit} · ${source.share_basis}` }]),
+    { label: "报告周期", value: `${source.period_start} → ${source.period_end}` },
+    { label: "申报文件", value: `${source.filing_form} · ${source.filed_at}`, detail: source.accession },
+    { label: "提交截止时间", value: source.filings_through ? `${source.filings_through} (UTC)` : formatDate(source.as_of), detail: source.source },
+    ...(!book && !ffo ? [{ label: "报告股数", value: source.shares_outstanding ?? "不可用", detail: source.shares_period_end ?? "无股数日期" }] : []),
+    { label: "数据来源限制", value: source.warning_codes.join(" · ") || "无额外来源警告" },
   ]} />;
 }
 
@@ -155,66 +155,66 @@ function CompareReportedFilings({ comparison }: { comparison: FilingComparison }
   const split = comparison.share_basis === "DOCUMENTED_SPLIT" ? comparison.split_evidence : null;
   const trading = split?.trading_basis;
   const fields: { label: string; value: (source: Source) => string | null | undefined }[] = [
-    { label: "Accession", value: source => source.accession },
-    { label: "Form and Visible By", value: source => `${source.filing_form} · ${source.filed_at}` },
-    { label: "Reported Period", value: source => `${source.period_start} → ${source.period_end}` },
-    { label: "Diluted EPS (USD per Share)", value: source => source.eps_diluted },
-    { label: "Period-End Shares", value: source => source.shares_outstanding },
-    { label: "Net Income (USD)", value: source => source.net_income },
-    { label: "Source Warnings", value: source => source.warning_codes.join(" · ") || "None reported" },
+    { label: "申报编号", value: source => source.accession },
+    { label: "表单及可见范围", value: source => `${source.filing_form} · ${source.filed_at}` },
+    { label: "报告期间", value: source => `${source.period_start} → ${source.period_end}` },
+    { label: "稀释每股收益（美元/股）", value: source => source.eps_diluted },
+    { label: "期末股数", value: source => source.shares_outstanding },
+    { label: "净利润（美元）", value: source => source.net_income },
+    { label: "来源警告", value: source => source.warning_codes.join(" · ") || "暂无报告" },
   ];
-  return <section aria-label="Historical Filing Comparison">
+  return <section aria-label="历史申报对比">
     {split ? <>
-      <p>The filings agree within reported rounding after the issuer’s {split.new_shares}-for-{split.old_shares} split. The table shows each filing’s original values.</p>
+      <p>按报告精度取整后，两版数据与发行人披露的 {split.old_shares} 股拆为 {split.new_shares} 股一致。表中保留各版原始值。</p>
       <DescriptionList columns={2} items={[
-        { label: "Issuer’s Split Period", value: split.first_possible_date === split.last_possible_date ? split.first_possible_date : `${split.first_possible_date} to ${split.last_possible_date}`, detail: "Financial statement disclosure date range" },
-        { label: "SEC XBRL Evidence", value: <>
-          <TextLink href={split.original_xbrl_url} target="_blank" rel="noreferrer">Earlier filing</TextLink>{" · "}
-          <TextLink href={split.restated_xbrl_url} target="_blank" rel="noreferrer">Later filing</TextLink>
+        { label: "发行人披露的拆股期间", value: split.first_possible_date === split.last_possible_date ? split.first_possible_date : `${split.first_possible_date} 至 ${split.last_possible_date}`, detail: "财务报表披露日期范围" },
+        { label: "SEC XBRL 证据", value: <>
+          <TextLink href={split.original_xbrl_url} target="_blank" rel="noreferrer">先前申报</TextLink>{" · "}
+          <TextLink href={split.restated_xbrl_url} target="_blank" rel="noreferrer">后续申报</TextLink>
         </> },
       ]} />
-      {trading ? <Disclosure title="Split-Day Price Basis" variant="compact">
+      {trading ? <Disclosure title="拆股日价格核对" variant="compact">
         <DescriptionList columns={2} items={[
-          { label: "Last Pre-Split Close", value: `${formatDecimal(trading.pre_split_close_as_traded, 6)} USD`, detail: trading.last_pre_split_session },
-          { label: "Pre-Split Close in New Share Units", value: `${formatDecimal(trading.pre_split_close_on_new_basis, 6)} USD` },
-          { label: "First Post-Split Close", value: `${formatDecimal(trading.post_split_close_as_traded, 6)} USD`, detail: trading.first_post_split_session },
-          { label: "Price and Action Source", value: `${trading.source} · ${trading.source_reports.join(" · ")}`, detail: formatDate(trading.retrieved_at) },
+          { label: "最后除权前收盘价", value: `${formatDecimal(trading.pre_split_close_as_traded, 6)} USD`, detail: trading.last_pre_split_session },
+          { label: "拆分前以新股份单位收盘", value: `${formatDecimal(trading.pre_split_close_on_new_basis, 6)} USD` },
+          { label: "首次拆分后收盘", value: `${formatDecimal(trading.post_split_close_as_traded, 6)} USD`, detail: trading.first_post_split_session },
+          { label: "价格与操作来源", value: `${trading.source} · ${trading.source_reports.join(" · ")}`, detail: formatDate(trading.retrieved_at) },
         ]} />
-      </Disclosure> : <p>Split-day market prices could not be verified.</p>}
-    </> : <p>{comparison.share_basis === "SAME_REPORTED_FILING" ? "Both cutoffs returned the same reported filing."
-      : comparison.share_basis === "UNVERIFIED" ? "Share basis across these reports is unverified. Values are shown on each filing’s reported basis."
-      : "The comparison requires an eligible SEC filing at each cutoff."}</p>}
+      </Disclosure> : <p>无法验证分日市场价格。</p>}
+    </> : <p>{comparison.share_basis === "SAME_REPORTED_FILING" ? "两个截止日期返回了相同的申报文件。"
+      : comparison.share_basis === "UNVERIFIED" ? "这些报告之间的共享依据未经验证。各申报文件中的数值均按各自申报的基准显示。"
+      : "每截止日必须有符合资格的 SEC 文件进行对比。"}</p>}
     <Table>
-      <thead><tr><th scope="col">Reported Fact</th><th scope="col">{earlier.filings_through} (UTC)</th><th scope="col">{later.filings_through} (UTC)</th></tr></thead>
+      <thead><tr><th scope="col">已报告事实</th><th scope="col">{earlier.filings_through} (UTC)</th><th scope="col">{later.filings_through} (UTC)</th></tr></thead>
       <tbody>{fields.map(field => <tr key={field.label}><th scope="row">{field.label}</th>
-        {[earlier, later].map(side => <td key={side.filings_through}>{(side.source && field.value(side.source)) ?? "Unavailable"}</td>)}
+        {[earlier, later].map(side => <td key={side.filings_through}>{(side.source && field.value(side.source)) ?? "不可用"}</td>)}
       </tr>)}</tbody>
     </Table>
   </section>;
 }
 
 function CompareReportedPrices({ comparison }: { comparison: PriceComparison }) {
-  const price = (value: string | null) => value === null ? "Unavailable" : `${formatDecimal(value, 6)} ${comparison.currency}`;
-  return <section aria-label="Historical Price Comparison">
-    {comparison.status === "SOURCE_DISAGREEMENT" && <p>The split reports disagree in this interval. The converted close is unavailable.</p>}
-    {comparison.status === "PRICE_UNAVAILABLE" && <p>At least one original session close is unavailable.</p>}
+  const price = (value: string | null) => value === null ? "不可用" : `${formatDecimal(value, 6)} ${comparison.currency}`;
+  return <section aria-label="历史价格对比">
+    {comparison.status === "SOURCE_DISAGREEMENT" && <p>该区间内的拆分报告存在分歧。转换后的收盘价不可用。</p>}
+    {comparison.status === "PRICE_UNAVAILABLE" && <p>至少一个原始会场收盘数据不可用。</p>}
     <DescriptionList columns={2} items={[
-      { label: "Earlier Raw Close", value: price(comparison.original_close), detail: comparison.start_session },
-      { label: "Later Raw Close", value: price(comparison.comparison_close), detail: comparison.end_session },
-      { label: "Earlier Close in Later Share Units", value: price(comparison.close_on_end_share_basis) },
-      { label: "Cumulative Split Ratio", value: comparison.cumulative_new_shares === null ? "Unverified" : `${comparison.cumulative_new_shares}-for-${comparison.cumulative_old_shares}` },
+      { label: "更早的原始收盘价", value: price(comparison.original_close), detail: comparison.start_session },
+      { label: "后期原始收盘价", value: price(comparison.comparison_close), detail: comparison.end_session },
+      { label: "较早收盘以后期股份单位计", value: price(comparison.close_on_end_share_basis) },
+      { label: "累计拆分比例", value: comparison.cumulative_new_shares === null ? "未核实" : `${comparison.cumulative_old_shares} 股拆为 ${comparison.cumulative_new_shares} 股` },
     ]} />
     {comparison.events.length ? <Table>
-      <thead><tr><th scope="col">Trading Date</th><th scope="col">OpenD Share Units</th><th scope="col">Alpha Vantage Factor</th><th scope="col">Evidence</th></tr></thead>
+      <thead><tr><th scope="col">交易日期</th><th scope="col">OpenD 股数单位</th><th scope="col">Alpha Vantage 因子</th><th scope="col">证据</th></tr></thead>
       <tbody>{comparison.events.map(event => <tr key={event.session}>
         <th scope="row">{event.session}</th>
-        <td>{event.shares_after === null ? "Unavailable" : `${event.shares_after}-for-${event.shares_before}`}</td>
-        <td>{event.independent_factor ?? "Unavailable"}</td>
-        <td>{event.verified ? "Agrees" : "Unverified"}</td>
+        <td>{event.shares_after === null ? "不可用" : `${event.shares_after}-for-${event.shares_before}`}</td>
+        <td>{event.independent_factor ?? "不可用"}</td>
+        <td>{event.verified ? "一致" : "未核实"}</td>
       </tr>)}</tbody>
-    </Table> : <p>Both reports list no splits between the selected sessions.</p>}
+    </Table> : <p>两份报告均显示所选会话间无拆股。</p>}
     <p>{comparison.price_source} · {comparison.price_reports.join(" · ")} · {formatDate(comparison.price_retrieved_at)}<br />
-      Alpha Vantage · SPLITS · {formatDate(comparison.independent_retrieved_at)}</p>
+      Alpha Vantage · 拆股 · {formatDate(comparison.independent_retrieved_at)}</p>
   </section>;
 }
 
@@ -223,19 +223,19 @@ function ScenarioResult({ snapshot }: { snapshot: Snapshot }) {
   const excludesAoci = snapshot.method === INSURANCE_EX_AOCI_METHOD;
   const book = snapshot.method === BANK_METHOD || snapshot.method === INSURANCE_METHOD || excludesAoci;
   const ffo = snapshot.method === REIT_METHOD;
-  const ffoUnit = hasShareAndUnitBasis(snapshot.source) ? "Share and Unit" : "Common Share";
+  const ffoUnit = hasShareAndUnitBasis(snapshot.source) ? "份额和单位" : "普通股";
   const singleMultiple = book || ffo;
   return <>
     <DescriptionList columns={2} items={[
-      { label: "Method", value: snapshot.method },
-      { label: ffo ? `Diluted FFO per ${ffoUnit}` : excludesAoci ? "Common Book per Share Excluding AOCI" : book ? "Common Book Value per Share" : dcf ? "Starting Cash Flow per Share" : "Normalized EPS", value: `${ffo ? snapshot.reported_ffo_per_share : book ? snapshot.common_book_per_share : dcf ? snapshot.starting_cash_per_share : snapshot.normalized_eps} ${snapshot.source.currency}` },
-      { label: "Scenario Value per Share", value: `${snapshot.per_share_value} ${snapshot.source.currency}`, detail: snapshot.value_basis },
-      { label: "Enterprise / Aggregate Equity Value", value: "Not calculated" },
+      { label: "方法", value: snapshot.method },
+      { label: ffo ? `稀释后每股 FFO ${ffoUnit}` : excludesAoci ? "每股普通股账面价值（不含 AOCI）" : book ? "每股普通股账面价值" : dcf ? "每股起始现金流" : "归一化每股收益", value: `${ffo ? snapshot.reported_ffo_per_share : book ? snapshot.common_book_per_share : dcf ? snapshot.starting_cash_per_share : snapshot.normalized_eps} ${snapshot.source.currency}` },
+      { label: "每股情景价值", value: `${snapshot.per_share_value} ${snapshot.source.currency}`, detail: snapshot.value_basis },
+      { label: "企业/总股权价值", value: "未计算" },
     ]} />
-    {singleMultiple ? <p>{ffo ? `Issuer-reported diluted FFO per ${ffoUnit.toLowerCase()} multiplied by your selected P/FFO multiple.` : "Common book value per share multiplied by your selected P/B multiple."}</p>
-      : dcf ? <>{snapshot.cash_source && <CashFlowFacts source={snapshot.cash_source} />}<p>Five projected annual cash flows per share: {snapshot.annual_cash_per_share?.join(" · ")} USD. Terminal value grows from year five. Sensitivity varies discount and terminal growth by one percentage point.</p></>
-      : <p>Annual diluted EPS × your normalization factor × your P/E. As-reported share basis; no current-share adjustment or investment recommendation.</p>}
-    <Table><thead><tr>{!singleMultiple && <th scope="col">{dcf ? "Cost of Equity (%)" : "Normalization"}</th>}<th scope="col">{ffo ? "P/FFO" : book ? "P/B" : dcf ? "Terminal Growth (%)" : "P/E"}</th><th scope="col">Value / Share ({snapshot.source.currency})</th></tr></thead>
+    {singleMultiple ? <p>{ffo ? `发行人报告的稀释后自由现金流每 ${ffoUnit.toLowerCase()} 乘以您选定的P/FFO 倍数。` : "每股市价账面价值乘以您选择的市账率倍数。"}</p>
+      : dcf ? <>{snapshot.cash_source && <CashFlowFacts source={snapshot.cash_source} />}<p>每股五个预测年度现金流： {snapshot.annual_cash_per_share?.join(" · ")} 第五年以后的终端价值有所增长。敏感性分析通过调整折现率和终端增长率各一个百分点进行变动。</p></>
+      : <p>每股收益（稀释后）× 你的调整因子 × 你的市盈率。以已报告股本为基础，无当前股本调整或投资建议。</p>}
+    <Table><thead><tr>{!singleMultiple && <th scope="col">{dcf ? "权益成本（%）" : "标准化"}</th>}<th scope="col">{ffo ? "P/FFO" : book ? "P/B" : dcf ? "终端增长率（%）" : "P/E"}</th><th scope="col">每股价值（）{snapshot.source.currency})</th></tr></thead>
       <tbody>{snapshot.sensitivity.map((row, index) => <tr key={index}>{!singleMultiple && <td>{dcf ? row.discount_percent : row.normalization_factor}</td>}<td>{ffo ? row.pffo_multiple : book ? row.pb_multiple : dcf ? row.terminal_percent : row.pe_multiple}</td><td>{row.per_share_value}</td></tr>)}</tbody></Table>
     {snapshot.warnings.length > 0 && <p>{snapshot.warnings.join(" · ")}</p>}
   </>;
@@ -245,20 +245,20 @@ function ArchivedScenario({ snapshot }: { snapshot: Snapshot }) {
   const { method, per_share_value, value_basis, source, assumptions, sensitivity, warnings } = snapshot;
   return <>
     <DescriptionList columns={2} items={[
-      { label: "Method", value: method },
-      { label: "Saved Value per Share", value: `${per_share_value} ${source.currency}`, detail: value_basis },
-      { label: "Instrument", value: source.instrument_id },
-      { label: "Saved Filing", value: source.accession ?? "Unavailable" },
+      { label: "方法", value: method },
+      { label: "每股保存价值", value: `${per_share_value} ${source.currency}`, detail: value_basis },
+      { label: "标的", value: source.instrument_id },
+      { label: "已保存申报", value: source.accession ?? "不可用" },
     ]} />
-    <p>This version is available for reading. Its calculation method is unavailable in this release.</p>
-    <Disclosure title="Saved Source, Assumptions & Sensitivity" variant="code">
+    <p>本版本仅支持阅读。其计算方法在本版本中不可用。</p>
+    <Disclosure title="已保存的来源、假设及敏感性分析" variant="code">
       <pre>{displayJson({ source, assumptions, sensitivity, warnings })}</pre>
     </Disclosure>
   </>;
 }
 
 export function ValuationLedger({ subjectId, instrumentId }: { subjectId: string; instrumentId: string | null }) {
-  if (!instrumentId?.startsWith("equity:US:")) return <Card kicker="ASSUMPTION LEDGER" title="Valuation Scenarios"><Empty>Valuation scenarios currently support US stock Research Subjects only.</Empty></Card>;
+  if (!instrumentId?.startsWith("equity:US:")) return <Card kicker="假设日志" title="估值情景"><Empty>估值情景目前仅支持美国股票研究标的。</Empty></Card>;
   return <ValuationWorkspace key={`${subjectId}:${instrumentId}`} subjectId={subjectId} instrumentId={instrumentId} />;
 }
 
@@ -302,9 +302,9 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
     void getJson(base, controller.signal).then((response) => {
       if (controller.signal.aborted || !active.current) return;
       const next = unpack<History>(response);
-      if (!Array.isArray(next.items)) throw new Error("Invalid valuation history.");
+      if (!Array.isArray(next.items)) throw new Error("估值历史无效。");
       setHistory(next);
-    }).catch(() => { if (!controller.signal.aborted && active.current) setHistoryError("Valuation history could not be read. Retry to restore coverage."); })
+    }).catch(() => { if (!controller.signal.aborted && active.current) setHistoryError("估值历史无法读取。请重试以恢复覆盖范围。"); })
       .finally(() => { if (!controller.signal.aborted && active.current) setHistoryLoading(false); });
     return () => controller.abort();
   }, [base, historyNonce]);
@@ -319,7 +319,7 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
       const response = await sendJsonMethod(`${base}${path}`, "POST", body, controller.signal);
       if (active.current && !controller.signal.aborted) apply(unpack<T>(response));
     } catch (cause) {
-      if (active.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Valuation operation failed.");
+      if (active.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "估值操作失败。");
     } finally {
       if (mutation.current === controller) mutation.current = null;
       if (active.current && !controller.signal.aborted) setBusy(null);
@@ -331,9 +331,9 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
     const body = purpose ? { ...selection, purpose } : selection ?? {};
     void perform<SourceReceipt>("source", "/source", body, (value) => {
       if (value.source.instrument_id !== instrumentId || Boolean(value.source.book_source) !== usesBook
-        || Boolean(value.source.ffo_source) !== (method === "reit")) throw new Error("Source does not match this Instrument and method.");
+        || Boolean(value.source.ffo_source) !== (method === "reit")) throw new Error("来源不匹配此标的和方法。");
       if (selection && (value.source.period_end !== selection.period_end || value.source.filings_through !== selection.filings_through)) {
-        throw new Error("Source does not match the selected fiscal year and filing cutoff.");
+        throw new Error("来源不匹配所选的财政年度和申报截止日。");
       }
       setSource(value);
     });
@@ -346,7 +346,7 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
         || value.earlier?.filings_through !== body.earlier_through || value.later?.filings_through !== body.later_through
         || [value.earlier, value.later].some(side => side.source && (side.source.instrument_id !== instrumentId
           || side.source.period_end !== body.period_end || side.source.filings_through !== side.filings_through))) {
-        throw new Error("The comparison does not match this Instrument, fiscal year and filing cutoffs.");
+        throw new Error("该对比不匹配此证券、会计年度及申报截止日期。");
       }
       setComparison(value);
     });
@@ -356,7 +356,7 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
     void perform<PriceComparison>("prices", "/compare-prices", priceSessions, value => {
       if (value.instrument_id !== instrumentId || value.start_session !== priceSessions.start_session
         || value.end_session !== priceSessions.end_session) {
-        throw new Error("The price comparison does not match this Instrument and session range.");
+        throw new Error("价格对比与该证券及会话时段范围不匹配。");
       }
       setPriceComparison(value);
     });
@@ -379,7 +379,7 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
     void perform<Snapshot>("calculate", "/calculate", { source_token: source.source_token, assumptions: selectedAssumptions }, (value) => {
       if (value.source.instrument_id !== instrumentId || value.source.accession !== source.source.accession
         || value.source.period_end !== source.source.period_end || value.source.as_of !== source.source.as_of
-        || value.method !== methodSpec.code) throw new Error("Calculation does not match the selected source and method.");
+        || value.method !== methodSpec.code) throw new Error("计算结果与所选数据源和方法不匹配。");
       setPreview(value);
     });
   }
@@ -390,12 +390,12 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
     if (attempt.current?.payload !== fingerprint) attempt.current = { payload: fingerprint, key: crypto.randomUUID() };
     void perform<SavedVersion>("save", "/versions", { ...body, idempotency_key: attempt.current.key }, (value) => {
       setPrior(value); setConfirmed(false); setAuthorization(""); setPreview(null); attempt.current = null;
-      setMessage("Saved an immutable valuation version. This does not confirm a judgment or authorize a trade.");
+      setMessage("保存了一个不可变的估值版本。这并不表示投资判断或授权交易。");
       setHistoryNonce((value) => value + 1);
     });
   }
   function restore(version: SavedVersion) {
-    if (version.snapshot.source.instrument_id !== instrumentId) { setError("Saved source does not match this Instrument."); return; }
+    if (version.snapshot.source.instrument_id !== instrumentId) { setError("保存的源与该证券不匹配。"); return; }
     const saved = version.snapshot.assumptions;
     setPrior(version); setSource(null); clearApproval();
     if ("pb_multiple" in saved) {
@@ -409,42 +409,42 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
       setMethod("dcf"); setDcf({ growth_percent: saved.growth_percent, discount_percent: saved.discount_percent, terminal_percent: saved.terminal_percent, equity_cash_flow_assumptions_confirmed: false });
       setAssumptions({ ...emptyAssumptions(), business_model: saved.business_model, rationale: saved.rationale });
     } else { setMethod("eps"); setAssumptions({ ...saved }); }
-    setMessage("Restored user assumptions. Retrieve a source explicitly before calculating a new version; the saved record remains unchanged.");
+    setMessage("恢复了用户假设。计算新版本前必须明确检索来源，保存的记录保持不变。");
   }
 
-  return <Card kicker="ASSUMPTION LEDGER" title="Valuation Scenarios">
-    <p>Source facts, USER assumptions and calculated scenarios remain separate. Saving a scenario does not confirm a Thesis or Decision.</p>
+  return <Card kicker="假设日志" title="估值情景">
+    <p>源事实、用户假设和计算情景仍相互独立。保存一个情景并不确认投资判断或决策。</p>
     <ErrorNote>{error}</ErrorNote>{message && <p role="status">{message}</p>}
-    <Disclosure title="Source Facts" defaultOpen>
-      <Button variant="secondary" disabled={busy !== null} onClick={() => refreshSource()}>{busy === "source" ? "Retrieving SEC Source…" : methodSpec.sourceLabel}</Button>
-      <Disclosure title="Historical Filing" variant="compact">
-        <p>Choose a fiscal year end and a completed UTC date. A later filing can restate the same period on a different share basis.</p>
-        <FormField label="Fiscal Year End" required><Input type="date" required disabled={busy !== null} value={historical.period_end} onChange={event => { setHistorical({ ...historical, period_end: event.target.value }); setComparison(null); }} /></FormField>
-        <FormField label="Filings Through (UTC)" required><Input type="date" required disabled={busy !== null} value={historical.filings_through} onChange={event => { setHistorical({ ...historical, filings_through: event.target.value }); setComparison(null); }} /></FormField>
-        <Button disabled={busy !== null || !historical.period_end || !historical.filings_through || historical.period_end > historical.filings_through} onClick={() => refreshSource(historical)}>Retrieve Historical Filing</Button>
-        <Disclosure title="Compare With Earlier Filing" variant="compact">
-          <FormField label="Earlier Filings Through (UTC)" required><Input type="date" required disabled={busy !== null}
+    <Disclosure title="事实来源" defaultOpen>
+      <Button variant="secondary" disabled={busy !== null} onClick={() => refreshSource()}>{busy === "source" ? "获取 SEC 来源中…" : methodSpec.sourceLabel}</Button>
+      <Disclosure title="历史申报文件" variant="compact">
+        <p>请选择一个会计年度结束日和一个已完成的 UTC 日期。后续申报可对同一期间以不同的股数基础进行重述。</p>
+        <FormField label="财政年度结束日" required><Input type="date" required disabled={busy !== null} value={historical.period_end} onChange={event => { setHistorical({ ...historical, period_end: event.target.value }); setComparison(null); }} /></FormField>
+        <FormField label="申报截止日（UTC）" required><Input type="date" required disabled={busy !== null} value={historical.filings_through} onChange={event => { setHistorical({ ...historical, filings_through: event.target.value }); setComparison(null); }} /></FormField>
+        <Button disabled={busy !== null || !historical.period_end || !historical.filings_through || historical.period_end > historical.filings_through} onClick={() => refreshSource(historical)}>获取历史申报</Button>
+        <Disclosure title="与前期申报对比" variant="compact">
+          <FormField label="对比申报截止日（UTC）" required><Input type="date" required disabled={busy !== null}
             value={earlierThrough} onChange={event => { setEarlierThrough(event.target.value); setComparison(null); }} /></FormField>
           <Button disabled={busy !== null || !historical.period_end || !earlierThrough
             || earlierThrough < historical.period_end || earlierThrough >= historical.filings_through}
-            onClick={compareFilings}>{busy === "comparison" ? "Comparing SEC Filings…" : "Compare Filing Cutoffs"}</Button>
+            onClick={compareFilings}>{busy === "comparison" ? "比对 SEC 申报文件…" : "比对申报截止日期"}</Button>
           {comparison && <CompareReportedFilings comparison={comparison} />}
         </Disclosure>
       </Disclosure>
-      <Disclosure title="Compare Historical Prices" variant="compact">
-        <FormField label="Earlier Trading Session" required><Input type="date" required disabled={busy !== null}
+      <Disclosure title="对比历史价格" variant="compact">
+        <FormField label="前一交易会话" required><Input type="date" required disabled={busy !== null}
           value={priceSessions.start_session} onChange={event => { setPriceSessions({ ...priceSessions, start_session: event.target.value }); setPriceComparison(null); }} /></FormField>
-        <FormField label="Later Trading Session" required><Input type="date" required disabled={busy !== null}
+        <FormField label="后续交易时段" required><Input type="date" required disabled={busy !== null}
           value={priceSessions.end_session} onChange={event => { setPriceSessions({ ...priceSessions, end_session: event.target.value }); setPriceComparison(null); }} /></FormField>
         <Button disabled={busy !== null || !priceSessions.start_session || !priceSessions.end_session
           || priceSessions.start_session >= priceSessions.end_session}
-          onClick={comparePrices}>{busy === "prices" ? "Comparing Prices…" : "Compare Prices"}</Button>
+          onClick={comparePrices}>{busy === "prices" ? "价格对比…" : "比较价格"}</Button>
         {priceComparison && <CompareReportedPrices comparison={priceComparison} />}
       </Disclosure>
-      {source ? <><SourceFacts source={source.source} /><p>Source receipt expires {formatDate(source.expires_at)}.</p></> : <Empty>No source loaded. Retrieval occurs only when requested.</Empty>}
+      {source ? <><SourceFacts source={source.source} /><p>来源回执即将过期 {formatDate(source.expires_at)}.</p></> : <Empty>无数据源加载。仅在请求时才进行检索。</Empty>}
     </Disclosure>
-    <Disclosure title="USER Assumptions" defaultOpen>
-      <FormField label="Valuation Method"><Select value={method} disabled={busy !== null} onChange={event => {
+    <Disclosure title="用户假设" defaultOpen>
+      <FormField label="估值方法"><Select value={method} disabled={busy !== null} onChange={event => {
         const next = event.target.value as typeof method;
         if (METHODS[next].purpose !== methodSpec.purpose) {
           setSource(null); setBook(emptyBook());
@@ -453,47 +453,47 @@ function ValuationWorkspace({ subjectId, instrumentId }: { subjectId: string; in
       }}>
         {Object.entries(METHODS).map(([id, entry]) => <option key={id} value={id}>{entry.title}</option>)}
       </Select></FormField>
-      <FormField label="Business Model" required><Select required value={assumptions.business_model} disabled={busy !== null} onChange={(event) => edit("business_model", event.target.value)}>
-        <option value="">Choose business model</option><option value="operating_company">Operating Company</option><option value="bank">Bank</option><option value="insurance">Insurance</option><option value="reit">REIT</option><option value="other">Other</option>
+      <FormField label="商业模式" required><Select required value={assumptions.business_model} disabled={busy !== null} onChange={(event) => edit("business_model", event.target.value)}>
+        <option value="">选择商业模式</option><option value="operating_company">运营公司</option><option value="bank">银行</option><option value="insurance">保险</option><option value="reit">REIT</option><option value="other">其他</option>
       </Select></FormField>
-      {business_model && !supported && <p role="status">Select {methodSpec.modelLabel} for this method.</p>}
+      {business_model && !supported && <p role="status">选择 {methodSpec.modelLabel} 针对该方法。</p>}
       {method === "eps" && numericFields.map(([key, label]) => <FormField key={key} label={label} required><Input required inputMode="decimal" value={assumptions[key]} disabled={busy !== null} onChange={(event) => edit(key, event.target.value)} /></FormField>)}
       {method === "dcf" && <>
-        {source && !source.cash_source && <ErrorNote>Positive operating cash after capital spending and fiscal year-end shares from the same USD filing are required.</ErrorNote>}
+        {source && !source.cash_source && <ErrorNote>扣除资本支出及年度末股份调整后，需提供相同美元申报文件中的正向经营现金流。</ErrorNote>}
         {source?.cash_source && <CashFlowFacts source={source.cash_source} />}
         {dcfFields.map(([key, label]) => <FormField key={key} label={label} required><Input required disabled={busy !== null} inputMode="decimal" value={dcf[key]} onChange={e => { setDcf({ ...dcf, [key]: e.target.value }); clearApproval(); }} /></FormField>)}
-        <FormField label="Equity Cash Flow Assumptions" required><Input required type="checkbox" disabled={busy !== null} checked={dcf.equity_cash_flow_assumptions_confirmed} onChange={e => { setDcf({ ...dcf, equity_cash_flow_assumptions_confirmed: e.target.checked }); clearApproval(); }} />
-          I assume zero net borrowing, constant common shares, one economic share class and no preferred or noncontrolling claims on this cash flow.</FormField>
+        <FormField label="股权现金流假设" required><Input required type="checkbox" disabled={busy !== null} checked={dcf.equity_cash_flow_assumptions_confirmed} onChange={e => { setDcf({ ...dcf, equity_cash_flow_assumptions_confirmed: e.target.checked }); clearApproval(); }} />
+          我假设无净借款，普通股数量恒定，只有一个经济股类，且无优先股或少数股权益对这一现金流的影响。</FormField>
       </>}
       {(usesBook || method === "reit") && <>
-        {source && missingAoci && <ErrorNote>The filing needs a separately reported AOCI amount for this scenario.</ErrorNote>}
-        {bookFields.map(([key, label]) => <FormField key={key} label={method === "reit" && key === "pb_multiple" ? "Price-to-FFO Multiple" : label} required><Input required inputMode="decimal" value={book[key]} disabled={busy !== null} onChange={event => { setBook({ ...book, [key]: event.target.value }); clearApproval(); }} /></FormField>)}
-        {usesBook && <FormField label="I confirm the common shares have the same economic rights." required><Input required type="checkbox" checked={book.common_share_basis_confirmed} disabled={busy !== null} onChange={event => { setBook({ ...book, common_share_basis_confirmed: event.target.checked }); clearApproval(); }} /></FormField>}
+        {source && missingAoci && <ErrorNote>该申报情形需单独披露其他综合收益（AOCI）金额。</ErrorNote>}
+        {bookFields.map(([key, label]) => <FormField key={key} label={method === "reit" && key === "pb_multiple" ? "市价与 FFO 比率（P/FFO）" : label} required><Input required inputMode="decimal" value={book[key]} disabled={busy !== null} onChange={event => { setBook({ ...book, [key]: event.target.value }); clearApproval(); }} /></FormField>)}
+        {usesBook && <FormField label="我确认普通股具有相同的经济权利。" required><Input required type="checkbox" checked={book.common_share_basis_confirmed} disabled={busy !== null} onChange={event => { setBook({ ...book, common_share_basis_confirmed: event.target.checked }); clearApproval(); }} /></FormField>}
       </>}
-      <FormField label="Assumption Rationale" required><Textarea required value={assumptions.rationale} disabled={busy !== null} onChange={(event) => edit("rationale", event.target.value)} /></FormField>
-      <Button disabled={busy !== null || !source || !complete || !supported} onClick={calculate}>{busy === "calculate" ? "Calculating…" : "Calculate Scenarios"}</Button>
+      <FormField label="假设理由" required><Textarea required value={assumptions.rationale} disabled={busy !== null} onChange={(event) => edit("rationale", event.target.value)} /></FormField>
+      <Button disabled={busy !== null || !source || !complete || !supported} onClick={calculate}>{busy === "calculate" ? "计算中…" : "计算情景"}</Button>
     </Disclosure>
-    <Disclosure title="Computed Scenarios" defaultOpen>
-      {preview ? <ScenarioResult snapshot={preview} /> : <Empty>Complete your assumptions and calculate to inspect the sensitivity scenarios.</Empty>}
+    <Disclosure title="计算情景" defaultOpen>
+      {preview ? <ScenarioResult snapshot={preview} /> : <Empty>完善你的假设并计算以查看敏感性情景。</Empty>}
     </Disclosure>
-    <Disclosure title="Save a Version" defaultOpen>
-      <p>{prior ? `New version will supersede exactly ${prior.version_id}.` : "No prior version selected. The saved version will start a new chain."}</p>
-      <FormField label="Save Authorization Note" required><Textarea required value={authorization} disabled={busy !== null || !preview} onChange={(event) => { setAuthorization(event.target.value); setConfirmed(false); attempt.current = null; }} /></FormField>
-      <FormField label="I reviewed these source facts, assumptions and scenarios and authorize saving this version." required><Input type="checkbox" required checked={confirmed} disabled={busy !== null || !preview} onChange={(event) => setConfirmed(event.target.checked)} /></FormField>
-      <Button disabled={busy !== null || !preview || !confirmed || !authorization.trim()} onClick={save}>{busy === "save" ? "Saving Version…" : "Save Valuation Version"}</Button>
+    <Disclosure title="保存版本" defaultOpen>
+      <p>{prior ? `新版本将完全取代旧版本 ${prior.version_id}.` : "未选择先前版本。将从保存的版本开始一条新链。"}</p>
+      <FormField label="保存授权说明" required><Textarea required value={authorization} disabled={busy !== null || !preview} onChange={(event) => { setAuthorization(event.target.value); setConfirmed(false); attempt.current = null; }} /></FormField>
+      <FormField label="我已复核了这些来源事实、假设和情景，现授权保存此版本。" required><Input type="checkbox" required checked={confirmed} disabled={busy !== null || !preview} onChange={(event) => setConfirmed(event.target.checked)} /></FormField>
+      <Button disabled={busy !== null || !preview || !confirmed || !authorization.trim()} onClick={save}>{busy === "save" ? "保存版本…" : "保存估值版本"}</Button>
     </Disclosure>
-    <Disclosure title="Saved History" defaultOpen>
-      <Button variant="secondary" disabled={historyLoading || busy !== null} onClick={() => setHistoryNonce((value) => value + 1)}>Refresh History</Button>
-      <ErrorNote>{historyError}</ErrorNote>{historyLoading && <p role="status">Reading saved versions…</p>}
-      {history?.items.length === 0 && <Empty>No saved valuation versions.</Empty>}
+    <Disclosure title="保存的历史记录" defaultOpen>
+      <Button variant="secondary" disabled={historyLoading || busy !== null} onClick={() => setHistoryNonce((value) => value + 1)}>刷新历史</Button>
+      <ErrorNote>{historyError}</ErrorNote>{historyLoading && <p role="status">阅读已保存的版本…</p>}
+      {history?.items.length === 0 && <Empty>无保存的估值版本。</Empty>}
       {history?.items.map((version) => <Disclosure key={version.version_id} title={formatDate(version.created_at)} description={version.version_id}>
         <Badge value={version.version_id === prior?.version_id ? "SELECTED" : "SAVED"} />
-        <p>Supersedes: {version.supersedes_version_id ?? "None"}</p>
+        <p>取代： {version.supersedes_version_id ?? "无"}</p>
         {supportedMethod(version.snapshot.method) ? <>
           <SourceFacts source={version.snapshot.source} />
           <DescriptionList columns={2} items={Object.entries(version.snapshot.assumptions).map(([label, value]) => ({ label: `USER · ${label}`, value: String(value) }))} />
           <ScenarioResult snapshot={version.snapshot} />
-          <Button variant="secondary" disabled={busy !== null} onClick={() => restore(version)}>Restore Assumptions From This Version</Button>
+          <Button variant="secondary" disabled={busy !== null} onClick={() => restore(version)}>从本版本恢复假设</Button>
         </> : <ArchivedScenario snapshot={version.snapshot} />}
       </Disclosure>)}
     </Disclosure>

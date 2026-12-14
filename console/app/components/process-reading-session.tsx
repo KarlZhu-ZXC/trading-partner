@@ -44,7 +44,7 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
     try {
       const saved = decodeReadingCursor(sessionStorage.getItem(key));
       place.current = saved; setCursor(saved);
-    } catch { setMessage("This tab cannot restore its last reading position."); }
+    } catch { setMessage("此标签页无法恢复其上次的阅读位置。"); }
     return () => { active.current?.abort(); };
   }, [key]);
 
@@ -53,7 +53,7 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
     try {
       if (next) sessionStorage.setItem(key, JSON.stringify(next));
       else sessionStorage.removeItem(key);
-    } catch { setMessage("This tab cannot retain the position after a reload."); }
+    } catch { setMessage("此标签在重新加载后无法保留位置。"); }
   }, [key]);
 
   async function load(resume: boolean) {
@@ -67,7 +67,7 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
       });
       if (controller.signal.aborted) return;
       if (resume && response.status === 404) {
-        setRange(null); remember(null); setMessage("This reading session expired. Start a new range from the current list."); return;
+        setRange(null); remember(null); setMessage("本次阅读会话已过期。请从当前列表重新开始新的范围。"); return;
       }
       if (!response.ok) throw new Error();
       const data = await response.json();
@@ -84,7 +84,7 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
       if (resume) onRestore(result.scope);
       remember({ id, index, section: resume ? cursor!.section : "basis" });
       if (!resume && prior && prior !== id) void authenticatedFetch(`${base}/${prior}/close`, { method: "POST" }).catch(() => {});
-    } catch { if (!controller.signal.aborted) setMessage("The reading range could not be verified. Retry when the local Console is available."); }
+    } catch { if (!controller.signal.aborted) setMessage("阅读范围无法验证。请在本地控制台可用时重试。"); }
     finally { if (!controller.signal.aborted) { active.current = null; setBusy(false); } }
   }
 
@@ -133,10 +133,10 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
       const response = await authenticatedFetch(`${base}/${id}/close`, { method: "POST", signal: controller.signal });
       if (!response.ok) throw new Error();
       if (!controller.signal.aborted) { leave(); remember(null); setMessage(""); }
-    } catch { if (!controller.signal.aborted) setMessage("Could not close this reading range. Retry to release it."); }
+    } catch { if (!controller.signal.aborted) setMessage("无法关闭此阅读范围。请重新尝试释放它。"); }
     finally { if (!controller.signal.aborted) { active.current = null; setBusy(false); } }
   }
-  return <div ref={host} role="region" aria-label="Continuous Review">
+  return <div ref={host} role="region" aria-label="持续复核">
     {message && <ErrorNote>{message}</ErrorNote>}
     {range && anchor && cursor ? <Card title="连续回看">
       <p role="status">第 {cursor.index + 1} / {range.anchors.length} 项 · {range.scope.mode === "notes" ? "笔记版本" : "已存成交"} · {range.scope.sort === "newest" ? "从新到旧" : "从旧到新"}</p>
@@ -155,10 +155,10 @@ export function ProcessReadingSession({ scope, items, ready, onRestore, onReturn
       {cursor ? <><Button disabled={busy} onClick={() => { void load(true); }}>继续上次回看</Button>
         <Button disabled={busy} onClick={() => { void end(); }}>结束回看</Button></> :
         <Button disabled={busy || !ready || !ordered.anchors.length} onClick={() => { void load(false); }}>开始连续回看</Button>}
-      {ordered.total > ordered.anchors.length && <small>First {ordered.anchors.length} of {ordered.total} items in this order.</small>}
+      {ordered.total > ordered.anchors.length && <small>首次 {ordered.anchors.length} 共 {ordered.total} 本订单中的项目数。</small>}
     </ActionGroup>}
-    {fallback && <section ref={fallbackFocus} tabIndex={-1} aria-label="Original Review Item">
-      {restoredList && <p role="status">The original {fallback.anchor.kind === "note" ? "note revision" : "fill"} is outside the current list.</p>}
+    {fallback && <section ref={fallbackFocus} tabIndex={-1} aria-label="原始复核项目">
+      {restoredList && <p role="status">原始{fallback.anchor.kind === "note" ? "笔记版本" : "成交"}不在当前列表中。</p>}
       <InvestmentProcessEntry anchor={fallback.anchor} />
     </section>}
   </div>;

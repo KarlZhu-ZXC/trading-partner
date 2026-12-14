@@ -73,13 +73,14 @@ export function SavedNoteEntry({ revision, journal, label = "Discussion", onSour
     && content.text_offset === offset;
   const next = content.next_text_offset;
   const labels = label === "Conclusion" && current && !request.loading && !request.error ? reflectionLabels(content.topic_tags) : [];
-  return <section aria-label={`Saved ${label} Text`}>
-    <p>{journal.note_revision_id === revision ? "Saved for this note revision." : "Saved for another note revision."} This record does not update a formal investment judgment.</p>
-    <Disclosure title="Source Revision" variant="compact"><code>{text(journal.note_revision_id)}</code></Disclosure>
+  const entryLabel = label === "Conclusion" ? "结论" : "讨论";
+  return <section aria-label={`已保存的${entryLabel}正文`}>
+    <p>{journal.note_revision_id === revision ? "已保存于本笔记修订版。" : "已保存至另一条笔记修订版。"} 此记录不会修改正式投资判断。</p>
+    <Disclosure title="来源版本" variant="compact"><code>{text(journal.note_revision_id)}</code></Disclosure>
     {labels.length > 0 && <p>{labels.join(" · ")}</p>}
-    {request.loading && <p role="status">Loading saved {label.toLowerCase()}…</p>}
+    {request.loading && <p role="status">正在加载已保存的{entryLabel}…</p>}
     {request.error || (!request.loading && (!current || typeof content.text !== "string"))
-      ? <><ErrorNote>Saved {label.toLowerCase()} unavailable. Retry this read; do not record it again.</ErrorNote><Button onClick={request.refresh}>Retry {label} Read</Button></>
+      ? <><ErrorNote>暂时无法读取已保存的{entryLabel}。请重试读取，勿重复保存。</ErrorNote><Button onClick={request.refresh}>重新读取{entryLabel}</Button></>
       : !request.loading && <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text(content.text)}</p>}
     {label === "Conclusion" && current && !request.loading && !request.error
       && listOf<Dict>(content, "position_sources").map(source => typeof source.snapshot_id === "string" &&
@@ -90,9 +91,9 @@ export function SavedNoteEntry({ revision, journal, label = "Discussion", onSour
       label: `已读历史记录 · ${text(journal.title)} · 偏移 ${offset}`,
       attribution: `已保存个人记录（原作者：${text(content.authored_by ?? journal.authored_by, "未提供；不推断为用户观点")}）`,
     })}>选为分析引用来源</Button>}
-    {offset > 0 && <Button disabled={request.loading} onClick={() => setOffset(0)}>Back to {label} Start</Button>}
+    {offset > 0 && <Button disabled={request.loading} onClick={() => setOffset(0)}>回到{entryLabel}开头</Button>}
     {!request.error && !request.loading && current && typeof next === "number" && Number.isInteger(next) && next > offset
-      && <Button onClick={() => setOffset(next)}>Continue Saved {label}</Button>}
+      && <Button onClick={() => setOffset(next)}>继续阅读{entryLabel}</Button>}
   </section>;
 }
 
@@ -124,10 +125,10 @@ export function NoteConversation({ revision, coverage }: {
   return <>
     <p>可在 Codex 讨论这版笔记，按需保留讨论结论。</p>
     <Button onClick={() => { void copyRequest(); }}>复制 Codex 请求</Button>
-    {copyState === "copied" && <p role="status">Request copied. Paste it into your Codex conversation when ready. No note text or account values were copied.</p>}
-    {copyState === "manual" && <><p role="status">Clipboard unavailable. Select and copy the request below.</p><FormField label="Codex Request"><Textarea readOnly value={prompt} rows={5} /></FormField></>}
+    {copyState === "copied" && <p role="status">请求已复制。准备就绪时可将其粘贴到你的 Codex 对话中。未复制任何笔记文本或账户值。</p>}
+    {copyState === "manual" && <><p role="status">剪贴板不可用。请选中并复制以下请求。</p><FormField label="Codex 请求"><Textarea readOnly value={prompt} rows={5} /></FormField></>}
     <Disclosure title="已存讨论" onToggle={setHistoryOpen}>
-      {loading && <p role="status">Loading discussion history…</p>}
+      {loading && <p role="status">加载讨论历史…</p>}
       {error || metadata?.discussion_coverage === "UNAVAILABLE"
         ? <><p>暂时无法读取讨论历史，保存情况未知。</p><Button onClick={request.refresh}>重新读取讨论历史</Button></>
         : !loading && metadata && history.length === 0 && <p>可用历史中未找到相关讨论。</p>}
@@ -135,7 +136,7 @@ export function NoteConversation({ revision, coverage }: {
         const id = text(journal.journal_id);
         return <article key={id}>
           <strong>{text(journal.title)}</strong>
-          <p>{formatDate(journal.created_at)} · {journal.note_revision_id === revision ? "This note revision" : "Another note revision"}</p>
+          <p>{formatDate(journal.created_at)} · {journal.note_revision_id === revision ? "此笔记修订" : "另一版笔记修订"}</p>
           <Button onClick={() => setSelectedJournal(current => current === id ? null : id)}>
             {selectedJournal === id ? "收起已存讨论" : "阅读已存讨论"}
           </Button>

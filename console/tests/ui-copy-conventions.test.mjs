@@ -52,7 +52,11 @@ function staticTextFindings(file) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const findings = [];
   const record = (node, text) => {
-    if (!violatesTitleCase(text)) return;
+    // Match common English interface language, not product names, tickers or data keys.
+    const daily = !/^(design-system|_sites-preview)[/\\]/.test(path.relative(APP_ROOT, file));
+    const untranslated = daily && !ts.isBinaryExpression(node.parent) && /^(?:open|close|select|choose|save|cancel|confirm|refresh|delete|edit|retry|submit|dismiss|load|reload|record|review|next|previous|change|filter|create|remove|view|search|untitled|unavailable|unknown|status|source|instrument|quantity|account|currency|trade plan|research subject)(?:[ .…]|$)/i.test(text.trim())
+      && !/[一-龥]/.test(text) && !/^[A-Z_]+$/.test(text);
+    if (!untranslated && !violatesTitleCase(text)) return;
     findings.push(`${path.relative(APP_ROOT, file)}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} — ${text}`);
   };
 
@@ -93,9 +97,9 @@ function staticTextFindings(file) {
   return findings;
 }
 
-test("Console control, field, tab, card, and table labels use Title Case", () => {
+test("Console controls and headings use Chinese interface labels and preserve brand casing", () => {
   const findings = sourceFiles(APP_ROOT).flatMap(staticTextFindings);
-  assert.deepEqual(findings, [], `Sentence-case UI labels found:\n${findings.join("\n")}`);
+  assert.deepEqual(findings, [], `Check Console language and casing:\n${findings.join("\n")}`);
 });
 
 function requiredFieldFindings(file) {
@@ -149,5 +153,5 @@ test("Every native required Console control has a visible red-asterisk label", (
   const findings = sourceFiles(APP_ROOT).flatMap(requiredFieldFindings);
   assert.deepEqual(findings, [], findings.join("\n"));
   const continuity = fs.readFileSync(path.join(APP_ROOT, "research/research-continuity.tsx"), "utf8");
-  assert.match(continuity, /required-mark[^\n]*Plan Conditions/, "Compact Trade Plan condition fields need a visible required group label");
+  assert.match(continuity, /required-mark[^\n]*计划条件/, "Compact Trade Plan condition fields need a visible required group label");
 });

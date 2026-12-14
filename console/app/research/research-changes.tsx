@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { ActionGroup, Badge, Button, Card, DescriptionList, Empty, ErrorNote, LinkButton, SelectableRow, formatDate } from "../components/ui";
 import { getJson } from "../lib/api";
@@ -35,7 +36,7 @@ function updateLocation(baseline: string | null, change: string | null, offset?:
 }
 
 function readable(value: unknown): string {
-  if (value === null || value === undefined) return "Not available";
+  if (value === null || value === undefined) return "暂无数据";
   if (typeof value === "string") return value;
   return JSON.stringify(value, null, 2);
 }
@@ -86,14 +87,14 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
       .then((response) => {
         if (run !== generation.current || controller.signal.aborted || visibleSubject.current !== subjectId) return;
         const next = (response as { data?: Changes }).data;
-        if (!next || next.subject_id !== subjectId || !Array.isArray(next.items)) throw new Error("Changes could not be read for this Research Subject.");
+        if (!next || next.subject_id !== subjectId || !Array.isArray(next.items)) throw new Error("该研究标的的更改无法读取。");
         baseline.current = next.baseline?.decision_id ?? "none";
         setData(next);
         const currentSelection = new URLSearchParams(window.location.search).get("change_id");
         setSelection(currentSelection);
         updateLocation(baseline.current, currentSelection, next.offset);
       })
-      .catch(() => { if (run === generation.current && !controller.signal.aborted && visibleSubject.current === subjectId) setError("Changes could not be read. Retry to restore coverage; this does not mean there are no changes."); })
+      .catch(() => { if (run === generation.current && !controller.signal.aborted && visibleSubject.current === subjectId) setError("无法读取变更。请重试以恢复覆盖范围，这并不意味着没有变更。"); })
       .finally(() => { if (run === generation.current && !controller.signal.aborted && visibleSubject.current === subjectId) setLoading(false); });
     return () => controller.abort();
   }, [subjectId, request]);
@@ -109,21 +110,21 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
   if (selected?.note_revision_id) reviewParams.set("note_revision_id", selected.note_revision_id);
   const refresh = () => setRequest({ offset: current?.offset ?? 0, nonce: request.nonce + 1, latest: false });
 
-  return <Card id="research-changes" kicker="REVIEW CONTEXT" title="Changes Since Review" action={<ActionGroup className={styles.actions}><Button disabled={loading} onClick={refresh}>Refresh Changes</Button><Button disabled={loading} onClick={() => { updateLocation(null, null, 0); setSelection(null); setRequest({ offset: 0, nonce: request.nonce + 1, latest: true }); }}>Use Latest Review</Button></ActionGroup>}>
-    {loading && <p role="status">Loading changes…</p>}
+  return <Card id="research-changes" kicker="复核上下文" title="自复核以来的变更" action={<ActionGroup className={styles.actions}><Button disabled={loading} onClick={refresh}>刷新变更</Button><Button disabled={loading} onClick={() => { updateLocation(null, null, 0); setSelection(null); setRequest({ offset: 0, nonce: request.nonce + 1, latest: true }); }}>使用最新复核</Button></ActionGroup>}>
+    {loading && <p role="status">加载变更中…</p>}
     {error && <ErrorNote>{error}</ErrorNote>}
     {current && !loading && <>
-      {error && <p role="status">Previous result shown from {formatDate(current.as_of)}. Coverage below belongs to that saved read and has not been refreshed.</p>}
-      <DescriptionList columns={3} items={Object.entries(current.coverage).map(([source, status]) => ({ label: `${source.replaceAll("_", " ")} Coverage`, value: <Badge value={status} /> }))} />
-      {incomplete && <p role="status">Coverage is incomplete. Available changes are shown below; unavailable sources may contain additional changes. Refresh Changes retries these reads.</p>}
+      {error && <p role="status">前次结果来自 {formatDate(current.as_of)}. 以下覆盖范围属于已保存的读取内容，尚未刷新。</p>}
+      <DescriptionList columns={3} items={Object.entries(current.coverage).map(([source, status]) => ({ label: `${source.replaceAll("_", " ")} 覆盖范围`, value: <Badge value={status} /> }))} />
+      {incomplete && <p role="status">覆盖范围不完整。以下列出可用的变更，不可用的来源可能包含更多变更。刷新变更将重新尝试这些读取。</p>}
       {current.warning_codes.length > 0 && <p role="status">{current.warning_codes.join(" · ")}</p>}
       <div className={styles.columns}>
-        <section aria-label="Pinned Review" className={styles.baseline}>
-          <h3>Pinned Review</h3>
-          {current.baseline ? <><strong>{current.baseline.title}</strong>{current.baseline.rationale ? <p>{current.baseline.rationale}</p> : null}{current.baseline.external_note_revision_id ? <p>Reviewed Observation <code>{current.baseline.external_note_revision_id}</code></p> : null}<p>Decision time {formatDate(current.baseline.decided_at)} · Review recorded {formatDate(current.baseline.recorded_at)}</p><code>{current.baseline.decision_id}</code>{current.baseline.theses.map((thesis) => <article key={thesis.revision_id}><p>{thesis.statement}</p><small>Thesis {thesis.thesis_id} · revision {thesis.revision_id}</small>{(thesis.assumptions ?? []).length > 0 && <><h4>Assumptions</h4><ul>{thesis.assumptions?.map((item) => <li key={item.assumption_id}>{item.statement}</li>)}</ul></>}{(thesis.invalidations ?? []).length > 0 && <><h4>Invalidation Conditions</h4><ul>{thesis.invalidations?.map((item) => <li key={item.invalidation_id}>{item.description}</li>)}</ul></>}</article>)}{current.baseline.theses.length === 0 && <p>No exact Thesis revision was available at this review.</p>}{current.baseline.plan && <p>Trade Plan {current.baseline.plan.plan_id} · v{current.baseline.plan.version}</p>}</> : <Empty>No completed user review. Changes have no reviewed baseline yet.</Empty>}
+        <section aria-label="置顶复核" className={styles.baseline}>
+          <h3>置顶复核</h3>
+          {current.baseline ? <><strong>{current.baseline.title}</strong>{current.baseline.rationale ? <p>{current.baseline.rationale}</p> : null}{current.baseline.external_note_revision_id ? <p>已复核的观察 <code>{current.baseline.external_note_revision_id}</code></p> : null}<p>决策时间 {formatDate(current.baseline.decided_at)} · 复核已记录 {formatDate(current.baseline.recorded_at)}</p><code>{current.baseline.decision_id}</code>{current.baseline.theses.map((thesis) => <article key={thesis.revision_id}><p>{thesis.statement}</p><small>投资判断 {thesis.thesis_id} · 修订 {thesis.revision_id}</small>{(thesis.assumptions ?? []).length > 0 && <><h4>假设条件</h4><ul>{thesis.assumptions?.map((item) => <li key={item.assumption_id}>{item.statement}</li>)}</ul></>}{(thesis.invalidations ?? []).length > 0 && <><h4>无效条件</h4><ul>{thesis.invalidations?.map((item) => <li key={item.invalidation_id}>{item.description}</li>)}</ul></>}</article>)}{current.baseline.theses.length === 0 && <p>在此复核中，没有指定的投资判断修订版本。</p>}{current.baseline.plan && <p>交易计划 {current.baseline.plan.plan_id} · v{current.baseline.plan.version}</p>}</> : <Empty>尚无完成的用户复核。变更尚无复核基准。</Empty>}
         </section>
-        <section aria-label="Changes" className={styles.list}>
-          <h3>Recorded Changes · {current.total}</h3>
+        <section aria-label="变更" className={styles.list}>
+          <h3>记录的变更 · {current.total}</h3>
           <Button size="sm" aria-pressed={impactsOnly} onClick={() => {
             setImpactsOnly(!impactsOnly);
             if (!impactsOnly && !relevant.some(item => item.change_id === selection)) {
@@ -131,30 +132,30 @@ export function ResearchChanges({ subjectId }: { subjectId: string }) {
             }
           }}>{impactsOnly ? "查看本页全部变化" : "仅看已核实关联原假设的变化 · " + relevant.length}</Button>
           {impactsOnly && !relevant.length && <p role="status">本页没有已核实的关联，不代表没有新证据。</p>}
-          {current.items.length === 0 ? <Empty>{incomplete ? "No changes could be shown from the available sources." : "No recorded changes in this review window."}</Empty> : (impactsOnly ? relevant : current.items).map((item) => <SelectableRow key={item.change_id} selected={selection === item.change_id} aria-pressed={selection === item.change_id} className={styles.row} onClick={() => { setSelection(item.change_id); updateLocation(baseline.current, item.change_id); }}><strong>{item.title}</strong>{item.reviewed_impacts?.some(impact => impact.baseline_match) && <small>关联原假设 · {item.reviewed_impacts.filter(impact => impact.baseline_match).map(impact => impact.stance).join(" / ")}</small>}<span>{item.kind} · {formatDate(item.occurred_at)}</span><small>{item.relation.replaceAll("_", " ")}</small></SelectableRow>)}
-          <ActionGroup className={styles.actions}><Button disabled={current.offset === 0} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: Math.max(0, current.offset - current.limit), nonce: request.nonce + 1, latest: false }); }}>Previous Changes</Button><span>{current.total === 0 ? "0" : `${current.offset + 1}–${current.offset + current.items.length}`} of {current.total}</span><Button disabled={!current.has_more} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: current.offset + current.limit, nonce: request.nonce + 1, latest: false }); }}>Next Changes</Button></ActionGroup>
+          {current.items.length === 0 ? <Empty>{incomplete ? "无法从现有来源中显示任何变更。" : "本复核周期内无记录变更。"}</Empty> : (impactsOnly ? relevant : current.items).map((item) => <SelectableRow key={item.change_id} selected={selection === item.change_id} aria-pressed={selection === item.change_id} className={styles.row} onClick={() => { setSelection(item.change_id); updateLocation(baseline.current, item.change_id); }}><strong>{item.title}</strong>{item.reviewed_impacts?.some(impact => impact.baseline_match) && <small>关联原假设 · {item.reviewed_impacts.filter(impact => impact.baseline_match).map(impact => impact.stance).join(" / ")}</small>}<span>{displayCode(item.kind)} · {formatDate(item.occurred_at)}</span><small>{item.relation.replaceAll("_", " ")}</small></SelectableRow>)}
+          <ActionGroup className={styles.actions}><Button disabled={current.offset === 0} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: Math.max(0, current.offset - current.limit), nonce: request.nonce + 1, latest: false }); }}>之前变更</Button><span>{current.total === 0 ? "0" : `${current.offset + 1}–${current.offset + current.items.length}`} 共 {current.total}</span><Button disabled={!current.has_more} onClick={() => { setSelection(null); updateLocation(baseline.current, null); setRequest({ offset: current.offset + current.limit, nonce: request.nonce + 1, latest: false }); }}>下次变更</Button></ActionGroup>
         </section>
       </div>
-      {selection && !selected && <p role="status">The selected change is outside this page or no longer available in this window. Browse the pages or select another change.</p>}
-      {selected && <section className={styles.detail} aria-label="Selected Change">
+      {selection && !selected && <p role="status">所选变更位于本页之外或本窗口中已不可用。请浏览其他页面或选择其他变更。</p>}
+      {selected && <section className={styles.detail} aria-label="选定变更">
         <h3>{selected.title}</h3><p>{selected.relation_detail}</p>
-        {(selected.reviewed_impacts?.length ?? 0) > 0 && <section aria-label="Reviewed Assumption Links">
-          <h4>User-Reviewed Assumption Links</h4>
-          <p>These are recorded interpretations of this exact source, not automatic changes to a Thesis.</p>
+        {(selected.reviewed_impacts?.length ?? 0) > 0 && <section aria-label="已复核假设链接">
+          <h4>用户复核的假设链接</h4>
+          <p>这些是该来源的记录性解读，而非对投资判断的自动修改。</p>
           <ul>{selected.reviewed_impacts?.map((impact) => <li key={`${impact.impact_id}:${impact.version}`}>
             <strong>{impact.stance.toUpperCase()}</strong><p>{impact.rationale}</p>
-            <small>Assumption {impact.assumption_id} · Thesis revision {impact.thesis_revision_id} · confirmed {formatDate(impact.confirmed_at)}</small>
-            <p>{impact.baseline_match ? "Matches this reviewed baseline." : current.baseline ? "Targets a different pinned Thesis revision." : "Pinned link; no reviewed Decision baseline selected."}</p>
+            <small>假设 {impact.assumption_id} · 投资判断修订 {impact.thesis_revision_id} · 确认 {formatDate(impact.confirmed_at)}</small>
+            <p>{impact.baseline_match ? "符合此已复核的基准。" : current.baseline ? "目标为不同的固定投资判断修订版。" : "已固定链接，未选择已复核的决策基准。"}</p>
           </li>)}</ul>
         </section>}
-        <div className={styles.columns}><div><h4>Previous Value</h4><small>{selected.previous_occurred_at ? formatDate(selected.previous_occurred_at) : "Previous fact time unavailable"} · {selected.previous_source_id ?? "Previous source unavailable"}</small><pre>{readable(selected.old_value)}</pre></div><div><h4>New Value</h4><small>{formatDate(selected.occurred_at)} · {(selected.source_names ?? []).join(", ") || "Source provenance unavailable"}</small><pre>{readable(selected.new_value)}</pre></div></div>
-        <DescriptionList columns={3} items={[{ label: "Source", value: `${selected.kind} · ${selected.source_id}${selected.source_version === null ? "" : ` · v${selected.source_version}`}` }, { label: "Occurred", value: formatDate(selected.occurred_at) }, { label: "Recorded", value: formatDate(selected.recorded_at) }, { label: "Instrument", value: selected.instrument_id ?? "Unlinked" }, { label: "Thesis", value: selected.thesis_id ?? "No exact Thesis link" }, { label: "Trade Plan", value: selected.plan_id ? `${selected.plan_id} · v${selected.plan_version}` : "No exact Plan link" }]} />
+        <div className={styles.columns}><div><h4>前值</h4><small>{selected.previous_occurred_at ? formatDate(selected.previous_occurred_at) : "之前事实时间不可用"} · {selected.previous_source_id ?? "前源不可用"}</small><pre>{readable(selected.old_value)}</pre></div><div><h4>新值</h4><small>{formatDate(selected.occurred_at)} · {(selected.source_names ?? []).join(", ") || "来源溯源信息不可用"}</small><pre>{readable(selected.new_value)}</pre></div></div>
+        <DescriptionList columns={3} items={[{ label: "来源", value: `${selected.kind} · ${selected.source_id}${selected.source_version === null ? "" : ` · v${selected.source_version}`}` }, { label: "发生时间", value: formatDate(selected.occurred_at) }, { label: "已记录", value: formatDate(selected.recorded_at) }, { label: "标的", value: selected.instrument_id ?? "未关联" }, { label: "投资判断", value: selected.thesis_id ?? "无确切的投资判断链接" }, { label: "交易计划", value: selected.plan_id ? `${selected.plan_id} · v${selected.plan_version}` : "无确切计划链接" }]} />
         {selected.warning_codes.length > 0 && <p role="status">{selected.warning_codes.join(" · ")}</p>}
-        <ActionGroup className={styles.actions}><LinkButton href={`/decision-workbench?${reviewParams}#${selected.note_revision_id ? "notes" : "overview"}`}>Review This Change</LinkButton>{selected.monitor_id && <LinkButton href={`/monitors#monitor-${encodeURIComponent(selected.monitor_id)}`}>View Monitor</LinkButton>}{selected.agenda_item_id && <LinkButton href={`/agenda?agenda_item_id=${encodeURIComponent(selected.agenda_item_id)}`}>View Agenda Item</LinkButton>}</ActionGroup>
-        <p>Review opens the existing Journal workflow. Selecting a change does not adopt a draft or confirm a judgment.</p>
+        <ActionGroup className={styles.actions}><LinkButton href={`/decision-workbench?${reviewParams}#${selected.note_revision_id ? "notes" : "overview"}`}>复核此变更</LinkButton>{selected.monitor_id && <LinkButton href={`/monitors#monitor-${encodeURIComponent(selected.monitor_id)}`}>查看监控</LinkButton>}{selected.agenda_item_id && <LinkButton href={`/agenda?agenda_item_id=${encodeURIComponent(selected.agenda_item_id)}`}>查看日历事项</LinkButton>}</ActionGroup>
+        <p>“复核”将打开现有的日志工作流。选择变更不会采纳草稿或确认判断。</p>
       </section>}
-      <p className="muted">Saved Monitor observations and transitions; no live Provider refresh.</p>
-      <p className="muted">Durable records as of {formatDate(current.as_of)}. Refresh keeps this exact review baseline.</p>
+      <p className="muted">已保存监控观察和状态转移，无实时服务商刷新。</p>
+      <p className="muted">可追溯记录日期为 {formatDate(current.as_of)}刷新操作保持此指定的复核基准。</p>
     </>}
   </Card>;
 }

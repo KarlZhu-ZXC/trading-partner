@@ -406,7 +406,7 @@ function parseConversation(value: unknown): AgentConversation | null {
   return {
     ...source,
     conversation_id: conversationId,
-    title: text(source.title, "Untitled conversation"),
+    title: text(source.title, "未命名对话"),
     status: text(source.status, "ACTIVE").toUpperCase(),
     updated_at: typeof source.updated_at === "string" ? source.updated_at : null,
     version: typeof source.version === "number" ? source.version : 1,
@@ -473,7 +473,7 @@ function parseReceipt(value: unknown): AgentReceipt | null {
     receipt_id: receiptId,
     conversation_id: idFor(source, "conversation_id"),
     message_id: idFor(source, "message_id") || null,
-    capability: text(source.capability, "Unknown capability"),
+    capability: text(source.capability, "未知功能"),
     operation: text(source.operation, "—"),
     request_id: text(source.request_id, "unavailable"),
     created_at: typeof source.created_at === "string" ? source.created_at : null,
@@ -499,10 +499,10 @@ export function parsePendingAction(value: unknown): AgentPendingAction | null {
     ...source,
     action_id: actionId,
     conversation_id: idFor(source, "conversation_id"),
-    capability: text(source.capability, "Unknown capability"),
+    capability: text(source.capability, "未知功能"),
     operation: text(source.operation, "—"),
     arguments_sha256: text(source.arguments_sha256),
-    presented_summary: text(source.presented_summary, "Confirm this exact action."),
+    presented_summary: text(source.presented_summary, "确认此精确操作。"),
     confirmation_details: details,
     status: text(source.status, "PRESENTED").toUpperCase(),
     version: typeof source.version === "number" ? source.version : 1,
@@ -727,7 +727,7 @@ export async function fetchAgentProviderModels(
       is_default: model.is_default === true,
     } satisfies AgentProviderModelOption];
   });
-  if (models.length === 0) throw new Error("The Provider returned no selectable models");
+  if (models.length === 0) throw new Error("服务商未返回可选模型");
   return {
     ...source,
     provider_id: text(source.provider_id, providerId),
@@ -752,13 +752,13 @@ export async function fetchAgentConversations(signal?: AbortSignal): Promise<Age
 }
 
 export async function createAgentConversation(
-  title = "New conversation",
+  title = "新对话",
   signal?: AbortSignal,
 ): Promise<AgentConversation> {
   const raw = await sendJson(AGENT_API_ROUTES.conversations, { title }, signal);
   const source = unwrap(raw);
   const candidate = parseConversation(source.conversation) ?? parseConversation(source);
-  if (!candidate) throw new Error("The Copilot API returned no conversation");
+  if (!candidate) throw new Error("Copilot API 未返回任何对话");
   return candidate;
 }
 
@@ -788,7 +788,7 @@ export async function decideAgentPendingAction(
   }, signal);
   const source = unwrap(raw);
   const parsed = parsePendingAction(source.action ?? source);
-  if (!parsed) throw new Error("The Copilot API returned no pending action");
+  if (!parsed) throw new Error("Copilot API 未返回待执行操作");
   return parsed;
 }
 
@@ -812,7 +812,7 @@ export async function reissueAgentPendingAction(
   const source = unwrap(raw);
   const parsed = parsePendingAction(source.action);
   const token = text(source.confirmation_token);
-  if (!parsed || !token) throw new Error("The Copilot API returned no confirmation credential");
+  if (!parsed || !token) throw new Error("Copilot API 未返回确认凭据");
   return { action: parsed, token };
 }
 
@@ -914,7 +914,7 @@ async function consumeAgentStream(
     error.status = response.status;
     throw error;
   }
-  if (!response.body) throw new Error("The Copilot stream returned no body");
+  if (!response.body) throw new Error("Copilot 流返回了空体");
 
   // Importing the small parser here keeps the API adapter usable in tests and
   // avoids shipping a second parser implementation in the React workspace.
@@ -941,7 +941,7 @@ async function consumeAgentStream(
     reader.releaseLock();
   }
   if (!terminal) {
-    const error = new Error("The Copilot stream ended before a durable terminal event") as Error & {
+    const error = new Error("Copilot 流在持久终端事件之前已结束") as Error & {
       retryable?: boolean;
     };
     error.retryable = true;
@@ -957,7 +957,7 @@ export async function cancelAgentTurn(
   const raw = await sendJson(AGENT_API_ROUTES.cancelTurn(conversationId, turnId), {}, signal);
   const source = unwrap(raw);
   const turn = parseTurn(source.turn ?? source);
-  if (!turn) throw new Error("The Copilot API returned no cancelled turn");
+  if (!turn) throw new Error("Copilot API 未返回已取消操作");
   return turn;
 }
 

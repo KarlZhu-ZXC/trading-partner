@@ -25,7 +25,7 @@ export default function LanLoginPage() {
       if (!response.ok) throw new Error(payload.detail ?? `HTTP ${response.status}`);
       window.location.replace("/");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to sign in");
+      setError(cause instanceof Error ? cause.message : "无法登录");
       setSubmitting(false);
     }
   }
@@ -37,38 +37,37 @@ export default function LanLoginPage() {
           <img alt="" height="44" src="/assets/trading-partner-brand/logo.png" width="44" />
           <div>
             <strong>Trading Partner</strong>
-            <span>TRUSTED LAN ACCESS</span>
+            <span>受信任的局域网访问</span>
           </div>
         </div>
         <div className="lan-login-lock" aria-hidden="true"><LockKeyhole /></div>
-        <p className="eyebrow">LOCAL HUB</p>
-        <h1 id="lan-login-title">Unlock This Console</h1>
+        <p className="eyebrow">本地枢纽</p>
+        <h1 id="lan-login-title">解锁此控制台</h1>
         <p className="lan-login-copy">
-          Enter the password configured on the Mac running Trading Partner.
-          Your session stays in this browser for 12 hours.
+          输入运行 Trading Partner 的 Mac 上设置的密码。此浏览器的会话有效期为 12 小时。
         </p>
         <form className="lan-login-form" onSubmit={submit}>
-          <label htmlFor="lan-password"><b className="required-mark" aria-hidden="true">*</b>LAN Password</label>
+          <label htmlFor="lan-password"><b className="required-mark" aria-hidden="true">*</b>LAN 密码</label>
           <Input
             autoComplete="current-password"
             autoFocus
             id="lan-password"
             minLength={16}
             onChange={(event) => setPassword(event.target.value)}
-            placeholder="Enter LAN password"
+            placeholder="请输入局域网密码"
             required
             type="password"
             value={password}
           />
           {error ? <p className="lan-login-error" role="alert">{error}</p> : null}
           <Button disabled={submitting || password.length < 1} type="submit">
-            {submitting ? "Unlocking…" : "Unlock Console"}
+            {submitting ? "解锁中…" : "解锁控制台"}
             <ArrowRight aria-hidden="true" />
           </Button>
         </form>
         <div className="lan-login-note">
           <ShieldCheck aria-hidden="true" />
-          <span>The data API remains bound to 127.0.0.1 on the host Mac.</span>
+          <span>数据 API 仍绑定在主机 Mac 上的127.0.0.1地址。</span>
         </div>
       </section>
     </main>

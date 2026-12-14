@@ -71,7 +71,7 @@ test("library searches latest judgment summaries without loading unselected full
   await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   await expect.poll(() => api.evidence).toEqual([B]);
   await page.getByRole("tab", { name: "研究判断", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Research Questions", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "研究问题", exact: true })).toBeVisible();
   expect(api.evidence).toEqual([B]);
   expect(api.libraryCount()).toBe(1);
   expect(api.writes).toEqual([]);
@@ -97,7 +97,7 @@ test("failed detail refresh preserves the open editor and retries independently"
   await page.getByRole("button", { name: "编辑档案", exact: true }).click();
   await page.getByLabel("标题").fill("Unsaved synthetic draft");
   api.fail();
-  await page.getByRole("button", { name: "Research Page Actions" }).click();
+  await page.getByRole("button", { name: "研究页操作" }).click();
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
   await expect(page.getByRole("button", { name: "重新读取档案详情" })).toBeVisible();
   await expect(page.getByLabel("标题")).toHaveValue("Unsaved synthetic draft");
@@ -144,7 +144,7 @@ test("partial premise rows are not silently dropped and removing a row is revers
   const editor = page.getByRole("region", { name: "新建研究判断" });
   await expect(editor.getByRole("textbox", { name: "标题", exact: true })).toBeFocused();
   for (const label of ["标题", "判断内容", "判断依据", "失效检查说明"]) {
-    await editor.getByRole("textbox", { name: label, exact: true }).fill("Synthetic " + label);
+    await editor.getByRole("textbox", { name: label, exact: true }).fill("合成数据 · 操作写入已禁用" + label);
   }
   await editor.getByRole("button", { name: "添加假设" }).click();
   const statement = editor.getByLabel("假设内容");

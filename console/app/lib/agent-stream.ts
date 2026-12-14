@@ -68,7 +68,7 @@ const DEFAULT_REDUCER_OPTIONS: Required<AgentStreamReducerOptions> = {
   artifactLinks: "none",
   includeChartLinks: false,
   includeResearchSubjectIds: false,
-  pendingActionFallback: "This action requires an explicit decision.",
+  pendingActionFallback: "此操作需要明确的决策。",
 };
 
 export function mergeAgentReceipts(items: AgentReceipt[]): AgentReceipt[] {
@@ -160,7 +160,7 @@ export function reduceAgentStream(
 ): AgentStreamSnapshot {
   const config = { ...DEFAULT_REDUCER_OPTIONS, ...options };
   if (event.jsonError) {
-    return { ...snapshot, error: "The Copilot stream returned an invalid event payload." };
+    return { ...snapshot, error: "Copilot 流返回了无效的事件数据包。" };
   }
 
   const payload = eventPayload(event);
@@ -260,7 +260,7 @@ export function reduceAgentStream(
         error: failureNotice
           ? null
           : firstText(payload, ["message", "detail", "error", "code"])
-            || "The Copilot stream failed before completion.",
+            || "Copilot 流程在完成前失败。",
       };
     }
     case "cancelled":
@@ -268,7 +268,7 @@ export function reduceAgentStream(
         ...snapshot,
         phase: "complete",
         error: null,
-        pendingSummary: "This turn was cancelled. No new tool call will be started.",
+        pendingSummary: "本次操作已被取消。将不会启动新的工具调用。",
       };
     default:
       return snapshot;

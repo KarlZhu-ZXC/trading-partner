@@ -85,7 +85,7 @@ export function EntityBrowser<T>({
   status,
   onClearFilters,
   clearDisabled,
-  clearLabel = "Clear Filters",
+  clearLabel = "清除筛选器",
   selectedIsFilteredOut = false,
   filteredNotice,
   resultLabel,

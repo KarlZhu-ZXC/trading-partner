@@ -20,17 +20,17 @@ export function isPlainDrawingAnnotation(value: string): boolean {
 
 export function collectUserDrawings(overlays: Overlay[], visibleTimestamps: Set<number>): UserChartDrawing[] {
   const user = overlays.filter((item) => item.groupId === "user:drawing");
-  if (user.length > 100) throw new Error("Save up to 100 drawings per version.");
+  if (user.length > 100) throw new Error("每版本最多保存100张图表。");
   const result = user.map((item): UserChartDrawing => {
     const tool = item.name as UserChartDrawing["tool"];
     const bounds = COUNTS[tool];
     if (!bounds || item.currentStep !== -1 || item.points.length < bounds[0] || item.points.length > bounds[1]) {
-      throw new Error("Finish the drawing before saving, or clear the incomplete drawing.");
+      throw new Error("请先完成绘图再保存，或清除未完成的绘图。");
     }
     const points = item.points.map((point) => {
       if (typeof point.timestamp !== "number" || !visibleTimestamps.has(point.timestamp)
         || typeof point.value !== "number" || !Number.isFinite(point.value) || Math.abs(point.value) > 1e18) {
-        throw new Error("Place every anchor on a visible source bar before saving.");
+        throw new Error("保存前，请将每个锚点放置在可见的源条上。");
       }
       // The interactive library is a floating-point visual surface. Persist its anchors
       // as bounded decimal strings; source prices remain the original exact strings.
@@ -38,11 +38,11 @@ export function collectUserDrawings(overlays: Overlay[], visibleTimestamps: Set<
     });
     const annotation = tool === "simpleAnnotation" && typeof item.extendData === "string" ? item.extendData : "";
     if (tool === "simpleAnnotation" && (annotation.length > 500 || !isPlainDrawingAnnotation(annotation))) {
-      throw new Error("Annotations need 1–500 plain-text characters.");
+      throw new Error("注释需为1到500个纯文本字符。");
     }
     return { tool, points, annotation };
   });
-  if (result.reduce((count, item) => count + item.points.length, 0) > 4000) throw new Error("Save up to 4,000 anchors per version.");
+  if (result.reduce((count, item) => count + item.points.length, 0) > 4000) throw new Error("每个版本可保存最多 4,000 个锚点。");
   return result;
 }
 

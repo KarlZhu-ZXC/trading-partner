@@ -31,10 +31,10 @@ test("Date-label snapshot handoff remains usable but cannot assert a historical 
     const past = { ...current, cutoff: "2026-09-11T00:00:00Z" };
     stageChartResearchContext(storage, current);
     assert.ok(readChartResearchContext(storage, current.id, current.instrument_id, current.subject_id));
-    assert.match(chartResearchProvenance(current), /Confirmation label:/);
-    assert.match(chartResearchProvenance(current), /do not establish observation or confirmation availability times/);
-    assert.throws(() => stageChartResearchContext(storage, past), /Historical cutoff is unavailable/);
-    assert.throws(() => chartResearchProvenance(past), /Historical cutoff is unavailable/);
+    assert.match(chartResearchProvenance(current), /确认标签：/);
+    assert.match(chartResearchProvenance(current), /不能证明当时已经可以读取观察或确认结果/);
+    assert.throws(() => stageChartResearchContext(storage, past), /无法确定历史截止时间/);
+    assert.throws(() => chartResearchProvenance(past), /无法确定历史截止时间/);
     storage.setItem("tp:chart-research:" + past.id, JSON.stringify(past));
     assert.equal(readChartResearchContext(storage, past.id, past.instrument_id, past.subject_id), null);
   }
@@ -75,8 +75,8 @@ test("Handoff URL excludes values and text and is bound to exact subject and ins
 
 test("Draft provenance retains exact chart metadata and never promotes historical status", () => {
   const text = chartResearchProvenance({ instrument_id: "equity:US:TEST", subject_id: "case_fixture", snapshot_as_of: "2026-09-14T00:00:00Z", algorithm_version: "tp_technical_v3", smc_algorithm_version: "tp_smc_v1", interval: "1w", price_basis: "adjusted", cutoff: "2026-09-11T00:00:00Z", structure: chartStructures(frame)[2] });
-  for (const expected of ["equity:US:TEST", "case_fixture", "tp_technical_v3", "tp_smc_v1", "1w", "adjusted", "2026-09-11", "Status at snapshot: invalidated", "not reconstructed"]) assert.ok(text.includes(expected));
-  assert.match(text, /not a confirmed judgment/);
+  for (const expected of ["equity:US:TEST", "case_fixture", "tp_technical_v3", "tp_smc_v1", "1w", "adjusted", "2026-09-11", "快照状态： invalidated", "没有重建"]) assert.ok(text.includes(expected));
+  assert.match(text, /未确认投资判断/);
 });
 
 function contextStorage() {
@@ -100,7 +100,7 @@ test("Mapped chart caveats survive staging, exact binding and draft provenance w
   const text = chartResearchProvenance(read);
   assert.match(text, /provisional/);
   assert.match(text, /Only part of the requested history is available/);
-  assert.match(text, /Status at snapshot: confirmed/);
+  assert.match(text, /快照状态： confirmed/);
   assert.match(text, /\[SMC_CALENDAR_WEEK_BOUNDARIES_MAY_BE_PARTIAL\]/);
   assert.ok(consumeChartResearchContext(storage, value.id, value.instrument_id, value.subject_id));
   assert.equal(readChartResearchContext(storage, value.id, value.instrument_id, value.subject_id), null);
@@ -114,7 +114,7 @@ test("Optional version-1 disclosure metadata has a closed, bounded shape while l
   const invalid = [null, {}, "warning", [null], [{ ...valid, extra: true }], [{ code: " ", message: "Warning" }], [{ code: "C".repeat(161), message: "Warning" }], [{ ...valid, message: " " }], [{ ...valid, message: "m".repeat(1001) }], Array(33).fill(valid), Array(9).fill({ code: "SOURCE_LIMIT", message: "m".repeat(900) })];
   for (const disclosures of invalid) {
     const malformed = { ...value, disclosures };
-    assert.throws(() => stageChartResearchContext(storage, malformed), /Invalid chart disclosures/);
+    assert.throws(() => stageChartResearchContext(storage, malformed), /图表披露无效/);
     // Session storage is untrusted: the same guard also applies on read.
     storage.setItem(`tp:chart-research:${value.id}`, JSON.stringify(malformed));
     assert.equal(readChartResearchContext(storage, value.id, value.instrument_id, value.subject_id), null);
@@ -149,8 +149,8 @@ test("liquidity history gates every observation by its own bar time and retains 
   assert.equal(retest.id, "liquidity-event-0-2");
   assert.equal(retest.confirmed_at, level.events[2].bar_at);
   assert.equal(retest.status, "observed");
-  assert.match(retest.values, /Level 101 ± 0.2 · Open 103 · Extreme 100 · Close 103/);
-  assert.match(retest.values, /Breakout 2026-09-14T00:00:00Z/);
+  assert.match(retest.values, /价位 101 ± 0.2 · 开盘 103 · 极值 100 · 收盘 103/);
+  assert.match(retest.values, /突破 2026-09-14T00:00:00Z/);
   const dateLabel = { ...current, smart_money: { ...current.smart_money, limitations: ["SMC_FUTURES_DATE_LABEL_CONFIRMATION_TIME_UNKNOWN"] } };
   assert.deepEqual(chartStructures(dateLabel, "2026-09-15T00:00:00Z"), []);
 });

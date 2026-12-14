@@ -10,7 +10,7 @@ const assumptions = { normalization_factor: "1.1", normalization_step: "0.1", pe
 const snapshot = { method: "normalized_diluted_eps_pe_v1", normalized_eps: "2.2", per_share_value: "33", sensitivity: [], value_basis: "as_reported", enterprise_value: null, aggregate_equity_value: null, source, assumptions, warnings: [] };
 const receipt = { source_token: "token", source, expires_at: "2026-09-15T00:00:00Z" };
 const version = { version_id: "version-1", supersedes_version_id: null, created_at: "2026-09-14T00:00:00Z", snapshot };
-const approval = "I reviewed these source facts, assumptions and scenarios and authorize saving this version.";
+const approval = "我已复核了这些来源事实、假设和情景，现授权保存此版本。";
 
 function harness({ post, history = [] } = {}) {
   let cursor = 0; const slots = []; let pending = []; const calls = [];
@@ -35,45 +35,45 @@ function harness({ post, history = [] } = {}) {
   async function flush() { await new Promise((resolve) => setImmediate(resolve)); render(); }
   function unmount() { for (const slot of slots) slot?.cleanup?.(); }
   function edit(label, value) { field(label).onChange({ target: { value } }); render(); }
-  function authorize() { edit("Save Authorization Note", "Save synthetic assumptions"); field(approval).onChange({ target: { checked: true } }); render(); }
+  function authorize() { edit("保存授权说明", "Save synthetic assumptions"); field(approval).onChange({ target: { checked: true } }); render(); }
   render(); return { render, button, field, flush, calls, unmount, exports, edit, authorize };
 }
 async function prepare(h) {
-  await h.flush(); h.button("Retrieve SEC Annual EPS").onClick(); await h.flush();
-  for (const [label, value] of [["Business Model", "operating_company"], ["EPS Normalization Factor", "1.1"], ["Normalization Sensitivity Step", "0.1"], ["P/E Multiple", "15"], ["P/E Sensitivity Step", "2"], ["Assumption Rationale", "Synthetic user scenario"]]) h.edit(label, value);
-  h.button("Calculate Scenarios").onClick(); await h.flush();
+  await h.flush(); h.button("获取 SEC 年度每股收益").onClick(); await h.flush();
+  for (const [label, value] of [["商业模式", "operating_company"], ["每股收益归一化因子", "1.1"], ["归一化敏感性步骤", "0.1"], ["市盈率倍数", "15"], ["市盈率敏感度步长", "2"], ["假设理由", "Synthetic user scenario"]]) h.edit(label, value);
+  h.button("计算情景").onClick(); await h.flush();
 }
 
 test("source retrieval is explicit; numeric defaults are empty and unsupported models cannot calculate", async () => {
   const h = harness(); await h.flush(); assert.equal(h.calls.length, 0);
-  for (const label of ["Business Model", "EPS Normalization Factor", "Normalization Sensitivity Step", "P/E Multiple", "P/E Sensitivity Step", "Assumption Rationale"]) { assert.equal(h.field(label).value, ""); assert.equal(h.field(label).required, true); }
-  assert.equal(h.button("Calculate Scenarios").disabled, true);
-  h.button("Retrieve SEC Annual EPS").onClick(); await h.flush(); h.edit("Business Model", "bank");
-  assert.equal(h.button("Calculate Scenarios").disabled, true);
+  for (const label of ["商业模式", "每股收益归一化因子", "归一化敏感性步骤", "市盈率倍数", "市盈率敏感度步长", "假设理由"]) { assert.equal(h.field(label).value, ""); assert.equal(h.field(label).required, true); }
+  assert.equal(h.button("计算情景").disabled, true);
+  h.button("获取 SEC 年度每股收益").onClick(); await h.flush(); h.edit("商业模式", "bank");
+  assert.equal(h.button("计算情景").disabled, true);
 });
 test("calculation sends string assumptions; editing clears preview and authorization but retains source", async () => {
   const h = harness(); await prepare(h);
   assert.deepEqual(JSON.parse(JSON.stringify(h.calls.find((call) => call.url.endsWith("/calculate")).body.assumptions)), assumptions);
-  h.authorize(); assert.equal(h.button("Save Valuation Version").disabled, false);
-  h.edit("P/E Multiple", "16"); assert.equal(h.button("Save Valuation Version").disabled, true);
-  assert.equal(h.field("Save Authorization Note").value, ""); assert.equal(h.button("Calculate Scenarios").disabled, false);
+  h.authorize(); assert.equal(h.button("保存估值版本").disabled, false);
+  h.edit("市盈率倍数", "16"); assert.equal(h.button("保存估值版本").disabled, true);
+  assert.equal(h.field("保存授权说明").value, ""); assert.equal(h.button("计算情景").disabled, false);
   assert.equal(h.calls.filter((call) => call.url.endsWith("/source")).length, 1);
 });
 test("failed save retries reuse the idempotency key for the same exact payload", async () => {
   const h = harness({ post(url) { if (url.endsWith("/versions")) throw new Error("Connection interrupted"); return { data: url.endsWith("/source") ? receipt : snapshot }; } });
-  await prepare(h); h.authorize(); h.button("Save Valuation Version").onClick(); await h.flush(); h.button("Save Valuation Version").onClick(); await h.flush();
+  await prepare(h); h.authorize(); h.button("保存估值版本").onClick(); await h.flush(); h.button("保存估值版本").onClick(); await h.flush();
   const saves = h.calls.filter((call) => call.url.endsWith("/versions")); assert.equal(saves.length, 2);
   assert.equal(saves[0].body.idempotency_key, saves[1].body.idempotency_key); assert.equal(saves[0].body.confirmed, true); assert.equal(saves[0].body.supersedes_version_id, null);
 });
 test("restore pins exact prior version and requires explicit source retrieval again", async () => {
-  const h = harness({ history: [version] }); await prepare(h); h.button("Restore Assumptions From This Version").onClick(); h.render();
-  assert.equal(h.field("P/E Multiple").value, "15"); assert.equal(h.button("Calculate Scenarios").disabled, true);
-  h.button("Retrieve SEC Annual EPS").onClick(); await h.flush(); h.button("Calculate Scenarios").onClick(); await h.flush(); h.authorize();
-  h.button("Save Valuation Version").onClick(); await h.flush(); assert.equal(h.calls.at(-1).body.supersedes_version_id, "version-1");
+  const h = harness({ history: [version] }); await prepare(h); h.button("从本版本恢复假设").onClick(); h.render();
+  assert.equal(h.field("市盈率倍数").value, "15"); assert.equal(h.button("计算情景").disabled, true);
+  h.button("获取 SEC 年度每股收益").onClick(); await h.flush(); h.button("计算情景").onClick(); await h.flush(); h.authorize();
+  h.button("保存估值版本").onClick(); await h.flush(); assert.equal(h.calls.at(-1).body.supersedes_version_id, "version-1");
 });
 test("subject changes reset keyed state and unmount ignores late source responses", async () => {
   let resolve; const h = harness({ post: () => new Promise((done) => { resolve = done; }) }); await h.flush();
   assert.notEqual(h.exports.ValuationLedger({ subjectId: "one", instrumentId: source.instrument_id }).key, h.exports.ValuationLedger({ subjectId: "two", instrumentId: source.instrument_id }).key);
-  h.button("Retrieve SEC Annual EPS").onClick(); h.unmount(); assert.equal(h.calls[0].signal.aborted, true);
-  resolve({ data: receipt }); await h.flush(); assert.equal(h.button("Calculate Scenarios").disabled, true);
+  h.button("获取 SEC 年度每股收益").onClick(); h.unmount(); assert.equal(h.calls[0].signal.aborted, true);
+  resolve({ data: receipt }); await h.flush(); assert.equal(h.button("计算情景").disabled, true);
 });

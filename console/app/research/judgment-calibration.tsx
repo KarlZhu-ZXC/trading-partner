@@ -32,7 +32,7 @@ export function JudgmentCalibration({ subjectId, decisionId }: { subjectId: stri
       .then((response) => {
         if (controller.signal.aborted) return;
         const next = (response as { data?: Calibration }).data;
-        if (!next || next.subject_id !== subjectId || !Array.isArray(next.dimensions)) throw new Error("Invalid calibration");
+        if (!next || next.subject_id !== subjectId || !Array.isArray(next.dimensions)) throw new Error("校准无效");
         setData(next);
       })
       .catch(() => { if (!controller.signal.aborted) setError(true); })
@@ -40,35 +40,35 @@ export function JudgmentCalibration({ subjectId, decisionId }: { subjectId: stri
     return () => controller.abort();
   }, [subjectId, decisionId, nonce]);
   const current = data?.subject_id === subjectId && (!decisionId || data.baseline?.decision_id === decisionId) ? data : null;
-  return <Card kicker="REVIEWED JUDGMENT" title="Judgment Calibration" action={<Button variant="secondary" onClick={() => setNonce((value) => value + 1)} disabled={loading}>Refresh Calibration</Button>}>
-    <p>Review four independent dimensions against exact reviewed Decision versions. Unknown outcomes, future reviews and no trades do not imply failure.</p>
-    {loading && <p role="status">Reading saved calibration records…</p>}
-    {error && <ErrorNote>Calibration records are unavailable. Retry to restore coverage; this does not mean there are no outcomes.</ErrorNote>}
+  return <Card kicker="已复核判断" title="判断校准" action={<Button variant="secondary" onClick={() => setNonce((value) => value + 1)} disabled={loading}>刷新校准</Button>}>
+    <p>对照已复核的决策版本，从四个独立维度进行复核。未知结果、未来复核及无交易并不意味着失败。</p>
+    {loading && <p role="status">正在读取已保存的校准记录…</p>}
+    {error && <ErrorNote>校准记录不可用。重试恢复覆盖范围，这并不意味着没有结果。</ErrorNote>}
     {current && <>
-      {!current.baseline ? <Empty>No user-reviewed Decision yet. Return after a judgment review, including NO_ACTION.</Empty> : <DescriptionList columns={2} items={[
-        { label: "Reviewed Decision", value: `${current.baseline.title} · ${current.baseline.decision_type}`, detail: current.baseline.decision_id },
-        { label: "Review Window", value: <Badge value={current.review_status} />, detail: current.baseline.review_due_at ? formatDate(current.baseline.review_due_at) : "No review date set" },
-        { label: "Exact Thesis Revisions", value: current.baseline.thesis_revision_ids.join(" · ") || "No Thesis revision referenced" },
-        { label: "Exact Trade Plan", value: current.baseline.trade_plan_id ? `${current.baseline.trade_plan_id} v${current.baseline.trade_plan_version}` : "No Trade Plan referenced" },
+      {!current.baseline ? <Empty>尚未有用户复核的决策。请在完成判断复核（包括“无操作”）后返回。</Empty> : <DescriptionList columns={2} items={[
+        { label: "已复核决策", value: `${current.baseline.title} · ${current.baseline.decision_type}`, detail: current.baseline.decision_id },
+        { label: "复盘时间范围", value: <Badge value={current.review_status} />, detail: current.baseline.review_due_at ? formatDate(current.baseline.review_due_at) : "未设置复核日期" },
+        { label: "精确投资判断修订", value: current.baseline.thesis_revision_ids.join(" · ") || "未引用任何投资判断修订" },
+        { label: "精确交易计划", value: current.baseline.trade_plan_id ? `${current.baseline.trade_plan_id} v${current.baseline.trade_plan_version}` : "未引用交易计划" },
       ]} />}
-      <p>As of {formatDate(current.as_of)} · {Object.entries(current.coverage).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p>
+      <p>截至 {formatDate(current.as_of)} · {Object.entries(current.coverage).map(([key, value]) => `${key}: ${value}`).join(" · ")}</p>
       {current.warning_codes.length > 0 && <p>{current.warning_codes.join(" · ")}</p>}
-      {current.warning_codes.includes("NO_MATCHING_SCORECARD") && <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}`}>Open Scorecards</LinkButton>}
+      {current.warning_codes.includes("NO_MATCHING_SCORECARD") && <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}`}>打开评分卡</LinkButton>}
       {current.dimensions.map((dimension) => <Disclosure key={dimension.code} title={dimension.title}>
         <Badge value={dimension.status} /><p>{dimension.summary}</p>
         {dimension.limitation_codes.length > 0 && <p>{dimension.limitation_codes.join(" · ")}</p>}
         {dimension.cards.map((card) => <article key={`${card.scorecard_id}-${card.dimension.code}`}>
           <h4>{card.dimension.title}</h4><Badge value={card.dimension.status} />
-          {card.dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>Assessment and reviewed Impact cohorts remain separate at the Scorecard cutoff. Missing Impact counts in older runs mean unknown.</p>}
+          {card.dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>评估与复核的冲击群体在评分卡截止点仍保持分离。旧运行中缺失的冲击数量表示未知。</p>}
           <p>{card.dimension.summary}</p><p>{card.dimension.result_code}</p>
           <DescriptionList columns={2} items={card.dimension.facts.map(([label, value]) => ({ label, value }))} />
           <p>{formatDate(card.generated_at)} · {card.thesis_revision_id}</p>
           <p>{provenance(card.dimension.source_refs)}</p><p>{[...card.warning_codes, ...card.dimension.limitation_codes].join(" · ")}</p>
-          <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}#scorecard-${encodeURIComponent(card.scorecard_id)}`}>Open Source Scorecard</LinkButton>
+          <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}#scorecard-${encodeURIComponent(card.scorecard_id)}`}>打开源评分卡</LinkButton>
         </article>)}
         {dimension.observations.map((observation, index) => <article key={`${observation.source_id}-${index}`}>
           <h4>{observation.title}</h4><Badge value={observation.status} /><p>{observation.summary}</p>
-          <p>Recorded {formatDate(observation.observed_at)} · Occurred {observation.occurred_at ? formatDate(observation.occurred_at) : "Unknown"} · {provenance(observation.source_refs)}</p>
+          <p>已记录 {formatDate(observation.observed_at)} · 发生 {observation.occurred_at ? formatDate(observation.occurred_at) : "未知"} · {provenance(observation.source_refs)}</p>
           <p>{observation.limitation_codes.join(" · ")}</p>
         </article>)}
       </Disclosure>)}

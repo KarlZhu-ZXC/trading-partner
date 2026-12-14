@@ -48,27 +48,27 @@ export function requireSourceReadScope(value: unknown, scope: SourceReadScope) {
   const data = asRecord(asRecord(value).data), ref = asRecord(data.source);
   const expected = historicalTime(scope.asOf);
   if (data.subject_id !== scope.subjectId || ref.kind !== scope.source.kind || ref.source_id !== scope.source.source_id || (ref.monitor_id ?? null) !== (scope.source.monitor_id ?? null) || (ref.rule_code ?? null) !== (scope.source.rule_code ?? null)
-    || expected === null || historicalTime(data.as_of) !== expected) throw new Error("Source response scope mismatch.");
+    || expected === null || historicalTime(data.as_of) !== expected) throw new Error("源响应范围不匹配。");
   return data;
 }
 
 export function parseSourceReadPage(value: unknown, scope: SourceReadScope, position: SourcePagePosition): SourceReadPage {
   const data = requireSourceReadScope(value, scope), content = asRecord(data.content), metadata = asRecord(data.metadata);
   if (content.block_index !== position.block || content.text_offset !== position.offset || content.offset_basis !== "REDACTED_DISPLAY_TEXT"
-    || typeof content.text !== "string" || content.text.length > 12000 || !integer(data.block_count) || data.block_count <= position.block) throw new Error("Source response does not match the exact requested passage.");
+    || typeof content.text !== "string" || content.text.length > 12000 || !integer(data.block_count) || data.block_count <= position.block) throw new Error("源响应内容与请求的原文段落不完全匹配。");
   let next: SourcePagePosition | null = null;
   if (content.next_text_offset !== null && content.next_text_offset !== undefined) {
-    if (!integer(content.next_text_offset) || content.next_text_offset <= position.offset) throw new Error("Invalid source continuation.");
+    if (!integer(content.next_text_offset) || content.next_text_offset <= position.offset) throw new Error("源内容不连续。");
     next = { block: position.block, offset: content.next_text_offset };
   } else if (content.next_block_index !== null && content.next_block_index !== undefined) {
-    if (!integer(content.next_block_index) || content.next_block_index !== position.block + 1 || content.next_block_index >= data.block_count) throw new Error("Invalid source block continuation.");
+    if (!integer(content.next_block_index) || content.next_block_index !== position.block + 1 || content.next_block_index >= data.block_count) throw new Error("源区块延续无效。");
     next = { block: content.next_block_index, offset: 0 };
   }
   return {
-    title: optionalText(metadata.title) ?? "Exact source", origin: optionalText(metadata.origin) ?? "Unavailable",
+    title: optionalText(metadata.title) ?? "精确来源", origin: optionalText(metadata.origin) ?? "不可用",
     factAt: optionalText(metadata.fact_at), recordedAt: optionalText(metadata.recorded_at),
     author: optionalText(data.author), recordedBy: optionalText(data.recorded_by), speakerLabel: optionalText(content.speaker_label),
-    sectionDate: optionalText(content.section_date), label: optionalText(content.label) ?? "Stored passage",
+    sectionDate: optionalText(content.section_date), label: optionalText(content.label) ?? "存储路径",
     text: content.text, blockCount: data.block_count, position, next, redacted: content.content_redacted === true,
     warnings: Array.isArray(data.warning_codes) ? data.warning_codes.filter((item): item is string => typeof item === "string") : [],
   };

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { postApi } from "../lib/api";
 import { returnWindowRequest, type CoveredWindow } from "../lib/covered-return-window";
@@ -29,7 +30,7 @@ export function ReferenceAccountReturns({ series, window, percent }: {
       );
       if (controller.signal.aborted) return;
       const confirmed = referenceReturns(response.data, series, window, target);
-      if (!confirmed) throw new Error("Scope mismatch");
+      if (!confirmed) throw new Error("范围不匹配");
       setResult(confirmed);
     } catch { if (!controller.signal.aborted) setError(true); }
     finally { if (!controller.signal.aborted) setLoading(false); }
@@ -62,7 +63,7 @@ export function ReferenceAccountReturns({ series, window, percent }: {
           <th scope="col">时点 / 来源</th><th scope="col">原金额</th><th scope="col">{target} 折合</th><th scope="col">参考汇率依据</th>
         </tr></thead><tbody>{rows.slice(offset, offset + 20).map(r => {
           const notice = r.rate_version ? rates.get(r.rate_version) : null;
-          return <tr key={`${r.kind}-${r.source_id}`}><th scope="row">{r.kind} · {r.at}<br />{r.source_id}</th>
+          return <tr key={`${r.kind}-${r.source_id}`}><th scope="row">{displayCode(r.kind)} · {r.at}<br />{r.source_id}</th>
             <td>{r.source_amount ?? "未知"} {r.source_currency}</td><td>{r.reference_amount === null ? "未知" : formatDecimal(r.reference_amount, 4)}</td>
             <td>{notice ? <><TextLink href={`https://eur-lex.europa.eu/eli/${notice.document}/oj/eng`} target="_blank" rel="noreferrer">{notice.document}</TextLink>
               <br />汇率日 {notice.rate_date} · 刊登 {notice.published_on}

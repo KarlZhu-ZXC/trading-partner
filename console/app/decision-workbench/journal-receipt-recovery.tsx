@@ -14,7 +14,7 @@ export async function closeJournalObservation(closure: JournalObservationClosure
   const response = await postApi<{ data: unknown }>(
     `/api/observation-reviews/${encodeURIComponent(closure.reviewId)}`, observationClosureRequest(closure),
   );
-  if (!matchesObservationClosure(closure, asRecord(response?.data))) throw new Error("Observation review receipt did not match.");
+  if (!matchesObservationClosure(closure, asRecord(response?.data))) throw new Error("观察复核回执不匹配。");
 }
 
 function Receipt({ marker, onClose, onReviewFills, onObservationClosed }: { marker: PendingReceipt; onClose: () => void; onReviewFills: ReviewFills; onObservationClosed: () => void }) {
@@ -61,37 +61,37 @@ function Receipt({ marker, onClose, onReviewFills, onObservationClosed }: { mark
   }
   const waiting = status === "loading" || busy;
   const clearMarker = () => {
-    if (window.confirm("Clear this recovery marker after checking saved history?")) {
+    if (window.confirm("检查保存的历史后，清除此恢复标记？")) {
       releaseJournalRequest(marker.kind, marker.id); onClose();
     }
   };
-  return <section aria-label={`Recovered ${marker.kind} request`}>
-    <h3>{marker.kind === "decision" ? "Decision" : "Execution Review"}</h3>
+  return <section aria-label={`已恢复的${marker.kind === "decision" ? "决策" : "执行复核"}请求`}>
+    <h3>{marker.kind === "decision" ? "决策" : "执行复核"}</h3>
     {saved ? <>
-      <p role="status">Saved record verified · {saved.id}</p>
-      {saved.anchor.kind === "activity" && <p>The fill shows its currently recorded relationship.</p>}
+      <p role="status">已核对保存记录 · {saved.id}</p>
+      {saved.anchor.kind === "activity" && <p>成交显示其当前记录的关系。</p>}
       <InvestmentProcessEntry anchor={saved.anchor} />
-      {saved.execution && <LinkButton href="#execution" onClick={() => onReviewFills(saved.execution!)}>Review Related Fills</LinkButton>}
-      {observation === "RECORDED" && <p role="status">Observation review verified.</p>}
-      {observation === "UNVERIFIED" && <ErrorNote>The original Observation review version could not be verified. Open the saved Decision to check its source.</ErrorNote>}
-      {status === "failed" && <ErrorNote>The latest review status could not be checked. Check the original receipt again.</ErrorNote>}
+      {saved.execution && <LinkButton href="#execution" onClick={() => onReviewFills(saved.execution!)}>复核相关成交</LinkButton>}
+      {observation === "RECORDED" && <p role="status">观察复核已确认。</p>}
+      {observation === "UNVERIFIED" && <ErrorNote>原始观察复核版本无法验证。请打开已保存的决策以检查其来源。</ErrorNote>}
+      {status === "failed" && <ErrorNote>无法检查最新的复核状态。请再次检查原始回执。</ErrorNote>}
       {linkedDecision && saved.anchor.kind === "decision" && <>
-        <p role="status">This Observation already has a confirmed review.</p>
-        {linkedDecision !== saved.id && <InvestmentProcessEntry viewLabel="Open Review's Linked Decision"
+        <p role="status">该观察项已有一个确认的复核。</p>
+        {linkedDecision !== saved.id && <InvestmentProcessEntry viewLabel="打开复核的关联决策"
           anchor={{ ...saved.anchor, decision_id: linkedDecision }} />}
       </>}
-      {closureError && <ErrorNote>The review response could not be verified. Check the original receipt again.</ErrorNote>}
-      {closure && <Button disabled={waiting || status === "failed"} onClick={() => { void finishObservation(); }}>Finish Observation Review</Button>}
+      {closureError && <ErrorNote>回执验证失败，请重新检查原始回执。</ErrorNote>}
+      {closure && <Button disabled={waiting || status === "failed"} onClick={() => { void finishObservation(); }}>完成观察复核</Button>}
       {closure || observation === "UNVERIFIED" ? <>
-        <Button disabled={waiting} onClick={() => setRetry(value => value + 1)}>Check Original Receipt</Button>
-        {observation === "UNVERIFIED" && <Button disabled={waiting} onClick={clearMarker}>Clear Recovery Marker</Button>}
-      </> : <Button disabled={waiting} onClick={onClose}>Dismiss Receipt</Button>}
+        <Button disabled={waiting} onClick={() => setRetry(value => value + 1)}>核对原始回执</Button>
+        {observation === "UNVERIFIED" && <Button disabled={waiting} onClick={clearMarker}>清除恢复标记</Button>}
+      </> : <Button disabled={waiting} onClick={onClose}>取消回执</Button>}
     </> : <>
-      {status === "loading" && <p role="status">Checking the original request receipt…</p>}
-      {status === "failed" && <ErrorNote>The receipt could not be verified. The original request may have succeeded.</ErrorNote>}
-      {status === "missing" && <p role="status">The original request has no saved receipt yet. Check again or inspect its saved history.</p>}
-      <Button disabled={status === "loading"} onClick={() => setRetry(value => value + 1)}>Check Original Receipt</Button>
-      {status === "missing" && <Button onClick={clearMarker}>Clear Recovery Marker</Button>}
+      {status === "loading" && <p role="status">正在检查原始请求回执…</p>}
+      {status === "failed" && <ErrorNote>回执无法验证。原始请求可能已成功。</ErrorNote>}
+      {status === "missing" && <p role="status">原始请求目前尚无保存的回执，请再次检查或查看其保存历史。</p>}
+      <Button disabled={status === "loading"} onClick={() => setRetry(value => value + 1)}>核对原始回执</Button>
+      {status === "missing" && <Button onClick={clearMarker}>清除恢复标记</Button>}
     </>}
   </section>;
 }
@@ -114,11 +114,11 @@ export function JournalReceiptRecovery({ activeMarker, onReviewFills, onObservat
     if (activeMarker) setMarkers(previous => [...previous.filter(item => item.kind !== activeMarker.kind), activeMarker]);
   }, [activeMarker]);
   if (!markers.length && !unreadable.length) return null;
-  return <Card title="Journal Save Recovery">
-    {unreadable.map(kind => <div key={kind}><ErrorNote>The {kind} recovery marker is unreadable. Check saved history before writing again.</ErrorNote>
+  return <Card title="日志保存恢复">
+    {unreadable.map(kind => <div key={kind}><ErrorNote>无法读取{kind === "decision" ? "决策" : "执行复核"}恢复标记，请在再次写入前检查保存历史。</ErrorNote>
       <Button onClick={() => {
-        if (window.confirm("Clear this unreadable marker after checking saved history?") && discardUnreadableReceipt(kind)) setUnreadable(previous => previous.filter(item => item !== kind));
-      }}>Clear Unreadable {kind === "decision" ? "Decision" : "Execution"} Marker</Button></div>)}
+        if (window.confirm("检查保存的历史记录后，是否清除此不可读的标记？") && discardUnreadableReceipt(kind)) setUnreadable(previous => previous.filter(item => item !== kind));
+      }}>清除不可读内容 {kind === "decision" ? "决策" : "执行"} 标记</Button></div>)}
     {markers.map(marker => <Receipt key={marker.id} marker={marker} onReviewFills={onReviewFills} onObservationClosed={onObservationClosed} onClose={() => setMarkers(previous => previous.filter(item => item.id !== marker.id))} />)}
   </Card>;
 }

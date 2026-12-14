@@ -12,10 +12,10 @@ export async function readBudgetAccounts(through = "", includeHoldings = false):
     data: { accounts: BudgetAccount[]; execution_effect: false; through?: string };
   };
   if (data.execution_effect !== false || !Array.isArray(data.accounts) || (data.through ?? "") !== through) {
-    throw new Error("Saved account context mismatch");
+    throw new Error("保存的账户上下文不匹配");
   }
   if (includeHoldings && data.accounts.some(account => account.held_instruments !== null
-      && !Array.isArray(account.held_instruments))) throw new Error("Saved holdings scope unavailable");
+      && !Array.isArray(account.held_instruments))) throw new Error("保存的持仓范围不可用");
   return data.accounts;
 }
 
@@ -79,7 +79,7 @@ export function useScenarioInstrumentSearch<Row extends InstrumentSearchRow>(
       };
       if (searches.current.get(id) !== request) return;
       if (data.basis !== "LOCAL_INSTRUMENT_MASTER_ONLY" || !Array.isArray(data.items)
-        || data.items.some(item => item.market !== market)) throw new Error("Local instrument catalogue mismatch");
+        || data.items.some(item => item.market !== market)) throw new Error("本地标的目录不匹配");
       apply(id, row => ({
         hits: [...selectedHit(row).filter(item => !data.items.some(hit => hit.instrument_id === item.instrument_id)), ...data.items],
         searching: false,

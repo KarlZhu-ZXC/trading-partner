@@ -49,7 +49,7 @@ async function setup(page: Page, loseFirstResponse = false) {
     return route.fulfill({ json: { items: [] } });
   });
   await page.goto(`/charts?instrument_id=${encodeURIComponent(INSTRUMENT)}`);
-  const close = page.getByRole("button", { name: "Close Copilot Panel", exact: true });
+  const close = page.getByRole("button", { name: "关闭 Copilot 面板", exact: true });
   if (await close.isVisible()) await close.click();
   await expect(page.getByRole("textbox", { name: /标的代码/ })).toHaveValue(INSTRUMENT);
   return { writes, versions, captures: () => captures, reads: () => reads };

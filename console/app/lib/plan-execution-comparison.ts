@@ -15,46 +15,46 @@ const neutral = ["no_action", "watch", "hold", "avoid", "research_more"];
 const nonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
 function direction(action: string, side: Side, timing: string | null): Check {
-  if (neutral.includes(action)) return outcome("NOT_APPLICABLE", "This Decision specifies no buy or sell direction.");
+  if (neutral.includes(action)) return outcome("NOT_APPLICABLE", "此决策未指定买入或卖出方向。");
   const expected = ["initiate_intent", "add_intent"].includes(action) ? "BUY"
     : ["exit_intent", "reduce_intent"].includes(action) ? "SELL" : null;
-  if (!expected || timing) return outcome("UNKNOWN", timing ?? "The saved action has no recognized direction.");
-  return outcome(side === expected ? "MATCH" : "DEVIATION", `Decision direction ${expected}, recorded fill ${side}.`);
+  if (!expected || timing) return outcome("UNKNOWN", timing ?? "已保存的操作无识别方向。");
+  return outcome(side === expected ? "MATCH" : "DEVIATION", `决策方向为${expected === "BUY" ? "买入" : "卖出"}，已成交方向为${side === "BUY" ? "买入" : side === "SELL" ? "卖出" : "未知"}。`);
 }
 
 function windowCheck(original: HistoricalPlanResult, instrument: string, at: bigint | null, timing: string | null): Check {
-  if (original.status === "NOT_APPLICABLE") return outcome("NOT_APPLICABLE", "The Decision has no bound Plan.");
-  if (original.status !== "COMPLETE") return outcome("UNKNOWN", "The original Plan version is unavailable.");
+  if (original.status === "NOT_APPLICABLE") return outcome("NOT_APPLICABLE", "该决策无绑定的交易计划。");
+  if (original.status !== "COMPLETE") return outcome("UNKNOWN", "无法读取原交易计划版本。");
   const plan = original.plan;
-  if (plan.instrument_id !== instrument) return outcome("UNKNOWN", "The Plan observes a different instrument.");
-  if (timing || at === null) return outcome("UNKNOWN", timing ?? "The fill time is unavailable.");
-  if (plan.status !== "ACTIVE") return outcome("NOT_APPLICABLE", "This saved Plan version was inactive.");
+  if (plan.instrument_id !== instrument) return outcome("UNKNOWN", "该计划观察的是不同标的。");
+  if (timing || at === null) return outcome("UNKNOWN", timing ?? "成交时间不可用。");
+  if (plan.status !== "ACTIVE") return outcome("NOT_APPLICABLE", "此交易计划版本未生效。");
   const start = historicalTime(plan.valid_from), end = historicalTime(plan.valid_until);
-  if (start === null || (plan.valid_until !== null && end === null) || end === at) return outcome("UNKNOWN", "The exact window boundary is uncertain.");
+  if (start === null || (plan.valid_until !== null && end === null) || end === at) return outcome("UNKNOWN", "指定的时间边界尚不明确。");
   const within = at >= start && (end === null || at < end);
-  return outcome(within ? "MATCH" : "DEVIATION", within ? "Inside the original active window." : "Outside the original active window.");
+  return outcome(within ? "MATCH" : "DEVIATION", within ? "位于原始活动窗口内。" : "在原始活动窗口之外。");
 }
 
 function priceDifference(
   decision: ProcessDecision, original: HistoricalPlanResult, activity: ProcessActivity,
   side: Side, directionCheck: Check, window: Check,
 ): PriceDifference {
-  if (original.status !== "COMPLETE") return { reason: "Original Plan reference unavailable." };
+  if (original.status !== "COMPLETE") return { reason: "无法读取原交易计划的参考值。" };
   const { plan } = original, fill = activity.transaction!;
   if (directionCheck.status !== "MATCH" || window.status !== "MATCH") {
-    return { reason: window.status === "UNKNOWN" ? window.reason : "The fill needs the original direction and active Plan window." };
+    return { reason: window.status === "UNKNOWN" ? window.reason : "成交需要原始方向和活跃的交易计划窗口。" };
   }
-  if (fill.currency !== plan.currency) return { reason: "Fill and Plan currencies differ." };
+  if (fill.currency !== plan.currency) return { reason: "成交与交易计划的币种不同。" };
   const referenceAt = historicalTime(plan.reference_price_at), createdAt = historicalTime(plan.created_at);
   const decisionAt = historicalTime(decision.decided_at), fillAt = historicalTime(fill.occurred_at);
   if (referenceAt === null || createdAt === null || decisionAt === null || fillAt === null
     || referenceAt > createdAt || createdAt > decisionAt || referenceAt >= fillAt) {
-    return { reason: "The price was unavailable when the original Plan was recorded." };
+    return { reason: "记录原交易计划时还没有可用价格。" };
   }
   const prices = [fill.price, plan.reference_price];
   if (!prices.every((value): value is string => typeof value === "string" && value.length <= 256
     && /^\d+(?:\.\d+)?$/u.test(value) && /[1-9]/u.test(value))) {
-    return { reason: "A positive recorded fill and reference price are required." };
+    return { reason: "需要记录成交和参考价格。" };
   }
   const { units: [actual, reference], scale } = scaleDecimals(prices);
   const delta = side === "BUY" ? actual - reference : reference - actual;
@@ -77,23 +77,23 @@ export function comparePlanExecution(decision: ProcessDecision, original: Histor
   for (const activity of activities) {
     const fill = activity.transaction, link = activity.annotation, key = activityKey(activity.identity);
     const side = String(fill?.side).toUpperCase(), instrument = fill?.instrument_id, currency = fill?.currency;
-    const reason = !key || counts.get(key) !== 1 ? "Activity identity is missing or duplicated."
-      : !fill || activityKey(fill) !== key ? "The exact activity source is unavailable."
-      : String(fill.kind).toLowerCase() !== "trade" ? "The source is a non-trade activity."
+    const reason = !key || counts.get(key) !== 1 ? "流水标识缺失或重复。"
+      : !fill || activityKey(fill) !== key ? "无法核实该笔流水的来源。"
+      : String(fill.kind).toLowerCase() !== "trade" ? "源活动不属于交易活动。"
       : link?.status !== "LINKED_DECISION_PLAN" || link.subject_id !== decision.subject_id || link.decision_id !== decision.decision_id
-        ? "The saved relationship to this Decision is unavailable."
+        ? "无法读取与此决策的关联记录。"
       : !nonempty(instrument) || (decision.primary_instrument_id && instrument !== decision.primary_instrument_id)
-        ? "The execution instrument could not be verified against this Decision."
+        ? "无法将执行标的与该决策进行核对。"
       : !nonempty(currency) || (side !== "BUY" && side !== "SELL")
-        ? "The recorded currency or trade side is unavailable." : null;
+        ? "记录的货币或交易方向不可用。" : null;
     if (reason || !fill || !nonempty(instrument) || !nonempty(currency) || (side !== "BUY" && side !== "SELL")) {
-      exclusions.push({ identity: key ? activity.identity : null, reason: reason ?? "The activity could not be compared." });
+      exclusions.push({ identity: key ? activity.identity : null, reason: reason ?? "该活动无法进行对比。" });
       continue;
     }
     const at = historicalTime(fill.occurred_at);
-    const timing = !decision.primary_instrument_id ? "The Decision has no verified execution instrument."
-      : recorded === null || cutoff === null || at === null || recorded < cutoff ? "The source times could not be verified."
-      : recorded >= at ? "The Decision was recorded at or after this fill. Prior intent cannot be established." : null;
+    const timing = !decision.primary_instrument_id ? "该决策无已验证的成交标的。"
+      : recorded === null || cutoff === null || at === null || recorded < cutoff ? "源时间无法核实。"
+      : recorded >= at ? "该决策记录时间点为或晚于本次成交。无法确立此前意图。" : null;
     const directionCheck = direction(String(decision.decision_type).toLowerCase(), side, timing);
     const plan = original.status === "COMPLETE" ? original.plan : null;
     const linkedPlan = link?.trade_plan_id != null || link?.trade_plan_version != null;
@@ -102,7 +102,7 @@ export function comparePlanExecution(decision: ProcessDecision, original: Histor
       : false;
     const window = planMismatch || (plan && (plan.subject_id !== decision.subject_id
       || plan.plan_id !== decision.trade_plan_id || plan.version !== decision.trade_plan_version))
-      ? outcome("UNKNOWN", "The exact original Plan version could not be verified for this fill.")
+      ? outcome("UNKNOWN", "该笔成交的原始交易计划版本无法核实。")
       : windowCheck(original, instrument, at, timing);
     rows.push({ activity, direction: directionCheck, window,
       price: priceDifference(decision, original, activity, side, directionCheck, window) });

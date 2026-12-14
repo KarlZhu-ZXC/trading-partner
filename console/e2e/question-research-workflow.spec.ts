@@ -55,29 +55,29 @@ async function mock(page: Page, changed = false) {
 test("question preparation does not send until explicit Copilot Send and retains outcome on reload", async ({ page }) => {
   const writes = await mock(page);
   await page.goto(`/research?subject_id=${RESEARCH_SAMPLE}&section=thesis`);
-  await page.getByRole("button", { name: "Research with Copilot", exact: true }).click();
-  await page.getByLabel("Research Assumption").selectOption(`${context.thesis_revision_id}|${context.assumption_id}`);
-  await page.getByRole("button", { name: "Prepare in Copilot", exact: true }).click();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue(prepared.prompt);
+  await page.getByRole("button", { name: "使用 Copilot 进行研究", exact: true }).click();
+  await page.getByLabel("研究假设").selectOption(`${context.thesis_revision_id}|${context.assumption_id}`);
+  await page.getByRole("button", { name: "在 Copilot 中准备", exact: true }).click();
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(prepared.prompt);
   expect(writes).toEqual([]);
-  await page.getByRole("button", { name: "Send Message", exact: true }).click();
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0].body.question_context_token).toBe(prepared.question_context_token);
   expect(writes[0].body.research_mode).toBe("research");
-  await expect(page.getByText("Research Incomplete", { exact: true })).toBeVisible();
+  await expect(page.getByText("研究不完整", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Research Incomplete", { exact: true })).toBeVisible();
+  await expect(page.getByText("研究不完整", { exact: true })).toBeVisible();
   expect(writes).toHaveLength(1);
-  await page.getByRole("link", { name: "Review Prepared Sources", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Prepared Research Sources" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Source in Link Draft", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "复核准备的来源", exact: true }).click();
+  await expect(page.getByRole("region", { name: "已准备的研究来源" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "在链接草稿中使用源数据", exact: true })).toBeVisible();
   expect(writes).toHaveLength(1);
 });
 
 test("prepared durable source opens an editable Candidate draft and never confirms", async ({ page }) => {
   const writes = await mock(page);
   await page.goto(`/research?subject_id=${RESEARCH_SAMPLE}&section=evidence&research_conversation_id=${CONVERSATION}&research_message_id=${MESSAGE}`);
-  await page.getByRole("button", { name: "Use Source in Link Draft", exact: true }).click();
+  await page.getByRole("button", { name: "在链接草稿中使用源数据", exact: true }).click();
   expect(writes).toEqual([]);
   await expect(page.locator("#research-section-evidence-impact").getByLabel("判断依据")).toHaveValue("");
   await page.locator("#research-section-evidence-impact").getByLabel("判断依据").fill("I reviewed the original record against the exact assumption.");
@@ -90,7 +90,7 @@ test("prepared durable source opens an editable Candidate draft and never confir
 test("changed question keeps its old source context visible but blocks handoff", async ({ page }) => {
   const writes = await mock(page, true);
   await page.goto(`/research?subject_id=${RESEARCH_SAMPLE}&section=evidence&research_conversation_id=${CONVERSATION}&research_message_id=${MESSAGE}`);
-  await expect(page.getByText(/question or selected assumption changed/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Source in Link Draft", exact: true })).toBeDisabled();
+  await expect(page.getByText(/问题或选定假设已变更/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "在链接草稿中使用源数据", exact: true })).toBeDisabled();
   expect(writes).toEqual([]);
 });

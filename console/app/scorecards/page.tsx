@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { ErrorNote, Paginator, Badge, Card, DataBoundary, Disclosure, Empty, PageActionMenu,
@@ -59,13 +60,7 @@ function upper(value: unknown): string {
 }
 
 function optionLabel(value: unknown): string {
-  const normalized = text(value, "").trim();
-  if (!normalized) return "Unknown";
-  return normalized
-    .toLowerCase()
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+  return displayCode(value, "未知");
 }
 
 function short(value: string, max = 18): string {
@@ -186,29 +181,29 @@ function ScorecardCard({
         <Badge value={text(run.status)} />
       </header>
       <div className="scorecard-run-meta">
-        <span>Generated <strong>{text(run.generated_at)}</strong></span>
-        <span>Execution Effect: <strong>{text(run.execution_effect, "false")}</strong></span>
-        <span>Algorithm <strong>{text(run.algorithm_version)}</strong></span>
-        <span>Schema <strong>{text(run.schema_version)}</strong></span>
-        <span>Thesis: <strong>{text(run.thesis_title, short(text(run.thesis_id), 24))}</strong></span>
-        <span>Locked Revision: <strong>{text(run.thesis_revision_id)} (v{text(run.thesis_revision_no, "—")})</strong></span>
-        <span>Input Fingerprint: <strong className="mono">{text(run.input_fingerprint)}</strong></span>
+        <span>生成时间 <strong>{text(run.generated_at)}</strong></span>
+        <span>执行效果： <strong>{text(run.execution_effect, "false")}</strong></span>
+        <span>算法 <strong>{text(run.algorithm_version)}</strong></span>
+        <span>模式 <strong>{text(run.schema_version)}</strong></span>
+        <span>投资判断： <strong>{text(run.thesis_title, short(text(run.thesis_id), 24))}</strong></span>
+        <span>锁定修订： <strong>{text(run.thesis_revision_id)} (v{text(run.thesis_revision_no, "—")})</strong></span>
+        <span>输入指纹： <strong className="mono">{text(run.input_fingerprint)}</strong></span>
       </div>
       {!!warningCodes.length && (
         <p className="scorecard-run-note">
-          <span>Warnings</span>
+          <span>注意事项</span>
           {warningCodes.map((warning) => <code key={warning}>{warning}</code>)}
         </p>
       )}
-      <Disclosure variant="compact" title={<>Dimension Outcome Details ({dimensions.length})</>}>
+      <Disclosure variant="compact" title={<>维度结果详情（{dimensions.length})</>}>
         {dimensions.length === 0 ? (
-          <p className="mono">No dimension records were returned.</p>
+          <p className="mono">未返回任何维度记录。</p>
         ) : (
           <div className="scorecard-dimensions">
             {dimensions.map((dimension, index) => {
               const dimensionStatus = upper(dimension.status);
               const resultCode = upper(dimension.result_code);
-              const dimensionCode = text(dimension.code, text(dimension.dimension_code, `Dimension ${index + 1}`));
+              const dimensionCode = text(dimension.code, text(dimension.dimension_code, `维度 ${index + 1}`));
               const sourceRefs = asList(dimension.source_refs);
               const limitationCodes = listOf<string>(dimension, "limitation_codes");
               const facts = asFacts(dimension.facts);
@@ -221,27 +216,27 @@ function ScorecardCard({
                       <Badge value={resultCode || "UNKNOWN"} />
                     </span>
                   </header>
-                  <p>{text(dimension.title, text(dimension.summary, "No dimension summary"))}</p>
-                  {dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>Assessment evidence and reviewed Impact links have separate denominators. Overlap is disclosed, never added. Older runs without Impact counts leave that cohort unknown.</p>}
+                  <p>{text(dimension.title, text(dimension.summary, "无维度摘要"))}</p>
+                  {dimension.code === "REVISION_EVIDENCE_BALANCE" && <p>评估证据与复核后的影响力链接具有独立的分母。存在重叠情况会披露，绝不会合并。早期运行中缺少影响力计数的样本群体将保持未知状态。</p>}
                   <dl>
-                    <dt>Summary</dt>
+                    <dt>摘要</dt>
                     <dd>{text(dimension.summary, "—")}</dd>
-                    <dt>Facts</dt>
+                    <dt>事实</dt>
                     <dd>
-                      {facts.length === 0 ? "None" : facts.map((fact, index) => (
+                      {facts.length === 0 ? "无" : facts.map((fact, index) => (
                         <span key={`${text(fact.key)}-${index}`}>{text(fact.key)}: {text(fact.value)}</span>
                       ))}
                     </dd>
-                    <dt>Source Refs</dt>
+                    <dt>数据来源</dt>
                     <dd>
-                      {sourceRefs.length === 0 ? "None" : sourceRefs.map((ref, index) => (
+                      {sourceRefs.length === 0 ? "无" : sourceRefs.map((ref, index) => (
                         <span key={`${text(ref.kind)}:${text(ref.entity_id)}:${index}`}>
-                          {text(ref.kind)} · {text(ref.entity_id)}{text(ref.version) !== "—" ? ` · v${text(ref.version)}` : ""}
+                          {displayCode(text(ref.kind))} · {text(ref.entity_id)}{text(ref.version) !== "—" ? ` · v${text(ref.version)}` : ""}
                         </span>
                       ))}
                     </dd>
-                    <dt>Limitations</dt>
-                    <dd>{limitationCodes.length === 0 ? "None" : limitationCodes.map((code) => <code key={code}>{code}</code>)}</dd>
+                    <dt>限制条件</dt>
+                    <dd>{limitationCodes.length === 0 ? "无" : limitationCodes.map((code) => <code key={code}>{code}</code>)}</dd>
                   </dl>
                 </article>
               );
@@ -355,31 +350,31 @@ export default function JudgmentScorecardsPage() {
       const result = asDict("ok" in asDict(body.result) ? body.result : body);
       if (result.ok === false) {
         const first = listOf<Dict>(result, "errors")[0];
-        throw new Error(text(first?.message, "Failed to generate scorecard"));
+        throw new Error(text(first?.message, "无法生成评分卡"));
       }
-      setMessage("Scorecard generation request submitted. Refreshing list...");
+      setMessage("已提交评分卡生成请求。正在刷新列表...");
       scorecardsApi.refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Failed to generate scorecard");
+      setError(cause instanceof Error ? cause.message : "无法生成评分卡");
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <ConsoleShell active="scorecards" pageActions={<PageActionMenu ariaLabel="Scorecards Page Actions" items={[
-      { id: "generate", primary: true, label: busy === "generate" ? "Generating…" : "Generate Scorecard", description: "Create a read-only scorecard for the selected Thesis", icon: <Sparkles aria-hidden="true" />, disabled: busy === "generate" || !canGenerate, onSelect: () => { void generate(); } },
-      { id: "refresh", label: scorecardsApi.loading ? "Refreshing…" : "Refresh", description: "Reload durable Judgment Scorecards", icon: <RefreshCw aria-hidden="true" className={scorecardsApi.loading ? "spin" : undefined} />, disabled: scorecardsApi.loading, onSelect: scorecardsApi.refresh },
+    <ConsoleShell active="scorecards" pageActions={<PageActionMenu ariaLabel="评分卡页面操作" items={[
+      { id: "generate", primary: true, label: busy === "generate" ? "生成中…" : "生成评分卡", description: "为所选投资判断创建只读评分卡", icon: <Sparkles aria-hidden="true" />, disabled: busy === "generate" || !canGenerate, onSelect: () => { void generate(); } },
+      { id: "refresh", label: scorecardsApi.loading ? "刷新中…" : "刷新", description: "重新加载已保存的判断评分表", icon: <RefreshCw aria-hidden="true" className={scorecardsApi.loading ? "spin" : undefined} />, disabled: scorecardsApi.loading, onSelect: scorecardsApi.refresh },
     ]} />}>
       <DataBoundary loading={scorecardsApi.loading} error={scorecardsApi.error}>
         <ErrorNote>{error}</ErrorNote>
         {message ? <p className="card-note">{message}</p> : null}
-        <Card kicker="SCORECARD RUNS · READ-ONLY EVIDENCE" title="Judgment Scorecards">
+        <Card kicker="SCORECARD 运行 · 仅读证据" title="判断评分卡">
           <div className="workspace-controls scorecards-controls">
             <label>
-              <span>Subject</span>
+              <span>研究标的</span>
               <Select value={subjectId} onChange={(event) => { setSubjectId(event.target.value); setThesisId(""); setHistoryOffset(0); }}>
-                <option value={ALL_SUBJECTS}>All Subjects (Browse Only)</option>
+                <option value={ALL_SUBJECTS}>所有标的（仅浏览）</option>
                 {subjects.map((subject) => (
                   <option key={id(subject.subject_id)} value={id(subject.subject_id)}>
                     {text(subject.title)} ({optionLabel(subject.status)}) · {short(id(subject.primary_instrument_id))}
@@ -388,14 +383,14 @@ export default function JudgmentScorecardsPage() {
               </Select>
             </label>
             <label>
-              <span>Thesis</span>
+              <span>投资判断</span>
               <Select
                 value={thesisId}
                 disabled={subjectId === ALL_SUBJECTS || thesisOptions.length === 0}
                 onChange={(event) => { setThesisId(event.target.value); setHistoryOffset(0); }}
               >
                 <option value="">
-                  {subjectId === ALL_SUBJECTS ? "Select a subject first" : thesisOptions.length === 0 ? "No available thesis" : "Select thesis"}
+                  {subjectId === ALL_SUBJECTS ? "首先选择一个研究标的" : thesisOptions.length === 0 ? "无可用投资判断" : "选择投资判断"}
                 </option>
                 {thesisOptions.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -405,21 +400,21 @@ export default function JudgmentScorecardsPage() {
               </Select>
             </label>
             <label>
-              <span>Dimension Outcome</span>
+              <span>维度结果</span>
               <Select value={outcomeFilter} onChange={(event) => setOutcomeFilter(event.target.value)}>
                 {outcomeSet.length > 0 && [...outcomeSet].sort().map((item) => <option key={item} value={item}>{optionLabel(item)}</option>)}
               </Select>
             </label>
           </div>
           <p className="card-note">
-            Latest scorecards are shown first. Use filters for subject and outcome; the Generate button is disabled for browsing mode or when a thesis is not chosen.
+            最新评分卡首先显示。可通过研究标的和结果进行筛选，浏览模式或未选择投资判断时，生成按钮将被禁用。
           </p>
           {filtered.length === 0
             ? <Empty>{subjectId === ALL_SUBJECTS
-              ? "Select a Research Subject to generate a scorecard, or adjust the filters to browse history."
+              ? "请选择一个研究标的以生成评分卡，或调整筛选条件以浏览历史记录。"
               : thesisId === ""
-                ? "Select a Thesis to generate a scorecard."
-                : "No matching Judgment Scorecards. Use Generate Scorecard to create the first immutable run."}</Empty>
+                ? "请选择一个投资判断以生成评分卡。"
+                : "无匹配的投资判断评分卡。使用“生成评分卡”创建首个不可变运行。"}</Empty>
             : (
               <div className="scorecard-run-grid">
                 {filtered.map((run) => (
@@ -435,7 +430,7 @@ export default function JudgmentScorecardsPage() {
               offset={historyOffset}
               hasMore={scorecardHasMore}
               onOffsetChange={setHistoryOffset}
-              summary={<small>{scorecardTotal} Total · Showing {historyOffset + 1}–{Math.min(historyOffset + allScorecards.length, scorecardTotal)}</small>}
+              summary={<small>{scorecardTotal} 总计 · 显示 {historyOffset + 1}–{Math.min(historyOffset + allScorecards.length, scorecardTotal)}</small>}
             />}
         </Card>
       </DataBoundary>

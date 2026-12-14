@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useId, useRef, useState } from "react";
 import { PortfolioCombinedBudget } from "./portfolio-combined-budget";
 import { BudgetReferenceCurrency } from "./budget-reference-currency";
@@ -53,7 +54,7 @@ export function PortfolioBudget() {
       if (version !== contextRequest.current) return;
       setAccounts(old => keepSelectedBudgetAccounts(old, savedAccounts, [snapshot]));
       if (!snapshot && savedAccounts.length === 1) setSnapshot(savedAccounts[0].snapshot_id);
-      if (!savedAccounts.length) setError("没有可读的账户快照；不能据此认定没有持仓或资金。请先在 Portfolio 保存账户快照。");
+      if (!savedAccounts.length) setError("没有可读的账户快照；不能据此认定没有持仓或资金。请先在投资组合中保存账户快照。");
     } catch { if (version === contextRequest.current) setError("读取账户失败，已有快照和输入已保留。可重试；不会同步券商。"); }
     finally { if (version === contextRequest.current) setLoading(false); }
   }
@@ -81,7 +82,7 @@ export function PortfolioBudget() {
     finally { if (version === request.current) setBusy(false); }
   }
 
-  return <><Card kicker="SIMULTANEOUS ALLOCATION" title="组合资金预算">
+  return <><Card kicker="同时分配" title="组合资金预算">
     <div ref={root} className={styles.root}>
       <p>把同一个账户的 1–3 笔拟买入合起来看：是否重复用了现金、买后集中度如何变化。这里是同时买入的一组情景；账户以外资产不合并。输入只保留在当前页面，刷新或离开会丢失。</p>
       <FormField label="单账户快照截止日（UTC）"><Input type="date" value={cutoff} onChange={event => {
@@ -112,7 +113,7 @@ export function PortfolioBudget() {
         <ErrorNote role="alert">{row.searchError}</ErrorNote>
         <div className={styles.fields}>
           <div><FormField label={`确切标的 ${index + 1}`} required><Select required value={row.instrument_id} aria-invalid={Boolean(errors[index]?.instrument_id)} aria-describedby={errors[index]?.instrument_id ? `${uid}-${row.id}-instrument` : undefined} onChange={event => updateRow(row.id, selectScenarioInstrument(row.instrument_id, event.target.value, emptyBuy))}>
-            <option value="">请搜索后选择</option>{row.hits.map(item => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol} · {item.name} · {item.asset_type} · {item.currency} · {item.instrument_id}</option>)}
+            <option value="">请搜索后选择</option>{row.hits.map(item => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol} · {item.name} · {displayCode(item.asset_type)} · {item.currency} · {item.instrument_id}</option>)}
           </Select></FormField><div id={`${uid}-${row.id}-instrument`}><ErrorNote role="alert">{errors[index]?.instrument_id}</ErrorNote></div></div>
           <div><FormField label={`假设价 ${index + 1}`} required={Boolean(row.instrument_id)}><Input required={Boolean(row.instrument_id)} disabled={!row.instrument_id} maxLength={64} inputMode="decimal" value={row.instrument_id ? row.price : ""} aria-invalid={Boolean(row.instrument_id && errors[index]?.price)} aria-describedby={`${uid}-${row.id}-price`} onChange={event => updateRow(row.id, { price: event.target.value })} /></FormField><div id={`${uid}-${row.id}-price`}><ErrorNote role="alert">{row.instrument_id && errors[index]?.price}</ErrorNote></div></div>
           <div><FormField label={`拟买股数 ${index + 1}`} required={Boolean(row.instrument_id)}><Input required={Boolean(row.instrument_id)} disabled={!row.instrument_id} maxLength={64} inputMode="decimal" value={row.instrument_id ? row.quantity : ""} aria-invalid={Boolean(row.instrument_id && errors[index]?.quantity)} aria-describedby={`${uid}-${row.id}-quantity`} onChange={event => updateRow(row.id, { quantity: event.target.value })} /></FormField><div id={`${uid}-${row.id}-quantity`}><ErrorNote role="alert">{row.instrument_id && errors[index]?.quantity}</ErrorNote></div></div>

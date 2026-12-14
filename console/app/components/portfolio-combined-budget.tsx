@@ -155,7 +155,7 @@ export function PortfolioCombinedBudget() {
     } catch { if (version === request.current) setError(target ? "未能核对所选快照的参考金额。已保留账户与输入。" : "暂未取得匹配的跨账户预算。已选账户和输入保留；请重试或核对快照。同一标的须使用相同假设价，不能将跨账户现金互相抵用。"); }
     finally { if (version === request.current) setBusy(false); }
   }
-  return <Card kicker="SELECTED ACCOUNTS" title="跨账户资金预算"><div ref={root} className={styles.root}>
+  return <Card kicker="选定账户" title="跨账户资金预算"><div ref={root} className={styles.root}>
     <p>选择 2–{MAX_COMBINED_ACCOUNTS} 个真实账户。用原币核对同币种持仓或拟买入预算，或选参考币种核对跨币种持仓和预算。</p>
     <FormField label="快照截止日（UTC）"><Input type="date" value={cutoff}
       onChange={event => changeCutoff(event.target.value)} /></FormField>

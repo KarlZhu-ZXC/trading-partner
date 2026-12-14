@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { ActivityQuestion } from "./activity-question";
 import { ChartRecordLink } from "./chart-record-link";
 import { useReadingTarget } from "../lib/reading-target";
@@ -234,7 +235,7 @@ function Entry({ item, editor, selected, select, navigation }: { item: Action; e
         {sample.has_sentence && <SavedSentence version={sample.version_id} />}
       </div>)}
       {item.limitation && <p>仅确认买卖方向，未能核实完整顺序或周期。</p>}
-      {product && <p>{product.issuer} · {product.product_type} · {product.benchmark} · 单日目标 {product.daily_multiple}×。{product.historical_match === false && "成交早于资料生效期，仅展示当前参照。"}
+      {product && <p>{product.issuer} · {displayCode(product.product_type)} · {product.benchmark} · 单日目标 {product.daily_multiple}×。{product.historical_match === false && "成交早于资料生效期，仅展示当前参照。"}
         {product.source_url && <QuickLink href={product.source_url}>{product.valid_from} · 发行人资料</QuickLink>} {product.catalog_version}</p>}
       {item.previous_reason && <p>同一账户上次记录的同向操作 · {stamp(item.previous_reason.recorded_at)} · {item.previous_reason.label}。{item.previous_reason.revised ? "此版本后来经过修订。" : item.previous_reason.reminder}</p>}
       <div className={note ? styles.sideBySide : styles.body}>
@@ -458,7 +459,7 @@ export function ActivityReview() {
     action={<ActionGroup className={styles.period}>
       <FormField label="截至美东日期"><Input type="date" value={through} onChange={e => { setThrough(e.target.value); reset(); }} /></FormField>
       {through && <Button onClick={() => { setThrough(""); reset(); }}>返回最新</Button>}
-      <Select aria-label="Activity Window" value={days} onChange={e => { setDays(e.target.value); reset(); }}>
+      <Select aria-label="活动窗口" value={days} onChange={e => { setDays(e.target.value); reset(); }}>
         <option value="1">{through ? "当日" : "今日"}</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option>
       </Select>
       <Button onClick={reload} disabled={request.loading}>刷新记录</Button>

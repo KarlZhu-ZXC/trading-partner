@@ -9,7 +9,7 @@ export function groupTimelineEntries<T extends { occurredAt: unknown }>(entries:
     const valid = date !== null && Number.isFinite(date.getTime());
     const key = valid ? dateKey.format(date) : "undated";
     if (key !== previousDay) {
-      groups.push({ key: `${key}-${groups.length}`, label: valid ? dateLabel.format(date) : "Date unavailable", entries: [] });
+      groups.push({ key: `${key}-${groups.length}`, label: valid ? dateLabel.format(date) : "日期不可用", entries: [] });
       previousDay = key;
     }
     groups[groups.length - 1].entries.push(entry);

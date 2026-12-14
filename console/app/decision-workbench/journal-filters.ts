@@ -125,5 +125,5 @@ export function cyclePageSizeForViewport(width: number, height: number): 4 | 6 |
 }
 
 export function journalReviewTitle(value: unknown): string {
-  return text(value, "Review required").replace(/^Trade Retro\b/i, "Period Review");
+  return text(value, "需复核").replace(/^Trade Retro\b/i, "周期复核");
 }

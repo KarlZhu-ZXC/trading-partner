@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useRef, useState, type ReactNode } from "react";
 import { listOf, useApi } from "../lib/api";
 import { asObject, textStringified as text } from "../lib/coerce";
@@ -23,28 +24,28 @@ function HistoryTrades({ revision, start, end }: { revision: string; start: stri
     && (data.cursor ?? null) === cursor;
   const coverage = asObject(data?.transaction_coverage);
   const rows = current ? listOf<Dict>(data, "items") : [];
-  return <section aria-label="Transactions in This Period">
-    <p>{formatDate(start)} – {formatDate(end)}. Saved activity in this period is shown for comparison. Timing does not establish that a trade followed a note.</p>
-    {request.loading && <p role="status">Loading saved transactions…</p>}
-    {request.error && <ErrorNote>Transactions changed or could not be read. Reload the first page.</ErrorNote>}
-    {current && (data.transactions_status === "UNAVAILABLE" || data.status === "UNAVAILABLE") && <p>Saved transactions are unavailable.</p>}
-    {current && data.transactions_status !== "UNAVAILABLE" && data.status !== "UNAVAILABLE" && rows.length === 0 && <p>No matching transactions in the available saved records. This does not establish complete broker history.</p>}
+  return <section aria-label="本周期交易记录">
+    <p>{formatDate(start)} – {formatDate(end)}本期间已保存的活动将用于对比。时间顺序并不能证明交易跟随了笔记。</p>
+    {request.loading && <p role="status">加载已保存的交易…</p>}
+    {request.error && <ErrorNote>交易信息已更改或无法读取。请重新加载首页。</ErrorNote>}
+    {current && (data.transactions_status === "UNAVAILABLE" || data.status === "UNAVAILABLE") && <p>已保存的交易不可用。</p>}
+    {current && data.transactions_status !== "UNAVAILABLE" && data.status !== "UNAVAILABLE" && rows.length === 0 && <p>现有保存记录中无匹配交易。这并不表示完整券商历史。</p>}
     {rows.map((entry, index) => {
       const row = asObject(entry.transaction), option = asObject(entry.option);
       return <article key={index}>
-        <strong>{text(row.instrument_id)} · {text(row.side ?? row.kind)}</strong>
+        <strong>{text(row.instrument_id)} · {displayCode(row.side ?? row.kind)}</strong>
         <p>{formatDate(row.occurred_at)} · {text(row.provider)} · {text(row.account_ref)}</p>
-        <p>Quantity {text(row.quantity, "Unavailable")} · Price {text(row.price, "Unavailable")} · Fees {text(row.fees, "Unavailable")} · {text(row.currency)}</p>
-        <p>Source: {text(row.source_type, "Unavailable")}</p>
+        <p>数量 {text(row.quantity, "不可用")} · 价格 {text(row.price, "不可用")} · 手续费 {text(row.fees, "不可用")} · {text(row.currency)}</p>
+        <p>来源： {displayCode(text(row.source_type, "不可用"))}</p>
         {entry.option != null && <NoteOptionFacts option={option} />}
       </article>;
     })}
     {current && <>
-      <p>历史覆盖 · {text(data.history_coverage, "未知")}。各币种分开显示。</p>
+      <p>历史覆盖 · {displayCode(data.history_coverage, "未知")}。各币种分开显示。</p>
       {listOf<string>(data, "warning_codes").map(code => <p key={code}>{code.replaceAll("_", " ").toLowerCase()}.</p>)}
-      <Disclosure title="Source Windows">
+      <Disclosure title="来源窗口">
         {listOf<Dict>(coverage, "receipts").map(receipt => <p key={text(receipt.receipt_id)}>
-          {text(receipt.provider)} · {text(receipt.account_ref)} · {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · Retrieved {formatDate(receipt.fetched_at)} · {text(receipt.status)}
+          {text(receipt.provider)} · {text(receipt.account_ref)} · {formatDate(receipt.effective_start)} – {formatDate(receipt.effective_end)} · 获取时间 {formatDate(receipt.fetched_at)} · {displayCode(text(receipt.status))}
           {listOf<string>(receipt, "gap_codes").concat(listOf<string>(receipt, "unavailable_kinds")).join(", ")}
         </p>)}
         {listOf<Dict>(coverage, "receipts").length === 0 && <p>当前时段没有可用的来源回执。</p>}
@@ -72,15 +73,15 @@ export function NoteHistory({ revision, renderReader, onSource }: { revision: st
     {current && data?.has_older_revisions === true && <p>还有更早的来源版本，请继续翻页核对。</p>}
     {current && data?.journals_status !== "AVAILABLE" && <p>结论和讨论{data?.journals_status === "PARTIAL" ? "尚未加载完整" : "暂时不可用"}。未显示不代表没有保存。</p>}
     {current && items.length === 0 && <p>现有资料中未查到历史记录。</p>}
-    <ActivityTimeline label="Note Diary" entries={items.map(row => {
+    <ActivityTimeline label="笔记日志" entries={items.map(row => {
       const id = text(row.event_id), note = row.kind === "NOTE_REVISION", personal = row.kind === "PERSONAL_CONCLUSION";
       return { key: `${text(row.kind)}-${id}`, kind: text(row.kind), title: text(row.title), occurredAt: row.at,
         expanded: selected === id,
-        actionLabel: `${selected === id ? "Close History Entry" : note ? "Open Note Version" : "Read Saved Record"} · ${text(row.title)}`,
+        actionLabel: `${selected === id ? "关闭历史记录" : note ? "打开笔记版本" : "阅读已保存记录"} · ${text(row.title)}`,
         onToggle: () => { if (confirmNoteDraftDiscard(draftScope.current)) setSelected(selected === id ? null : id); },
-        summary: <><strong>{note ? `Note · Version ${text(row.version)}` : personal ? "Personal Conclusion" : "Saved Discussion"}</strong>
-          <small>{note ? `Synced revision · ${text(row.coverage)} · Source time ${formatDate(row.source_timestamp)}` : "Explicitly saved record"}</small>
-          {row.supersedes_journal_id != null && <small>Supersedes an earlier saved record.</small>}</>,
+        summary: <><strong>{note ? `笔记 · 版本 ${text(row.version)}` : personal ? "个人结论" : "已保存的讨论"}</strong>
+          <small>{note ? `同步修订 · ${text(row.coverage)} · 数据时间 ${formatDate(row.source_timestamp)}` : "明确保存记录"}</small>
+          {row.supersedes_journal_id != null && <small>取代了之前的保存记录。</small>}</>,
         content: selected === id && <NoteDraftScope.Provider value={draftScope.current}>{note ? renderReader(row) : <SavedNoteEntry key={id} revision={text(row.note_revision_id)} journal={row} label={personal ? "Conclusion" : "Discussion"} onSource={onSource} />}</NoteDraftScope.Provider>,
       };
     })} />

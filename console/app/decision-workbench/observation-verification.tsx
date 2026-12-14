@@ -10,20 +10,20 @@ import styles from "../styles/observation-verification.module.css";
 
 type Dict = Record<string, unknown>;
 const GAP = {
-  NO_CITATIONS: "This draft has no source references. Check the full note before relying on it.",
-  SOURCE_UNAVAILABLE: "A referenced passage is missing or ambiguous in this revision.",
-  AUTHOR_MISMATCH: "A referenced passage has a different author. It is withheld from this comparison.",
+  NO_CITATIONS: "此草稿无来源引用。使用前请检查完整笔记。",
+  SOURCE_UNAVAILABLE: "此修订中引用的段落缺失或模糊。",
+  AUTHOR_MISMATCH: "所引用的段落作者不同。该段落被排除在此对比之外。",
 };
 
 function CurrentTheses({ subjectId, instrumentId }: { subjectId: string; instrumentId: string }) {
   const request = useApi<Dict>(`/api/research?scope=subject&subject_id=${encodeURIComponent(subjectId)}`);
   const state = !request.loading && !request.error ? comparisonResearchState(request.data, subjectId, instrumentId) : null;
   const theses = listOf<Dict>(state, "theses").filter(thesis => text(thesis.status).toUpperCase() !== "ARCHIVED");
-  return <section aria-label="Current Thesis Comparison" className={styles.thesis}>
-    <header className={styles.columnHeading}><h4>Current Thesis</h4><span>Confirmed judgment</span></header>
-    <p className={styles.context}>Saved judgment for this Research Subject. It does not establish the reason for an earlier trade.</p>
-    {request.loading ? <p role="status">Loading current Thesis…</p> : !state ? <ErrorNote>Current judgment could not be verified for this note and Research Subject.</ErrorNote> : <>
-      {theses.length === 0 && <p>No current Thesis is recorded. A note or trade does not require one.</p>}
+  return <section aria-label="当前投资判断对比" className={styles.thesis}>
+    <header className={styles.columnHeading}><h4>当前投资判断</h4><span>已确认的投资判断</span></header>
+    <p className={styles.context}>已保存该研究标的的投资判断。它并未解释此前交易的原因。</p>
+    {request.loading ? <p role="status">加载当前投资判断…</p> : !state ? <ErrorNote>该笔记及研究标的的投资判断无法得到验证。</ErrorNote> : <>
+      {theses.length === 0 && <p>当前无投资判断记录。笔记或交易均无需记录。</p>}
       {theses.map((thesis, index) => {
         const revision = exactThesisRevision(thesis, state);
         return <article className={styles.thesisEntry} key={text(thesis.thesis_id, String(index))}>
@@ -31,16 +31,16 @@ function CurrentTheses({ subjectId, instrumentId }: { subjectId: string; instrum
           <p><Badge value={text(thesis.status).toUpperCase()} /> · {text(thesis.role).toUpperCase()} · v{text(thesis.current_revision_no)}</p>
           {revision ? <>
             <p className={styles.passage}>{text(revision.statement)}</p>
-            <Disclosure title="Thesis Rationale and Invalidation" variant="compact">
+            <Disclosure title="投资判断的依据与无效化" variant="compact">
               <p className={styles.passage}>{text(revision.rationale)}</p>
               <p className={styles.passage}>{text(revision.invalidation_check_note)}</p>
-              <p>Confirmed {formatDate(revision.confirmed_at)}</p>
+              <p>已确认 {formatDate(revision.confirmed_at)}</p>
             </Disclosure>
-          </> : <ErrorNote>The exact Thesis revision is unavailable. No other revision is substituted.</ErrorNote>}
+          </> : <ErrorNote>投资判断的精确修订不可用。未替代其他修订。</ErrorNote>}
         </article>;
       })}
     </>}
-    <Button disabled={request.loading} onClick={request.refresh}>Reload Current Thesis</Button>
+    <Button disabled={request.loading} onClick={request.refresh}>重新加载当前投资判断</Button>
   </section>;
 }
 
@@ -48,7 +48,7 @@ function ComparisonAccounts({ revisionId, instrumentId }: { revisionId: string; 
   const { reload, ...accounts } = useNoteAccountContext(revisionId, instrumentId);
   return <>
     <NoteAccountContext {...accounts} />
-    <Button disabled={accounts.loading} onClick={reload}>Reload Saved Trades and Holdings</Button>
+    <Button disabled={accounts.loading} onClick={reload}>重新加载已保存的交易和持仓</Button>
   </>;
 }
 
@@ -64,35 +64,35 @@ export function ObservationVerification({ revision, interpretation, instrumentId
   const payload = comparisons !== null ? asObject(interpretation.payload) : {};
   const revisionId = text(revision.note_revision_id, "");
   if (revision.coverage !== "FULL" || !revisionId) return null;
-  return <div ref={comparisonRef} className={styles.anchor}><Disclosure title="Check Interpretation, Thesis and Trades" onToggle={setOpen}>
-    {open && <section aria-label="Note Verification" className={styles.root}>
-      <p className={styles.context}>Note v{text(revision.version)} · observed {formatDate(revision.observed_at)}. Compare source passages, the draft and current saved judgment. Formal review remains a separate action.</p>
+  return <div ref={comparisonRef} className={styles.anchor}><Disclosure title="检查解读、投资判断和交易记录" onToggle={setOpen}>
+    {open && <section aria-label="笔记验证" className={styles.root}>
+      <p className={styles.context}>笔记版本{text(revision.version)} · 观测到 {formatDate(revision.observed_at)}. 比较不同来源段落、草稿和当前保存的判断。正式复核仍为独立操作。</p>
       <div className={styles.comparison}>
-        <section aria-label="Draft and Cited Sources" className={styles.sourcesAndDrafts}>
-          <div className={styles.headings}><header className={styles.columnHeading}><h4>Original Passages</h4><span>Exact note revision</span></header><header className={styles.columnHeading}><h4>Interpretation</h4><span>Draft · awaiting your review</span></header></div>
-          {comparisons === null || comparisons.length === 0 ? <p className={styles.empty}>No source-linked interpretation is available for this exact revision. The full source remains readable below.</p> : comparisons.map(({ viewpoint, sources, gaps }, index) => <article className={styles.viewpoint} key={index} aria-label={`Viewpoint ${index + 1}`}>
+        <section aria-label="草拟与引用来源" className={styles.sourcesAndDrafts}>
+          <div className={styles.headings}><header className={styles.columnHeading}><h4>原文段落</h4><span>笔记精确修订</span></header><header className={styles.columnHeading}><h4>解读</h4><span>草稿 · 等待您的复核</span></header></div>
+          {comparisons === null || comparisons.length === 0 ? <p className={styles.empty}>目前没有与来源关联的解读可供此版本参考。完整来源内容仍保留在下方可阅读。</p> : comparisons.map(({ viewpoint, sources, gaps }, index) => <article className={styles.viewpoint} key={index} aria-label={`观点 ${index + 1}`}>
             <div className={styles.source}>
-              <span className={styles.mobileLabel}>Original passage</span>
+              <span className={styles.mobileLabel}>原文段落</span>
               {gaps.map(gap => <ErrorNote key={gap}>{GAP[gap]}</ErrorNote>)}
               {sources.map(source => <blockquote key={String(source.ordinal)}>
-                <p className={styles.attribution}>{text(source.section_date, "Date not recorded")} · {text(source.speaker_label)}</p>
+                <p className={styles.attribution}>{text(source.section_date, "日期未记录")} · {text(source.speaker_label)}</p>
                 <div className={styles.passage}>{text(source.body)}</div>
               </blockquote>)}
             </div>
             <div className={styles.draft}>
-              <span className={styles.mobileLabel}>Interpretation draft</span>
-              <Badge value={viewpoint.speaker_kind === "USER" ? "OWNER DRAFT" : "QUOTED VIEWPOINT"} />
-              <h5>{text(viewpoint.speaker_label)} · {text(viewpoint.holding_horizon, "Horizon unavailable")}</h5>
+              <span className={styles.mobileLabel}>解读草稿</span>
+              <Badge value={viewpoint.speaker_kind === "USER" ? "负责人草稿" : "引用观点"} />
+              <h5>{text(viewpoint.speaker_label)} · {text(viewpoint.holding_horizon, "时间范围不可用")}</h5>
               <p className={styles.passage}>{text(viewpoint.summary)}</p>
               <p className={styles.passage}>{text(viewpoint.structure, "")}</p>
             </div>
           </article>)}
-          <p className={styles.context}>A citation locates text; it does not establish that the draft is correct.</p>
-          {([['contradictions', 'Conflicting Points'], ['missing_evidence', 'Missing Evidence']] as const).map(([key, label]) => listOf<string>(payload, key).length > 0 && <section className={styles.gaps} key={key}><h5>{label}</h5><ul>{listOf<string>(payload, key).map((value, index) => <li key={index}>{value}</li>)}</ul></section>)}
+          <p className={styles.context}>引用定位文本，它并不证明草案正确。</p>
+          {([['contradictions', '存在冲突的点'], ['missing_evidence', '缺失证据']] as const).map(([key, label]) => listOf<string>(payload, key).length > 0 && <section className={styles.gaps} key={key}><h5>{label}</h5><ul>{listOf<string>(payload, key).map((value, index) => <li key={index}>{value}</li>)}</ul></section>)}
         </section>
-        {subjectId && instrumentId ? <CurrentTheses key={subjectId} subjectId={subjectId} instrumentId={instrumentId} /> : <section aria-label="Current Thesis Comparison" className={styles.thesis}><header className={styles.columnHeading}><h4>Current Thesis</h4><span>Confirmed judgment</span></header><p className={styles.context}>Choose the exact Research Subject when several match. If none exists, you can still compare the note with saved trades and holdings.</p></section>}
+        {subjectId && instrumentId ? <CurrentTheses key={subjectId} subjectId={subjectId} instrumentId={instrumentId} /> : <section aria-label="当前投资判断对比" className={styles.thesis}><header className={styles.columnHeading}><h4>当前投资判断</h4><span>已确认的投资判断</span></header><p className={styles.context}>当多个研究标的匹配时，请选择最准确的标的。若无匹配标的，您仍可将笔记与已保存的交易和持仓进行对比。</p></section>}
       </div>
-      {instrumentId ? <ComparisonAccounts key={revisionId} revisionId={revisionId} instrumentId={instrumentId} /> : <p>No exact Instrument mapping is available; account matches are not inferred from the title.</p>}
+      {instrumentId ? <ComparisonAccounts key={revisionId} revisionId={revisionId} instrumentId={instrumentId} /> : <p>暂无指定的标的映射，账户匹配不会从标题中推断得出。</p>}
     </section>}
   </Disclosure></div>;
 }

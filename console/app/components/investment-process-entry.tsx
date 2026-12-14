@@ -7,7 +7,7 @@ import { Button } from "./ui";
 
 const ProcessReader = lazy(() => import("./investment-process"));
 
-export function InvestmentProcessEntry({ anchor, expectedDecision, viewLabel = "View Investment Process" }: {
+export function InvestmentProcessEntry({ anchor, expectedDecision, viewLabel = "查看投资流程" }: {
   anchor: ProcessAnchor; expectedDecision?: ExpectedDecision; viewLabel?: string;
 }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -25,8 +25,8 @@ export function InvestmentProcessEntry({ anchor, expectedDecision, viewLabel = "
     }
   }
   return <div className={styles.entry}>
-    <Button wrap aria-expanded={expanded} onClick={toggle}>{expanded ? "Close Investment Process" : viewLabel}</Button>
-    {opening && <p role="status">Opening investment process…</p>}
+    <Button wrap aria-expanded={expanded} onClick={toggle}>{expanded ? "关闭投资流程" : viewLabel}</Button>
+    {opening && <p role="status">开启投资流程…</p>}
     <Suspense>{open && <ProcessReader key={key} anchor={anchor} expectedDecision={expectedDecision} />}</Suspense>
   </div>;
 }

@@ -16,8 +16,8 @@ export type BudgetPolicyComparison = {
   checks: BudgetPolicyCheck[]; warning_codes: string[]; execution_effect: false;
 };
 export type BudgetPolicyRead = { comparison: BudgetPolicyComparison; reason: null } | { comparison: null; reason: "MISSING" | "INVALID" };
-function record(value: unknown): Record<string, unknown> { if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid comparison"); return value as Record<string, unknown>; }
-function closed(row: Record<string, unknown>, keys: string[]) { if (Object.keys(row).sort().join("|") !== [...keys].sort().join("|")) throw new Error("Invalid comparison shape"); }
+function record(value: unknown): Record<string, unknown> { if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("比较无效"); return value as Record<string, unknown>; }
+function closed(row: Record<string, unknown>, keys: string[]) { if (Object.keys(row).sort().join("|") !== [...keys].sort().join("|")) throw new Error("比较形状无效"); }
 function text(value: unknown): value is string { return typeof value === "string" && value.trim().length > 0; }
 function decimal(value: unknown): value is string { return typeof value === "string" && /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/u.test(value); }
 function zero(value: string) { return !/[1-9]/u.test(value.split(/[eE]/u)[0]); }
@@ -25,9 +25,9 @@ function nonnegative(value: string) { return !value.startsWith("-") || zero(valu
 function exactInstrument(value: unknown): value is string { return typeof value === "string" && /^[A-Za-z][A-Za-z0-9_]*:[A-Za-z][A-Za-z0-9_]*:[^\s:]+$/u.test(value); }
 function stage(value: unknown, allowsNegative: boolean): BudgetPolicyStage {
   const row = record(value); closed(row, ["value_percent", "denominator_value", "status"]);
-  if (!["WITHIN_THRESHOLD", "BREACH", "NOT_EVALUATED"].includes(String(row.status)) || row.value_percent !== null && (!decimal(row.value_percent) || !allowsNegative && !nonnegative(row.value_percent)) || row.denominator_value !== null && (!decimal(row.denominator_value) || !nonnegative(row.denominator_value))) throw new Error("Invalid stage");
-  if (row.status !== "NOT_EVALUATED" && (row.value_percent === null || row.denominator_value === null || zero(row.denominator_value as string))) throw new Error("Unusable evaluated stage");
-  if (row.value_percent !== null && (row.denominator_value === null || zero(row.denominator_value as string))) throw new Error("Undefined ratio");
+  if (!["WITHIN_THRESHOLD", "BREACH", "NOT_EVALUATED"].includes(String(row.status)) || row.value_percent !== null && (!decimal(row.value_percent) || !allowsNegative && !nonnegative(row.value_percent)) || row.denominator_value !== null && (!decimal(row.denominator_value) || !nonnegative(row.denominator_value))) throw new Error("阶段无效");
+  if (row.status !== "NOT_EVALUATED" && (row.value_percent === null || row.denominator_value === null || zero(row.denominator_value as string))) throw new Error("评估阶段不可用");
+  if (row.value_percent !== null && (row.denominator_value === null || zero(row.denominator_value as string))) throw new Error("比例未定义");
   return row as BudgetPolicyStage;
 }
 /** Validate the optional risk-policy projection independently; never re-compute financial ratios or verdicts in the browser. */
@@ -37,31 +37,31 @@ export function readBudgetPolicy(result: BudgetPolicyInput, scope: BudgetPolicyS
     const row = record(result.policy_comparison); closed(row, ["scope", "status", "as_of", "policy", "checks", "warning_codes", "execution_effect"]);
     const asOf = historicalTime(row.as_of);
     if (row.scope !== scope || row.execution_effect !== false || !["COMPARED", "PARTIAL", "UNAVAILABLE"].includes(String(row.status)) || asOf === null || !Array.isArray(row.checks) || !Array.isArray(row.warning_codes) || row.warning_codes.some(code => !text(code)) || new Set(row.warning_codes).size !== row.warning_codes.length
-      || !row.warning_codes.includes("FULL_PORTFOLIO_RISK_NOT_EVALUATED") || !row.warning_codes.includes("OPEN_ORDERS_NOT_INCLUDED_IN_THRESHOLD_COMPARISON")) throw new Error("Invalid policy comparison");
+      || !row.warning_codes.includes("FULL_PORTFOLIO_RISK_NOT_EVALUATED") || !row.warning_codes.includes("OPEN_ORDERS_NOT_INCLUDED_IN_THRESHOLD_COMPARISON")) throw new Error("策略对比无效");
     if (row.policy !== null) {
       const policy = record(row.policy); closed(policy, ["policy_id", "version", "created_at", "is_system_default", "confirmed_by"]);
       const createdAt = historicalTime(policy.created_at);
-      if (!text(policy.policy_id) || !Number.isSafeInteger(policy.version) || Number(policy.version) < 1 || createdAt === null || createdAt > asOf || typeof policy.is_system_default !== "boolean" || !["system_default", "user", "external_agent"].includes(String(policy.confirmed_by)) || policy.is_system_default !== (policy.confirmed_by === "system_default") || policy.is_system_default && !row.warning_codes.includes("RISK_POLICY_DEFAULT_UNCONFIRMED")) throw new Error("Invalid saved policy");
+      if (!text(policy.policy_id) || !Number.isSafeInteger(policy.version) || Number(policy.version) < 1 || createdAt === null || createdAt > asOf || typeof policy.is_system_default !== "boolean" || !["system_default", "user", "external_agent"].includes(String(policy.confirmed_by)) || policy.is_system_default !== (policy.confirmed_by === "system_default") || policy.is_system_default && !row.warning_codes.includes("RISK_POLICY_DEFAULT_UNCONFIRMED")) throw new Error("保存的策略无效");
     }
     const checks = row.checks.map(value => {
       const check = record(value); closed(check, ["rule_code", "instrument_id", "direction", "basis", "limit_percent", "before", "after"]);
       const concentration = check.rule_code === "POSITION_CONCENTRATION", cash = check.rule_code === "BOOK_CASH_RATIO";
       if (!(concentration ? exactInstrument(check.instrument_id) && check.direction === "MAX" && check.basis === "GROSS_SECURITY_VALUE"
         : check.rule_code === "GROSS_SECURITY_EXPOSURE" ? check.instrument_id === null && check.direction === "MAX" && check.basis === "REVALUED_NAV"
-          : scope === "SINGLE_ACCOUNT_BUDGET_THRESHOLDS" && cash && check.instrument_id === null && check.direction === "MIN" && check.basis === "REVALUED_NAV") || check.limit_percent !== null && (!decimal(check.limit_percent) || !nonnegative(check.limit_percent))) throw new Error("Invalid rule");
+          : scope === "SINGLE_ACCOUNT_BUDGET_THRESHOLDS" && cash && check.instrument_id === null && check.direction === "MIN" && check.basis === "REVALUED_NAV") || check.limit_percent !== null && (!decimal(check.limit_percent) || !nonnegative(check.limit_percent))) throw new Error("无效规则");
       const before = stage(check.before, cash), after = stage(check.after, cash);
-      if ((row.policy === null || check.limit_percent === null) && (before.status !== "NOT_EVALUATED" || after.status !== "NOT_EVALUATED") || row.policy === null && check.limit_percent !== null) throw new Error("Missing threshold authority");
+      if ((row.policy === null || check.limit_percent === null) && (before.status !== "NOT_EVALUATED" || after.status !== "NOT_EVALUATED") || row.policy === null && check.limit_percent !== null) throw new Error("缺少阈值权限");
       return { ...check, before, after } as BudgetPolicyCheck;
     });
     const keys = checks.map(check => `${check.rule_code}:${check.instrument_id ?? ""}`);
-    if (new Set(keys).size !== keys.length || !keys.includes("GROSS_SECURITY_EXPOSURE:") || (scope === "SINGLE_ACCOUNT_BUDGET_THRESHOLDS" && !keys.includes("BOOK_CASH_RATIO:"))) throw new Error("Incomplete rule scope");
-    if (!Array.isArray(result.assets) || result.assets.some(asset => !exactInstrument(asset.instrument_id)) || new Set(result.assets.map(asset => asset.instrument_id)).size !== result.assets.length) throw new Error("Invalid asset scope");
+    if (new Set(keys).size !== keys.length || !keys.includes("GROSS_SECURITY_EXPOSURE:") || (scope === "SINGLE_ACCOUNT_BUDGET_THRESHOLDS" && !keys.includes("BOOK_CASH_RATIO:"))) throw new Error("规则范围不完整");
+    if (!Array.isArray(result.assets) || result.assets.some(asset => !exactInstrument(asset.instrument_id)) || new Set(result.assets.map(asset => asset.instrument_id)).size !== result.assets.length) throw new Error("资产范围无效");
     const actual = checks.filter(check => check.rule_code === "POSITION_CONCENTRATION").map(check => check.instrument_id).sort();
     const expected = result.assets.map(asset => asset.instrument_id).sort();
-    if (expected.length > 0 && JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Mismatched concentration scope");
+    if (expected.length > 0 && JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("浓度范围不匹配");
     const stages = checks.flatMap(check => [check.before, check.after]), evaluated = stages.filter(stage => stage.status !== "NOT_EVALUATED").length;
     const expectedStatus = evaluated === 0 ? "UNAVAILABLE" : evaluated === stages.length ? "COMPARED" : "PARTIAL";
-    if (row.status !== expectedStatus) throw new Error("Invalid coverage label");
+    if (row.status !== expectedStatus) throw new Error("覆盖范围标签无效");
     return { comparison: { ...row, checks } as BudgetPolicyComparison, reason: null };
   } catch { return { comparison: null, reason: "INVALID" }; }
 }

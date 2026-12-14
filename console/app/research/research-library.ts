@@ -88,7 +88,7 @@ export function stateData(item: SubjectAggregate): Dict | null {
 export function stateError(state: Dict | undefined): string | null {
   if (!state || state.ok !== false) return null;
   const first = Array.isArray(state.errors) ? state.errors[0] as Dict | undefined : undefined;
-  return first ? `${text(first.code, "RESEARCH_STATE_READ_FAILED")} · ${text(first.message, "Unable to read Thesis")}` : "Research state read failed; no error details returned.";
+  return first ? `${text(first.code, "RESEARCH_STATE_READ_FAILED")} · ${text(first.message, "无法读取投资判断")}` : "研究状态读取失败，未返回错误详情。";
 }
 
 export function latestRevisionByThesis(revisions: Dict[]): Map<string, Dict> {
@@ -125,7 +125,7 @@ export function assertEnvelopeSuccess(response: Dict): Dict {
   if (envelope.ok === false) {
     const first = Array.isArray(envelope.errors) ? envelope.errors[0] as Dict | undefined : undefined;
     const code = text(first?.code, "WRITE_FAILED");
-    const message = `${code} · ${text(first?.message, "Local write failed")}`;
+    const message = `${code} · ${text(first?.message, "本地写入失败")}`;
     if (["INPUT_VALIDATION_ERROR", "RESEARCH_STATE_CONFLICT", "INVESTMENT_CASE_NOT_FOUND", "THESIS_NOT_FOUND"].includes(code)) {
       throw new ResearchWriteRejected(message);
     }

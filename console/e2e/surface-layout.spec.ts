@@ -22,10 +22,10 @@ for (const theme of ["light", "dark"]) test(`all Console surfaces fit supported 
       const response = await page.goto(route);
       expect(response?.status()).toBe(200);
       await expect(page.locator("h1").first()).toBeVisible();
-      await expect(page.getByText("Loading local facts…", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("正在读取本地记录…", { exact: true })).toHaveCount(0);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       if (route !== "/lan-login") {
-        const themeButton = page.getByRole("button", { name: `${theme === "light" ? "Light" : "Dark"} Theme`, exact: true });
+        const themeButton = page.getByRole("button", { name: `${theme === "light" ? "浅色" : "深色"}主题`, exact: true });
         const appearance = page.getByRole("button", { name: "显示与动效" });
         if (!await themeButton.isVisible()) {
           await appearance.click();
@@ -35,22 +35,22 @@ for (const theme of ["light", "dark"]) test(`all Console surfaces fit supported 
       }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (width > 1100 && route !== "/lan-login") {
-        const openCopilot = page.getByRole("button", { name: "Open Copilot Panel", exact: true });
+        const openCopilot = page.getByRole("button", { name: "打开 Copilot 面板", exact: true });
         if (await openCopilot.isVisible()) await openCopilot.click();
         const panel = page.locator("#console-agent-panel");
         await expect.poll(() => panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-        const handle = page.getByRole("separator", { name: "Resize Copilot Panel" });
+        const handle = page.getByRole("separator", { name: "调整 Copilot 面板宽度" });
         await expect(handle).toBeVisible();
         expect((await handle.boundingBox())!.width).toBeLessThanOrEqual(16);
       }
       if (width === 1440 && route === "/portfolio") {
         await expect(page.locator(".nav-label").first()).toBeVisible();
-        await page.getByRole("button", { name: "Close navigation panel", exact: true }).click();
+        await page.getByRole("button", { name: "关闭导航面板", exact: true }).click();
         await expect(page.locator(".nav-label").first()).toBeHidden();
         await expect.poll(() => page.locator(".sidebar").evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(80);
-        await page.getByRole("button", { name: "Open navigation panel", exact: true }).click();
+        await page.getByRole("button", { name: "打开导航面板", exact: true }).click();
         await expect(page.locator(".nav-label").first()).toBeVisible();
-        const resize = page.getByRole("separator", { name: "Resize Copilot Panel" });
+        const resize = page.getByRole("separator", { name: "调整 Copilot 面板宽度" });
         const originalWidth = Number(await resize.getAttribute("aria-valuenow"));
         await resize.press("ArrowLeft");
         await expect.poll(async () => Number(await resize.getAttribute("aria-valuenow"))).toBeGreaterThan(originalWidth);

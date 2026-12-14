@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { ASSOCIATION_REVIEW_EVENT, associationResultUrl, type AssociationIdentity } from "../lib/association-suggestions";
 import { Tag } from "../components/ui/controls";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -87,22 +88,22 @@ export function ResearchSubjectDetail({
   const liveTheses = theses.filter((thesis) => ["active", "strengthened", "weakened"].includes(text(thesis.status, "").toLowerCase()));
   const continuitySignals = [
     ...(String(researchSubject.status).toLowerCase() === "draft"
-      ? [{ key: "draft-lifecycle", severity: "ACTION", title: "Research is not tracking yet", detail: "Start Tracking before making a Thesis or Trade Plan live. Draft research and Decisions remain available." }]
+      ? [{ key: "draft-lifecycle", severity: "ACTION", title: "研究尚未开始追踪", detail: "在做出投资判断或交易计划之前，先开始追踪。草稿研究和决策仍可保留。" }]
       : []),
     ...(String(researchSubject.status).toLowerCase() === "active" && liveTheses.length === 0
-      ? [{ key: "live-thesis", severity: "ACTION", title: "No live Thesis", detail: "Tracking is active, but no current falsifiable judgment is live." }]
+      ? [{ key: "live-thesis", severity: "ACTION", title: "无实时投资判断", detail: "追踪已激活，但目前没有有效的可验证投资判断。" }]
       : []),
     ...(liveTheses.length > 0 && assumptions.length === 0
-      ? [{ key: "assumptions", severity: "GAP", title: "Assumptions are not explicit", detail: "Record the premises that must remain true for the live Thesis." }]
+      ? [{ key: "assumptions", severity: "GAP", title: "假设不明确", detail: "记录必须持续成立的前提条件，以支持实时投资判断。" }]
       : []),
     ...(liveTheses.length > 0 && invalidations.length === 0
-      ? [{ key: "invalidations", severity: "GAP", title: "Invalidation is not explicit", detail: "Add a falsifiable condition that would retire or weaken the judgment." }]
+      ? [{ key: "invalidations", severity: "GAP", title: "无效性不明确", detail: "增加一个可验证的条件，以终止或削弱该判断。" }]
       : []),
     ...(unresolvedQuestionCount > 0
-      ? [{ key: "questions", severity: "OPEN", title: `${unresolvedQuestionCount} open question${unresolvedQuestionCount === 1 ? "" : "s"}`, detail: "Resolve these with new evidence before increasing conviction." }]
+      ? [{ key: "questions", severity: "OPEN", title: `${unresolvedQuestionCount} 开放问题${unresolvedQuestionCount === 1 ? "" : "s"}`, detail: "在增加信心前，须用新证据解决这些问题。" }]
       : []),
     ...(pendingCandidates.length > 0
-      ? [{ key: "candidates", severity: "REVIEW", title: `${pendingCandidates.length} candidate${pendingCandidates.length === 1 ? "" : "s"} awaiting review`, detail: "Confirm, reject, or withdraw each exact proposal." }]
+      ? [{ key: "candidates", severity: "REVIEW", title: `${pendingCandidates.length} 项候选待复核`, detail: "确认、拒绝或撤回每一条具体提案。" }]
       : []),
   ];
   const [subjectEditor, setSubjectEditor] = useState(false);
@@ -117,9 +118,9 @@ export function ResearchSubjectDetail({
   const latestThesisRevision = thesisId ? revisions.get(thesisId)?.revision_no : null;
   const thesisBaseError = !thesisId ? null
     : thesisDraft.baseRevisionNo === null || typeof latestThesisRevision !== "number"
-      ? "The saved base revision is unavailable. Reopen the Thesis after it loads."
+      ? "保存的基版本不可用。页面加载后请重新打开投资判断。"
       : thesisDraft.baseRevisionNo !== latestThesisRevision
-        ? `Thesis v${latestThesisRevision} is now current. Review it before starting another revision. Your draft is still here.`
+        ? `投资判断 v${latestThesisRevision} 现已更新。复核之前请查看。你的草稿仍在此处。`
         : null;
   const [thesisStatusExplicit, setThesisStatusExplicit] = useState(false);
   const thesisDirty = thesisEditor && (
@@ -142,8 +143,8 @@ export function ResearchSubjectDetail({
     goToSection(`research-candidate-${savedCandidateId}`);
   }, [savedCandidateId]);
   useResearchDraftGuard(thesisDirty || (thesisEditor && proposal.pending), proposal.pending
-    ? "The Thesis proposal outcome is unconfirmed. Check the original proposal receipt when you return. Leave?"
-    : "Leave and discard your unsaved Thesis changes?");
+    ? "投资判断提案结果尚未确认。返回时请检查原始提案回执。是否离开？"
+    : "是否离开并丢弃未保存的投资判断更改？");
   const [candidateMarket, setCandidateMarket] = useState(() => instrumentMarket(researchSubject.primary_instrument_id));
   const [candidateInstrumentQuery, setCandidateInstrumentQuery] = useState("");
   const [candidateInstrumentId, setCandidateInstrumentId] = useState("");
@@ -173,7 +174,7 @@ export function ResearchSubjectDetail({
   const evidenceLinksRead = {
     ...evidenceLinksRequest,
     data: linksScopeMatches ? evidenceLinksRequest.data : null,
-    error: evidenceLinksRequest.error ?? (evidenceLinksRequest.data && !linksScopeMatches && !evidenceLinksRequest.loading ? "Source choices do not match the selected Research Subject." : null),
+    error: evidenceLinksRequest.error ?? (evidenceLinksRequest.data && !linksScopeMatches && !evidenceLinksRequest.loading ? "源选择与所选研究标的不匹配。" : null),
   };
   const [reviewLink, setReviewLink] = useState<{
     question?: QuestionReference; decisionId?: string; revisionId?: string;
@@ -193,7 +194,7 @@ export function ResearchSubjectDetail({
   const [archiveConfirmation, setArchiveConfirmation] = useState(false);
   const [restoreConfirmation, setRestoreConfirmation] = useState(false);
   const [archiveReasonOpen, setArchiveReasonOpen] = useState(false);
-  const [archiveReason, setArchiveReason] = useState("Research scope ended or judgment invalidated");
+  const [archiveReason, setArchiveReason] = useState("研究范围已结束或判断已失效");
   const [archiveReasonError, setArchiveReasonError] = useState<string | null>(null);
   const [thesisSourceRevisionId, setThesisSourceRevisionId] = useState<string | null>(null);
   const [thesisSourceInstrumentId, setThesisSourceInstrumentId] = useState<string | null>(null);
@@ -217,16 +218,16 @@ export function ResearchSubjectDetail({
     if (!id) { setChartSeed(null); setChartSeedError(null); return; }
     const seed = readChartResearchContext(window.sessionStorage, id, primaryInstrumentId, text(researchSubject.subject_id, ""));
     setChartSeed(seed);
-    setChartSeedError(seed ? null : "Chart context expired, is unavailable, or does not match this exact Subject and Instrument. Reopen the chart to stage it again.");
+    setChartSeedError(seed ? null : "图表上下文已过期、不可用，或与当前标的和合约不匹配。请重新打开图表以再次加载。");
   }, [researchSubject.subject_id, primaryInstrumentId]);
   function acceptChartContext() {
     if (!chartSeed || busy || (chartSeed.target === "thesis" ? thesisEditor || !proposal.ready || proposal.pending : planEditorOpen)) return;
     const accepted = consumeChartResearchContext(window.sessionStorage, chartSeed.id, primaryInstrumentId, text(researchSubject.subject_id, ""));
-    if (!accepted) { setChartSeedError("Chart context expired or changed. Reopen the chart."); return; }
+    if (!accepted) { setChartSeedError("图表上下文已过期或发生变更。请重新打开图表。"); return; }
     if (accepted.target === "thesis") {
       setThesisBaseline(null);
       setThesisId(null); setThesisSourceRevisionId(null);
-      setThesisDraft({ ...EMPTY_THESIS_DRAFT, title: `${shortId(primaryInstrumentId)} Chart Review`, statement: accepted.note, rationale: chartResearchProvenance(accepted), thesisStatus: "draft" });
+      setThesisDraft({ ...EMPTY_THESIS_DRAFT, title: `${shortId(primaryInstrumentId)} 图表复核`, statement: accepted.note, rationale: chartResearchProvenance(accepted), thesisStatus: "draft" });
       setThesisStatusExplicit(true); setThesisEditor(true); setActiveModule("thesis");
     } else {
       setAcceptedChartSeed(accepted); setChartReviewRequest((value) => value + 1); setActiveModule("trade-plan");
@@ -307,12 +308,12 @@ export function ResearchSubjectDetail({
         const suggestions = instrumentSuggestions(resultEnvelope(response));
         setCandidateSuggestions(suggestions);
         setCandidateSuggestionsOpen(true);
-        setCandidateResolveMessage(suggestions.length === 0 ? "No selectable Instrument matched this market and query." : null);
+        setCandidateResolveMessage(suggestions.length === 0 ? "无匹配该市场和查询的可选标的。" : null);
       } catch (cause) {
         if (cancelled) return;
         setCandidateSuggestions([]);
         setCandidateSuggestionsOpen(true);
-        setCandidateResolveMessage(cause instanceof Error ? cause.message : "Instrument lookup failed.");
+        setCandidateResolveMessage(cause instanceof Error ? cause.message : "标的查找失败。");
       } finally {
         if (!cancelled) setCandidateResolving(false);
       }
@@ -387,7 +388,7 @@ export function ResearchSubjectDetail({
 
   function confirmArchiveSubject() {
     setArchiveConfirmation(false);
-    setArchiveReason(archiveReason || "Research scope ended or judgment invalidated");
+    setArchiveReason(archiveReason || "研究范围已结束或判断已失效");
     setArchiveReasonError(null);
     setArchiveReasonOpen(true);
   }
@@ -395,7 +396,7 @@ export function ResearchSubjectDetail({
   async function submitArchiveSubject(reason: string) {
     const normalizedReason = reason.trim();
     if (!normalizedReason) {
-      setArchiveReasonError("Archive Reason is required.");
+      setArchiveReasonError("归档原因必填。");
       return;
     }
     setArchiveReasonOpen(false);
@@ -425,7 +426,7 @@ export function ResearchSubjectDetail({
         action: "confirm",
         reviewed_by: "user",
         submitted_via: "direct",
-        review_note: "User withdrew the archive and restored the Research Subject to Draft from the local Research workspace",
+        review_note: "用户撤回了归档，并将研究标的从本地研究工作区恢复为草稿",
       }, "research_judgment_confirm");
       onRefresh();
     } catch { /* onWrite keeps the local error visible */ }
@@ -518,11 +519,11 @@ export function ResearchSubjectDetail({
 
   const thesisSourceError = thesisSourceInstrumentId
     ? subjectReadError
-      ? "The Research Subject could not be verified. Your edits are still here. Retry Research Detail before proposing."
+      ? "研究标的无法验证。你的编辑内容仍保留在此。请先重试“研究详情”再提出判断。"
       : !isNoteDraftSubject(researchSubject, thesisSourceInstrumentId)
-        ? "This Research Subject no longer matches the note or is no longer active or draft. Your edits are still here."
+        ? "该研究标的已不再匹配笔记内容，或已不再活跃或为草稿状态。你的编辑内容仍保留在此处。"
         : noteReadBlocked || !canDraftFromNote || observationSeed?.source.note_revision_id !== thesisSourceRevisionId
-          ? "The original note could not be verified. Your edits are still here. Retry Original Note before proposing."
+          ? "原始笔记无法验证。你的编辑仍保留在此处。请在提出前重新尝试原始笔记。"
           : null
     : null;
   const proposedThesisStatus = thesisStatusExplicit || !thesisId
@@ -569,7 +570,7 @@ export function ResearchSubjectDetail({
     if (!payload.title || !payload.statement || !payload.rationale || !payload.invalidation_check_note) { setDetailError("请填写标题、判断内容、判断依据和失效检查说明。"); return; }
     const proposedByRationale = thesisSourceRevisionId
       ? noteThesisProvenance(thesisSourceRevisionId)
-      : "Thesis revision proposed from the local Research workspace";
+      : "本地研究工作区提出的投资判断修订";
     await proposal.send({ operation: "thesis_revision", case_id: text(researchSubject.subject_id), thesis_id: thesisId, payload, proposed_by: "user", proposed_by_rationale: proposedByRationale });
   }
 
@@ -577,7 +578,7 @@ export function ResearchSubjectDetail({
     if (proposal.isPending(candidate.idempotency_key)) return;
     const request: Dict = { operation: "candidate", candidate_id: text(candidate.candidate_id), action, reviewed_by: "user", submitted_via: "direct" };
     if (action === "reject") request.rejection_reason = reason;
-    else request.review_note = action === "withdraw" ? "User withdrew the candidate from the local Research workspace" : "Confirmed from the local Research workspace";
+    else request.review_note = action === "withdraw" ? "用户将该候选标的从本地研究工作区移除" : "已从本地研究工作区确认";
     const finishConfirmation = action === "confirm" && candidate.kind === "thesis_revision"
       ? proposal.watchConfirmation(candidate.idempotency_key) : undefined;
     const result = await onWrite("research_judgment_confirm", request, "research_judgment_confirm");
@@ -599,7 +600,7 @@ export function ResearchSubjectDetail({
     setCandidateProposalError(null);
     setCandidateProposalSuccess(null);
     if (!candidateInstrumentId.trim() || !candidateDisplayName.trim()) {
-      setCandidateProposalError("Choose an Instrument from the suggestions before creating a proposal.");
+      setCandidateProposalError("在创建提案前，先从建议中选择一个标的。");
       return;
     }
     try {
@@ -625,10 +626,10 @@ export function ResearchSubjectDetail({
       setCandidateThesisHint("");
       setCandidateSuggestions([]);
       setCandidateSuggestionsOpen(false);
-      setCandidateProposalSuccess("Instrument proposal created. Approve it in Pending Candidates to add it directly to Instruments.");
+      setCandidateProposalSuccess("已创建标的提案。请在待审候选中批准，以便直接添加至标的列表。");
       onRefresh();
     } catch (cause) {
-      setCandidateProposalError(cause instanceof Error ? cause.message : "Candidate proposal failed.");
+      setCandidateProposalError(cause instanceof Error ? cause.message : "候选提案失败。");
     }
   }
 
@@ -656,18 +657,18 @@ export function ResearchSubjectDetail({
         }}
       />
       <ErrorNote>{chartSeedError}</ErrorNote>
-      {chartSeed && <Card kicker="来源预览" title="核对图表解读"><p>带入{chartSeed.target === "thesis" ? "新的研究判断草稿" : "交易计划备注"}。仅预填编辑器，审阅和确认仍需单独进行。</p><pre>{chartResearchProvenance(chartSeed)}</pre><p>我的解读 · {chartSeed.note || "未提供解读，可在编辑器补充。"}</p><Button disabled={busy || (chartSeed.target === "thesis" ? thesisEditor || proposal.pending : planEditorOpen)} onClick={acceptChartContext}>将解读带入草稿</Button>{(chartSeed.target === "thesis" ? thesisEditor || proposal.pending : planEditorOpen) && <p>Finish or close the open editor first; your draft will not be overwritten.</p>}</Card>}
-      <HorizontalTabs className="research-section-nav" items={RESEARCH_MODULES.map((module) => ({ id: module.key, label: module.label, attention: module.key === "overview" && pendingCandidates.length > 0, suffix: module.key === "overview" && pendingCandidates.length > 0 ? <span className="horizontal-tab-count" aria-label={`${pendingCandidates.length} Pending Candidates`}>{pendingCandidates.length}</span> : undefined }))} value={activeModule} onChange={selectModule} ariaLabel="Research Subject Modules" idPrefix="research-tab" panelIdPrefix="research-panel" />
+      {chartSeed && <Card kicker="来源预览" title="核对图表解读"><p>带入{chartSeed.target === "thesis" ? "新的研究判断草稿" : "交易计划备注"}。仅预填编辑器，审阅和确认仍需单独进行。</p><pre>{chartResearchProvenance(chartSeed)}</pre><p>我的解读 · {chartSeed.note || "未提供解读，可在编辑器补充。"}</p><Button disabled={busy || (chartSeed.target === "thesis" ? thesisEditor || proposal.pending : planEditorOpen)} onClick={acceptChartContext}>将解读带入草稿</Button>{(chartSeed.target === "thesis" ? thesisEditor || proposal.pending : planEditorOpen) && <p>先完成或关闭打开的编辑器，否则草稿将被覆盖。</p>}</Card>}
+      <HorizontalTabs className="research-section-nav" items={RESEARCH_MODULES.map((module) => ({ id: module.key, label: module.label, attention: module.key === "overview" && pendingCandidates.length > 0, suffix: module.key === "overview" && pendingCandidates.length > 0 ? <span className="horizontal-tab-count" aria-label={`${pendingCandidates.length} 待审候选`}>{pendingCandidates.length}</span> : undefined }))} value={activeModule} onChange={selectModule} ariaLabel="研究标的模块" idPrefix="research-tab" panelIdPrefix="research-panel" />
       {quickAdjustment && activeModule !== "quick-review" && <Button onClick={() => selectModule("quick-review")}>返回快速回顾</Button>}
       <section id="research-panel-quick-review" role="tabpanel" aria-labelledby="research-tab-quick-review" hidden={activeModule !== "quick-review"}>
         <ErrorNote>{quickDraftError}</ErrorNote>
         <QuickReview key={text(researchSubject.subject_id)} subjectId={text(researchSubject.subject_id)} enabled={activeModule === "quick-review"} onAdjustThesis={(seed) => {
           setQuickDraftError(null);
-          if (proposal.pending) { setQuickDraftError("Check the original Thesis proposal before opening another draft."); return; }
-          if (seed && seed.sourceInstrumentId !== primaryInstrumentId) { setQuickDraftError("The Research Subject Instrument differs from this preview. Refresh Research and Quick Review before applying it."); return; }
+          if (proposal.pending) { setQuickDraftError("打开新草稿前，请先检查原始投资判断提案。"); return; }
+          if (seed && seed.sourceInstrumentId !== primaryInstrumentId) { setQuickDraftError("研究标的与本预览不同。应用前请先刷新研究和快速复核。"); return; }
           const primaryThesis = liveTheses.find((item) => text(item.role).toLowerCase() === "primary");
           if (seed && (thesisEditor || (primaryThesis ? text(primaryThesis.thesis_id) : null) !== seed.expectedThesisId || (primaryThesis ? text(revisions.get(text(primaryThesis.thesis_id))?.revision_id, "") : null) !== seed.expectedRevisionId)) {
-            setQuickDraftError(thesisEditor ? "Your formal Thesis editor is already open. Finish or close it before applying this proposed draft; existing edits were kept." : "The current PRIMARY Thesis differs from this preview. Refresh Research and Quick Review before applying it."); return;
+            setQuickDraftError(thesisEditor ? "你的正式投资判断编辑器已经打开。在应用此建议草稿前，请先完成或关闭它，已有修改已保留。" : "当前的主要投资判断与该预览内容不同。在应用前，请先刷新研究和快速复核。"); return;
           }
           setQuickAdjustment(true);
           if (!thesisEditor) {
@@ -680,14 +681,14 @@ export function ResearchSubjectDetail({
         }} onAdjustPlan={() => { setQuickAdjustment(true); if (!planEditorOpen) setPlanReviewRequest((value) => value + 1); selectModule("trade-plan"); }} />
       </section>
       {(proposal.pending || proposal.saved) && <Card kicker="判断提议" title={proposal.pending ? "核对提议状态" : "已存提议"}>
-        {proposal.saved && <p role="status">Candidate {proposal.saved.candidate_id} · {proposal.saved.status.toUpperCase()}.{proposal.saved.status === "proposed" && !savedCandidateId && " Refresh Research to check whether it is still pending."}</p>}
+        {proposal.saved && <p role="status">候选项 {proposal.saved.candidate_id} · {displayCode(proposal.saved.status)}。{proposal.saved.status === "proposed" && !savedCandidateId && " 刷新研究以检查是否仍处于待处理状态。"}</p>}
         {savedCandidateId && <Button onClick={() => goToSection(`research-candidate-${savedCandidateId}`)}>查看已存提议</Button>}
         {savedRevisionId && <Button onClick={() => openConfirmedRevision(savedRevisionId)}>读取已确认版本</Button>}
         {proposal.pending && <>
-          <p>Check the original request before creating another proposal. Checking only reads saved Research.</p>
+          <p>在创建新提案前，请检查原始请求。仅查看已保存的研究内容。</p>
           <ErrorNote role="alert">{proposal.error}</ErrorNote>
-          {proposal.storageWarning && <p>Browser recovery storage is unavailable. Keep this tab open to check the original request.</p>}
-          {proposal.notFound && <p role="status">No receipt was found yet. The original request may still finish after you clear this marker.{!proposal.canRetry && " Draft text is kept only until the tab reloads."}</p>}
+          {proposal.storageWarning && <p>浏览器恢复存储不可用。请保持此标签页打开，以查看原始请求。</p>}
+          {proposal.notFound && <p role="status">尚未找到回执。原始请求在您清除此标记后仍可能完成。{!proposal.canRetry && " 草稿文本仅在标签页重新加载前保留。"}</p>}
           <ActionGroup>
             <Button variant="primary" disabled={busy || proposal.working} onClick={() => { void proposal.check(); }}>核对已存提议</Button>
             {proposal.canRetry && <Button disabled={busy || proposal.working} onClick={() => { void proposal.send(); }}>重试原提议</Button>}
@@ -697,11 +698,11 @@ export function ResearchSubjectDetail({
       </Card>}
       {pendingCandidates.length > 0 && <Card id="research-section-review" className="research-candidates-card" kicker="等待本人审阅" title="待审阅的提议" description="先核对提议的全部内容，再决定确认、拒绝或撤回当前版本。" action={<Badge value={`${pendingCandidates.length} PROPOSED`} />}>{pendingCandidates.map((candidate) => <PendingCandidate key={text(candidate.candidate_id)} candidate={candidate} context={{ ...asDict(evidenceLinksRead.data?.data), questions: openQuestions }} subjectStatus={String(researchSubject.status).toLowerCase()} instrumentId={primaryInstrumentId} busy={busy} checkingOutcome={proposal.isPending(candidate.idempotency_key)} onDecision={decideCandidate} />)}</Card>}
       <section id="research-panel-overview" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-overview" hidden={activeModule !== "overview"}>
-      <Card id="research-section-overview" className="research-subject-detail" kicker={optionLabel(text(researchSubject.subject_type, "研究档案").toLowerCase())} title={text(researchSubject.title, "Unnamed Research Subject")} action={<ActionGroup align="end"><Button type="button" disabled={busy} onClick={() => { if (subjectEditor) { subjectChanges.cancel(); return; } setSubjectDraft(subjectDraftFrom(researchSubject)); setDetailError(null); setSubjectEditor(true); }}>{subjectEditor ? "收起编辑器" : "编辑档案"}</Button>{String(researchSubject.status).toLowerCase() === "draft" && <Button variant="primary" disabled={busy} onClick={() => { void activateSubject(); }}>开始跟踪</Button>}<PageActionMenu ariaLabel="Research Subject Actions" items={String(researchSubject.status).toLowerCase() === "archived" ? [{ id: "restore", label: "恢复为草稿", disabled: busy, onSelect: () => { void restoreSubject(); } }] : [{ id: "archive", label: "归档", disabled: busy, onSelect: archiveSubject }]} /></ActionGroup>}>
+      <Card id="research-section-overview" className="research-subject-detail" kicker={optionLabel(text(researchSubject.subject_type, "研究档案").toLowerCase())} title={text(researchSubject.title, "无名研究标的")} action={<ActionGroup align="end"><Button type="button" disabled={busy} onClick={() => { if (subjectEditor) { subjectChanges.cancel(); return; } setSubjectDraft(subjectDraftFrom(researchSubject)); setDetailError(null); setSubjectEditor(true); }}>{subjectEditor ? "收起编辑器" : "编辑档案"}</Button>{String(researchSubject.status).toLowerCase() === "draft" && <Button variant="primary" disabled={busy} onClick={() => { void activateSubject(); }}>开始跟踪</Button>}<PageActionMenu ariaLabel="研究标的基本操作" items={String(researchSubject.status).toLowerCase() === "archived" ? [{ id: "restore", label: "恢复为草稿", disabled: busy, onSelect: () => { void restoreSubject(); } }] : [{ id: "archive", label: "归档", disabled: busy, onSelect: archiveSubject }]} /></ActionGroup>}>
         <Badge value={text(researchSubject.status, "UNKNOWN").toUpperCase()} display={optionLabel(text(researchSubject.status, "未知").toLowerCase())} />
         <DescriptionList columns={3} items={[{ label: "关联标的", value: instrumentInventory.length === 0 ? "—" : <span className="research-overview-instruments">{instrumentInventory.map((instrument) => <span key={`${instrument.status}-${instrument.instrumentId}`}><strong>{instrument.displayName}</strong><small>{instrument.status === "PRIMARY" ? "主要标的" : instrument.status}</small></span>)}</span> }, { label: "创建时间", value: formatDate(researchSubject.created_at) }, { label: "更新时间", value: formatDate(researchSubject.updated_at) }]} />
-        <p className="research-summary">{text(researchSubject.summary, "No Research Subject summary.")}</p>
-        <div className="research-tags" aria-label="Research Subject Tags">{tags.length === 0 ? <span className="muted">暂无标签</span> : tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}</div>
+        <p className="research-summary">{text(researchSubject.summary, "无研究标的摘要。")}</p>
+        <div className="research-tags" aria-label="研究标的标签">{tags.length === 0 ? <span className="muted">暂无标签</span> : tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}</div>
         {stringList(researchSubject.linked_subject_ids).length > 0 && <div className="research-linked-subjects"><span>关联研究档案</span>{stringList(researchSubject.linked_subject_ids).map((subjectId) => <Button type="button" key={subjectId} onClick={() => onSelectSubject(subjectId)}>{text(library.find(record => record.subject?.subject_id === subjectId)?.subject?.title, "档案 …" + subjectId.slice(-8))}</Button>)}</div>}
         {failure && <div className="research-state-error" role="status"><strong>部分资料未能读取</strong><span>{failure}</span><small>仍可编辑档案信息。请在研究资料恢复后再编辑判断。</small></div>}
       <ActionGroup>{primaryInstrumentId && <LinkButton href={`/charts?instrument_id=${encodeURIComponent(primaryInstrumentId)}&subject_id=${encodeURIComponent(text(researchSubject.subject_id))}`}>查看图表</LinkButton>}<LinkButton href={`/decision-workbench?subject_id=${encodeURIComponent(text(researchSubject.subject_id))}&capture=decision`}>记录决策</LinkButton></ActionGroup>
@@ -710,10 +711,10 @@ export function ResearchSubjectDetail({
       {subjectEditor && <SubjectEditor library={library} currentId={text(researchSubject.subject_id)} draft={subjectDraft} editing busy={busy} error={detailError} onChange={value => { subjectChanges.touch(); setSubjectDraft(value); }} onCancel={subjectChanges.cancel} onSave={() => { void saveSubject(); }} />}
       <ResearchChanges subjectId={text(researchSubject.subject_id)} />
       <Card id="research-section-continuity" className="research-continuity-check" kicker="研究状态" title="完整性检查" action={continuitySignals.length > 0 ? <Badge value={`${continuitySignals.length} OPEN`} /> : undefined}>
-        {continuitySignals.length === 0 ? <div className="attention-clear"><span aria-hidden="true">✓</span><div><strong>关键判断资料已齐全</strong><small>Continue checking current facts and Catalyst outcomes separately.</small></div></div> : <div className="continuity-checklist">{continuitySignals.map((signal) => signal.key === "candidates" ? <Button className="continuity-checklist-action" type="button" key={signal.key} onClick={() => goToSection("research-section-review")}><Badge value={signal.severity} /><div><strong>{signal.title}</strong><span>{signal.detail}</span></div><span className="continuity-action-copy">查看队列 <ArrowDown aria-hidden="true" /></span></Button> : <article key={signal.key}><Badge value={signal.severity} /><div><strong>{signal.title}</strong><span>{signal.detail}</span></div></article>)}</div>}
+        {continuitySignals.length === 0 ? <div className="attention-clear"><span aria-hidden="true">✓</span><div><strong>关键判断资料已齐全</strong><small>继续分别检查当前事实和催化事件结果。</small></div></div> : <div className="continuity-checklist">{continuitySignals.map((signal) => signal.key === "candidates" ? <Button className="continuity-checklist-action" type="button" key={signal.key} onClick={() => goToSection("research-section-review")}><Badge value={signal.severity} /><div><strong>{signal.title}</strong><span>{signal.detail}</span></div><span className="continuity-action-copy">查看队列 <ArrowDown aria-hidden="true" /></span></Button> : <article key={signal.key}><Badge value={signal.severity} /><div><strong>{signal.title}</strong><span>{signal.detail}</span></div></article>)}</div>}
       </Card>
 
-      <Disclosure className="research-raw" variant="code" title={<>View This Research Subject&apos;s Durable State</>}><pre>{displayJson(state)}</pre></Disclosure>
+      <Disclosure className="research-raw" variant="code" title={<>查看该研究标的的持续状态</>}><pre>{displayJson(state)}</pre></Disclosure>
       </section>
       <section id="research-panel-instruments" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-instruments" hidden={activeModule !== "instruments"}>
       <Card id="research-section-selection" className="research-selection-card" kicker="标的筛选" title="关联标的" action={<Badge value={`${instrumentInventory.length} INSTRUMENTS`} />}>
@@ -722,17 +723,17 @@ export function ResearchSubjectDetail({
           <Field label="市场" required><Select value={candidateMarket} required onChange={(event) => { setCandidateMarket(event.target.value); setCandidateInstrumentQuery(""); setCandidateInstrumentId(""); setCandidateDisplayName(""); setCandidateSuggestions([]); setCandidateResolveMessage(null); }}>{CANDIDATE_MARKETS.map((market) => <option key={market}>{market}</option>)}</Select></Field>
           <div className="research-field research-instrument-combobox">
             <label htmlFor="candidate-instrument-query"><span><b className="required-mark" aria-hidden="true">*</b>标的代码</span></label>
-            <div className={`research-combobox-control${candidateInstrumentId ? " selected" : ""}`}><Search aria-hidden="true" /><Input appearance="embedded" id="candidate-instrument-query" role="combobox" aria-autocomplete="list" aria-expanded={candidateSuggestionsOpen} aria-controls="candidate-instrument-suggestions" required autoComplete="off" value={candidateInstrumentQuery} onFocus={() => { if (candidateSuggestions.length > 0 || candidateResolveMessage) setCandidateSuggestionsOpen(true); }} onBlur={() => window.setTimeout(() => setCandidateSuggestionsOpen(false), 120)} onChange={(event) => { setCandidateInstrumentQuery(event.target.value); setCandidateInstrumentId(""); setCandidateDisplayName(""); setCandidateSuggestionsOpen(true); setCandidateProposalError(null); }} placeholder="Search symbol or name, e.g. UCO" />{candidateResolving && <span className="research-combobox-loading">正在查找…</span>}</div>
+            <div className={`research-combobox-control${candidateInstrumentId ? " selected" : ""}`}><Search aria-hidden="true" /><Input appearance="embedded" id="candidate-instrument-query" role="combobox" aria-autocomplete="list" aria-expanded={candidateSuggestionsOpen} aria-controls="candidate-instrument-suggestions" required autoComplete="off" value={candidateInstrumentQuery} onFocus={() => { if (candidateSuggestions.length > 0 || candidateResolveMessage) setCandidateSuggestionsOpen(true); }} onBlur={() => window.setTimeout(() => setCandidateSuggestionsOpen(false), 120)} onChange={(event) => { setCandidateInstrumentQuery(event.target.value); setCandidateInstrumentId(""); setCandidateDisplayName(""); setCandidateSuggestionsOpen(true); setCandidateProposalError(null); }} placeholder="搜索符号或名称，例如 UCO" />{candidateResolving && <span className="research-combobox-loading">正在查找…</span>}</div>
             {candidateSuggestionsOpen && (candidateSuggestions.length > 0 || candidateResolveMessage) && <div className="research-combobox-options" id="candidate-instrument-suggestions" role="listbox">{candidateSuggestions.map((suggestion) => <SelectableRow type="button" role="option" selected={candidateInstrumentId === suggestion.instrument_id} aria-selected={candidateInstrumentId === suggestion.instrument_id} key={suggestion.instrument_id} onMouseDown={(event) => event.preventDefault()} onClick={() => { setCandidateInstrumentId(suggestion.instrument_id); setCandidateInstrumentQuery(suggestion.instrument_id); setCandidateDisplayName(suggestion.name); setCandidateSuggestionsOpen(false); setCandidateResolveMessage(null); setCandidateProposalError(null); }}><strong>{suggestion.symbol} · {suggestion.name}</strong><small>{suggestion.instrument_id}{suggestion.exchange ? ` · ${suggestion.exchange}` : ""}</small></SelectableRow>)}{candidateSuggestions.length === 0 && candidateResolveMessage && <p role="status">{candidateResolveMessage}</p>}</div>}
           </div>
-          <Field label="显示名称" required><Input value={candidateDisplayName} required readOnly placeholder="Filled after Instrument selection" /></Field>
-          <Field label="理由"><Input value={candidateThesisHint} onChange={(event) => setCandidateThesisHint(event.target.value)} placeholder="Optional" /></Field>
+          <Field label="显示名称" required><Input value={candidateDisplayName} required readOnly placeholder="选择标的后自动填写" /></Field>
+          <Field label="理由"><Input value={candidateThesisHint} onChange={(event) => setCandidateThesisHint(event.target.value)} placeholder="可选" /></Field>
           <ActionButton onClick={() => { void proposeInstrumentCandidate(); }} busy={busy || candidateResolving} disabled={!candidateInstrumentId || !candidateDisplayName}>提议关联标的</ActionButton>
         </div>
         {candidateProposalError && <div className="inline-error research-selection-feedback" role="alert">{candidateProposalError}</div>}
         {candidateProposalSuccess && <div className="inline-success research-selection-feedback" role="status">{candidateProposalSuccess}</div>}
         <div className="research-selection-subhead"><strong>当前标的</strong></div>
-        {instrumentInventory.length === 0 ? <Empty>No Instruments are attached to this Research Subject.</Empty> : <div className="research-selection-list">{primaryInstrumentId && <article className="research-selection-item status-primary"><div><strong>{shortId(primaryInstrumentId)}</strong><small>{primaryInstrumentId}</small></div><ActionGroup className="research-selection-actions" align="end"><Badge value="PRIMARY" /></ActionGroup></article>}{additionalInstrumentCandidates.map((candidate) => <article className="research-selection-item" key={text(candidate.item_id)}><div><strong>{text(candidate.display_name)}</strong><small>{text(candidate.instrument_id, `${text(candidate.market)}:${text(candidate.symbol)}`)}</small>{text(candidate.thesis_hint, "") ? <p>{text(candidate.thesis_hint)}</p> : null}</div><ActionGroup className="research-selection-actions" align="end"><Badge value="INSTRUMENT" /></ActionGroup></article>)}</div>}
+        {instrumentInventory.length === 0 ? <Empty>此研究标的未关联任何标的。</Empty> : <div className="research-selection-list">{primaryInstrumentId && <article className="research-selection-item status-primary"><div><strong>{shortId(primaryInstrumentId)}</strong><small>{primaryInstrumentId}</small></div><ActionGroup className="research-selection-actions" align="end"><Badge value="PRIMARY" /></ActionGroup></article>}{additionalInstrumentCandidates.map((candidate) => <article className="research-selection-item" key={text(candidate.item_id)}><div><strong>{text(candidate.display_name)}</strong><small>{text(candidate.instrument_id, `${text(candidate.market)}:${text(candidate.symbol)}`)}</small>{text(candidate.thesis_hint, "") ? <p>{text(candidate.thesis_hint)}</p> : null}</div><ActionGroup className="research-selection-actions" align="end"><Badge value="INSTRUMENT" /></ActionGroup></article>)}</div>}
       </Card>
       </section>
       <section id="research-panel-evidence" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-evidence" hidden={activeModule !== "evidence"}>
@@ -751,8 +752,8 @@ export function ResearchSubjectDetail({
           <ErrorNote role="alert">{thesisBaseError}</ErrorNote>
           <LinkButton href={`/research?subject_id=${encodeURIComponent(text(researchSubject.subject_id))}&section=thesis`} target="_blank" rel="noopener noreferrer">在新标签页核对当前判断</LinkButton>
         </>}
-        {thesisEditor && thesisStorageFailed && <ErrorNote>Your edits are in this page. The browser could not keep them for refresh.</ErrorNote>}
-        {thesisEditor ? <ThesisEditor draft={thesisDraft} thesisId={thesisId} sourceNote={thesisSourceNote} availableTheses={theses} statusExplicit={thesisStatusExplicit} subjectStatus={String(researchSubject.status).toLowerCase()} showRoleNextToStatus={showRoleNextToStatus} busy={busy || proposal.pending} saveDisabled={Boolean(thesisBaseError || thesisSourceError || thesisRoleConflict)} error={thesisSourceError ?? detailError ?? (proposal.pending ? null : proposal.error)} onChange={changeThesisDraft} onStatusExplicitChange={setThesisStatusExplicit} onCancel={() => { if (thesisDirty) setDiscardThesisOpen(true); else closeThesisEditor(); }} onSave={() => { void saveThesis(); }} /> : theses.length === 0 ? <div className="research-no-thesis"><p>No Thesis yet. Use Create Thesis above to write your judgment.</p></div> : <ThesisRelationshipList theses={theses} revisions={revisions} assumptions={assumptions} invalidations={invalidations} onEdit={startThesisEditor} onReadRevision={openConfirmedRevision} busy={busy || proposal.pending} canActivate={String(researchSubject.status).toLowerCase() === "active"} onActivate={target => {
+        {thesisEditor && thesisStorageFailed && <ErrorNote>您的编辑内容位于本页面。浏览器无法在刷新时保留这些编辑。</ErrorNote>}
+        {thesisEditor ? <ThesisEditor draft={thesisDraft} thesisId={thesisId} sourceNote={thesisSourceNote} availableTheses={theses} statusExplicit={thesisStatusExplicit} subjectStatus={String(researchSubject.status).toLowerCase()} showRoleNextToStatus={showRoleNextToStatus} busy={busy || proposal.pending} saveDisabled={Boolean(thesisBaseError || thesisSourceError || thesisRoleConflict)} error={thesisSourceError ?? detailError ?? (proposal.pending ? null : proposal.error)} onChange={changeThesisDraft} onStatusExplicitChange={setThesisStatusExplicit} onCancel={() => { if (thesisDirty) setDiscardThesisOpen(true); else closeThesisEditor(); }} onSave={() => { void saveThesis(); }} /> : theses.length === 0 ? <div className="research-no-thesis"><p>尚未有投资判断。请使用上方的“创建投资判断”功能撰写你的观点。</p></div> : <ThesisRelationshipList theses={theses} revisions={revisions} assumptions={assumptions} invalidations={invalidations} onEdit={startThesisEditor} onReadRevision={openConfirmedRevision} busy={busy || proposal.pending} canActivate={String(researchSubject.status).toLowerCase() === "active"} onActivate={target => {
             startThesisEditor(target);
             setThesisDraft(current => ({ ...current, thesisStatus: "active" }));
             setThesisStatusExplicit(true);

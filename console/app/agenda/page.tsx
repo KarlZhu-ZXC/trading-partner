@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { CalendarPlus, Eye, RefreshCw, Send } from "lucide-react";
@@ -162,8 +163,8 @@ function asInt(value: unknown, fallback: number): number {
   return Math.trunc(parsed);
 }
 
-function optionLabel(value: string): string {
-  return value.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase()).join(" ");
+function optionLabel(value: unknown): string {
+  return displayCode(value, "未知");
 }
 
 function toNumber(value: unknown): number {
@@ -391,7 +392,7 @@ function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
   const noticeKey = action === "CREATE" && form.separate_meeting
     ? meetingNoticeKey(form) : form.upstream_event_key;
   if (action === "CREATE" && form.separate_meeting && !noticeKey) {
-    throw new Error("Use the official CNINFO PDF for the new meeting.");
+    throw new Error("使用官方 CNINFO PDF 文件来记录新会议。");
   }
   if (noticeKey) payload.upstream_event_key = noticeKey;
   if (form.source_reference.trim()) {
@@ -419,11 +420,11 @@ export default function CatalystAgendaPage() {
   function openImpact(item: Dict) {
     const next = impactBinding(item);
     if (!next || (impactSelection?.agendaItemId === next.agendaItemId && impactSelection.version === next.version)) return;
-    if (impactDirty && !window.confirm("Leave this impact review? Unsaved text will be lost; a save already sent may still complete.")) return;
+    if (impactDirty && !window.confirm("是否离开此影响复核？未保存的内容将丢失，已发送的保存可能仍会完成。")) return;
     setImpactDirty(false); setImpactSelection(next);
   }
   function closeImpact() {
-    if (impactDirty && !window.confirm("Leave this impact review? Unsaved text will be lost; a save already sent may still complete.")) return;
+    if (impactDirty && !window.confirm("是否离开此影响复核？未保存的内容将丢失，已发送的保存可能仍会完成。")) return;
     setImpactDirty(false); setImpactSelection(null);
   }
   const [linkedAgendaScope, setLinkedAgendaScope] = useState("");
@@ -654,15 +655,15 @@ export default function CatalystAgendaPage() {
 
   async function executeAgendaAction() {
     if (action === "CREATE" && !form.title.trim()) {
-      setError("Title is required.");
+      setError("标题是必填项。");
       return;
     }
     if (action === "LINK_OUTCOME" && !form.agenda_item_id.trim()) {
-      setError("Agenda item id is required.");
+      setError("日历事项 ID 为必填项。");
       return;
     }
     if ((action === "REVISE" || action === "CANCEL") && !form.agenda_item_id.trim()) {
-      setError("Agenda item id is required.");
+      setError("日历事项 ID 为必填项。");
       return;
     }
     if (
@@ -671,7 +672,7 @@ export default function CatalystAgendaPage() {
       && !form.report_id.trim()
       && !form.evidence_id.trim()
     ) {
-      setError("At least one of event ID, report ID, or evidence ID is required.");
+      setError("事件 ID、报告 ID 或证据 ID 中至少需要一个。");
       return;
     }
     if (
@@ -679,31 +680,31 @@ export default function CatalystAgendaPage() {
       && !form.event_id.trim()
       && !form.outcome_occurred_at.trim()
     ) {
-      setError("Outcome Occurred time is required.");
+      setError("结果发生时间必须填写。");
       return;
     }
     if (action === "LINK_OUTCOME" && !form.outcome_note.trim()) {
-      setError("Outcome Note is required so the transition remains auditable.");
+      setError("必须填写结果笔记，以确保过渡过程可追溯。");
       return;
     }
     if (action === "CANCEL" && !form.cancellation_reason.trim()) {
-      setError("Cancellation reason is required.");
+      setError("取消原因不能为空。");
       return;
     }
     if (action !== "CANCEL" && action !== "LINK_OUTCOME") {
       const hasScope = Boolean(form.subject_id.trim()) || Boolean(form.instrument_id.trim());
       const allowsGlobalScope = form.kind === "MACRO_RELEASE" || form.kind === "POLICY";
       if (!hasScope && !allowsGlobalScope) {
-        setError("Either Research Subject id or Instrument id is required.");
+        setError("需提供研究标的 ID 或标的 ID 之一。");
         return;
       }
       if (form.date_certainty !== "UNKNOWN") {
         if (!form.window_start.trim() || !form.window_end.trim()) {
-          setError("window_start and window_end are required unless date certainty is UNKNOWN.");
+          setError("除非日期未知，否则必须填写起止时间。");
           return;
         }
         if (fromInputDate(form.window_end, form.timezone) < fromInputDate(form.window_start, form.timezone)) {
-          setError("window_end must be >= window_start.");
+          setError("结束时间不能早于开始时间。");
           return;
         }
       }
@@ -723,14 +724,14 @@ export default function CatalystAgendaPage() {
       const result = asDict(response.result);
       if (result.ok === false) {
         const first = listOf<Dict>(result, "errors")[0];
-        throw new Error(text(first?.message, "Agenda mutation failed."));
+        throw new Error(text(first?.message, "议程变更失败。"));
       }
-      setMessage(`Catalyst Agenda ${action} submitted.`);
+      setMessage(`事件日历 ${action} 已提交。`);
       setFormVisible(false);
       setForm(EMPTY_FORM);
       agendaApi.refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to submit agenda mutation.");
+      setError(cause instanceof Error ? cause.message : "无法提交议程变更。");
     } finally {
       setBusy(null);
     }
@@ -755,7 +756,7 @@ export default function CatalystAgendaPage() {
       const body = await response.text();
       setSummaryPreview(parseSummaryPreviewBody(body));
     } catch (cause) {
-      setSummaryError(cause instanceof Error ? cause.message : "Unable to preview daily agenda summary.");
+      setSummaryError(cause instanceof Error ? cause.message : "无法预览每日议程摘要。");
     } finally {
       setSummaryBusy(null);
     }
@@ -769,9 +770,9 @@ export default function CatalystAgendaPage() {
     try {
       const response = await postApi<Dict>("/api/agenda/summary-send", {});
       setSummarySendResult(parseSummaryPreviewBody(JSON.stringify(response)));
-      setSummaryMessage("Daily summary queued for delivery.");
+      setSummaryMessage("每日摘要已入队待发送。");
     } catch (cause) {
-      setSummaryError(cause instanceof Error ? cause.message : "Unable to queue daily agenda summary.");
+      setSummaryError(cause instanceof Error ? cause.message : "无法排队每日议程摘要。");
     } finally {
       setSummaryBusy(null);
     }
@@ -780,7 +781,7 @@ export default function CatalystAgendaPage() {
   async function runAgendaProviderSync() {
     const windowDays = asInt(syncPayload.windowDays, 30);
     if (windowDays < 1 || windowDays > 180) {
-      setSyncError("window_days must be between 1 and 180.");
+      setSyncError("时间范围须为 1 至 180 天。");
       return;
     }
     setSyncBusy(true);
@@ -796,13 +797,13 @@ export default function CatalystAgendaPage() {
       const response = await postApi<AgendaSyncReceipt>("/api/agenda/sync", request);
       const receipt = unwrapAgendaSync(response);
       if (receipt === null) {
-        throw new Error("Unable to parse provider sync receipt.");
+        throw new Error("无法解析服务商同步回执。");
       }
       setLastSync(receipt);
-      setSyncMessage(`Sync completed: ${receipt.receipt_id}`);
+      setSyncMessage(`同步完成： ${receipt.receipt_id}`);
       agendaApi.refresh();
     } catch (cause) {
-      setSyncError(cause instanceof Error ? cause.message : "Unable to run provider sync.");
+      setSyncError(cause instanceof Error ? cause.message : "无法运行服务商同步。");
     } finally {
       setSyncBusy(false);
     }
@@ -832,7 +833,7 @@ export default function CatalystAgendaPage() {
         ),
       }));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load Agenda history.");
+      setError(cause instanceof Error ? cause.message : "无法加载议程历史。");
     } finally {
       setHistoryLoading(null);
     }
@@ -859,18 +860,18 @@ export default function CatalystAgendaPage() {
   };
 
   return (
-    <ConsoleShell active="agenda" pageActions={<PageActionMenu ariaLabel="Catalyst Agenda Page Actions" items={[
-      { id: "create", primary: true, label: "Create Agenda Item", description: "Open a new append-only Catalyst item", icon: <CalendarPlus aria-hidden="true" />, onSelect: () => { void beginCreate(); } },
-      { id: "preview", label: summaryBusy === "preview" ? "Preparing Preview…" : "Preview Daily Summary", description: "Render the read-only mobile summary", icon: <Eye aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void previewSummary(); } },
-      { id: "send", label: summaryBusy === "send" ? "Queueing Summary…" : "Queue Daily Summary", description: "Create the durable notification request", icon: <Send aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void sendSummary(); } },
-      { id: "refresh", label: agendaApi.loading ? "Refreshing…" : "Refresh", description: "Reload durable Catalyst Agenda data", icon: <RefreshCw aria-hidden="true" className={agendaApi.loading ? "spin" : undefined} />, disabled: agendaApi.loading, onSelect: agendaApi.refresh },
+    <ConsoleShell active="agenda" pageActions={<PageActionMenu ariaLabel="事件日历页操作" items={[
+      { id: "create", primary: true, label: "创建日历事项", description: "打开一个新附录只增的催化事件项目", icon: <CalendarPlus aria-hidden="true" />, onSelect: () => { void beginCreate(); } },
+      { id: "preview", label: summaryBusy === "preview" ? "预览中…" : "预览日度摘要", description: "生成只读移动版摘要", icon: <Eye aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void previewSummary(); } },
+      { id: "send", label: summaryBusy === "send" ? "排队摘要…" : "队列每日摘要", description: "创建持久通知请求", icon: <Send aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void sendSummary(); } },
+      { id: "refresh", label: agendaApi.loading ? "刷新中…" : "刷新", description: "重新加载已保存的事件日历数据", icon: <RefreshCw aria-hidden="true" className={agendaApi.loading ? "spin" : undefined} />, disabled: agendaApi.loading, onSelect: agendaApi.refresh },
     ]} />}>
-      {linkedAgendaScope ? <div className="card-note" role="status">Showing the linked Research Agenda scope. <Button size="sm" onClick={() => {
+      {linkedAgendaScope ? <div className="card-note" role="status">显示关联的研究议程范围。 <Button size="sm" onClick={() => {
         setLinkedAgendaScope(""); setAgendaOffset(0);
         const url = new URL(window.location.href);
         url.searchParams.delete("subject_id"); url.searchParams.delete("agenda_item_id");
         window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-      }}>Show All Agenda Items</Button></div> : null}
+      }}>显示所有日历事项</Button></div> : null}
           {impactSelection && <CatalystImpactReview key={`${impactSelection.agendaItemId}:${impactSelection.version}`} binding={impactSelection} onClose={closeImpact} onDirty={setImpactDirty} />}
       <DataBoundary loading={agendaApi.loading} error={agendaApi.error}>
         {message && <p className="card-note">{message}</p>}
@@ -878,38 +879,35 @@ export default function CatalystAgendaPage() {
         {summaryMessage && <p className="card-note">{summaryMessage}</p>}
         <ErrorNote>{summaryError}</ErrorNote>
         {summaryPreview !== null && (
-          <Card className="span-12" kicker="DELIVERY PREVIEW" title="Daily Agenda Summary" subtitle="Read-only mobile notification preview">
-            <p className="agenda-note">Read-only preview from <strong>/api/agenda/summary-preview</strong>.</p>
-            <pre className="agenda-summary-preview" aria-label="Daily Summary Preview">
+          <Card className="span-12" kicker="交付预览" title="每日议程摘要" subtitle="只读移动通知预览">
+            <p className="agenda-note">只读预览来自 <strong>/api/agenda/summary-preview</strong>.</p>
+            <pre className="agenda-summary-preview" aria-label="日度摘要预览">
               {summaryPreview}
             </pre>
           </Card>
         )}
         {summarySendResult !== null && (
-          <Card className="span-12" kicker="DELIVERY RECEIPT" title="Queued Agenda Summary" subtitle="Durable result of the latest notification request">
-            <pre className="agenda-summary-preview" aria-label="Daily Summary Queue Receipt">
+          <Card className="span-12" kicker="交付回执" title="待办事项摘要" subtitle="最新通知请求的持久结果">
+            <pre className="agenda-summary-preview" aria-label="每日摘要队列回执">
               {summarySendResult}
             </pre>
           </Card>
         )}
 
-        <Card className="span-12" kicker="PROVIDER REFRESH" title="Calendar Sync">
+        <Card className="span-12" kicker="服务商刷新" title="日历同步">
           <p className="agenda-note">
-            Viewing or refreshing Agenda reads saved items only. Explicit calendar sync retrieves Yahoo US stock/ETF calendars,
-            CNINFO report appointments for Shanghai/Shenzhen A-share stocks, and selected FRED releases.
+            查看或刷新日程仅显示已保存的项目。明确的日历同步将获取雅虎美国股票/ETF 日历、上交所/深交所A股股票的中金所报告安排，以及选定的 FRED 发布内容。
           </p>
-          <Disclosure className="agenda-sync-disclosure" title="Configure Provider Calendar Sync" variant="panel">
+          <Disclosure className="agenda-sync-disclosure" title="配置服务商日历同步" variant="panel">
           <p className="agenda-note">
-            Sync uses the saved Agenda scope plus any Instrument IDs below. Added IDs must already exist in the instrument inventory.
-            It does not refresh accounts or watchlists. FRED release IDs select the macro calendars to check.
+            同步范围为已保存的日历范围及下方补充的标的。补充标的须已收录。同步不会刷新账户或自选列表，可通过 FRED 发布编号选择需要核对的宏观日历。
           </p>
           <p className="agenda-note">
-            CNINFO covers the current appointment page for up to four recent report periods. Dates are estimated, date-only in Asia/Shanghai;
-            publication times and complete revision history are unavailable. Empty or failed results do not mean no event exists and do not remove saved items.
+            巨潮资讯仅提供最近至多四个报告期的当前预约页。日期按上海时区记录，只精确到日，且可能调整。没有发布时间或完整的修订历史。查询为空或失败不代表没有事件，也不会删除已存事项。
           </p>
           <div className="agenda-sync-grid">
             <label>
-              <FieldLabel required>Window Days</FieldLabel>
+              <FieldLabel required>窗口天数</FieldLabel>
               <Input
                 required
                 type="number"
@@ -922,7 +920,7 @@ export default function CatalystAgendaPage() {
               />
             </label>
             <label>
-              <span>Instrument IDs (Comma/New-Line Separated)</span>
+              <span>标的代码（逗号/换行分隔）</span>
               <Textarea
                 rows={2}
                 value={syncPayload.instrumentIds}
@@ -932,7 +930,7 @@ export default function CatalystAgendaPage() {
               />
             </label>
             <label>
-              <span>FRED Release IDs (Repeatable, Comma/New-Line Separated)</span>
+              <span>FRED 发布 ID（可重复，逗号/换行分隔）</span>
               <Textarea
                 rows={2}
                 value={syncPayload.fredReleaseIds}
@@ -944,35 +942,35 @@ export default function CatalystAgendaPage() {
           </div>
           <FormActions className="agenda-editor-actions">
             <ActionButton busy={syncBusy} onClick={() => { void runAgendaProviderSync(); }} primary>
-              Sync Provider Calendars
+              同步服务商日历
             </ActionButton>
           </FormActions>
           <ErrorNote>{syncError}</ErrorNote>
           </Disclosure>
           {lastSync ? (
             <div className="agenda-sync-receipt">
-              <h3>Last Sync Receipt</h3>
+              <h3>最后同步回执</h3>
               <div className="agenda-sync-receipt-grid">
-                <div><span>Run</span><strong>{text(lastSync.receipt_id)}</strong></div>
-                <div><span>Status</span><strong>{text(lastSync.status)}</strong></div>
-                <div><span>Started</span><strong>{formatDate(lastSync.started_at)}</strong></div>
-                <div><span>Revised</span><strong>{String(lastSync.revised_count)}</strong></div>
-                <div><span>Unchanged</span><strong>{String(lastSync.unchanged_count)}</strong></div>
-                <div><span>Appended</span><strong>{String(lastSync.appended_count)}</strong></div>
-                <div><span>Date Drift</span><strong>{String(lastSync.date_drift_count)}</strong></div>
-                <div><span>Failures</span><strong>{String(lastSync.failed_scope_count)}</strong></div>
+                <div><span>运行</span><strong>{text(lastSync.receipt_id)}</strong></div>
+                <div><span>状态</span><strong>{displayCode(text(lastSync.status))}</strong></div>
+                <div><span>已启动</span><strong>{formatDate(lastSync.started_at)}</strong></div>
+                <div><span>已修订</span><strong>{String(lastSync.revised_count)}</strong></div>
+                <div><span>未变更</span><strong>{String(lastSync.unchanged_count)}</strong></div>
+                <div><span>附录</span><strong>{String(lastSync.appended_count)}</strong></div>
+                <div><span>日期漂移</span><strong>{String(lastSync.date_drift_count)}</strong></div>
+                <div><span>失败记录</span><strong>{String(lastSync.failed_scope_count)}</strong></div>
               </div>
-              <p><strong>Checked Sources and Scope</strong>{" "}{lastSync.provider_results.map((result) => `${result.vendor} / ${result.scope_ref}: ${result.status} (${result.candidate_count} dates returned)`).join(" ; ") || "No eligible scope returned."}</p>
+              <p><strong>已核查信息来源与范围</strong>{" "}{lastSync.provider_results.map((result) => `${result.vendor} / ${result.scope_ref}: ${result.status} (${result.candidate_count} （日期已返回）`).join(" ; ") || "未返回符合条件的范围。"}</p>
               {syncProviderFailures(lastSync).length > 0 && (
                 <p>
-                  <strong>Provider Failures</strong>
+                  <strong>服务商故障</strong>
                   {" "}
                   <span>{syncProviderFailures(lastSync).join(" ; ")}</span>
                 </p>
               )}
               {syncWarnings(lastSync).length > 0 && (
                 <p>
-                  <strong>Warnings</strong>
+                  <strong>注意事项</strong>
                   {" "}
                   <span>{syncWarnings(lastSync).map(agendaLimitationLabel).join(" ") || "—"}</span>
                 </p>
@@ -981,46 +979,45 @@ export default function CatalystAgendaPage() {
           ) : null}
         </Card>
 
-        <Card className="span-12" kicker="SCHEDULE HEALTH" title="Catalyst Pulse" subtitle="Upcoming events, overdue items, and coverage gaps">
+        <Card className="span-12" kicker="计划健康" title="近期事件" subtitle="即将发生的事件、逾期事项及覆盖缺口">
           <div className="agenda-summary-grid">
-            <div><span>Upcoming 7D</span><strong>{String(summary.upcoming7d)}</strong></div>
-            <div><span>Upcoming</span><strong>{String(summary.upcoming)}</strong></div>
-            <div><span>Overdue</span><strong>{String(summary.overdue)}</strong></div>
-            <div><span>Coverage Gap</span><strong>{String(summary.coverageGap)}</strong></div>
+            <div><span>未来 7 天</span><strong>{String(summary.upcoming7d)}</strong></div>
+            <div><span>即将进行</span><strong>{String(summary.upcoming)}</strong></div>
+            <div><span>已逾期</span><strong>{String(summary.overdue)}</strong></div>
+            <div><span>覆盖缺口</span><strong>{String(summary.coverageGap)}</strong></div>
           </div>
           <div className="agenda-summary-nav">
-            <p>Use full manager below: scope/kind/status filters, editable Draft/Revise/Cancel, and version history per durable item.</p>
-            <Link className="text-link" href="#agenda-detail">Jump to Manager →</Link>
+            <p>使用下方的筛选器按范围、类型或状态查看事项，也可在此编辑草稿、修订或取消事项并查看历史版本。</p>
+            <Link className="text-link" href="#agenda-detail">跳转至经理 →</Link>
           </div>
         </Card>
 
-        <Card id="agenda-detail" className="span-12" kicker="APPEND-ONLY EDITING" title="Agenda Manager" subtitle="Create, revise, cancel, and close durable catalyst items">
+        <Card id="agenda-detail" className="span-12" kicker="仅追加编辑" title="事件管理" subtitle="创建、修订、取消和关闭持久化催化事件项目">
           <p className="agenda-note">
-            Mutations are routed through <strong>research_memory_append</strong> and the Agenda operation contract.
-            Every action creates an append-only version. Only an explicitly confirmed LINK_OUTCOME may move an UPCOMING item to OCCURRED after its durable Event, Report, or Evidence passes ownership and visibility checks.
+            变更通过以下路径路由 <strong>research_memory_append</strong> 和日历操作规则。每次操作都会追加新版本。只有在关联的事件、报告或证据通过归属与可见性检查，并明确确认关联结果后，待发生事项才能标为已发生。
           </p>
 
           <div className="workspace-controls agenda-toolbar">
             <label>
-              <span>Time Bucket</span>
+              <span>时间区间</span>
               <Select value={timeFilter} onChange={(event) => setTimeFilter(event.target.value as (typeof TIME_FILTERS)[number])}>
                 {TIME_FILTERS.map((item) => <option key={item} value={item}>{optionLabel(item)}</option>)}
               </Select>
             </label>
             <label>
-              <span>Kind</span>
+              <span>类型</span>
               <Select value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}>
                 {kindOptions.map((item) => <option key={item} value={item}>{optionLabel(item)}</option>)}
               </Select>
             </label>
             <label>
-              <span>Scope</span>
+              <span>范围</span>
               <Select value={scopeFilter} onChange={(event) => setScopeFilter(event.target.value as (typeof SCOPE_OPTIONS)[number])}>
                 {scopeOptions.map((item) => <option key={item} value={item}>{optionLabel(item)}</option>)}
               </Select>
             </label>
             <label>
-              <span>Status</span>
+              <span>状态</span>
               <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
                 {statusOptions.map((item) => <option key={item} value={item}>{optionLabel(item)}</option>)}
               </Select>
@@ -1032,45 +1029,45 @@ export default function CatalystAgendaPage() {
           {formVisible ? (
             <section className="agenda-editor">
             <h3>
-                {action === "CREATE" ? "Create Catalyst Agenda Item" : action === "REVISE" ? "Revise Catalyst Agenda Item" : action === "LINK_OUTCOME" ? (form.outcome_occurred_at ? "Revise Agenda Outcome" : "Link Agenda Outcome") : "Cancel Catalyst Agenda Item"}
+                {action === "CREATE" ? "创建事件日历事项" : action === "REVISE" ? "修订事件日历事项" : action === "LINK_OUTCOME" ? (form.outcome_occurred_at ? "修订议程结果" : "日程链接  结果") : "取消事件日历事项"}
               </h3>
               <div className="agenda-editor-grid">
                 {action === "CREATE" || action === "REVISE" ? (
                   <>
                     <label>
-                      <FieldLabel required={action === "CREATE"}>Title</FieldLabel>
+                      <FieldLabel required={action === "CREATE"}>标题</FieldLabel>
                       <Input
                         required={action === "CREATE"}
                         value={form.title}
                         onChange={(event) => setForm((value) => ({ ...value, title: event.target.value }))}
-                        placeholder="e.g., TTWO guidance call"
+                        placeholder="例如，TTWO 指引电话"
                       />
                     </label>
                     <label>
-                      <FieldLabel required>Kind</FieldLabel>
+                      <FieldLabel required>类型</FieldLabel>
                       <Select required value={form.kind} onChange={(event) => setForm((value) => ({ ...value, kind: event.target.value }))}>
-                        {KIND_OPTIONS.map((item) => <option key={item}>{item}</option>)}
+                        {KIND_OPTIONS.map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}
                       </Select>
                     </label>
                     <label>
-                      <FieldLabel required>Date Certainty</FieldLabel>
+                      <FieldLabel required>日期确定性</FieldLabel>
                       <Select required value={form.date_certainty} onChange={(event) => setForm((value) => ({ ...value, date_certainty: event.target.value }))}>
-                        {DATE_CERTAINTY_OPTIONS.map((item) => <option key={item}>{item}</option>)}
+                        {DATE_CERTAINTY_OPTIONS.map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}
                       </Select>
                     </label>
                     <label>
-                      <FieldLabel required>Timezone</FieldLabel>
+                      <FieldLabel required>时区</FieldLabel>
                       <Select required value={form.timezone} onChange={(event) => setForm((value) => ({ ...value, timezone: event.target.value }))}>
-                        {TIMEZONE_OPTIONS.map((item) => <option key={item}>{item}</option>)}
+                        {TIMEZONE_OPTIONS.map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}
                       </Select>
                     </label>
-                    {!(["MACRO_RELEASE", "POLICY"].includes(form.kind)) && <p className="agenda-field-requirement"><RequiredMark />Research Subject ID or Instrument ID</p>}
+                    {!(["MACRO_RELEASE", "POLICY"].includes(form.kind)) && <p className="agenda-field-requirement"><RequiredMark />研究标的 ID 或标的 ID</p>}
                     <label>
-                      <span>Fiscal Period</span>
+                      <span>财政周期</span>
                       <Input value={form.fiscal_period} onChange={(event) => setForm((value) => ({ ...value, fiscal_period: event.target.value }))} />
                     </label>
                     <label>
-                      <span>Research Subject ID</span>
+                      <span>研究标的 ID</span>
                       <Input
                         value={form.subject_id}
                         onChange={(event) => setForm((value) => ({ ...value, subject_id: event.target.value }))}
@@ -1079,7 +1076,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <span>Instrument ID</span>
+                      <span>标的代码</span>
                       <Input
                         value={form.instrument_id}
                         onChange={(event) => setForm((value) => ({ ...value, instrument_id: event.target.value }))}
@@ -1087,7 +1084,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <FieldLabel required={form.date_certainty !== "UNKNOWN"}>Window Start</FieldLabel>
+                      <FieldLabel required={form.date_certainty !== "UNKNOWN"}>窗口开始时间</FieldLabel>
                       <Input
                         required={form.date_certainty !== "UNKNOWN"}
                         type="datetime-local"
@@ -1097,7 +1094,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <FieldLabel required={form.date_certainty !== "UNKNOWN"}>Window End</FieldLabel>
+                      <FieldLabel required={form.date_certainty !== "UNKNOWN"}>窗口结束</FieldLabel>
                       <Input
                         required={form.date_certainty !== "UNKNOWN"}
                         type="datetime-local"
@@ -1107,7 +1104,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <span>Source Reference</span>
+                      <span>来源引用</span>
                       <Input
                         value={form.source_reference}
                         onChange={(event) => setForm((value) => ({ ...value, source_reference: event.target.value }))}
@@ -1116,46 +1113,46 @@ export default function CatalystAgendaPage() {
                     {action === "CREATE" && (form.separate_meeting || meetingNoticeKey(form)) && (
                       <label>
                         <span><Input type="checkbox" checked={form.separate_meeting ?? false}
-                          onChange={event => setForm(value => ({ ...value, separate_meeting: event.target.checked }))} /> Track as a Separate Meeting</span>
+                          onChange={event => setForm(value => ({ ...value, separate_meeting: event.target.checked }))} /> 作为单独会议跟踪</span>
                       </label>
                     )}
                     <label className="agenda-textarea-field">
-                      <span>Expected Question</span>
+                      <span>预期问题</span>
                       <Textarea rows={2} value={form.expected_question} onChange={(event) => setForm((value) => ({ ...value, expected_question: event.target.value }))} />
                     </label>
                     <label className="agenda-textarea-field">
-                      <span>Revision Note</span>
+                      <span>修订说明</span>
                       <Textarea rows={2} value={form.revision_note} onChange={(event) => setForm((value) => ({ ...value, revision_note: event.target.value }))} />
                     </label>
                     <label>
-                      <span>Source</span>
+                      <span>来源</span>
                       <Input value="USER_CONFIRMED" disabled />
                     </label>
                     <label>
-                      <span>Status</span>
+                      <span>状态</span>
                       <Input value="UPCOMING" disabled />
                     </label>
                   </>
                 ) : action === "LINK_OUTCOME" ? (
                   <>
-                    <p className="agenda-field-requirement"><RequiredMark />One Durable Research Fact</p>
+                    <p className="agenda-field-requirement"><RequiredMark />一个已保存的研究事实</p>
                     <label>
-                      <span>Agenda Item ID</span>
+                      <span>日历事项 ID</span>
                       <Input value={form.agenda_item_id} disabled />
                     </label>
                     <label>
-                      <span>Expected Version</span>
+                      <span>预期版本</span>
                       <Input value={form.expected_version} disabled />
                     </label>
                     <label className="agenda-textarea-field">
-                      <span>Choose Durable Research Fact</span>
+                      <span>选择持久研究事实</span>
                       <Select
                         defaultValue=""
                         onChange={(event) => applyOutcomeCandidate(event.target.value)}
                         disabled={candidateApi.loading || outcomeCandidates.length === 0}
                       >
                         <option value="">
-                          {candidateApi.loading ? "Loading candidates…" : "Select Event / Report / Evidence"}
+                          {candidateApi.loading ? "加载候选对象…" : "选择事件/报告/证据"}
                         </option>
                         {outcomeCandidates.map((candidate) => {
                           const entityType = text(candidate.entity_type, "").toLowerCase();
@@ -1167,10 +1164,10 @@ export default function CatalystAgendaPage() {
                           );
                         })}
                       </Select>
-                      {candidateApi.error ? <small>Candidate lookup unavailable: {candidateApi.error}</small> : null}
+                      {candidateApi.error ? <small>候选标的查询不可用： {candidateApi.error}</small> : null}
                     </label>
                     <label>
-                      <span>Linked Event ID</span>
+                      <span>关联事件 ID</span>
                       <Input
                         value={form.event_id}
                         onChange={(event) => setForm((value) => ({ ...value, event_id: event.target.value }))}
@@ -1178,7 +1175,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <span>Linked Report ID</span>
+                      <span>关联报告 ID</span>
                       <Input
                         value={form.report_id}
                         onChange={(event) => setForm((value) => ({ ...value, report_id: event.target.value }))}
@@ -1186,7 +1183,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <span>Linked Evidence ID</span>
+                      <span>关联证据 ID</span>
                       <Input
                         value={form.evidence_id}
                         onChange={(event) => setForm((value) => ({ ...value, evidence_id: event.target.value }))}
@@ -1194,7 +1191,7 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label>
-                      <FieldLabel required={!form.event_id.trim()}>Outcome Occurred At</FieldLabel>
+                      <FieldLabel required={!form.event_id.trim()}>结果发生时间</FieldLabel>
                       <Input
                         type="datetime-local"
                         value={form.outcome_occurred_at}
@@ -1203,12 +1200,12 @@ export default function CatalystAgendaPage() {
                       />
                     </label>
                     <label className="agenda-textarea-field">
-                      <FieldLabel required>Outcome Note</FieldLabel>
+                      <FieldLabel required>结果备注</FieldLabel>
                       <Textarea
                         rows={3}
                         value={form.outcome_note}
                         onChange={(event) => setForm((value) => ({ ...value, outcome_note: event.target.value }))}
-                        placeholder="Why these durable facts close or revise the Agenda outcome"
+                        placeholder="为何这些已存事实导致或修改了议程结果？"
                         required
                       />
                     </label>
@@ -1216,18 +1213,18 @@ export default function CatalystAgendaPage() {
                 ) : (
                   <>
                     <label>
-                      <span>Agenda Item ID</span>
+                      <span>日历事项 ID</span>
                       <Input value={form.agenda_item_id} disabled />
                     </label>
                     <label>
-                      <span>Expected Version</span>
+                      <span>预期版本</span>
                       <Input value={form.expected_version} disabled />
                     </label>
-                    <label><span>Cancellation Notice Reference</span>
+                    <label><span>取消通知参考</span>
                       <Input value={form.source_reference} maxLength={1000} onChange={event => setForm(value => ({ ...value, source_reference: event.target.value }))} />
                     </label>
                     <label className="agenda-textarea-field">
-                      <FieldLabel required>Cancellation Reason</FieldLabel>
+                      <FieldLabel required>取消原因</FieldLabel>
                       <Textarea
                         required
                         rows={3}
@@ -1239,9 +1236,9 @@ export default function CatalystAgendaPage() {
                 )}
               </div>
               <FormActions className="agenda-editor-actions">
-                <Button onClick={() => setFormVisible(false)}>Dismiss</Button>
+                <Button onClick={() => setFormVisible(false)}>取消</Button>
 <ActionButton busy={busy === action} onClick={() => { void executeAgendaAction(); }} primary>
-                  {action === "CREATE" ? "Create" : action === "REVISE" ? "Revise" : action === "LINK_OUTCOME" ? (form.outcome_occurred_at ? "Revise Outcome" : "Link Outcome") : "Cancel"}
+                  {action === "CREATE" ? "创建" : action === "REVISE" ? "修订" : action === "LINK_OUTCOME" ? (form.outcome_occurred_at ? "修订结果" : "链接结果") : "取消"}
                 </ActionButton>
 
               </FormActions>
@@ -1257,7 +1254,7 @@ export default function CatalystAgendaPage() {
           </datalist>
 
           {filtered.length === 0 ? (
-            <Empty>No agenda items match current filters. Missing items do not establish that no event is scheduled.</Empty>
+            <Empty>当前过滤条件无匹配日历事项。缺少事项并不表示今日无会议安排。</Empty>
           ) : (
             <div className="agenda-list">
               {filtered.map((group) => {
@@ -1291,7 +1288,7 @@ export default function CatalystAgendaPage() {
                   <article id={`agenda-${group.agenda_item_id}`} className="agenda-item" key={group.agenda_item_id}>
                     <div className="agenda-item-header">
                       <div>
-                        <strong>{text(latest.title, "Untitled Agenda Item")}</strong>
+                        <strong>{text(latest.title, "无标题日历事项")}</strong>
                         <small>
                           {shortId(group.agenda_item_id)} · v{text(latest.version, "1")} · {sourceText}
                         </small>
@@ -1304,25 +1301,25 @@ export default function CatalystAgendaPage() {
                     </div>
 
                     <div className="agenda-item-grid">
-                      <div><span>Subject / Instrument</span><strong>{shortId(latest.subject_id)} / {shortId(latest.instrument_id)}</strong></div>
-                      <div><span>{isCninfo ? "Appointment Date / Certainty" : "Window / Certainty"}</span><strong>{windowText}</strong><small>{text(latest.date_certainty, "UNKNOWN")}</small></div>
-                      <div><span>Scope</span><strong>{scope}</strong></div>
-                      <div><span>Expected Question</span><strong>{text(latest.expected_question, "—")}</strong></div>
-                      <div><span>Warnings</span><strong>{warnings.length > 0 ? warnings.join(", ") : "None"}</strong></div>
-                      <div><span>Limitations</span><strong>{limitations.length > 0 ? limitations.map(agendaLimitationLabel).join(" ") : isCninfo ? "Current appointment page; see source coverage below." : "None"}</strong></div>
-                      <div><span>Fiscal / Timezone</span><strong>{text(latest.fiscal_period, "—")} / {text(latest.timezone, "UTC")}</strong></div>
-                      <div><span>Recorded</span><strong>{formatDate(latest.recorded_at)}</strong></div>
+                      <div><span>研究标的/合约</span><strong>{shortId(latest.subject_id)} / {shortId(latest.instrument_id)}</strong></div>
+                      <div><span>{isCninfo ? "预约日期/确定性" : "窗口 / 确信"}</span><strong>{windowText}</strong><small>{text(latest.date_certainty, "UNKNOWN")}</small></div>
+                      <div><span>范围</span><strong>{scope}</strong></div>
+                      <div><span>预期问题</span><strong>{text(latest.expected_question, "—")}</strong></div>
+                      <div><span>注意事项</span><strong>{warnings.length > 0 ? warnings.join(", ") : "无"}</strong></div>
+                      <div><span>限制条件</span><strong>{limitations.length > 0 ? limitations.map(agendaLimitationLabel).join(" ") : isCninfo ? "当前预约页面，详情见下文覆盖范围。" : "无"}</strong></div>
+                      <div><span>财政周期/时区</span><strong>{text(latest.fiscal_period, "—")} / {text(latest.timezone, "UTC")}</strong></div>
+                      <div><span>已记录</span><strong>{formatDate(latest.recorded_at)}</strong></div>
                     </div>
 
                     <DescriptionList columns={4} items={[
-                      { label: "Source", value: sourceText },
-                      { label: "Status", value: status },
-                      { label: "Revision Note", value: text(latest.revision_note, "—") },
-                      { label: "Source Reference", value: text(latest.source_reference, "—") },
+                      { label: "来源", value: sourceText },
+                      { label: "状态", value: status },
+                      { label: "修订说明", value: text(latest.revision_note, "—") },
+                      { label: "来源引用", value: text(latest.source_reference, "—") },
                       ...(isCninfo ? [
-                        { label: "First Locally Observed", value: text(latest.source_visible_at, "—"), detail: "This saved version; not the source publication time." },
-                        { label: "Last Verified", value: text(latest.last_verified_at, "—") },
-                        { label: "Source Coverage", value: "Current page · Up to four recent report periods", detail: "No historical vintage or complete appointment revision history. Local versions preserve only observed changes." },
+                        { label: "首次本地观测", value: text(latest.source_visible_at, "—"), detail: "此保存版本，并非原始发布时间。" },
+                        { label: "最后验证时间", value: text(latest.last_verified_at, "—") },
+                        { label: "数据来源 覆盖范围", value: "当前页面 · 最近四期报告周期", detail: "无历史版本或完整的会议修订历史。本地版本仅保留观察到的变更。" },
                       ] : []),
                     ]} />
                     {canReviewMeeting && <MeetingNoticeReview
@@ -1332,46 +1329,46 @@ export default function CatalystAgendaPage() {
                     />}
                     {statusIsOccurred ? (
                       <div className="agenda-item-grid">
-                        <div><span>Outcome Occurred</span><strong>{formatDate(latest.outcome_occurred_at)}</strong></div>
-                        <div><span>Outcome Note</span><strong>{text(latest.outcome_note, "—")}</strong></div>
-                        <div><span>Linked Event ID</span><strong>{linkedEventIds.length > 0 ? linkedEventIds.join(", ") : "—"}</strong></div>
-                        <div><span>Linked Report ID</span><strong>{linkedReportIds.length > 0 ? linkedReportIds.join(", ") : "—"}</strong></div>
-                        <div><span>Linked Evidence ID</span><strong>{linkedEvidenceIds.length > 0 ? linkedEvidenceIds.join(", ") : "—"}</strong></div>
-                        <div><span>Resolved Supporting Evidence</span><strong>{resolvedEvidenceIds.length > 0 ? resolvedEvidenceIds.join(", ") : "—"}</strong></div>
+                        <div><span>结果发生</span><strong>{formatDate(latest.outcome_occurred_at)}</strong></div>
+                        <div><span>结果备注</span><strong>{text(latest.outcome_note, "—")}</strong></div>
+                        <div><span>关联事件 ID</span><strong>{linkedEventIds.length > 0 ? linkedEventIds.join(", ") : "—"}</strong></div>
+                        <div><span>关联报告 ID</span><strong>{linkedReportIds.length > 0 ? linkedReportIds.join(", ") : "—"}</strong></div>
+                        <div><span>关联证据 ID</span><strong>{linkedEvidenceIds.length > 0 ? linkedEvidenceIds.join(", ") : "—"}</strong></div>
+                        <div><span>已确认支持证据</span><strong>{resolvedEvidenceIds.length > 0 ? resolvedEvidenceIds.join(", ") : "—"}</strong></div>
                       </div>
                     ) : null}
 
                     <ActionGroup className="agenda-item-actions" align="end">
                       {statusIsUpcoming ? (
                         <>
-                          <ActionButton onClick={() => { beginRevise(group); }}>Revise</ActionButton>
-                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>Link Outcome</ActionButton>
-                          <ActionButton tone="warning" onClick={() => { beginCancel(group); }}>Cancel</ActionButton>
+                          <ActionButton onClick={() => { beginRevise(group); }}>修订</ActionButton>
+                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>链接结果</ActionButton>
+                          <ActionButton tone="warning" onClick={() => { beginCancel(group); }}>取消</ActionButton>
                         </>
                       ) : null}
                       {statusIsOccurred ? (
                         <>
-                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>Revise Outcome</ActionButton>
-                          <ActionButton onClick={() => { openImpact(latest); }}>Review Outcome Impact</ActionButton>
+                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>修订结果</ActionButton>
+                          <ActionButton onClick={() => { openImpact(latest); }}>复核结果影响</ActionButton>
                         </>
                       ) : null}
                       <ActionButton
                         busy={historyLoading === group.agenda_item_id}
                         onClick={() => { void loadVersionHistory(group.agenda_item_id); }}
                       >
-                        Load Version History
+                        加载版本历史
                       </ActionButton>
                     </ActionGroup>
 
-                    <Disclosure className="agenda-versions" title={`Version History (${Math.max(versions.length - 1, 0)})`} variant="compact">
+                    <Disclosure className="agenda-versions" title={`版本历史（${Math.max(versions.length - 1, 0)}）`} variant="compact">
                       {versions.length <= 1 ? (
-                        <p className="agenda-empty">No additional history versions returned.</p>
+                        <p className="agenda-empty">未返回额外的历史版本。</p>
                       ) : (
                         <ul>
                           {versions.slice(1).map((versionItem) => (
                             <li key={`${text(versionItem.agenda_item_id)}-${text(versionItem.version, "0")}-${text(versionItem.recorded_at)}`}>
-                              {impactBinding(versionItem) && <Button onClick={() => openImpact(versionItem)}>Review v{text(versionItem.version)} Impact</Button>}
-                              v{text(versionItem.version)} · {text(versionItem.status, "UPCOMING")} · {formatDate(versionItem.recorded_at)} · {agendaWindowLabel(versionItem)}
+                              {impactBinding(versionItem) && <Button onClick={() => openImpact(versionItem)}>复核 v{text(versionItem.version)} 影响</Button>}
+                              v{text(versionItem.version)} · {displayCode(text(versionItem.status, "UPCOMING"))} · {formatDate(versionItem.recorded_at)} · {agendaWindowLabel(versionItem)}
                             </li>
                           ))}
                         </ul>
@@ -1387,7 +1384,7 @@ export default function CatalystAgendaPage() {
             offset={agendaOffset}
             hasMore={agendaHasMore}
             onOffsetChange={setAgendaOffset}
-            summary={<small>{agendaTotal || grouped.length} Total · Page {Math.floor(agendaOffset / 200) + 1}</small>}
+            summary={<small>{agendaTotal || grouped.length} 总计 · 页码 {Math.floor(agendaOffset / 200) + 1}</small>}
           />
         </Card>
       </DataBoundary>

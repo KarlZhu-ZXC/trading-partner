@@ -9,7 +9,7 @@ import { matchesActionHistory, sameActionSource, type ActionHistory, type Deadli
 
 const endpoint = "/api/retro/action-follow-ups";
 const pageSize = 20;
-const outcomes = { APPLIED: "Applied", REVISED: "Revised", RESOLVED: "Resolved" };
+const outcomes = { APPLIED: "已应用", REVISED: "已修订", RESOLVED: "已解决" };
 type Outcome = keyof typeof outcomes;
 type Reply = { source: Source; request_id: string | null; receipt: FollowUp | Deadline | null };
 type History = Reply & ActionHistory;
@@ -33,7 +33,7 @@ export function RetroActionFollowUp({ reference }: { reference: OriginalPeriodRe
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const lock = useRef(false);
-  useJournalDraftGuard(Boolean(note.trim() || marker || dueDraft !== null), Boolean(marker), "period review action follow-up");
+  useJournalDraftGuard(Boolean(note.trim() || marker || dueDraft !== null), Boolean(marker), "周期复核行动跟进");
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem(slot);
@@ -83,7 +83,7 @@ export function RetroActionFollowUp({ reference }: { reference: OriginalPeriodRe
 
   useEffect(() => {
     if (!saving && marker && history?.request_id === marker && history.receipt?.journal_id.startsWith("journal_")) {
-      finish("The original action follow-up was saved.", history.receipt);
+      finish("原始操作跟进已保存。", history.receipt);
     }
   }, [saving, marker, history, slot]);
 
@@ -109,25 +109,25 @@ export function RetroActionFollowUp({ reference }: { reference: OriginalPeriodRe
         : "status" in receipt && receipt.status === body.status);
       if (!sameActionSource(data.source, source) || data.request_id !== body.idempotency_key
         || !receipt?.journal_id.startsWith("journal_") || !matchingValue) {
-        throw new Error("Action follow-up receipt mismatch");
+        throw new Error("操作回执与实际不符");
       }
-      finish("operation" in body ? "Action due date updated." : "Action follow-up saved.", receipt);
+      finish("operation" in body ? "行动截止日期已更新。" : "操作跟进已保存。", receipt);
     } catch { setFailed(true); }
     finally { lock.current = false; setSaving(false); }
   }
 
-  return <section aria-label="Action Follow-Up">
-    <h3>Action Follow-Up</h3>
-    {read.loading && <p role="status">Reading the saved action follow-ups…</p>}
-    {!read.loading && (read.error || !history) && <><ErrorNote>The exact action history is unavailable.</ErrorNote>
-      <Button onClick={read.refresh}>Retry Action History</Button></>}
+  return <section aria-label="行动跟进">
+    <h3>行动跟进</h3>
+    {read.loading && <p role="status">正在读取已保存的操作跟进…</p>}
+    {!read.loading && (read.error || !history) && <><ErrorNote>指定的操作历史不可用。</ErrorNote>
+      <Button onClick={read.refresh}>重试操作历史</Button></>}
     {page?.history.items.map(item => <article key={item.journal_id}>
       <p><Badge value={item.status} /> {formatDate(item.created_at)}</p><p>{item.note}</p>
     </article>)}
     {!marker && (before || page?.history.next_before || (page?.number ?? 1) > 1) && <Paginator
       step={pageSize} offset={pages.length * pageSize}
       hasMore={Boolean(history?.next_before && !read.loading && !read.error)}
-      summary={page && <small>Follow-up history · page {page.number}</small>}
+      summary={page && <small>跟进历史 · 页面 {page.number}</small>}
       onOffsetChange={offset => {
         if (history) setLastPage({ history, number: pages.length + 1 });
         if (offset < pages.length * pageSize) setPages(pages.slice(0, -1));
@@ -136,44 +136,44 @@ export function RetroActionFollowUp({ reference }: { reference: OriginalPeriodRe
           setPages([...pages, history.items[history.items.length - 1]]);
         }
       }} />}
-    {!marker && through && <Button onClick={latestHistory}>Refresh Action History</Button>}
+    {!marker && through && <Button onClick={latestHistory}>刷新操作历史</Button>}
     {message && <p role="status">{message}</p>}
-    {confirmedReceipt && !receiptInHistory && <article aria-label="Confirmed Action Receipt">
-      <p><strong>Confirmed Action Receipt</strong> · {formatDate(confirmedReceipt.created_at)}</p>
+    {confirmedReceipt && !receiptInHistory && <article aria-label="确认行动回执">
+      <p><strong>确认行动回执</strong> · {formatDate(confirmedReceipt.created_at)}</p>
       <p>{"due_on" in confirmedReceipt
-        ? confirmedReceipt.due_on ? `Due ${confirmedReceipt.due_on} (UTC)` : "Due date cleared"
+        ? confirmedReceipt.due_on ? `到期 ${confirmedReceipt.due_on} (UTC)` : "已清除到期日"
         : <><Badge value={confirmedReceipt.status} /> {confirmedReceipt.note}</>}</p>
       <small>{confirmedReceipt.journal_id}</small>
     </article>}
     {marker ? <>
-      {failed && <ErrorNote>Save outcome is unconfirmed. Check the receipt or retry the same request.</ErrorNote>}
+      {failed && <ErrorNote>保存结果尚未确认。请核对回执或重新提交相同请求。</ErrorNote>}
       {!saving && <>
-        <Button onClick={read.refresh}>Check Action Follow-Up Receipt</Button>
-        {submission ? <Button onClick={() => { void save(); }}>Retry Same Action Follow-Up</Button>
+        <Button onClick={read.refresh}>检查行动跟进回执</Button>
+        {submission ? <Button onClick={() => { void save(); }}>重试相同操作 后续跟进</Button>
           : history?.request_id === marker && !history.receipt && <Button onClick={() => {
-            if (window.confirm("Have you checked the saved action history and the original request?")) finish("");
-          }}>Clear Action Follow-Up Recovery Marker</Button>}
+            if (window.confirm("您已检查保存的操作历史和原始请求吗？")) finish("");
+          }}>明确行动跟进复核标记</Button>}
       </>}
     </> : page && <>
-      <FormField label="Action Due Date (UTC)"><Input type="date" value={due}
+      <FormField label="行动截止日期（UTC）"><Input type="date" value={due}
         onChange={event => setDueDraft(event.target.value === savedDue ? null : event.target.value)} /></FormField>
       <FormActions>
         {savedDue && <Button disabled={!canSave} onClick={() => { void save({ operation: "DEADLINE", due_on: null }); }}>
-          Clear Action Due Date
+          清除行动截止日期
         </Button>}
         <Button disabled={!canSave || !due || due === savedDue}
           onClick={() => { void save({ operation: "DEADLINE", due_on: due }); }}>
-          Save Action Due Date
+          保存操作截止日期
         </Button>
       </FormActions>
-      <FormField label="Action Outcome" required><Select required value={status} onChange={event => setStatus(event.target.value as Outcome)}>
+      <FormField label="操作结果" required><Select required value={status} onChange={event => setStatus(event.target.value as Outcome)}>
         {Object.entries(outcomes).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
       </Select></FormField>
-      <FormField label="Action Follow-Up Note" required><Textarea required maxLength={2000} value={note}
+      <FormField label="行动跟进笔记" required><Textarea required maxLength={2000} value={note}
         onChange={event => setNote(event.target.value)} /></FormField>
       <FormActions><Button variant="primary" disabled={!canSave || !note.trim()}
         onClick={() => { void save({ status, note: note.trim() }); }}>
-        Save Action Follow-Up
+        保存行动跟进
       </Button></FormActions>
     </>}
   </section>;

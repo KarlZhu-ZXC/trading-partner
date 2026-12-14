@@ -17,10 +17,10 @@ test("capability inventory distinguishes public entries and treats missing usage
     return route.fulfill({ json: {} });
   });
   await page.goto("/capabilities");
-  await expect(page.getByRole("heading", { name: "Capability Usage", exact: true })).toBeVisible();
-  await expect(page.getByText("9 public tools · 24 business capabilities · 106 operations", { exact: true })).toBeVisible();
-  await expect(page.getByText("No recorded invocations are available yet.", { exact: true })).toBeVisible();
-  await expect(page.getByText(/No observations does not mean unused/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "能力使用情况", exact: true })).toBeVisible();
+  await expect(page.getByText("9 个公开工具 · 24 项业务能力 · 106 项操作", { exact: true })).toBeVisible();
+  await expect(page.getByText("目前尚无记录的调用事件。", { exact: true })).toBeVisible();
+  await expect(page.getByText(/无观察结果并不表示未使用/)).toBeVisible();
   expect(writes).toEqual([]);
 });
 
@@ -42,7 +42,7 @@ test("observed usage combines retained daily rows without invoking capabilities"
     return route.fulfill({ json: {} });
   });
   await page.goto("/capabilities");
-  await page.getByText("Most Observed Operations", { exact: true }).click();
+  await page.getByText("最常观察到的操作", { exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "research_get" });
   await expect(row).toHaveCount(1);
   await expect(row.getByRole("cell").last()).toHaveText("10");

@@ -5,10 +5,10 @@ import { upper } from "./journal-filters";
 
 export function CyclePnlTotals({ pnl, includeGross = false }: { pnl: ReturnType<typeof closedCyclePnl>; includeGross?: boolean }) {
   const amounts = pnl.amounts.filter(row => includeGross || row.basis === "net");
-  if (!amounts.length) return <small>Unavailable</small>;
+  if (!amounts.length) return <small>不可用</small>;
   return <div>{amounts.map(row => <div key={`${row.currency}-${row.basis}`}>
     <strong>{row.amount} {row.currency}</strong>
-    <small className="table-sub">{row.basis === "net" ? "Net" : "Before fees"} · {row.count} / {pnl.closed} closed</small>
+    <small className="table-sub">{row.basis === "net" ? "净额" : "扣费前"} · {row.count} / {pnl.closed} 已平仓</small>
   </div>)}</div>;
 }
 

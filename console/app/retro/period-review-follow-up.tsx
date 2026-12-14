@@ -17,14 +17,14 @@ export function PeriodReviewFollowUp({ runId, source }: { runId: string; source?
       && Number.isSafeInteger(latest.version) && latest.version > 0));
   const unavailable = Boolean(read.error) || (!read.loading && !exact);
   return <ConsoleShell active="decision-workbench">
-    <Card title="Period Review Follow-Up" action={<LinkButton href="/decision-workbench#reviews">Open Journal Reviews</LinkButton>}>
+    <Card title="周期复核跟进" action={<LinkButton href="/decision-workbench#reviews">打开日志复核</LinkButton>}>
       {source && <OriginalPeriodReview key={JSON.stringify(source)} {...source} linkToFollowUp={false}>
         {source.action !== undefined && <RetroActionFollowUp
           reference={{ ...source, action: source.action }} />}
       </OriginalPeriodReview>}
-      {read.loading && <p role="status">Reading the saved period review…</p>}
-      {unavailable && <><ErrorNote>The saved period review could not be verified.</ErrorNote>
-        <Button onClick={read.refresh}>Retry Period Review Read</Button></>}
+      {read.loading && <p role="status">正在读取已保存的周期复核…</p>}
+      {unavailable && <><ErrorNote>已保存周期的复核无法验证。</ErrorNote>
+        <Button onClick={read.refresh}>重试周期 复核 阅读</Button></>}
       {exact && <RetroReviewList runs={[run]} onUpdated={read.refresh} readUnavailable={read.loading || unavailable} />}
     </Card>
   </ConsoleShell>;

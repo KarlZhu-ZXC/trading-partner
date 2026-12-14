@@ -35,11 +35,11 @@ export function useCashEvidencePages<Row>(
       const seen = new Set(pages.flatMap(item => item.rows.map(keyOf)));
       for (const row of result.rows) {
         const key = keyOf(row);
-        if (seen.has(key)) throw new Error("Repeated cash activity");
+        if (seen.has(key)) throw new Error("重复现金活动");
         seen.add(key);
       }
       if (result.offset !== offset || (page && result.total !== page.total)) {
-        throw new Error("Cash page does not match the saved result");
+        throw new Error("现金页面与保存结果不匹配");
       }
       verified.current.set(offset, result);
       setPage(result);

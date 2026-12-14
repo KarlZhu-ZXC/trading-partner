@@ -1,45 +1,46 @@
+import { displayCode } from "../lib/display-code";
 import { DescriptionList, Disclosure, Empty, ErrorNote } from "./ui";
 import { historicalTradePlan, type HistoricalPlan } from "../lib/historical-trade-plan";
 
 export function HistoricalTradePlan({ replay, subjectId, decisionId }: { replay: unknown; subjectId: string; decisionId: string }) {
   const result = historicalTradePlan(replay, { subjectId, decisionId });
-  return <section aria-label="Historical Trade Plan"><h3>Historical Trade Plan</h3>
-    {result.status === "NOT_APPLICABLE" ? <Empty>This Decision did not bind a Trade Plan version.</Empty> : result.status === "UNAVAILABLE" ? <ErrorNote>
-      {result.reason === "LEGACY" ? "This replay does not include historical Trade Plan coverage." : result.reason === "MISSING" ? "The exact Trade Plan version bound to this Decision is unavailable." : "The historical Trade Plan could not be verified against this Decision, Research Subject and cutoff."}
-      {" "}The Decision remains available. No current Plan is substituted.
+  return <section aria-label="历史交易计划"><h3>历史交易计划</h3>
+    {result.status === "NOT_APPLICABLE" ? <Empty>此决策未绑定任何交易计划版本。</Empty> : result.status === "UNAVAILABLE" ? <ErrorNote>
+      {result.reason === "LEGACY" ? "本次回放不包含历史交易计划的覆盖内容。" : result.reason === "MISSING" ? "与该决策关联的精确交易计划版本不可用。" : "历史交易计划无法与当前决策、研究标的及截止日期进行核对。"}
+      {" "}该决策仍可访问，当前无替代交易计划。
     </ErrorNote> : <SavedTradePlan plan={result.plan} />}
   </section>;
 }
 
 export function SavedTradePlan({ plan }: { plan: HistoricalPlan }) {
   return <>
-    <p>Status, validity dates and conditions describe the saved intent at this version.</p>
+    <p>状态、有效日期和条件描述了本版本保存的意图。</p>
     <DescriptionList columns={2} items={[
-      { label: "Original Plan", value: `${plan.plan_id} · v${plan.version}` },
-      { label: "Saved Status", value: plan.status },
-      { label: "Research Subject", value: plan.subject_id }, { label: "Original Thesis", value: plan.thesis_id },
-      { label: "Instrument", value: plan.instrument_id }, { label: "Currency", value: plan.currency },
-      { label: "Target Position", value: `${plan.target_position_percent}%` },
-      { label: "Maximum Position", value: `${plan.max_position_percent}%` },
-      { label: "Risk Budget", value: `${plan.risk_budget_percent}%` },
-      { label: "Stop Price", value: plan.stop_price === null ? "Not recorded" : `${plan.stop_price} ${plan.currency}` },
-      { label: "Saved Reference Price", value: `${plan.reference_price} ${plan.currency}` },
-      { label: "Reference Price At", value: plan.reference_price_at },
-      { label: "Saved Valid From", value: plan.valid_from }, { label: "Saved Valid Until", value: plan.valid_until ?? "No end date recorded" },
-      { label: "Confirmed By", value: plan.confirmed_by }, { label: "Version Created At", value: plan.created_at },
+      { label: "原计划", value: `${plan.plan_id} · v${plan.version}` },
+      { label: "已保存状态", value: displayCode(plan.status) },
+      { label: "研究标的", value: plan.subject_id }, { label: "原始投资判断", value: plan.thesis_id },
+      { label: "标的", value: plan.instrument_id }, { label: "币种", value: plan.currency },
+      { label: "目标持仓量", value: `${plan.target_position_percent}%` },
+      { label: "最大持仓量", value: `${plan.max_position_percent}%` },
+      { label: "风险预算", value: `${plan.risk_budget_percent}%` },
+      { label: "止损价", value: plan.stop_price === null ? "未记录" : `${plan.stop_price} ${plan.currency}` },
+      { label: "保存的参考价格", value: `${plan.reference_price} ${plan.currency}` },
+      { label: "参考价格为", value: plan.reference_price_at },
+      { label: "已保存有效起始时间", value: plan.valid_from }, { label: "已保存，有效至", value: plan.valid_until ?? "未记录结束日期" },
+      { label: "已确认人", value: plan.confirmed_by }, { label: "版本创建时间", value: plan.created_at },
     ]} />
-    <p>The reference price is the saved Plan input at the time shown. This record does not establish a provider, adjustment basis, current quote, share count or cash amount.</p>
-    <Disclosure title="Original Plan Notes"><p>{plan.notes}</p></Disclosure>
-    <section aria-label="Historical Plan Conditions"><h4>Saved Conditions</h4>
-      {plan.conditions.length === 0 ? <Empty>No conditions were recorded in this version.</Empty> : plan.conditions.map(condition => <Disclosure key={condition.condition_code} title={condition.description} description={`${condition.phase} · ${condition.mode} · ${condition.severity}`}>
+    <p>参考价格是所示时刻保存的交易计划输入值。此记录不建立服务商、调整依据、当前报价、股数或现金金额。</p>
+    <Disclosure title="原始计划笔记"><p>{plan.notes}</p></Disclosure>
+    <section aria-label="历史交易计划条件"><h4>已保存的条件</h4>
+      {plan.conditions.length === 0 ? <Empty>本版本中未记录任何条件。</Empty> : plan.conditions.map(condition => <Disclosure key={condition.condition_code} title={condition.description} description={`${condition.phase} · ${condition.mode} · ${condition.severity}`}>
         <DescriptionList columns={2} items={[
-          { label: "Condition", value: condition.condition_code },
-          ...(condition.mode === "MANUAL" ? [{ label: "Evaluation", value: "Manual review was required; no historical outcome is inferred." }] : [
-            { label: "Fact Type", value: condition.fact_type }, { label: "Metric", value: condition.metric_key },
-            { label: "Comparison", value: condition.comparator }, { label: "Threshold", value: condition.threshold ?? "Not applicable" },
-            { label: "Unit", value: condition.unit?.trim() ? condition.unit : "Not recorded" }, { label: "Instrument", value: condition.instrument_id ?? "Not recorded" },
-            { label: "Maximum Fact Age", value: `${condition.max_fact_age_seconds} seconds` },
-            { label: "Event After", value: condition.event_after ?? "Not recorded" },
+          { label: "条件", value: condition.condition_code },
+          ...(condition.mode === "MANUAL" ? [{ label: "评估", value: "需人工复核，无法推断历史结果。" }] : [
+            { label: "事实类型", value: displayCode(condition.fact_type) }, { label: "指标", value: condition.metric_key },
+            { label: "对比", value: displayCode(condition.comparator) }, { label: "阈值", value: condition.threshold ?? "不适用" },
+            { label: "单位", value: condition.unit?.trim() ? condition.unit : "未记录" }, { label: "标的", value: condition.instrument_id ?? "未记录" },
+            { label: "最大事实年龄", value: `${condition.max_fact_age_seconds} 秒` },
+            { label: "事件之后", value: condition.event_after ?? "未记录" },
           ]),
         ]} />
       </Disclosure>)}

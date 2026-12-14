@@ -8,7 +8,7 @@ test("a selected Playbook needs explicit choices and retains the exact original 
   const version = syntheticPlaybookVersion();
   assert.equal(playbookReviewText(version, []), null);
   const review = playbookReviewText(version, ["CHECKED", "REVISE"]);
-  assert.match(review, /Needs a method revision/);
+  assert.match(review, /需要方法修订/);
   assert.ok(review.includes(version.version_id));
   assert.ok(review.includes(version.snapshot.rules[0]));
 });

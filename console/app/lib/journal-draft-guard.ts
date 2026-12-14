@@ -11,8 +11,8 @@ export function confirmJournalDraftDiscard(): boolean {
   if (!drafts.size) return true;
   const entries = [...drafts.values()];
   return window.confirm(entries.some(entry => entry.uncertain)
-    ? "A save outcome is unconfirmed. Leaving loses the original retry request. Inspect saved history before recording again. Leave this page?"
-    : `There is an unsaved ${entries.map(entry => entry.description).join(" or ")}. Leave this page and discard this draft?`);
+    ? "保存结果尚未确认。离开将丢失原始重试请求。再次记录前请先查看保存的历史记录。离开此页面？"
+    : `存在未保存 ${entries.map(entry => entry.description).join(" or ")}。是否离开此页面并丢弃此草稿？`);
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (drafts.size) { event.preventDefault(); event.returnValue = ""; }
@@ -27,7 +27,7 @@ function beforeNavigation(event: MouseEvent) {
   if (!confirmJournalDraftDiscard()) { event.preventDefault(); event.stopPropagation(); }
 }
 
-export function useJournalDraftGuard(dirty: boolean, uncertain = false, description = "Decision or execution review") {
+export function useJournalDraftGuard(dirty: boolean, uncertain = false, description = "决策或执行复核") {
   const identity = useRef(Symbol("journal-draft"));
   useEffect(() => {
     const id = identity.current;

@@ -33,7 +33,7 @@ export function useNotePositionAccounts(
       ) as { data: { note_revision_id: string; instrument_id: string; through?: string; accounts: PositionAccount[] } };
       if (controller.signal.aborted) return;
       if (data.note_revision_id !== revision || data.instrument_id !== instrumentId
-        || (data.through ?? "") !== through || !Array.isArray(data.accounts)) throw new Error("Account context scope mismatch");
+        || (data.through ?? "") !== through || !Array.isArray(data.accounts)) throw new Error("账户上下文范围不匹配");
       const returned = data.accounts.find(item => item.snapshot_id === snapshot);
       if (account && returned && !samePositionAccount(account, returned)) {
         setError("重读的账户事实与已选快照不一致。原快照、结果及输入已保留，可重试。");

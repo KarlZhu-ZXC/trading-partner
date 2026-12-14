@@ -182,7 +182,7 @@ function PositionPreviewEditor({ revision, instrumentId, onSummaryChange, onDirt
       <FormField label="当前倾向"><Select value={preference} onChange={event => { setPreference(event.target.value); setDirty(true); }}>
         <option value="">待决定</option><option value="KEEP_CURRENT">维持现状</option>{scenarios.map((item, index) => <option key={item.id} value={item.id}>{positionScenarioLabel(item, index)}</option>)}
       </Select></FormField>
-      <p>倾向和各方案会随“附到我的结论”进入可编辑文字；保存个人结论后才有持久记录。</p>
+      <p>倾向和各方案会随“附到我的结论”进入可编辑文字；保存个人结论后才有已存记录。</p>
     </section>}
     <p>{POSITION_LIMITS}</p>
     <ConfirmationDialog open={pendingAccount !== null} title="切换账户快照？" description="本区域的价格、目标、压力价及比较方案会清空，旧测算会失效；判断依据与其他文字保留。" confirmLabel="切换账户" cancelLabel="保留当前输入" onConfirm={() => chooseAccount(pendingAccount ?? "")} onCancel={() => setPendingAccount(null)} />

@@ -1,3 +1,4 @@
+import { displayCode } from "../lib/display-code";
 import { Button, LinkButton, Input, Textarea, IconButton, MenuItem, SortButton } from "./ui/controls";
 import patternStyles from "./ui/patterns.module.css";
 export { CardTrigger, CardLink, Button, LinkButton, IconButton, TextLink, Input, Select, Textarea, DateRange, FilterBar, FilterChip, Tag, Table, SelectableRow } from "./ui/controls";
@@ -111,7 +112,7 @@ export function PageActionMenu({
   return <div className={patternStyles.pageActions}>
     {primary && <Button variant="primary" wrap disabled={primary.disabled} onClick={primary.onSelect}>{primary.icon}{primary.label}</Button>}
     {secondary.length > 0 && <div className="page-action-menu" ref={rootRef}>
-    <IconButton ref={triggerRef} className="page-action-trigger" type="button" aria-label={`Open ${ariaLabel}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+    <IconButton ref={triggerRef} className="page-action-trigger" type="button" aria-label={`打开${ariaLabel}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
       <EllipsisVertical aria-hidden="true" />
     </IconButton>
     {open ? <div className="page-action-list" role="menu" aria-label={ariaLabel} onKeyDown={(event) => {
@@ -223,10 +224,10 @@ export function ConfirmationDialog({
   children,
   wide = false,
   returnFocusRef,
-  closeLabel = "Close Dialog",
+  closeLabel = "关闭对话框",
   busyLabel,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
+  confirmLabel = "确认",
+  cancelLabel = "取消",
   busy = false,
   cancelDisabled = false,
   tone = "default",
@@ -340,8 +341,8 @@ export function TextInputDialog({
   placeholder,
   helperText,
   error,
-  confirmLabel = "Submit",
-  cancelLabel = "Cancel",
+  confirmLabel = "提交",
+  cancelLabel = "取消",
   busy = false,
   tone = "default",
 }: TextInputDialogProps) {
@@ -355,7 +356,7 @@ export function TextInputDialog({
     event.preventDefault();
     const normalized = value.trim();
     if (required && !normalized) {
-      setLocalError(`${label} is required.`);
+      setLocalError(`${label} 为必填项。`);
       return;
     }
     setLocalError(null);
@@ -405,9 +406,9 @@ export function Paginator({
 }) {
   return (
     <div className="page-actions">
-      <ActionButton disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - step))}>{`Previous ${step}`}</ActionButton>
+      <ActionButton disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - step))}>{`前 ${step} 条`}</ActionButton>
       {summary}
-      <ActionButton disabled={!hasMore} onClick={() => onOffsetChange(offset + step)}>{`Next ${step}`}</ActionButton>
+      <ActionButton disabled={!hasMore} onClick={() => onOffsetChange(offset + step)}>{`后 ${step} 条`}</ActionButton>
     </div>
   );
 }
@@ -548,7 +549,7 @@ export function Badge({
         ? "bad"
         : "neutral";
   const tone = toneOverride ?? inferredTone;
-  return <span className={`${patternStyles.badge} ${patternStyles[tone]} badge ${tone}`}>{display ?? label}</span>;
+  return <span className={`${patternStyles.badge} ${patternStyles[tone]} badge ${tone}`}>{display ?? displayCode(label)}</span>;
 }
 
 export function RefreshButton({
@@ -558,7 +559,7 @@ export function RefreshButton({
   onClick: () => void;
   loading: boolean;
 }) {
-  return <Button onClick={onClick} busy={loading} busyLabel="Loading…">Refresh</Button>;
+  return <Button onClick={onClick} busy={loading} busyLabel="加载中…">刷新</Button>;
 }
 
 export function ActionButton({
@@ -566,7 +567,7 @@ export function ActionButton({
   onClick,
   busy = false,
   disabled = false,
-  busyLabel = "Working…",
+  busyLabel = "处理中…",
   tone = "default",
   primary = false,
 }: {
@@ -601,12 +602,12 @@ export function DataBoundary({
   error: string | null;
   children: ReactNode;
 }) {
-  if (loading) return <div className="state-panel">Loading local facts…</div>;
+  if (loading) return <div className="state-panel">正在读取本地记录…</div>;
   if (error)
     return (
       <div className="state-panel error-state">
-        <strong>Local API Disconnected</strong>
-        <span>Run uv run trading-partner-console first ({error})</span>
+        <strong>本地服务连接中断</strong>
+        <span>请先运行 uv run trading-partner-console ({error})</span>
       </div>
     );
   return <>{children}</>;
@@ -620,7 +621,7 @@ export function formatDate(value: unknown): string {
   if (!value || typeof value !== "string") return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",

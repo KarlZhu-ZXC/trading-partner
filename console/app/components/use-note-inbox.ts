@@ -17,7 +17,7 @@ export function useNoteInbox(query: string, offset: number, snapshot: string | n
     const controller = new AbortController();
     sendJsonMethod("/api/note-desk/search", "POST", { query, offset, ...(snapshot && { snapshot }) }, controller.signal)
       .then(value => { if (!controller.signal.aborted) setSearch({ key, data: value as Payload, error: null }); })
-      .catch(() => { if (!controller.signal.aborted) setSearch({ key, data: null, error: "Saved notes could not be searched." }); });
+      .catch(() => { if (!controller.signal.aborted) setSearch({ key, data: null, error: "无法搜索已保存的笔记。" }); });
     return () => controller.abort();
   }, [query, offset, snapshot, key]);
   if (!query) return { ...browse, data: !browse.error && browse.dataRoute === route ? browse.data : null };

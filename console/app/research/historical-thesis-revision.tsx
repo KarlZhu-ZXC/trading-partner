@@ -35,42 +35,42 @@ export function HistoricalThesisRevision({ subjectId, revisionId, onReadRevision
     anchor.current?.scrollIntoView({ block: "start" });
   }, [revisionId]);
   return <div tabIndex={-1} ref={anchor}>
-    <Card kicker="HISTORICAL CONTEXT" title="Confirmed Thesis Revision">
+    <Card kicker="历史背景" title="确认投资判断修订">
       <p>{revisionId}</p>
-      {read.loading && <p role="status">Reading the confirmed revision…</p>}
+      {read.loading && <p role="status">正在阅读确认的修订内容…</p>}
       {!read.loading && (read.error || !revision) && <>
-        <ErrorNote>The exact confirmed revision could not be read.</ErrorNote>
-        <Button onClick={read.refresh}>Retry Revision Read</Button>
+        <ErrorNote>无法读取确切的确认修订内容。</ErrorNote>
+        <Button onClick={read.refresh}>重试 修订 查看</Button>
       </>}
       {revision && <>
         <DescriptionList columns={2} items={[
-          { label: "Thesis / Version", value: `${revision.thesis_id} · v${revision.revision_no}` },
-          { label: "Confirmed", value: `${formatDate(revision.confirmed_at)} · ${revision.confirmed_by}` },
-          { label: "Rating", value: revision.rating },
-          { label: "Confidence", value: revision.confidence_band },
-          { label: "Statement", value: revision.statement },
-          { label: "Rationale", value: revision.rationale },
-          { label: "Invalidation Check", value: revision.invalidation_check_note },
+          { label: "投资判断/版本", value: `${revision.thesis_id} · v${revision.revision_no}` },
+          { label: "已确认", value: `${formatDate(revision.confirmed_at)} · ${revision.confirmed_by}` },
+          { label: "评级", value: revision.rating },
+          { label: "置信度", value: revision.confidence_band },
+          { label: "声明", value: revision.statement },
+          { label: "理由", value: revision.rationale },
+          { label: "无效性检查", value: revision.invalidation_check_note },
         ]} />
-        {!!revision.assumptions?.length && <Disclosure title="Confirmed Assumptions" variant="compact">
+        {!!revision.assumptions?.length && <Disclosure title="已确认假设" variant="compact">
           {revision.assumptions.map((item, index) => <DescriptionList key={index} items={[
-            { label: "Statement", value: item.statement },
-            { label: "Basis", value: item.basis },
-            { label: "Falsifiability", value: item.falsifiability },
+            { label: "声明", value: item.statement },
+            { label: "依据", value: item.basis },
+            { label: "可证伪性", value: item.falsifiability },
           ]} />)}
         </Disclosure>}
-        {!!revision.invalidations?.length && <Disclosure title="Confirmed Invalidation Conditions" variant="compact">
+        {!!revision.invalidations?.length && <Disclosure title="已确认的失效条件" variant="compact">
           {revision.invalidations.map((item, index) => <DescriptionList key={index} items={[
-            { label: "Condition", value: item.description },
-            { label: "Observable", value: item.observable },
-            { label: "Severity", value: item.severity.toUpperCase() },
+            { label: "条件", value: item.description },
+            { label: "可观测", value: item.observable },
+            { label: "严重程度", value: item.severity.toUpperCase() },
           ]} />)}
         </Disclosure>}
         {source && proposedAt !== null && <OriginalNoteDisclosure key={source.revision_id}
           revision={source.revision_id} scope={{ instrumentId: source.instrument_id, proposedAt }} />}
         {revision.supersedes_revision_no != null && (previousId
-          ? <ActionGroup><Button onClick={() => onReadRevision(previousId)}>Read Previous Revision</Button></ActionGroup>
-          : <ErrorNote>Previous revision v{revision.supersedes_revision_no} could not be verified.</ErrorNote>)}
+          ? <ActionGroup><Button onClick={() => onReadRevision(previousId)}>阅读前次修订</Button></ActionGroup>
+          : <ErrorNote>前一版本{revision.supersedes_revision_no} 无法验证。</ErrorNote>)}
       </>}
     </Card>
   </div>;

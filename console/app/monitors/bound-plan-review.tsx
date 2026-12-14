@@ -17,45 +17,45 @@ export function BoundPlanReview({ binding }: { binding: MonitorPlanBinding }) {
   const plan = asRecord(data?.plan), current = asRecord(data?.current_plan);
   const failed = query.error || (!query.loading && query.refreshedAt !== null && !matched);
 
-  return <section aria-label="Bound Plan Review">
-    <p>Bound Plan: {binding.planId} · v{binding.planVersion} · Research Subject {binding.subjectId}.</p>
+  return <section aria-label="计划复核">
+    <p>计划范围： {binding.planId} · v{binding.planVersion} · 研究标的 {binding.subjectId}.</p>
     <Button onClick={() => { if (opened) query.refresh(); else setOpened(true); }} disabled={opened && query.loading}>
-      {opened && query.loading ? "Reading Bound Plan…" : opened ? "Reload Bound Plan" : "Review Bound Plan"}
+      {opened && query.loading ? "正在阅读计划…" : opened ? "重新加载计划" : "复核计划"}
     </Button>
     {opened && <>
-      <Button onClick={() => setOpened(false)}>Close Plan Review</Button>
-      {failed ? <ErrorNote role="alert">This exact bound Plan is unavailable or does not match this Monitor. Reload to retry; the Monitor binding remains unchanged.</ErrorNote> : query.loading ? <p role="status">Reading the saved Plan version…</p> : data ? <Card kicker="SAVED INTENT" title={`Bound Plan · v${binding.planVersion}`}>
-        <p>Read for Monitor {binding.monitorId} · v{binding.monitorVersion} at {formatDate(data.as_of)}.</p>
-        {data.is_current === true ? <p>This is the current Plan version.</p> : data.current_plan === null ? <ErrorNote>No current Plan is available. The saved bound version is shown below.</ErrorNote> : <ErrorNote>The current Plan is {display(current.plan_id)} · v{display(current.version)}. This Monitor still uses the bound version shown below.</ErrorNote>}
+      <Button onClick={() => setOpened(false)}>关闭计划复核</Button>
+      {failed ? <ErrorNote role="alert">此精确匹配的计划不可用或与当前监控不匹配。请重新加载以尝试，监控绑定保持不变。</ErrorNote> : query.loading ? <p role="status">正在读取已保存的计划版本…</p> : data ? <Card kicker="已保存意图" title={`绑定计划 · v${binding.planVersion}`}>
+        <p>阅读用于监控 {binding.monitorId} · v{binding.monitorVersion} 在 {formatDate(data.as_of)}.</p>
+        {data.is_current === true ? <p>这是当前的计划版本。</p> : data.current_plan === null ? <ErrorNote>当前无可用交易计划。以下显示已保存的版本。</ErrorNote> : <ErrorNote>当前计划为 {display(current.plan_id)} · v{display(current.version)}. 该监控仍使用以下所示的绑定版本。</ErrorNote>}
         <DescriptionList columns={2} items={[
-          { label: "Execution Instrument", value: display(plan.instrument_id) },
-          { label: "Monitor Observation Instrument", value: binding.instrumentId ?? "Unavailable" },
-          { label: "Saved Status", value: <Badge value={display(plan.status)} /> },
-          { label: "Thesis Identity", value: display(plan.thesis_id) },
-          { label: "Target / Maximum Position", value: `${display(plan.target_position_percent)}% / ${display(plan.max_position_percent)}%` },
-          { label: "Risk Budget", value: `${display(plan.risk_budget_percent)}%` },
-          { label: "Reference Price", value: `${display(plan.reference_price)} ${display(plan.currency)}`, detail: formatDate(plan.reference_price_at) },
-          { label: "Stop Price", value: plan.stop_price == null ? "Not specified" : `${display(plan.stop_price)} ${display(plan.currency)}` },
-          { label: "Valid From", value: formatDate(plan.valid_from) },
-          { label: "Valid Until", value: plan.valid_until == null ? "No end specified" : formatDate(plan.valid_until) },
-          { label: "Confirmed At", value: formatDate(plan.created_at) },
-          { label: "Confirmed By", value: display(plan.confirmed_by) },
+          { label: "执行标的", value: display(plan.instrument_id) },
+          { label: "监控观察标的", value: binding.instrumentId ?? "不可用" },
+          { label: "已保存状态", value: <Badge value={display(plan.status)} /> },
+          { label: "投资判断身份", value: display(plan.thesis_id) },
+          { label: "目标/最大持仓", value: `${display(plan.target_position_percent)}% / ${display(plan.max_position_percent)}%` },
+          { label: "风险预算", value: `${display(plan.risk_budget_percent)}%` },
+          { label: "参考价格", value: `${display(plan.reference_price)} ${display(plan.currency)}`, detail: formatDate(plan.reference_price_at) },
+          { label: "止损价", value: plan.stop_price == null ? "未指定" : `${display(plan.stop_price)} ${display(plan.currency)}` },
+          { label: "有效日期", value: formatDate(plan.valid_from) },
+          { label: "有效截止时间", value: plan.valid_until == null ? "无结束时间指定" : formatDate(plan.valid_until) },
+          { label: "确认时间", value: formatDate(plan.created_at) },
+          { label: "已确认人", value: display(plan.confirmed_by) },
         ]} />
-        <h4>Plan Notes</h4><p>{display(plan.notes)}</p>
-        <h4>Saved Conditions</h4>
-        {listOf<Dict>(plan, "conditions").length === 0 ? <p>No saved conditions.</p> : listOf<Dict>(plan, "conditions").map(condition => <Disclosure key={display(condition.condition_code)} title={`${display(condition.condition_code)} · ${display(condition.phase)} · ${display(condition.mode)}`}>
+        <h4>计划备注</h4><p>{display(plan.notes)}</p>
+        <h4>已保存的条件</h4>
+        {listOf<Dict>(plan, "conditions").length === 0 ? <p>无已保存条件。</p> : listOf<Dict>(plan, "conditions").map(condition => <Disclosure key={display(condition.condition_code)} title={`${display(condition.condition_code)} · ${display(condition.phase)} · ${display(condition.mode)}`}>
           <p>{display(condition.description)}</p>
           <DescriptionList columns={2} items={[
-            { label: "Severity", value: display(condition.severity) },
-            { label: "Fact Instrument", value: condition.instrument_id == null ? "Not specified" : display(condition.instrument_id) },
-            { label: "Fact / Metric", value: `${display(condition.fact_type)} / ${display(condition.metric_key)}` },
-            { label: "Comparison", value: `${display(condition.comparator)} ${display(condition.threshold)} ${display(condition.unit, "")}` },
-            { label: "Maximum Fact Age (Seconds)", value: display(condition.max_fact_age_seconds) },
-            { label: "Event After", value: formatDate(condition.event_after) },
+            { label: "严重程度", value: display(condition.severity) },
+            { label: "事实标的", value: condition.instrument_id == null ? "未指定" : display(condition.instrument_id) },
+            { label: "事实/指标", value: `${display(condition.fact_type)} / ${display(condition.metric_key)}` },
+            { label: "对比", value: `${display(condition.comparator)} ${display(condition.threshold)} ${display(condition.unit, "")}` },
+            { label: "最大事实年龄（秒）", value: display(condition.max_fact_age_seconds) },
+            { label: "事件之后", value: formatDate(condition.event_after) },
           ]} />
         </Disclosure>)}
-        <p>Reading this version does not change Monitor rules or open a Plan editor.</p>
-        <LinkButton href={`/research?subject_id=${encodeURIComponent(binding.subjectId)}&section=trade-plan`}>Review Current Research</LinkButton>
+        <p>阅读此版本不会更改监控规则或打开计划编辑器。</p>
+        <LinkButton href={`/research?subject_id=${encodeURIComponent(binding.subjectId)}&section=trade-plan`}>复核当前研究</LinkButton>
       </Card> : null}
     </>}
   </section>;

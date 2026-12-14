@@ -23,11 +23,11 @@ export function ProcessMaterials({ decision, replay, reviews, window, readAt }: 
   }
   const prompt = processPrompt(question, selected, window, decision, readAt);
   if (!options.length) return null;
-  return <Disclosure title="Prepare Review Materials" variant="compact">
-    <FormField label="Discussion Task"><Select value={question} onChange={e => setQuestion(e.target.value as ProcessQuestion)}>
-      <option value="chronology">Reconstruct the chronology</option><option value="differences">Examine execution differences</option><option value="review">Draft my review</option>
+  return <Disclosure title="准备复核材料" variant="compact">
+    <FormField label="讨论任务"><Select value={question} onChange={e => setQuestion(e.target.value as ProcessQuestion)}>
+      <option value="chronology">重建时间线</option><option value="differences">检查执行差异</option><option value="review">草拟我的复核</option>
     </Select></FormField>
-    {selection.changed && <p role="status">Some selected references changed. Review the updated sources before selecting them again.</p>}
+    {selection.changed && <p role="status">部分选定的参考文献已变更。在再次选择之前，请先复核更新后的来源。</p>}
     {options.map(item => <div key={item.id}>
       <label><Input type="checkbox" checked={selection.keys.includes(item.key)}
         onChange={e => setSelection({
@@ -36,11 +36,11 @@ export function ProcessMaterials({ decision, replay, reviews, window, readAt }: 
         })} /> {item.label}</label>
       {item.review && selection.keys.includes(item.key) && <>{" · "}<TextLink
         href={originalPeriodReviewHref({ ...item.review, cutoff: readAt })} target="_blank" rel="noopener">
-        Read Period Review v{item.review.version} in New Tab
+        阅读周期复核 v{item.review.version} 在新标签页
       </TextLink></>}
     </div>)}
     {prompt && <>
-      <p>The preview contains selected record references and times. Copilot starts this review in an empty conversation when you send it.</p>
+      <p>预览包含选定的记录引用和时间。当您发送它时，Copilot 将在空对话中启动此复核。</p>
       <ReviewedProcessDraft key={prompt} prompt={prompt} />
     </>}
   </Disclosure>;

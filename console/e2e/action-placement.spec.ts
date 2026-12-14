@@ -18,7 +18,7 @@ test("page entries stay visible and editor actions keep reading and keyboard ord
     await page.keyboard.press("Tab");
     await expect(footer.getByRole("button", { name: "新建研究档案", exact: true })).toBeFocused();
     await cancel.click();
-    const menu = page.getByRole("button", { name: "Open Research Page Actions", exact: true });
+    const menu = page.getByRole("button", { name: "打开研究页操作", exact: true });
     await menu.click();
     await expect(page.getByRole("menuitem", { name: /^刷新/ })).toBeFocused();
     await page.keyboard.press("Escape");

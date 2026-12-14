@@ -90,15 +90,15 @@ export function monitorRunPresentation(run: Dict, dashboardItems: Dict[]): Monit
   const visibleSymbols = symbols.slice(0, 3);
   const symbolLabel = visibleSymbols.length
     ? `${visibleSymbols.join(" / ")}${symbols.length > visibleSymbols.length ? ` +${symbols.length - visibleSymbols.length}` : ""}`
-    : "Target not recorded";
+    : "目标未记录";
 
-  let nameLabel = run.monitors_evaluated === 0 ? "No monitors evaluated" : "Unresolved Monitor";
+  let nameLabel = run.monitors_evaluated === 0 ? "无监控被评估" : "监控未解决";
   if (targets.length === 1) {
     const target = targets[0];
     nameLabel = target.monitorName
-      ?? `Monitor ${shortMonitorId(target.monitorId)}${target.version === null ? "" : ` · v${target.version}`}`;
+      ?? `监控 ${shortMonitorId(target.monitorId)}${target.version === null ? "" : ` · v${target.version}`}`;
   } else if (targets.length > 1) {
-    nameLabel = `${targets.length} Monitors`;
+    nameLabel = `${targets.length} 监控`;
   }
 
   return { nameLabel, symbolLabel, targets };

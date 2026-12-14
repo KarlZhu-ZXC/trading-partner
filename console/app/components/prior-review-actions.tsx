@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useState } from "react";
 import { Button, Disclosure, Empty, ErrorNote, FormField, LinkButton, Select, formatDate } from "./ui";
 import { originalPeriodReviewHref } from "./original-period-review";
@@ -49,29 +50,29 @@ function LessonAction({ item, cutoff, target, draft, locked, onAppend }: { item:
     onAppend(`复盘行动${choiceLabel ? `（${choiceLabel}）` : ""}：${item.action}\n${source}`);
   }
   const follow = item.latest_follow_up, deadline = item.latest_deadline;
-  return <article><strong>{item.action}</strong>
-    <p>Owner-reviewed period action · {formatDate(item.reviewed_at)}</p>
-    {(follow || deadline) && <p>{follow && `Latest follow-up: ${follow.status.toLowerCase()}`}{follow && deadline && " · "}
-      {deadline && (deadline.due_on ? `Due ${deadline.due_on} (UTC)` : "Due date cleared")}</p>}
-    <Disclosure title="Original Review and Sample" variant="compact">
+  return <article><strong>{displayCode(item.action)}</strong>
+    <p>业主复核期操作 · {formatDate(item.reviewed_at)}</p>
+    {(follow || deadline) && <p>{follow && `最新跟进情况： ${follow.status.toLowerCase()}`}{follow && deadline && " · "}
+      {deadline && (deadline.due_on ? `到期 ${deadline.due_on} (UTC)` : "已清除到期日")}</p>}
+    <Disclosure title="原始复核及示例" variant="compact">
       <p>{reference} · {formatDate(item.period_start)} → {formatDate(item.period_end)}</p>
-      <p>{item.review_note || "No review note recorded."}</p>
+      <p>{item.review_note || "未记录复核笔记。"}</p>
       {follow && <p>{follow.note} · {formatDate(follow.created_at)}</p>}
-      {item.source_decisions.map(row => <p key={row.decision_id}>{row.title} · {row.decision_id} · {row.trade_plan_id ? `Plan ${row.trade_plan_id} v${row.trade_plan_version}` : "No Plan bound"}</p>)}
+      {item.source_decisions.map(row => <p key={row.decision_id}>{row.title} · {row.decision_id} · {row.trade_plan_id ? `计划 ${row.trade_plan_id} v${row.trade_plan_version}` : "无计划绑定"}</p>)}
       <LinkButton href={originalPeriodReviewHref({ ...citation, cutoff })} target="_blank" rel="noopener" external wrap>
-        Open Action Follow-Up in New Tab
+        在新标签页打开行动跟进
       </LinkButton>
-      <p>The action was recorded for this period. Its applicability to today’s Decision needs your review.</p>
+      <p>该操作已记录于本周期。其对今日决策的适用性需你复核。</p>
     </Disclosure>
     {target === "plan" ? <Button disabled={locked || added} onClick={() => append()}>
-      {added ? "Added to Plan Draft" : "Draft Plan Revision"}
+      {added ? "添加至交易计划草稿" : "交易计划草稿修订"}
     </Button> : <>
     <FormField label="本次适用性"><Select value={choice} disabled={locked || added} onChange={event => setChoice(event.target.value as keyof typeof choices | "")}>
       <option value="">暂不记录</option>{Object.entries(choices).map(([code, title]) => <option key={code} value={code}>{title}</option>)}
     </Select></FormField>
     <Button disabled={!choice || locked || added} onClick={() => {
       if (choice) append(choices[choice]);
-    }}>{added ? "Added to Decision Draft" : "Add to Decision Draft"}</Button></>}
+    }}>{added ? "加入决策草稿" : "添加到决策草稿"}</Button></>}
   </article>;
 }
 
@@ -102,14 +103,14 @@ export function PriorReviewActions({ subject, instrument, target = "decision", d
     return () => controller.abort();
   }, [subject, instrument, attempt]);
   if (!subject || !instrument) return null;
-  return <section aria-label="Prior Review Actions" className="journal-capture-wide">
+  return <section aria-label="之前的复核操作" className="journal-capture-wide">
     <Button disabled={locked || busy} onClick={() => setAttempt(value => value + 1)}>{busy ? "正在读取以往复查…" : attempt ? "重新读取复查行动" : "查找以往复查行动"}</Button>
-    {failed && <ErrorNote>Prior review actions could not be verified. {result
-      ? "The previous read is available for review. Reload before adding another action."
-      : "You can continue editing."}</ErrorNote>}
+    {failed && <ErrorNote>此前的复核操作无法验证。 {result
+      ? "之前的阅读内容可供复核。添加新操作前请重新加载。"
+      : "可继续编辑。"}</ErrorNote>}
     {result && <>
-      <p>Up to three accepted actions from recent period reviews, matched to this Research Subject and instrument. {result.coverage === "PARTIAL" ? "Some source history is unavailable." : ""}</p>
-      {!result.lessons.length && <Empty>No matching owner-reviewed action in this read.</Empty>}
+      <p>最近时期复核中接受的最多三个操作，匹配到该研究标的和证券。 {result.coverage === "PARTIAL" ? "部分来源历史不可用。" : ""}</p>
+      {!result.lessons.length && <Empty>本阅读中无匹配的经所有者复核的操作。</Empty>}
       {result.lessons.map(item => <LessonAction key={`${item.run_id}:${item.review_id}:${item.review_version}:${item.action_index}`}
         item={item} cutoff={result.as_of} target={target} draft={draft} locked={locked || busy || failed} onAppend={onAppend} />)}
     </>}

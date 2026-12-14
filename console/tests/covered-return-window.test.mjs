@@ -11,8 +11,8 @@ const series = { ...scope, period_start: "2026-01-01T00:00:00Z", period_end: to,
   points: [{ account_ref: scope.account_ref, currency: scope.currency, source_snapshot_id: "first", valuation_at: from, equity_value: "1000" }, { account_ref: scope.account_ref, currency: scope.currency, source_snapshot_id: "last", valuation_at: to, equity_value: "1050" }], covered_window: window };
 test("separately identifies a covered interval including a measured zero return", () => {
   assert.deepEqual(coveredReturnWindow(series), { ...window, opening_equity: "1000", closing_equity: "1050", recorded_flow_difference_count: 0, recorded_flow_differences: [], transfer_free_return: null });
-  assert.equal(accountReturnAvailability([series]), "Covered interval");
-  assert.equal(accountReturnAvailability([{ ...series, xirr: "0" }]), "Requested period");
+  assert.equal(accountReturnAvailability([series]), "覆盖区间");
+  assert.equal(accountReturnAvailability([{ ...series, xirr: "0" }]), "请求周期");
 });
 test("requires matching native source identity, exact times, receipts and metric states", () => {
   for (const invalid of [{ account_ref: "other" }, { provider: "moomoo" }, { currency: "EUR" },
@@ -20,5 +20,5 @@ test("requires matching native source identity, exact times, receipts and metric
     { valuation_count: 3 }, { transfers: [{ ...window.transfers[0], occurred_at: "2026-10-30T10:00:00Z" }] }, { twr: "0" }, { xirr: null }, { algorithm_version: "different" }]) {
     assert.equal(coveredReturnWindow({ ...series, covered_window: { ...window, ...invalid } }), null);
   }
-  assert.equal(accountReturnAvailability([{ ...series, covered_window: undefined }]), "Unavailable");
+  assert.equal(accountReturnAvailability([{ ...series, covered_window: undefined }]), "不可用");
 });

@@ -33,10 +33,10 @@ export function NoteDecisionConclusion({ revision, journalId, disabled, occupied
         offset = Number(content.next_text_offset);
       }
       throw new Error();
-    } catch { if (alive.current) setError("The complete saved conclusion could not be verified for this exact note version. Your reason has not changed."); }
+    } catch { if (alive.current) setError("无法验证该确切版本笔记的完整保存结论。你的理由未发生改变。"); }
     finally { if (alive.current) setBusy(false); }
   }
-  return <section aria-label="Saved Conclusion Handoff" className="journal-capture-wide">
+  return <section aria-label="已保存的结论交接" className="journal-capture-wide">
     <p>先读取已保存的结论，再决定是否用作决策理由。</p>
     <Button disabled={disabled || busy} onClick={() => { void read(); }}>{busy ? "正在读取结论…" : "读取已存结论"}</Button>
     <ErrorNote>{error}</ErrorNote>

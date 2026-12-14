@@ -23,7 +23,7 @@ test("older and unversioned receipts do not acquire today's target, name or vers
     },
   ]) {
     const presentation = monitorRunPresentation(run, current);
-    assert.equal(presentation.symbolLabel, "Target not recorded");
+    assert.equal(presentation.symbolLabel, "目标未记录");
     assert.equal(presentation.targets[0].monitorId, monitorId);
     assert.equal(presentation.targets[0].version, run.observations?.[0]?.monitor_version ?? null);
     assert.equal(presentation.targets[0].monitorName, null);
@@ -52,7 +52,7 @@ test("an empty selection cannot turn requested monitors into evaluated monitors"
   ]) {
     const presentation = monitorRunPresentation(run, current);
     assert.deepEqual(presentation.targets, []);
-    if (run.monitors_evaluated === 0) assert.equal(presentation.nameLabel, "No monitors evaluated");
+    if (run.monitors_evaluated === 0) assert.equal(presentation.nameLabel, "无监控被评估");
   }
 });
 

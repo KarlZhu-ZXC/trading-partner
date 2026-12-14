@@ -8,7 +8,7 @@ import styles from "../styles/activity-timeline.module.css";
 
 export type TimelineEntry = { key: string; kind: string; title: string; occurredAt: unknown; content: ReactNode; summary?: ReactNode; onToggle?: () => void; expanded?: boolean; actionLabel?: string };
 
-export function ActivityTimeline({ entries, label = "Journal Timeline" }: { entries: readonly TimelineEntry[]; label?: string }) {
+export function ActivityTimeline({ entries, label = "日志时间线" }: { entries: readonly TimelineEntry[]; label?: string }) {
   const id = useId();
   return <section className={styles.root} aria-label={label}>
     {groupTimelineEntries(entries).map(group => <section className={styles.day} key={group.key} aria-label={group.label}>
@@ -21,10 +21,10 @@ export function ActivityTimeline({ entries, label = "Journal Timeline" }: { entr
           <article>{entry.onToggle ? <>
             <CardTrigger aria-label={entry.actionLabel ?? entry.title} aria-expanded={Boolean(entry.expanded)} aria-controls={`${id}-${entry.key}`} onClick={entry.onToggle}>
               <Badge value={entry.kind.replaceAll("_", " ")} /><strong>{entry.title}</strong>
-              <small>{validDate ? formatDate(entry.occurredAt) : "Time unavailable"}</small>{entry.summary}
+              <small>{validDate ? formatDate(entry.occurredAt) : "时间不可用"}</small>{entry.summary}
             </CardTrigger>
             <div id={`${id}-${entry.key}`} className={styles.content} hidden={!entry.expanded}>{entry.content}</div>
-          </> : <><header><div><Badge value={entry.kind.replaceAll("_", " ")} /><h4>{entry.title}</h4></div><time dateTime={validDate ? String(entry.occurredAt) : undefined}>{validDate ? formatDate(entry.occurredAt) : "Time unavailable"}</time></header><div className={styles.content}>{entry.content}</div></>}</article>
+          </> : <><header><div><Badge value={entry.kind.replaceAll("_", " ")} /><h4>{entry.title}</h4></div><time dateTime={validDate ? String(entry.occurredAt) : undefined}>{validDate ? formatDate(entry.occurredAt) : "时间不可用"}</time></header><div className={styles.content}>{entry.content}</div></>}</article>
         </li>;
       })}</ol>
     </section>)}

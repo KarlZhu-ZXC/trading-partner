@@ -85,7 +85,7 @@ const { chromium, expect } = require("@playwright/test");
     await page.goto(url);
     await page.getByRole("button", {name:"打开笔记 · Release verification", exact:true}).click();
     await expect(page.getByText("Synthetic source passage",{exact:true}).first()).toBeVisible();
-    const composer = page.getByRole("region", {name:"Personal Conclusion"});
+    const composer = page.getByRole("region", {name:"个人结论"});
     await page.getByText("我的结论",{exact:true}).first().click();
     await composer.getByLabel("我的结论").fill("Synthetic receipt check");
     await composer.getByRole("button",{name:"保存我的结论",exact:true}).click();
@@ -94,7 +94,7 @@ const { chromium, expect } = require("@playwright/test");
     await page.reload();
     await page.getByText("我的结论",{exact:true}).first().click();
     await composer.getByRole("button",{name:"阅读已存结论",exact:true}).click();
-    const readback = composer.getByRole("region",{name:"Saved Conclusion Text"});
+    const readback = composer.getByRole("region",{name:"已保存的结论正文"});
     await expect(readback).toContainText("Synthetic receipt check");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

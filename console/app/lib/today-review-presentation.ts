@@ -39,12 +39,12 @@ export type ReviewPriority = (typeof REVIEW_PRIORITY_VALUES)[number];
 /** Convert a source type into the label shown to a daily reviewer. */
 export function sourceLabel(source: string): string {
   const normalized = String(source ?? "").toUpperCase();
-  if (/OBSERVATION|NOTE/.test(normalized)) return "Notes";
-  if (/MONITOR/.test(normalized)) return "Monitoring";
-  if (/AGENDA|CATALYST/.test(normalized)) return "Catalysts";
-  if (/THESIS|RESEARCH|QUESTION|DECISION|REVIEW/.test(normalized)) return "Research";
-  if (/ORDER|BROKER/.test(normalized)) return "Broker";
-  return "Operations";
+  if (/OBSERVATION|NOTE/.test(normalized)) return "笔记";
+  if (/MONITOR/.test(normalized)) return "监控";
+  if (/AGENDA|CATALYST/.test(normalized)) return "催化事件";
+  if (/THESIS|RESEARCH|QUESTION|DECISION|REVIEW/.test(normalized)) return "研究";
+  if (/ORDER|BROKER/.test(normalized)) return "券商";
+  return "系统管理";
 }
 
 export function normalizeReviewPriority(value: string): ReviewPriority {

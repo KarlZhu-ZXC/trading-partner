@@ -46,32 +46,32 @@ function ExactSourceReader(scope: SourceReadScope) {
     setPage(null); setError(false); setBusy(false); setHistory([]);
   }
 
-  return <section className={styles.reader} aria-label="Exact Source Reader">
+  return <section className={styles.reader} aria-label="精确源读取器">
     <ActionGroup className={styles.actions}>
-      {!page && !busy && !error && <Button type="button" disabled={!scope.asOf} onClick={() => void read({ block: 0, offset: 0 }, [])}>Read Source</Button>}
-      {(page || busy || error) && <Button type="button" onClick={close}>Close Source</Button>}
-      {error && <Button type="button" onClick={() => void read(pending.current.position, pending.current.history)}>Retry Source Read</Button>}
+      {!page && !busy && !error && <Button type="button" disabled={!scope.asOf} onClick={() => void read({ block: 0, offset: 0 }, [])}>读取来源</Button>}
+      {(page || busy || error) && <Button type="button" onClick={close}>关闭来源</Button>}
+      {error && <Button type="button" onClick={() => void read(pending.current.position, pending.current.history)}>重试 源数据读取</Button>}
     </ActionGroup>
-    {busy && <p role="status">Reading the exact stored source passage…</p>}
-    {error && <ErrorNote role="alert">This exact passage is unavailable or changed scope. Your draft and saved links are retained. Retry the read or refresh the source list.</ErrorNote>}
+    {busy && <p role="status">正在阅读存储的原始内容片段…</p>}
+    {error && <ErrorNote role="alert">此段内容不可用或范围已变更。您的草稿和保存链接仍被保留。可重新读取或刷新源列表。</ErrorNote>}
     {page && <>
       <DescriptionList columns={2} items={[
-        { label: "Source", value: page.title }, { label: "Provenance", value: page.origin },
-        { label: "Author / Speaker", value: [page.author ?? "Unavailable", page.speakerLabel].filter(Boolean).join(" · ") },
-        ...(page.recordedBy ? [{ label: "Recorded by (Not Source Author)", value: page.recordedBy }] : []),
-        { label: "Fact Time", value: formatDate(page.factAt) }, { label: "Recorded Time", value: formatDate(page.recordedAt) },
-        { label: "Read Cutoff", value: formatDate(scope.asOf) },
-        { label: "Exact Source", value: [scope.source.kind, scope.source.source_id, scope.source.monitor_id, scope.source.rule_code].filter(Boolean).join(" · ") },
-        { label: "Passage", value: `${page.label} · block ${page.position.block + 1}/${page.blockCount} · offset ${page.position.offset}` },
-        ...(page.sectionDate ? [{ label: "Source Section Date", value: page.sectionDate }] : []),
+        { label: "来源", value: page.title }, { label: "来源", value: page.origin },
+        { label: "作者/演讲人", value: [page.author ?? "不可用", page.speakerLabel].filter(Boolean).join(" · ") },
+        ...(page.recordedBy ? [{ label: "记录来源（非原始作者）", value: page.recordedBy }] : []),
+        { label: "事实时间", value: formatDate(page.factAt) }, { label: "记录时间", value: formatDate(page.recordedAt) },
+        { label: "读取截止时间", value: formatDate(scope.asOf) },
+        { label: "精确来源", value: [scope.source.kind, scope.source.source_id, scope.source.monitor_id, scope.source.rule_code].filter(Boolean).join(" · ") },
+        { label: "路径", value: `${page.label} · 段落 ${page.position.block + 1}/${page.blockCount} · 偏移 ${page.position.offset}` },
+        ...(page.sectionDate ? [{ label: "源部分日期", value: page.sectionDate }] : []),
       ]} />
-      <pre className={styles.text}>{page.text || "This stored passage is empty."}</pre>
-      <p className="muted">Offsets refer to displayed text after redaction. Reading preserves your draft and does not confirm an association.</p>
-      {page.redacted && <p role="status">Sensitive values and URLs were redacted before paging.</p>}
+      <pre className={styles.text}>{page.text || "此存储内容为空。"}</pre>
+      <p className="muted">抵消指红标后显示的文本。阅读会保留您的草稿，不会确认关联关系。</p>
+      {page.redacted && <p role="status">敏感信息和网址已在分页前隐藏。</p>}
       {page.warnings.length > 0 && <ul>{page.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
       <ActionGroup className={styles.actions}>
-        <Button type="button" disabled={history.length === 0} onClick={() => void read(history[history.length - 1], history.slice(0, -1))}>Previous Passage</Button>
-        <Button type="button" disabled={!page.next} onClick={() => page.next && void read(page.next, [...history, page.position])}>Next Passage</Button>
+        <Button type="button" disabled={history.length === 0} onClick={() => void read(history[history.length - 1], history.slice(0, -1))}>前一段内容</Button>
+        <Button type="button" disabled={!page.next} onClick={() => page.next && void read(page.next, [...history, page.position])}>下一段内容</Button>
       </ActionGroup>
     </>}
   </section>;

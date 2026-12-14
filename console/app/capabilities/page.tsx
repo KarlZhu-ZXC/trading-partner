@@ -42,7 +42,7 @@ type UsageSnapshot = {
 
 const MARKET_OPTIONS = [
   { value: "US", label: "US" },
-  { value: "A_SHARE", label: "A-Share" },
+  { value: "A_SHARE", label: "A股" },
   { value: "KR", label: "KR" },
   { value: "CME", label: "CME" },
   { value: "OTC", label: "OTC" },
@@ -174,7 +174,7 @@ function MarketLens() {
           setScene(null);
         }
       }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Fact retrieval failed"); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "事实检索失败"); }
     finally { setRunning(null); }
   }
 
@@ -193,37 +193,37 @@ function MarketLens() {
         preserve_full_result: true,
       });
       const envelope = response.result as Dict | undefined;
-      if (envelope?.ok !== true) throw new Error("Interactive chart data is unavailable");
+      if (envelope?.ok !== true) throw new Error("交互式图表数据不可用");
       const parsed = interactiveScene(envelope);
-      if (!parsed || parsed.bars.length === 0) throw new Error("Interactive chart returned no usable bars");
+      if (!parsed || parsed.bars.length === 0) throw new Error("交互式图表未返回可用的K线");
       setScene(parsed);
       setResult(receiptWithoutBars(response));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Interactive chart failed to load");
+      setError(cause instanceof Error ? cause.message : "交互式图表加载失败");
     } finally {
       setRunning(null);
     }
   }
 
   return (
-    <Card className="market-lens" kicker="MARKET & TECHNICAL LENS" title="Chart Workspace">
-      <p className="card-note">Resolve an instrument, then inspect sourced facts or open the interactive chart. SMC overlays remain deterministic evidence; chart indicators and drawings do not create trading instructions.</p>
-      <LinkButton href={`/charts?instrument_id=${encodeURIComponent(instrumentId)}`}>Open Dedicated Chart Workspace</LinkButton>
+    <Card className="market-lens" kicker="市场与技术视角" title="图表工作区">
+      <p className="card-note">确定一个标的后，可查看来源事实或打开交互式图表。SMC 叠加层仍为确定性证据，图表指标和绘图不会生成交易指令。</p>
+      <LinkButton href={`/charts?instrument_id=${encodeURIComponent(instrumentId)}`}>打开专用图表工作区</LinkButton>
       <div className="market-lens-controls">
-        <label><FieldLabel required>Market</FieldLabel><Select required value={market} onChange={(event) => setMarket(event.target.value)}>{MARKET_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></label>
-        <label><FieldLabel required>Symbol / Query</FieldLabel><Input required value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <ActionButton busy={running === "instrument_resolve"} onClick={() => { void invoke("instrument_resolve", { market, query, asset_type: null }); }}>Resolve</ActionButton>
-        <label className="market-lens-instrument"><FieldLabel required>Instrument ID</FieldLabel><Input required value={instrumentId} onChange={(event) => { setInstrumentId(event.target.value); setScene(null); }} /></label>
-        <label><FieldLabel required>Chart Period</FieldLabel><Select required value={chartInterval} onChange={(event) => { setChartInterval(event.target.value as "1d" | "1w"); setScene(null); }}><option value="1d">Daily</option><option value="1w">Weekly</option></Select></label>
-        <ActionButton busy={running === "interactive_chart"} onClick={() => { void loadInteractiveChart(); }}>Open Chart</ActionButton>
-        <ActionButton busy={running === "market_data_get"} onClick={() => { void invoke("market_data_get", { request: { operation: "quote", instrument_id: instrumentId } }); }}>Quote</ActionButton>
-        <ActionButton busy={running === "technical_get_snapshot"} onClick={() => { void invoke("technical_get_snapshot", { instrument_id: instrumentId, lookback_sessions: 260, intervals: ["1d", "1w"] }); }}>Technical</ActionButton>
-        <ActionButton busy={running === "technical_render_chart"} onClick={() => { void invoke("technical_render_chart", { instrument_id: instrumentId, interval: chartInterval, lookback_sessions: 500 }); }}>Export PNG</ActionButton>
+        <label><FieldLabel required>市场</FieldLabel><Select required value={market} onChange={(event) => setMarket(event.target.value)}>{MARKET_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></label>
+        <label><FieldLabel required>符号 / 查询</FieldLabel><Input required value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <ActionButton busy={running === "instrument_resolve"} onClick={() => { void invoke("instrument_resolve", { market, query, asset_type: null }); }}>标为已解决</ActionButton>
+        <label className="market-lens-instrument"><FieldLabel required>标的代码</FieldLabel><Input required value={instrumentId} onChange={(event) => { setInstrumentId(event.target.value); setScene(null); }} /></label>
+        <label><FieldLabel required>图表周期</FieldLabel><Select required value={chartInterval} onChange={(event) => { setChartInterval(event.target.value as "1d" | "1w"); setScene(null); }}><option value="1d">每日</option><option value="1w">每周</option></Select></label>
+        <ActionButton busy={running === "interactive_chart"} onClick={() => { void loadInteractiveChart(); }}>打开图表</ActionButton>
+        <ActionButton busy={running === "market_data_get"} onClick={() => { void invoke("market_data_get", { request: { operation: "quote", instrument_id: instrumentId } }); }}>行情</ActionButton>
+        <ActionButton busy={running === "technical_get_snapshot"} onClick={() => { void invoke("technical_get_snapshot", { instrument_id: instrumentId, lookback_sessions: 260, intervals: ["1d", "1w"] }); }}>技术分析</ActionButton>
+        <ActionButton busy={running === "technical_render_chart"} onClick={() => { void invoke("technical_render_chart", { instrument_id: instrumentId, interval: chartInterval, lookback_sessions: 500 }); }}>导出为 PNG</ActionButton>
       </div>
       <ErrorNote>{error}</ErrorNote>
       {scene && <InteractiveTechnicalChart scene={scene} />}
-      {images.length > 0 && <div className="market-lens-images">{images.map((item, index) => <img alt={`${instrumentId} technical chart ${index + 1}`} key={`${item.mimeType}-${index}`} src={`data:${item.mimeType};base64,${item.data}`} />)}</div>}
-      {result !== null && <Disclosure className="run-receipt" title="Fact Receipt" variant="code"><pre>{displayJson(result)}</pre></Disclosure>}
+      {images.length > 0 && <div className="market-lens-images">{images.map((item, index) => <img alt={`${instrumentId} 技术图表 ${index + 1}`} key={`${item.mimeType}-${index}`} src={`data:${item.mimeType};base64,${item.data}`} />)}</div>}
+      {result !== null && <Disclosure className="run-receipt" title="事实回执" variant="code"><pre>{displayJson(result)}</pre></Disclosure>}
     </Card>
   );
 }
@@ -309,11 +309,11 @@ export default function CapabilitiesPage() {
     try {
       argumentsValue = JSON.parse(argumentsText) as Record<string, unknown>;
     } catch {
-      setRunError("Arguments are not valid JSON.");
+      setRunError("参数不是有效的 JSON。");
       return;
     }
     if (selected.confirmation_required && !confirmed) {
-      setRunError("Explicit confirmation is required. The backend still enforces its idempotency and user-confirmation checks.");
+      setRunError("需要明确确认。后端仍强制执行其幂等性和用户确认检查。");
       return;
     }
     setRunning(true);
@@ -326,57 +326,57 @@ export default function CapabilitiesPage() {
       });
       setRunResult(value);
     } catch (error) {
-      setRunError(error instanceof Error ? error.message : "Execution failed");
+      setRunError(error instanceof Error ? error.message : "执行失败");
     } finally {
       setRunning(false);
     }
   }
 
   return (
-    <ConsoleShell active="capabilities" pageActions={<PageActionMenu ariaLabel="Capabilities Page Actions" items={[
-      { id: "refresh", label: result.loading ? "Refreshing…" : "Refresh", description: "Reload capability inventory and recorded usage", icon: <RefreshCw aria-hidden="true" className={result.loading ? "spin" : undefined} />, disabled: result.loading, onSelect: () => { result.refresh(); usage.refresh(); } },
+    <ConsoleShell active="capabilities" pageActions={<PageActionMenu ariaLabel="功能页面操作" items={[
+      { id: "refresh", label: result.loading ? "刷新中…" : "刷新", description: "重新加载能力库存及记录的使用情况", icon: <RefreshCw aria-hidden="true" className={result.loading ? "spin" : undefined} />, disabled: result.loading, onSelect: () => { result.refresh(); usage.refresh(); } },
     ]} />}>
       <DataBoundary loading={result.loading} error={result.error}>
-        <Card kicker="OBSERVED ACTIVITY" title="Capability Usage">
-          <p className="card-note">{usage.data?.inventory?.public_tools ?? "—"} public tools · {usage.data?.inventory?.capabilities ?? "—"} business capabilities · {usage.data?.inventory?.operations ?? "—"} operations</p>
-          <p className="card-note">Recorded invocations from the last 30 days. Direct service calls and requests rejected before dispatch are not included. No observations does not mean unused.</p>
+        <Card kicker="观察到的活动" title="能力使用情况">
+          <p className="card-note">{usage.data?.inventory?.public_tools ?? "—"} 个公开工具 · {usage.data?.inventory?.capabilities ?? "—"} 项业务能力 · {usage.data?.inventory?.operations ?? "—"} 项操作</p>
+          <p className="card-note">记录了过去30天的调用。未包含直接服务调用和在派单前被拒的请求。无观察结果并不表示未使用。</p>
           <ErrorNote>{usage.error}</ErrorNote>
-          {usage.data?.completeness === "unavailable" ? <p role="status">Usage evidence is temporarily unavailable.</p> : null}
-          {usageRows.length ? <Disclosure title="Most Observed Operations">
+          {usage.data?.completeness === "unavailable" ? <p role="status">使用证据暂时不可用。</p> : null}
+          {usageRows.length ? <Disclosure title="最常观察到的操作">
             <Table>
-              <thead><tr><th>Capability</th><th>Operation</th><th>Channel</th><th>Calls</th></tr></thead>
-              <tbody>{usageRows.map((row) => <tr key={`${row.source}:${row.capability}:${row.operation}`}><td>{row.capability}</td><td>{row.operation === "__direct__" ? "Direct" : row.operation}</td><td>{row.source}</td><td>{row.calls}</td></tr>)}</tbody>
+              <thead><tr><th>能力</th><th>操作</th><th>频道</th><th>调用次数</th></tr></thead>
+              <tbody>{usageRows.map((row) => <tr key={`${row.source}:${row.capability}:${row.operation}`}><td>{row.capability}</td><td>{row.operation === "__direct__" ? "直接" : row.operation}</td><td>{row.source}</td><td>{row.calls}</td></tr>)}</tbody>
             </Table>
-          </Disclosure> : <p className="card-note">{usage.loading ? "Loading usage evidence…" : "No recorded invocations are available yet."}</p>}
+          </Disclosure> : <p className="card-note">{usage.loading ? "加载使用证据…" : "目前尚无记录的调用事件。"}</p>}
         </Card>
         <MarketLens />
         {selected && (
-          <Card className="workbench" kicker="MCP TOOL WORKBENCH" title={selected.name} action={<Button className="close-button" type="button" onClick={() => setSelected(null)}>Close</Button>}>
+          <Card className="workbench" kicker="MCP 工具工作台" title={selected.name} action={<Button className="close-button" type="button" onClick={() => setSelected(null)}>关闭</Button>}>
             <div className="workbench-grid">
               <div>
-                <p className="workbench-help">Invoke the same public MCP adapter used by Codex. Required fields are prefilled from the schema; write tools never bypass candidate review, idempotency keys, or actor gates.</p>
+                <p className="workbench-help">这里使用与 Codex 相同的 MCP 工具，根据参数定义预填必填项。写入仍需核对候选项、请求是否重复以及操作人权限。</p>
                 {selected.operations.length > 0 && <div className="operation-picker">{selected.operations.map((operation) => <Button key={operation} type="button" onClick={() => openWorkbench(selected, operation)}>{operation}</Button>)}</div>}
-                <label className="editor-label" htmlFor="tool-arguments"><b className="required-mark" aria-hidden="true">*</b>Arguments JSON</label>
+                <label className="editor-label" htmlFor="tool-arguments"><b className="required-mark" aria-hidden="true">*</b>参数（JSON）</label>
                 <Textarea required id="tool-arguments" className="json-editor" spellCheck={false} value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} />
-                {selected.confirmation_required && <label className="confirmation-check"><Input required type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span><b className="required-mark" aria-hidden="true">*</b>I explicitly request this controlled action and understand that the tool&apos;s own confirmation fields still apply.</span></label>}
-                <ActionGroup className="workbench-actions"><ActionButton onClick={invoke} busy={running} tone={selected.destructive ? "warning" : "default"}>Run Tool</ActionButton><Badge value={selected.confirmation_required ? "CONFIRM" : selected.effect} /></ActionGroup>
+                {selected.confirmation_required && <label className="confirmation-check"><Input required type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /><span><b className="required-mark" aria-hidden="true">*</b>我明确请求此受控操作，并理解该工具自身的确认字段仍有效。</span></label>}
+                <ActionGroup className="workbench-actions"><ActionButton onClick={invoke} busy={running} tone={selected.destructive ? "warning" : "default"}>运行工具</ActionButton><Badge value={selected.confirmation_required ? "CONFIRM" : selected.effect} /></ActionGroup>
                 <ErrorNote>{runError}</ErrorNote>
               </div>
               <div>
-                <div className="result-head"><span>RESULT</span>{runResult !== null && <Button type="button" onClick={copyResult}>{copyState === "copied" ? "Copied" : copyState === "failed" ? "Copy Failed" : "Copy"}</Button>}</div>
-                <span className="sr-only" aria-live="polite">{copyState === "copied" ? "Result Copied" : copyState === "failed" ? "Copy Failed" : ""}</span>
+                <div className="result-head"><span>结果</span>{runResult !== null && <Button type="button" onClick={copyResult}>{copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制"}</Button>}</div>
+                <span className="sr-only" aria-live="polite">{copyState === "copied" ? "结果已复制" : copyState === "failed" ? "复制失败" : ""}</span>
                 {images.length > 0 && <div className="tool-images">{images.map((item, index) => (
-                  <img alt={`Technical chart ${index + 1}`} key={`${item.mimeType}-${index}`} src={`data:${item.mimeType};base64,${item.data}`} />
+                  <img alt={`技术图表 ${index + 1}`} key={`${item.mimeType}-${index}`} src={`data:${item.mimeType};base64,${item.data}`} />
                 ))}</div>}
-                <pre className="result-view">{runResult === null ? "Waiting to run…" : displayJson(runResult)}</pre>
-                <Disclosure className="schema-details" title="View Input Schema" variant="code"><pre>{displayJson(selected.input_schema)}</pre></Disclosure>
+                <pre className="result-view">{runResult === null ? "等待运行…" : displayJson(runResult)}</pre>
+                <Disclosure className="schema-details" title="查看输入模式" variant="code"><pre>{displayJson(selected.input_schema)}</pre></Disclosure>
               </div>
             </div>
           </Card>
         )}
         <div className="workspace-controls capability-toolbar">
-          <div className="search-box"><span>⌕</span><Input aria-label="Search Capabilities" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search tools, operations, or descriptions…" /></div>
-          <div className="toolbar-count"><strong>{filtered.length}</strong> / {result.data?.count ?? 0} capabilities</div>
+          <div className="search-box"><span>⌕</span><Input aria-label="搜索功能" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索工具、操作或描述…" /></div>
+          <div className="toolbar-count"><strong>{filtered.length}</strong> / {result.data?.count ?? 0} 能力</div>
         </div>
         <div className="capability-groups">
           {[...groups.entries()].map(([group, capabilities]) => (
@@ -384,7 +384,7 @@ export default function CapabilitiesPage() {
               className="capability-group"
               key={`${group}-${query.trim()}-${groupDisclosureRevision}`}
               title={group}
-              meta={`${capabilities.length} Capabilit${capabilities.length === 1 ? "y" : "ies"}`}
+              meta={`${capabilities.length} 项功能`}
               defaultOpen={query.trim() !== "" || expandedGroups.has(group)}
               onToggle={(open) => {
                 if (query.trim()) {
@@ -398,11 +398,11 @@ export default function CapabilitiesPage() {
                 {capabilities.map((capability) => (
                   <Card className="capability-card" key={capability.name}>
                     <div className="capability-title"><code>{capability.name}</code><Badge value={capability.confirmation_required ? "CONFIRM" : capability.effect} /></div>
-                    <p>{capability.description || "No description."}</p>
+                    <p>{capability.description || "无描述。"}</p>
                     <div className="operation-pills">
-                      {capability.operations.length ? capability.operations.map((operation) => <Button type="button" onClick={() => openWorkbench(capability, operation)} key={operation}>{operation}</Button>) : <Button type="button" onClick={() => openWorkbench(capability)}>Open Tool</Button>}
+                      {capability.operations.length ? capability.operations.map((operation) => <Button type="button" onClick={() => openWorkbench(capability, operation)} key={operation}>{operation}</Button>) : <Button type="button" onClick={() => openWorkbench(capability)}>打开工具</Button>}
                     </div>
-                    <footer><span>{capability.open_world ? "Provider Access" : "Local State"}</span></footer>
+                    <footer><span>{capability.open_world ? "服务商访问" : "本地状态"}</span></footer>
                   </Card>
                 ))}
               </div>

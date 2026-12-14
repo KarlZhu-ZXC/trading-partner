@@ -16,19 +16,19 @@ export function ReplayThesisDefinitions({ revision, cutoff }: { revision: Row; c
   return <>
     {listOf<Row>(revision, "assumptions").map(item => <div key={text(item.assumption_id)}>
       <p>{text(item.statement)}</p>
-      {item.status == null ? <p>Historical status unavailable</p> : <Badge value={text(item.status)} />}
-      <small>{text(item.assumption_id)} · Confirmed {formatDate(item.confirmed_at)}</small>
+      {item.status == null ? <p>历史状态不可用</p> : <Badge value={text(item.status)} />}
+      <small>{text(item.assumption_id)} · 已确认 {formatDate(item.confirmed_at)}</small>
       {Boolean(item.basis || item.falsifiability) && <DescriptionList items={[
-        { label: "Basis", value: text(item.basis) },
-        { label: "Falsifiability", value: text(item.falsifiability) },
+        { label: "依据", value: text(item.basis) },
+        { label: "可证伪性", value: text(item.falsifiability) },
       ]} />}
     </div>)}
-    {invalidations.length > 0 && <Disclosure title="Historical Invalidation Conditions" variant="compact">
+    {invalidations.length > 0 && <Disclosure title="历史失效条件" variant="compact">
       {invalidations.map(item => <DescriptionList key={text(item.invalidation_id)} items={[
-        { label: "Condition", value: text(item.description) },
-        { label: "Observable", value: text(item.observable) },
-        { label: "Severity", value: text(item.severity).toUpperCase() },
-        { label: "Confirmed", value: formatDate(item.confirmed_at) },
+        { label: "条件", value: text(item.description) },
+        { label: "可观测", value: text(item.observable) },
+        { label: "严重程度", value: text(item.severity).toUpperCase() },
+        { label: "已确认", value: formatDate(item.confirmed_at) },
       ]} />)}
     </Disclosure>}
   </>;

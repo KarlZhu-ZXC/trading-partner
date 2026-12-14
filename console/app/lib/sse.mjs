@@ -16,7 +16,7 @@ function parseEvent(eventName, eventId, dataLines) {
   try {
     payload = JSON.parse(data);
   } catch (error) {
-    jsonError = error instanceof Error ? error.message : "Invalid JSON";
+    jsonError = error instanceof Error ? error.message : "无效 JSON";
   }
   return {
     event: eventName || "message",

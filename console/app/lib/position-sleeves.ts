@@ -2,7 +2,7 @@ import { historicalTime } from "./historical-trade-plan.ts";
 import { normalizedDecimal } from "./note-position-preview.ts";
 import { sha256 } from "./sha256.ts";
 
-export const SLEEVE_LABELS = { LONG_TERM: "Long Term", TACTICAL: "Tactical", UNASSIGNED: "Unassigned" } as const;
+export const SLEEVE_LABELS = { LONG_TERM: "长期", TACTICAL: "战术调整", UNASSIGNED: "未分配" } as const;
 export type Sleeve = keyof typeof SLEEVE_LABELS;
 type SleeveRealized = { sleeve: Sleeve; realized_pnl_before_fees: string | null; realized_pnl_after_fees: string | null };
 export type SleeveTransfer = { from_sleeve: Sleeve; to_sleeve: Sleeve; quantity: string; effective_at: string };

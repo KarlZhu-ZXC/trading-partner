@@ -42,10 +42,10 @@ export function ReplaySource({ row, subjectId, cutoff }: {
   if (!visible || !source) return null;
   return <Disclosure title={text(row.title)} variant="compact">
     <DescriptionList items={[
-      { label: "Exact Source", value: replaySourceIdentity(row.source) },
-      { label: "Origin", value: text(row.origin) },
-      { label: "Fact Time", value: text(row.fact_at) },
-      { label: "Recorded At", value: text(row.recorded_at) },
+      { label: "精确来源", value: replaySourceIdentity(row.source) },
+      { label: "来源", value: text(row.origin) },
+      { label: "事实时间", value: text(row.fact_at) },
+      { label: "记录时间", value: text(row.recorded_at) },
     ]} />
     <EvidenceSourceReader subjectId={subjectId} asOf={cutoff} showLocations={false} source={source} />
   </Disclosure>;

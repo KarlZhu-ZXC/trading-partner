@@ -51,11 +51,11 @@ const priceSources: Readonly<Record<string, string>> = {
   moomoo: "Moomoo OpenD",
 };
 const minuteReasons: Readonly<Record<string, string>> = {
-  MINUTES_UNAVAILABLE: "Requested minute bars were unavailable",
-  MINUTES_NOT_REQUESTED: "Minute bars were outside this read’s request scope",
-  INCOMPLETE_MINUTE_GRID: "Minute bars did not cover the full regular session",
-  MINUTE_DAILY_OHLC_MISMATCH: "Minute prices disagreed with the daily open, high, low or close",
-  FILL_OUTSIDE_MATCHING_MINUTE: "A fill price fell outside its matching minute range",
+  MINUTES_UNAVAILABLE: "请求的分钟级K线不可用",
+  MINUTES_NOT_REQUESTED: "分钟级K线超出本次读取请求范围",
+  INCOMPLETE_MINUTE_GRID: "分钟级K线未覆盖完整交易时段",
+  MINUTE_DAILY_OHLC_MISMATCH: "分钟级价格与日线的开盘、最高、最低或收盘价不一致",
+  FILL_OUTSIDE_MATCHING_MINUTE: "成交价格跌出其匹配的分钟范围",
 };
 const decimal = (value: unknown): value is string => typeof value === "string" && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value);
 const hasText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -129,39 +129,39 @@ function ExcursionGap({ message, evidence, scope }: { message: string; evidence?
   return <>
     <ErrorNote>{message}</ErrorNote>
     {coverageGap && <DescriptionList items={[
-      { label: "First Uncovered Activity Interval", value: `${coverageGap.start} → ${coverageGap.end}` },
+      { label: "首次暴露的活动区间", value: `${coverageGap.start} → ${coverageGap.end}` },
     ]} />}
     {diagnosis && <p>{coverageReasonLabels[diagnosis.reason]}</p>}
     {!!diagnosis?.activity_kinds_without_continuous_coverage?.length && <DescriptionList items={[{
-      label: "Activity Types Without Continuous Coverage",
+      label: "无连续覆盖的活动类型",
       value: diagnosis.activity_kinds_without_continuous_coverage.map(kind => activityCoverageLabelsEn[kind]).join(", "),
     }]} />}
-    {Array.isArray(diagnosis?.receipt_warning_codes) && diagnosis.receipt_warning_codes.length > 0 && <Disclosure title="Saved Receipt Warnings" variant="compact">
+    {Array.isArray(diagnosis?.receipt_warning_codes) && diagnosis.receipt_warning_codes.length > 0 && <Disclosure title="已保存的回执警告" variant="compact">
       <ul>{diagnosis.receipt_warning_codes.map(code => <li key={code}>{code}</li>)}</ul>
     </Disclosure>}
     {Array.isArray(dates) && dates.length > 0 && <DescriptionList items={[
-      { label: "Corporate Action Dates", value: dates.join(", ") },
-      { label: "Price Evidence", value: [source, ...(Array.isArray(reports) ? reports : []), evidence?.fetched_at ? formatDate(evidence.fetched_at) : null].filter(Boolean).join(" · ") },
+      { label: "股权变动日期", value: dates.join(", ") },
+      { label: "价格证据", value: [source, ...(Array.isArray(reports) ? reports : []), evidence?.fetched_at ? formatDate(evidence.fetched_at) : null].filter(Boolean).join(" · ") },
       ...(Array.isArray(evidence?.reported_splits) && evidence.reported_splits.length ? [{
-        label: "Reported Share Split", value: evidence.reported_splits.map(split =>
-          `${split.effective_date} · ${split.shares_before} → ${split.shares_after} shares`
+        label: "已记录股息拆分", value: evidence.reported_splits.map(split =>
+          `${split.effective_date} · ${split.shares_before} → ${split.shares_after} 股`
         ).join(", "),
       }] : []),
       ...(Array.isArray(dividends) && dividends.length ? [{
-        label: "Reported Cash Dividend",
-        value: dividends.map(row => `${row.ex_date} · ${row.per_share} per share`).join(", "),
+        label: "已报告现金股息",
+        value: dividends.map(row => `${row.ex_date} · ${row.per_share} / 股`).join(", "),
       }] : []),
     ]} />}
-    {Array.isArray(codes) && codes.length > 0 && <p>Ledger checks · {codes.join(" · ")}</p>}
+    {Array.isArray(codes) && codes.length > 0 && <p>账目核对 · {codes.join(" · ")}</p>}
     {activity?.provider_transaction_id && <DescriptionList items={[
-      { label: "Saved Income Activity", value: activity.provider_transaction_id },
-      { label: "Recorded Activity", value: `${activity.kind} · ${activity.source_type} · ${formatDate(activity.occurred_at)}` },
+      { label: "保存收入活动", value: activity.provider_transaction_id },
+      { label: "记录的活动", value: `${activity.kind} · ${activity.source_type} · ${formatDate(activity.occurred_at)}` },
     ]} />}
     {security && <DescriptionList items={[
-      { label: "First Unresolved Security Activity", value: security.provider_transaction_id },
-      { label: "Broker Recorded Time and Type", value: `${security.occurred_at} · ${security.source_type}` },
-      { label: "Recorded Instrument and Quantity", value: `${security.instrument_id ?? "Unavailable"} · ${security.quantity ?? "Unavailable"}` },
-      { label: "Recorded Cash Amount", value: security.cash_amount === null ? "Unavailable" : `${security.cash_amount} ${security.currency}` },
+      { label: "当前待核实的证券流水", value: security.provider_transaction_id },
+      { label: "券商记录的时间和类型", value: `${security.occurred_at} · ${security.source_type}` },
+      { label: "记录的证券及数量", value: `${security.instrument_id ?? "不可用"} · ${security.quantity ?? "不可用"}` },
+      { label: "已记录现金金额", value: security.cash_amount === null ? "不可用" : `${security.cash_amount} ${security.currency}` },
     ]} />}
   </>;
 }
@@ -202,48 +202,48 @@ function ReadExcursions({ scope, openedAt }: { scope: Row; openedAt: unknown }) 
       if (!verifyDividends(data, scope.provider, readAt, beforeFees)) throw new Error();
       setResult(data);
     } catch {
-      if (!controller.signal.aborted) setGap({ message: "The selected Cycle and price path could not be verified." });
+      if (!controller.signal.aborted) setGap({ message: "所选的交易周期和价格路径无法验证。" });
     }
     finally { if (!controller.signal.aborted) setLoading(false); }
   }
   const dividends = result ? dividendsFor(result) : [];
   const beforeFees = result?.fee_basis === "EXCLUDES_FEES";
-  return <Disclosure title="Adverse and Favorable Excursions" variant="compact">
-    <p>Read as-traded regular-session prices and corporate actions. Account details and fills stay local.</p>
-    <Button disabled={loading} onClick={() => { void read(); }}>{loading ? "Reading Price Path…" : "Read Price Path"}</Button>
+  return <Disclosure title="不利与有利偏离" variant="compact">
+    <p>读取实时交易日的正股价和公司事件。账户详情和成交记录保持本地。</p>
+    <Button disabled={loading} onClick={() => { void read(); }}>{loading ? "阅读价格路径…" : "阅读价格路径"}</Button>
     {gap && <ExcursionGap {...gap} scope={{ ...scope, opened_at: openedAt }} />}
-    {result && (loading || gap) && <p role="status">Showing the last verified price path.</p>}
+    {result && (loading || gap) && <p role="status">显示最后确认的价格路径。</p>}
     {result && <>
-      {beforeFees && <p>Fee evidence is incomplete. The ranges and exit result exclude all fees. Net results are unavailable.</p>}
+      {beforeFees && <p>费用证据不完整。范围和退出结果中排除了所有费用。净收益不可用。</p>}
       <DescriptionList items={[
-        { label: "Maximum Adverse Excursion (Loss)", value: rangeText(result.adverse, result.currency) },
-        { label: "Maximum Favorable Excursion (Gain)", value: rangeText(result.favorable, result.currency) },
-        { label: beforeFees ? "Trading Result Before Fees at Exit" : dividends.length ? "Trading Result at Exit" : "Net Result at Exit",
+        { label: "最大不利偏离（亏损）", value: rangeText(result.adverse, result.currency) },
+        { label: "最大有利偏离（收益）", value: rangeText(result.favorable, result.currency) },
+        { label: beforeFees ? "退出时扣除费用前的交易结果" : dividends.length ? "退出时的交易结果" : "退出时的净收益",
           value: `${beforeFees ? result.gross_realized : result.net_realized} ${result.currency}` },
         ...(dividends.length ? [{
-          label: `Result Including Verified Dividend${dividends.length === 1 ? "" : "s"}${beforeFees ? " Before Fees" : ""}`,
+          label: `含已核实股息的结果${beforeFees ? " 扣费前" : ""}`,
           value: `${beforeFees ? result.gross_including_verified_dividend : result.net_including_verified_dividend} ${result.currency}`,
         }] : []),
       ]} />
       {dividends.map(dividend => <DescriptionList key={dividend.ex_date} items={[
-          { label: "Dividend Accrued on Ex-Date", value: `${dividend.ex_date} · ${dividend.cash_amount} ${result.currency} (${dividend.eligible_shares} shares × ${dividend.per_share})` },
+          { label: "除息日应计股息", value: `${dividend.ex_date} · ${dividend.cash_amount} ${result.currency} (${dividend.eligible_shares} 股 × ${dividend.per_share})` },
           ...(dividend.ex_date_fill_count ? [{
-            label: "Regular-Session Fills on Ex-Date",
-            value: `${dividend.ex_date_fill_count} · Entitlement uses shares held before the ex-date`,
+            label: "交易日正会场成交",
+            value: `${dividend.ex_date_fill_count} · 权益使用的是除权日之前的持股数量`,
           }] : []),
-          { label: "Broker Dividend Credit", value: `${dividend.payment_date} · ${formatDate(dividend.paid_at)} · ${dividend.provider_transaction_id}` },
-          { label: "Dividend Evidence", value: `Alpha Vantage ${dividend.declaration_report} · ${formatDate(dividend.declaration_fetched_at)} · ${dividend.coverage_receipt_ids.join(", ")}` },
+          { label: "券商股息入账", value: `${dividend.payment_date} · ${formatDate(dividend.paid_at)} · ${dividend.provider_transaction_id}` },
+          { label: "股息依据", value: `Alpha Vantage ${dividend.declaration_report} · ${formatDate(dividend.declaration_fetched_at)} · ${dividend.coverage_receipt_ids.join(", ")}` },
       ]} />)}
-      {dividends.length > 0 && <p>Excursions include each verified dividend from its ex-date. Credits may post after the trade closes.</p>}
-      <p>The lower bound holds across every possible position at each bar’s high or low. Outside regular hours, the calculation uses recorded fills{beforeFees ? "." : " and their fees."}</p>
-      <p>{result.start} – {result.end} · {result.session_count} sessions · {result.full_holding_sessions} held throughout without fills · {result.sessions_with_fills} with fills. {priceSources[result.source]} as-traded OHLC · read {formatDate(result.fetched_at)} · ledger coverage {result.coverage_receipt_ids?.join(", ") ?? result.coverage_receipt_id}{result.algorithm_version && ` · ${result.algorithm_version}`}</p>
-      {result.minute_sessions?.length ? <p>Verified minute sessions · {result.minute_sessions.join(", ")}. Other sessions use daily bars.</p> : <p>Daily bars used for all sessions.</p>}
-      {!!result.minute_fallbacks?.length && <Disclosure title="Daily Fallback on Fill Dates" variant="compact">
+      {dividends.length > 0 && <p>收益记录包含其除息日之后每笔已验证的股息。股息可能在平仓后入账。</p>}
+      <p>在每一根K线的高点或低点，下界均成立。非交易时段，计算使用已记录的成交数据{beforeFees ? "." : " 及其费用。"}</p>
+      <p>{result.start} – {result.end} · {result.session_count} 会话 · {result.full_holding_sessions} 全程持有且无成交 · {result.sessions_with_fills} 含成交。 {priceSources[result.source]} 未复权开高低收价 · 阅读 {formatDate(result.fetched_at)} · 会计覆盖范围 {result.coverage_receipt_ids?.join(", ") ?? result.coverage_receipt_id}{result.algorithm_version && ` · ${result.algorithm_version}`}</p>
+      {result.minute_sessions?.length ? <p>已验证分钟级会话 · {result.minute_sessions.join(", ")}. 其他时段使用日线数据。</p> : <p>所有会话均使用日线数据。</p>}
+      {!!result.minute_fallbacks?.length && <Disclosure title="成交日期的每日回退" variant="compact">
         <ul>{result.minute_fallbacks.map(row =>
           <li key={row.date}>{row.date} · {minuteReasons[row.reason] ?? row.reason}</li>
         )}</ul>
       </Disclosure>}
-      {Array.isArray(result.source_reports) && <p>Source reports · {result.source_reports.join(" · ")}</p>}
+      {Array.isArray(result.source_reports) && <p>来源报告 · {result.source_reports.join(" · ")}</p>}
     </>}
   </Disclosure>;
 }
@@ -252,8 +252,8 @@ export function CycleExcursions({ cycle }: { cycle: Row }) {
   if (cycle.status !== "CLOSED" || cycle.currency !== "USD" || !/^(?:equity|etf):US:/.test(String(cycle.instrument_id))) return null;
   const scope = Object.fromEntries(["cycle_id", "account_ref", "provider", "instrument_id", "closed_at", "activity_ids"].map(key => [key, cycle[key]]));
   if (typeof scope.provider !== "string" || typeof scope.account_ref !== "string" || !scope.account_ref || historicalTime(scope.closed_at) === null)
-    return <p>Excursions require an exact account, broker and closing time.</p>;
+    return <p>交易需指定的账户、券商及收盘时间。</p>;
   if (!Array.isArray(scope.activity_ids) || scope.activity_ids.length < 2 || scope.activity_ids.length > 5000)
-    return <p>Excursions require a closed Cycle with 2–5,000 identified fills.</p>;
+    return <p>巡游需要一个闭环交易周期，包含2–5,000笔已识别成交。</p>;
   return <ReadExcursions key={JSON.stringify(scope)} scope={{ ...scope, allow_pre_fee: true }} openedAt={cycle.opened_at} />;
 }

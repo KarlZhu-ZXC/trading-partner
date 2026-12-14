@@ -44,8 +44,8 @@ export function ThemeSwitch() {
   }
 
   const themes = <div className={styles.themes} role="group" aria-label="主题">
-    <IconButton size="sm" aria-label="Light Theme" title="浅色" aria-pressed={theme === "light"} onClick={() => selectTheme("light")}><Sun aria-hidden="true" /></IconButton>
-    <IconButton size="sm" aria-label="Dark Theme" title="深色" aria-pressed={theme === "dark"} onClick={() => selectTheme("dark")}><Moon aria-hidden="true" /></IconButton>
+    <IconButton size="sm" aria-label="浅色主题" title="浅色" aria-pressed={theme === "light"} onClick={() => selectTheme("light")}><Sun aria-hidden="true" /></IconButton>
+    <IconButton size="sm" aria-label="深色主题" title="深色" aria-pressed={theme === "dark"} onClick={() => selectTheme("dark")}><Moon aria-hidden="true" /></IconButton>
   </div>;
   return <div ref={root} className={styles.root} onKeyDown={e => {
     if (e.key === "Escape" && open) {

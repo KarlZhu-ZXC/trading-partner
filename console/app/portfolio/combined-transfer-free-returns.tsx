@@ -51,7 +51,7 @@ type Result = Scope & {
     valuations?: Valuation[]; fx_valuations?: Valuation[];
   } | null;
 };
-const cashLabels = { transfer: "Transfer", other: "Unresolved cash activity", corporate_action: "Cash-affecting corporate action" };
+const cashLabels = { transfer: "转账", other: "未解决的现金活动", corporate_action: "影响现金的公司事件" };
 const internalCashMappings = new Set(["schwab_bank_sweep_v1", "schwab_subaccount_transfer_v1"]);
 const cashKey = (row: BlockingCash) => JSON.stringify([row.account_snapshot_id, row.provider_transaction_id]);
 
@@ -68,10 +68,10 @@ function ActivityCoverageGaps({ title, accounts, gaps }: {
         <strong>{accountLabel(account)}</strong> · {gap.start} → {gap.end}
         {diagnosis && <div>{coverageReasonLabels[diagnosis.reason]}</div>}
         {!!diagnosis?.activity_kinds_without_continuous_coverage?.length && <DescriptionList items={[{
-          label: "Activity Types Without Continuous Coverage",
+          label: "无连续覆盖的活动类型",
           value: diagnosis.activity_kinds_without_continuous_coverage.map(kind => activityCoverageLabelsEn[kind]).join(", "),
         }]} />}
-        {!!diagnosis?.receipt_warning_codes.length && <Disclosure title="Saved Receipt Warnings" variant="compact">
+        {!!diagnosis?.receipt_warning_codes.length && <Disclosure title="已保存的回执警告" variant="compact">
           <ul>{diagnosis.receipt_warning_codes.map(code => <li key={code}>{code}</li>)}</ul>
         </Disclosure>}
       </li>;
@@ -151,52 +151,52 @@ function CashHistory({ result, internal = false }: { result: Result; internal?: 
     },
   );
   const current = page ?? initial;
-  return <Disclosure title={internal ? "Verified Movements Within Accounts" : "Activity That Can Interrupt Returns"} variant="compact">
-    <p>Showing {current.offset + 1}–{current.offset + current.rows.length} of {total} saved events. Amounts are in the recorded currencies.</p>
-    {busy && <p role="status">Reading saved cash activities…</p>}
+  return <Disclosure title={internal ? "已验证账户内的交易动向" : "可能中断收益的活动"} variant="compact">
+    <p>显示 {current.offset + 1}–{current.offset + current.rows.length} 共 {total} 已保存事件。金额以记录的货币计。</p>
+    {busy && <p role="status">正在读取保存的现金活动…</p>}
     {failedOffset !== null && <>
-      <ErrorNote>The cash page could not be verified. Recheck the combined return if the evidence changed.</ErrorNote>
-      <Button onClick={() => { void readPage(failedOffset); }}>Retry Cash Page</Button>
+      <ErrorNote>现金页面无法验证。若证据发生变更，请重新检查合并收益。</ErrorNote>
+      <Button onClick={() => { void readPage(failedOffset); }}>重试现金页面</Button>
     </>}
     <ul>{current.rows.map(row => <li key={cashKey(row)}>
-      <strong>{internal ? "Account cash movement" : row.unresolved_security || row.quantity ? "Unresolved security activity" : cashLabels[row.kind]}</strong> · {row.occurred_at} · {row.cash_amount ?? "Amount unavailable"} {row.currency}
+      <strong>{internal ? "账户现金变动" : row.unresolved_security || row.quantity ? "待核实的证券流水" : cashLabels[row.kind]}</strong> · {row.occurred_at} · {row.cash_amount ?? "金额未知"} {row.currency}
       {row.instrument_id && <> · {row.instrument_id}</>}
-      {row.quantity && <> · Quantity {row.quantity}</>}
+      {row.quantity && <> · 数量 {row.quantity}</>}
       <br />{accountLabel(result.accounts.find(account => account.snapshot_id === row.account_snapshot_id)!)}
       <br /><small>{[row.provider_transaction_id, row.source_type, row.mapping_version].filter(Boolean).join(" · ")}</small>
-      {row.counterpart_search && !comparableEntries(row, result.accounts) && <p>Counterpart evidence could not be verified.</p>}
-      {row.counterpart_search && comparableEntries(row, result.accounts) && <Disclosure title="Compare Other Account Entries" variant="compact">
-        <p>{row.counterpart_search.candidate_count} opposite entries with the same native amount and currency within seven days. Fees can change the amount. Each transfer remains in the ledger pending evidence of both postings.</p>
+      {row.counterpart_search && !comparableEntries(row, result.accounts) && <p>对手方证据无法验证。</p>}
+      {row.counterpart_search && comparableEntries(row, result.accounts) && <Disclosure title="比较其他账户记录" variant="compact">
+        <p>{row.counterpart_search.candidate_count} 七天内相同原生金额和货币的相反交易记录。费用可能影响金额。每笔转账将在收到双方记账凭证之前保留在账本中。</p>
         {row.counterpart_search.candidates.map(candidate => {
           const account = result.accounts.find(a => a.snapshot_id === candidate.account_snapshot_id);
           return account && <p key={JSON.stringify([account.snapshot_id, candidate.provider_transaction_id])}>
             {accountLabel(account)} · {candidate.occurred_at} · {candidate.cash_amount} {candidate.currency} · {candidate.provider_transaction_id}
           </p>;
         })}
-        {row.counterpart_search.candidate_count > 3 && <p>Showing three candidates.</p>}
+        {row.counterpart_search.candidate_count > 3 && <p>显示三个候选对象。</p>}
       </Disclosure>}
       {row.interrupted_intervals?.map(interval => <div key={interval.start}>
-        Interrupted interval · {interval.start} → {interval.end}
+        中断的间隔 · {interval.start} → {interval.end}
       </div>)}
-      {row.interrupted_intervals?.length === 0 && <div>No verified valuation interval spans this activity.</div>}
+      {row.interrupted_intervals?.length === 0 && <div>无经过验证的估值区间涵盖此活动。</div>}
     </li>)}</ul>
     {total > 20 && result.blocking_cash_id && <Paginator step={20} offset={current.offset}
       hasMore={!busy && current.offset + 20 < total} onOffsetChange={offset => { void readPage(offset); }} />}
   </Disclosure>;
 }
 const gapLabels: Record<string, string> = {
-  UNVERIFIED_COMMON_VALUATION: "Unverified common valuations",
-  NONPOSITIVE_COMBINED_EQUITY: "Nonpositive combined valuations",
-  ACTIVITY_COVERAGE_GAP: "Intervals with incomplete activity coverage",
-  TRANSFER_OR_UNVERIFIED_ACTIVITY: "Intervals with transfers or unresolved activity",
+  UNVERIFIED_COMMON_VALUATION: "共同估值尚未核实",
+  NONPOSITIVE_COMBINED_EQUITY: "合并估值非正值",
+  ACTIVITY_COVERAGE_GAP: "活动覆盖不完整的区间",
+  TRANSFER_OR_UNVERIFIED_ACTIVITY: "存在转账或未解决活动的区间",
 };
 const valuationGapLabels: Record<string, string> = {
-  UNSUPPORTED_SNAPSHOT_SOURCE: "Unsupported account snapshot source",
-  BROKER_NET_ASSETS_UNAVAILABLE: "Broker net assets unavailable",
-  SNAPSHOT_NOT_VISIBLE: "Snapshot was unavailable at the read time",
-  SNAPSHOT_QUALITY_UNVERIFIED: "Broker snapshot quality could not be verified",
-  DAILY_EQUITY_NOT_VISIBLE: "No Daily Equity record visible at the read time",
-  DAILY_EQUITY_UNVERIFIED: "Daily Equity record could not be verified against the snapshot",
+  UNSUPPORTED_SNAPSHOT_SOURCE: "不支持的账户快照来源",
+  BROKER_NET_ASSETS_UNAVAILABLE: "券商净资产不可用",
+  SNAPSHOT_NOT_VISIBLE: "读取时快照不可用",
+  SNAPSHOT_QUALITY_UNVERIFIED: "券商快照质量无法验证",
+  DAILY_EQUITY_NOT_VISIBLE: "在读取时刻无法看到每日权益记录",
+  DAILY_EQUITY_UNVERIFIED: "无法验证每日股权记录与快照数据",
 };
 
 function validValuationWindow(window: Result["window"], accounts: Account[], reference: boolean, needsFx: boolean) {
@@ -277,114 +277,114 @@ export function CombinedTransferFreeReturns({ percent }: { percent: (value: unkn
   const usesFetchTime = evidence.some(point => point.accounts?.some(account => account.valuation_uses_fetch_time));
   const reference = Boolean(result?.reference_currency);
   const rates = new Map(window?.rates?.map(rate => [rate.version, rate]));
-  return <Disclosure title="Combined Return Between Transfers" variant="panel" onToggle={setOpen}>
+  return <Disclosure title="两次转账之间的合并收益" variant="panel" onToggle={setOpen}>
     {open && <>
-      <p>Choose 2–10 real accounts. The check uses common valuation times, complete activity coverage and no transfers in the selected accounts.</p>
-      {query.loading && <p role="status">Reading saved accounts…</p>}
-      {query.error && <><ErrorNote>{query.error}</ErrorNote><Button onClick={query.refresh}>Retry Account Read</Button></>}
-      {!query.loading && !query.error && catalog && !validCatalog && <ErrorNote>Saved accounts do not match the requested cutoff.</ErrorNote>}
-      {catalogConflict && <ErrorNote>Account read did not match a selected snapshot. The previous comparison and selection are still available.</ErrorNote>}
-      <FormField label="Combined Return Snapshot Cutoff (UTC)">
+      <p>选择2至10个真实账户。该检查使用通用估值时间，涵盖所选账户的全部活动且账户内无资金划转。</p>
+      {query.loading && <p role="status">读取已保存账户…</p>}
+      {query.error && <><ErrorNote>{query.error}</ErrorNote><Button onClick={query.refresh}>重试账户读取</Button></>}
+      {!query.loading && !query.error && catalog && !validCatalog && <ErrorNote>已保存的账户与请求的截止日期不匹配。</ErrorNote>}
+      {catalogConflict && <ErrorNote>账户读取结果与选定快照不匹配。之前的对比和选择仍可使用。</ErrorNote>}
+      <FormField label="合并收益快照截止时间（UTC）">
         <Input type="date" value={cutoff} onChange={event => setCutoff(event.target.value)} />
       </FormField>
       <Button disabled={query.loading} onClick={() => {
         if (through === cutoff) query.refresh();
         else setThrough(cutoff);
-      }}>Read Saved Return Accounts</Button>
-      <p>Leave the date empty for the latest saved snapshots. The list keeps selected snapshots when you read another date.</p>
-      {validCatalog && choices.length === 0 && <Empty>No saved real accounts are available for this cutoff.</Empty>}
+      }}>阅读已保存的收益账户</Button>
+      <p>日期留空表示最新保存的快照。当您查看其他日期时，列表将保留所选快照。</p>
+      {validCatalog && choices.length === 0 && <Empty>此截止日期下无可用的已保存实盘账户。</Empty>}
       {choices.length > 0 && <>
         <SavedSnapshotsSelect accounts={choices} value={[...pinned.keys()]} onChange={ids => {
           clear(); setAccounts(ids.flatMap(id => choices.find(account => account.snapshot_id === id) ?? []));
         }} />
-        <FormField label="Combined Return Currency" required={mixed}>
+        <FormField label="合并收益币种" required={mixed}>
           <Select value={target} required={mixed} onChange={event => { clear(); setTarget(event.target.value); }}>
-            <option value="" disabled={mixed}>{mixed ? "Choose a reference currency" : "Account currency"}</option>
+            <option value="" disabled={mixed}>{mixed ? "选择参考货币" : "账户货币"}</option>
             {referenceCurrencies.map(currency => <option key={currency}>{currency}</option>)}
           </Select>
         </FormField>
-        {!supported && (mixed || target) && <p>Reference rates cover USD, EUR, CNY and HKD accounts.</p>}
+        {!supported && (mixed || target) && <p>参考汇率涵盖美元、欧元、人民币和港元账户。</p>}
         <Button disabled={!ready || busy} onClick={() => {
           setOffset(0);
           void run({ accounts: accounts.map(accountIdentity), ...(target ? { reference_currency: target } : {}) }, { keepResult: true });
         }}>
-          {busy ? "Checking Saved Returns…" : "Check Combined Return"}
+          {busy ? "检查已保存收益…" : "检查合并收益"}
         </Button>
       </>}
-      {error && <ErrorNote>{error}{result && " Showing the last verified combined return."}</ErrorNote>}
-      {result && <section aria-label="Combined Return Result">
-        <p>Requested interval {formatDate(result.start)} → {formatDate(result.end)} · {result.common_valuation_count} common valuation times.</p>
-        {result.reporting_currency_boundaries && <Disclosure title="Reporting Currency Changes" variant="compact" defaultOpen>
-          <p>Only valuation times after the last snapshot in a different reporting currency are eligible.</p>
+      {error && <ErrorNote>{error}{result && " 显示最后验证的合并收益。"}</ErrorNote>}
+      {result && <section aria-label="合并收益结果">
+        <p>请求间隔 {formatDate(result.start)} → {formatDate(result.end)} · {result.common_valuation_count} 个共同估值时点。</p>
+        {result.reporting_currency_boundaries && <Disclosure title="报告货币变更" variant="compact" defaultOpen>
+          <p>仅纳入最后一份使用其他报告币种的快照之后的估值时点。</p>
           <ul>{result.accounts.map(account => {
             const change = result.reporting_currency_boundaries?.[account.snapshot_id];
             return change && <li key={account.snapshot_id}>
               <strong>{accountLabel(account)}</strong> · {change.previous_currency} → {change.selected_currency}
-              <br /><small>Last {change.previous_currency} snapshot · {change.at} · {change.snapshot_id}</small>
+              <br /><small>最后 {change.previous_currency} 快照 · {change.at} · {change.snapshot_id}</small>
             </li>;
           })}</ul>
         </Disclosure>}
         {Object.entries(result.gaps).map(([code, count]) => <p key={code}>{gapLabels[code] ?? code} · {count}</p>)}
-        {result.first_common_valuation_gaps && <Disclosure title="First Unverified Common Valuations" variant="compact">
+        {result.first_common_valuation_gaps && <Disclosure title="首次未核实的共同估值" variant="compact">
           <ul>{result.accounts.map(account => {
             const gap = result.first_common_valuation_gaps?.[account.snapshot_id];
             return gap && <li key={account.snapshot_id}>
               <strong>{accountLabel(account)}</strong> · {gap.at} · {gap.candidate_count === 1
-                ? `${valuationGapLabels[gap.reason ?? ""] ?? "Snapshot could not be verified"} · ${gap.candidate_snapshot_id}`
-                : `${gap.candidate_count} snapshots at the same time`}
+                ? `${valuationGapLabels[gap.reason ?? ""] ?? "快照无法验证"} · ${gap.candidate_snapshot_id}`
+                : `${gap.candidate_count} 份快照时间相同`}
             </li>;
           })}</ul>
         </Disclosure>}
-        {result.requested_activity_coverage_gaps && <ActivityCoverageGaps title="Requested Period Activity Coverage Gaps"
+        {result.requested_activity_coverage_gaps && <ActivityCoverageGaps title="请求期间的活动覆盖范围缺口"
           accounts={result.accounts} gaps={result.requested_activity_coverage_gaps} />}
-        {result.first_activity_coverage_gaps && <ActivityCoverageGaps title="First Activity Coverage Gaps"
+        {result.first_activity_coverage_gaps && <ActivityCoverageGaps title="首次活动覆盖范围缺失"
           accounts={result.accounts} gaps={result.first_activity_coverage_gaps} />}
         {!!result.blocking_cash?.length && <CashHistory key={`blocking-${result.blocking_cash_id}`} result={result} />}
         {!!result.internal_cash?.length && <CashHistory key={`internal-${result.blocking_cash_id}`} result={result} internal />}
         {window ? <>
           <DescriptionList items={[
-            { label: "Verified Interval", value: `${formatDate(window.period_start)} → ${formatDate(window.period_end)}` },
-            { label: "Time-Weighted Return", value: window.twr === null ? "Unavailable" : percent(window.twr) },
-            { label: "Opening / Closing Equity", value: `${window.opening_equity ?? "Unavailable"} → ${window.closing_equity ?? "Unavailable"} ${result.currency}` },
-            { label: "Common Valuations Used", value: window.valuation_count },
+            { label: "验证间隔", value: `${formatDate(window.period_start)} → ${formatDate(window.period_end)}` },
+            { label: "时间加权收益率", value: window.twr === null ? "不可用" : percent(window.twr) },
+            { label: "开市/收盘权益", value: `${window.opening_equity ?? "不可用"} → ${window.closing_equity ?? "不可用"} ${result.currency}` },
+            { label: "常用估值方法", value: window.valuation_count },
           ]} />
-          {usesFetchTime && <p>Some valuations use local retrieval time. Confirming simultaneous broker valuations requires a broker valuation timestamp for each account.</p>}
-          <Disclosure title="Combined Return Sources" variant="compact">
+          {usesFetchTime && <p>部分估值使用本地读取时间。要核对各账户是否在同一时刻估值，需要各券商提供估值时间。</p>}
+          <Disclosure title="合并收益数据来源" variant="compact">
             {window.sources.map((source, index) => <DescriptionList key={source.account_snapshot_id} items={[
-              { label: "Account", value: accountLabel(result.accounts[index]) },
-              { label: "Opening / Closing Snapshots", value: `${source.opening_snapshot_id} → ${source.closing_snapshot_id}` },
-              { label: "Coverage Receipts", value: source.coverage_receipt_ids.join(" · ") },
+              { label: "账户", value: accountLabel(result.accounts[index]) },
+              { label: "开仓/平仓快照", value: `${source.opening_snapshot_id} → ${source.closing_snapshot_id}` },
+              { label: "覆盖范围回执", value: source.coverage_receipt_ids.join(" · ") },
             ]} />)}
           </Disclosure>
-          {evidence.length > 0 && <Disclosure title={reference ? "Historical Reference Rates" : "Historical Valuations"} variant="compact">
-            {reference && <p>Each valuation uses the EU Official Journal issue available before that day in Brussels.</p>}
-            <div className={styles.table} role="region" aria-label="Combined Valuation History" tabIndex={0}>
-              <Table><thead><tr><th scope="col">Valuation Time</th><th scope="col">Equity ({result.currency})</th>{reference && <th scope="col">Official Journal</th>}</tr></thead>
+          {evidence.length > 0 && <Disclosure title={reference ? "历史参考汇率" : "历史估值"} variant="compact">
+            {reference && <p>每项估值使用的是布鲁塞尔在该日前发布的欧盟官方日志公告。</p>}
+            <div className={styles.table} role="region" aria-label="合并估值历史" tabIndex={0}>
+              <Table><thead><tr><th scope="col">估值时间</th><th scope="col">股票（{result.currency})</th>{reference && <th scope="col">官方日志</th>}</tr></thead>
               <tbody>{evidence.slice(offset, offset + 20).map(point => {
                 const rate = point.rate_version ? rates.get(point.rate_version) : undefined;
                 return <tr key={point.at}><th scope="row">{point.at}</th>
-                  <td>{point.equity === null ? "Unavailable" : formatDecimal(point.equity, 4)}
-                    {point.accounts && <Disclosure title="Account Valuations" variant="compact">
+                  <td>{point.equity === null ? "不可用" : formatDecimal(point.equity, 4)}
+                    {point.accounts && <Disclosure title="账户估值" variant="compact">
                       <ul>{point.accounts.map((value, index) => <li key={value.source_id}>
                         <strong>{accountLabel(result.accounts[index])}</strong> · {value.source_amount} {value.source_currency}
                         {value.source_currency !== result.currency && (value.reference_amount === null
                           ? ` · ${referenceGapLabels[value.status] ?? value.status}`
                           : ` → ${value.reference_amount} ${result.currency}`)}
-                        <br /><small>{value.source_id}{value.valuation_uses_fetch_time && " · Local Retrieval Time"}</small>
+                        <br /><small>{value.source_id}{value.valuation_uses_fetch_time && " · 本地获取时间"}</small>
                       </li>)}</ul>
                     </Disclosure>}
                   </td>
                   {reference && <td>{rate && <><TextLink href={rate.source_url} target="_blank" rel="noreferrer">{rate.document}</TextLink>
-                    <br />Published {rate.published_on} · 1 EUR = {Object.entries(rate.units_per_eur).filter(([code]) => code !== "EUR").map(([code, value]) => `${value} ${code}`).join(" · ")}</>}
+                    <br />已发布 {rate.published_on} · 1 EUR = {Object.entries(rate.units_per_eur).filter(([code]) => code !== "EUR").map(([code, value]) => `${value} ${code}`).join(" · ")}</>}
                     {point.gaps.map(gap => <div key={gap}>{referenceGapLabels[gap] ?? gapLabels[gap] ?? gap}</div>)}
-                    {!rate && point.gaps.length === 0 && "Account currency"}
+                    {!rate && point.gaps.length === 0 && "账户货币"}
                   </td>}</tr>;
               })}</tbody></Table>
             </div>
             {evidence.length > 20 && <Paginator step={20} offset={offset} hasMore={offset + 20 < evidence.length}
               onOffsetChange={setOffset} summary={`${offset + 1}–${Math.min(offset + 20, evidence.length)} / ${evidence.length}`} />}
           </Disclosure>}
-        </> : <Empty>No common interval has enough verified valuations and activity coverage.</Empty>}
+        </> : <Empty>目前没有常见的区间具备足够的已验证估值和活动覆盖范围。</Empty>}
       </section>}
     </>}
   </Disclosure>;

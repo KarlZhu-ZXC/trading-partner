@@ -37,17 +37,17 @@ function ResearchEvidenceFieldView({ field }: { field: ResearchEvidenceField }) 
   const context = materialContext(field);
   return (
     <section
-      aria-label={`Research Evidence · ${humanizeResearchEvidenceField(field)}`}
+      aria-label={`研究证据 · ${humanizeResearchEvidenceField(field)}`}
       className={styles.field}
       data-evidence-path={field.path}
       data-evidence-null={field.isNull ? "true" : "false"}
     >
       <div className={styles.valueLine}>
         <span className={styles.label}>{humanizeResearchEvidenceField(field)}</span>
-        <strong className={styles.value}>{field.isNull ? "Unavailable (null)" : field.scalar}</strong>
+        <strong className={styles.value}>{field.isNull ? "不可用（空值）" : field.scalar}</strong>
       </div>
       {context.length > 0 && (
-        <p className={styles.context} aria-label="Evidence Context">
+        <p className={styles.context} aria-label="证据上下文">
           {context.map(([key, value]) => (
             <span className={contextClassName(key)} key={key}>
               <span className={styles.contextLabel}>{humanizeContextKey(key)}: </span>{value}
@@ -57,8 +57,8 @@ function ResearchEvidenceFieldView({ field }: { field: ResearchEvidenceField }) 
       )}
       <Disclosure
         className={styles.raw}
-        description="Full field path and source context"
-        title="View Raw Evidence Field"
+        description="完整字段路径及源上下文"
+        title="查看原始证据字段"
         variant="code"
       >
         <div className={styles.rawBody}>
@@ -70,36 +70,36 @@ function ResearchEvidenceFieldView({ field }: { field: ResearchEvidenceField }) 
 }
 
 const CONTEXT_LABELS: Record<string, string> = {
-  instrument_id: "Instrument ID",
-  account_ref: "Account",
-  metric_code: "Metric Code",
-  unit: "Unit",
-  units: "Units",
-  scale: "Scale",
-  period_end: "Period End",
-  period_type: "Period Type",
-  adjustment: "Adjustment",
-  currency: "Currency",
-  as_of: "As Of",
-  observed_at: "Observed Time",
-  timestamp: "Timestamp",
-  published_at: "Published Time",
-  quote_at: "Quote Time",
-  snapshot_at: "Snapshot Time",
-  source_as_of: "Source As Of",
-  price_basis: "Price Basis",
-  basis: "Basis",
-  freshness: "Freshness",
-  source: "Source",
-  sources: "Sources",
-  warnings: "Warnings",
-  degraded: "Degraded",
-  confirmed: "Confirmed",
-  confirmed_at: "Confirmed Time",
-  status: "Status",
-  direction: "Direction",
+  instrument_id: "标的代码",
+  account_ref: "账户",
+  metric_code: "指标代码",
+  unit: "单位",
+  units: "单位",
+  scale: "比例",
+  period_end: "期末",
+  period_type: "周期类型",
+  adjustment: "调整",
+  currency: "币种",
+  as_of: "截至",
+  observed_at: "观察时间",
+  timestamp: "时间",
+  published_at: "发布时间",
+  quote_at: "报价时间",
+  snapshot_at: "快照时间",
+  source_as_of: "来源日期",
+  price_basis: "价格基准",
+  basis: "依据",
+  freshness: "时效",
+  source: "来源",
+  sources: "来源",
+  warnings: "注意事项",
+  degraded: "受限",
+  confirmed: "已确认",
+  confirmed_at: "确认时间",
+  status: "状态",
+  direction: "方向",
   url: "URL",
-  source_url: "Source URL",
+  source_url: "源 URL",
 };
 
 function humanizeContextKey(key: string): string {
@@ -131,7 +131,7 @@ export function ResearchAnswerContent({ content, presentation }: ResearchAnswerC
           key={`evidence-${index}-${segment.field.path}`}
         />
       ) : segment.kind === "metadata" ? (
-        <Disclosure title="View Answer References" variant="code" key={`metadata-${index}`}>
+        <Disclosure title="查看答案参考" variant="code" key={`metadata-${index}`}>
           <div className={styles.rawBody}><pre><code>{segment.metadata.raw}</code></pre></div>
         </Disclosure>
       ) : segment.text ? (

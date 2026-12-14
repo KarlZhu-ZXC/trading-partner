@@ -18,7 +18,7 @@ export function accountIdentity(row: Row): SavedAccountIdentity {
 
 export function SavedSnapshotsSelect({ accounts, value, onChange }: { accounts: Row[]; value: string[]; onChange: (ids: string[]) => void }) {
   const accountLabel = useAccountLabel();
-  return <MultiSelectAutosuggest label="Saved Account Snapshots" required closeOnSelect placeholder="Choose accounts"
+  return <MultiSelectAutosuggest label="已保存账户快照" required closeOnSelect placeholder="选择账户"
     options={accounts.filter(row => typeof row.snapshot_id === "string").map(row => ({
       value: String(row.snapshot_id), label: accountLabel(row), description: formatDate(row.account_as_of),
     }))} value={value} onChange={onChange} />;
@@ -48,7 +48,7 @@ export function useScopedRead<T extends { execution_effect: false }, S>(
       if (data?.execution_effect !== false || !matches(data, scope)) throw new Error();
       setResult(data);
     } catch {
-      if (!controller.signal.aborted) setError("This comparison could not be verified.");
+      if (!controller.signal.aborted) setError("此对比无法验证。");
     } finally { if (!controller.signal.aborted) setBusy(false); }
   }
   return { clear, run, busy, error, result };

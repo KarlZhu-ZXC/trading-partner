@@ -19,10 +19,10 @@ const coverageReasons = {
   RECEIPT_INCOMPLETE: "已有回执包含所需类别，但回执未通过完整性核验。",
 };
 export const coverageReasonLabels = {
-  TIME_WINDOW: "Saved receipts do not cover this time window.",
-  ACTIVITY_TYPES: "Saved receipts do not cover all required activity types.",
-  SPLIT_ACTIVITY_TYPES: "Each required type has coverage on its own, but the saved receipts do not cover them together.",
-  RECEIPT_INCOMPLETE: "Saved receipts cover the required types but did not pass completeness checks.",
+  TIME_WINDOW: "已保存的回执不覆盖此时间窗口。",
+  ACTIVITY_TYPES: "已保存的回执不涵盖所有必需的活动类型。",
+  SPLIT_ACTIVITY_TYPES: "每种必需类型均有独立覆盖，但保存的回执并未共同覆盖它们。",
+  RECEIPT_INCOMPLETE: "已保存的回执包含所需类型，但未通过完整性检查。",
 } satisfies Record<keyof typeof coverageReasons, string>;
 export const activityCoverageLabels = {
   trade: "成交", dividend: "分红", interest: "利息", fee: "费用",
@@ -30,8 +30,8 @@ export const activityCoverageLabels = {
 };
 type ActivityCoverageKind = keyof typeof activityCoverageLabels;
 export const activityCoverageLabelsEn = {
-  trade: "Trades", dividend: "Dividends", interest: "Interest", fee: "Fees",
-  transfer: "Transfers", corporate_action: "Corporate actions", other: "Unclassified activity",
+  trade: "交易", dividend: "股息", interest: "利息", fee: "费用",
+  transfer: "转账", corporate_action: "公司行为", other: "未分类活动",
 } satisfies Record<ActivityCoverageKind, string>;
 type CoverageDiagnosis = { reason: keyof typeof coverageReasons; receipt_warning_codes: string[];
   activity_kinds_without_continuous_coverage?: ActivityCoverageKind[] };

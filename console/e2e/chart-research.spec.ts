@@ -41,7 +41,7 @@ async function open(page: Page, instrument = INSTRUMENT) {
   await page.goto(`/charts?instrument_id=${encodeURIComponent(instrument)}&subject_id=${SUBJECT}`);
   await expect(page.getByRole("heading", { name: "图表", exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /标的代码/ })).toHaveValue(instrument);
-  const close = page.getByRole("button", { name: "Close Copilot Panel", exact: true });
+  const close = page.getByRole("button", { name: "关闭 Copilot 面板", exact: true });
   if (await close.isVisible()) await close.click();
 }
 
@@ -105,7 +105,7 @@ test("chart confirmation cutoff and explicit handoff preserve source metadata wi
   await expect(editor.getByLabel("提议状态")).toHaveValue("draft");
   await expect(editor.getByRole("textbox", { name: /判断内容/ })).toHaveValue(NOTE);
   const rationale = await editor.getByRole("textbox", { name: /判断依据/ }).inputValue();
-  for (const value of [INSTRUMENT, SUBJECT, "tp_technical_v3", "tp_smc_v1", scene().price_basis, "Source interval: 1d", cutoff, "Status at snapshot: confirmed"]) expect(rationale).toContain(value);
+  for (const value of [INSTRUMENT, SUBJECT, "tp_technical_v3", "tp_smc_v1", scene().price_basis, "原始周期： 1d", cutoff, "快照状态： confirmed"]) expect(rationale).toContain(value);
   expect(new URL(page.url()).searchParams.has("chart_context")).toBe(false);
   expect(api.chartReads).toHaveLength(1);
   expect(api.writes).toEqual([]);
@@ -270,15 +270,15 @@ test("weekly chart handoff retains mapped limitations and source caveats in the 
   await page.getByLabel("我的解读").fill(NOTE);
   await page.getByRole("button", { name: "前往研究档案" }).click();
   await expect(page.getByRole("heading", { name: "核对图表解读" })).toBeVisible();
-  await expect(page.locator("pre").filter({ hasText: "Chart Caveats:" })).toContainText("仍为暂定");
-  await expect(page.locator("pre").filter({ hasText: "Chart Caveats:" })).toContainText("Only part of the requested history is available.");
+  await expect(page.locator("pre").filter({ hasText: "图表注意事项：" })).toContainText("仍为暂定");
+  await expect(page.locator("pre").filter({ hasText: "图表注意事项：" })).toContainText("Only part of the requested history is available.");
   expect(api.writes).toEqual([]);
   await page.getByRole("button", { name: "将解读带入草稿" }).click();
   const editor = page.getByRole("region", { name: "新建研究判断", exact: true });
   await expect(editor.getByLabel("提议状态")).toHaveValue("draft");
   await expect(editor.getByRole("textbox", { name: /判断内容/ })).toHaveValue(NOTE);
   const rationale = await editor.getByRole("textbox", { name: /判断依据/ }).inputValue();
-  for (const expected of ["Source interval: 1w", "Status at snapshot: confirmed", bars[210].timestamp,
+  for (const expected of ["原始周期： 1w", "快照状态： confirmed", bars[210].timestamp,
     "涉及未结束周的结构仍为暂定", "无法计算这些 K 线的百分比公允价值缺口",
     "请核对来源时间", "Only part of the requested history is available.",
     "SMC_CALENDAR_WEEK_BOUNDARIES_MAY_BE_PARTIAL", "TECHNICAL_DATA_NOT_FRESH"]) expect(rationale).toContain(expected);
@@ -329,17 +329,17 @@ test("date-label futures disable historical cutoff while retaining explicitly re
   expect(staged).toMatchObject({ instrument_id: instrument, cutoff: null,
     structure: { occurred_at: label, confirmed_at: label } });
   expect(staged.disclosures.map((entry: { code: string }) => entry.code)).toEqual(expect.arrayContaining([limitation, sourceWarning]));
-  const provenance = page.locator("pre").filter({ hasText: "Chart Caveats:" });
-  await expect(provenance).toContainText("Cutoff: snapshot");
-  await expect(provenance).toContainText(`Confirmation label: ${label}`);
-  await expect(provenance).toContainText("do not establish observation or confirmation availability times");
+  const provenance = page.locator("pre").filter({ hasText: "图表注意事项：" });
+  await expect(provenance).toContainText("截止时间： snapshot");
+  await expect(provenance).toContainText(`确认标签： ${label}`);
+  await expect(provenance).toContainText("不能证明当时已经可以读取观察或确认结果");
   expect(api.writes).toEqual([]);
   await page.getByRole("button", { name: "将解读带入草稿" }).click();
   const editor = page.getByRole("region", { name: "新建研究判断", exact: true });
   await expect(editor.getByLabel("提议状态")).toHaveValue("draft");
   await expect(editor.getByRole("textbox", { name: /判断内容/ })).toHaveValue(NOTE);
   const rationale = await editor.getByRole("textbox", { name: /判断依据/ }).inputValue();
-  for (const value of [instrument, "Cutoff: snapshot", `Confirmation label: ${label}`, limitation, sourceWarning]) expect(rationale).toContain(value);
+  for (const value of [instrument, "截止时间： snapshot", `确认标签： ${label}`, limitation, sourceWarning]) expect(rationale).toContain(value);
   expect(api.chartReads).toHaveLength(1);
   expect(api.writes).toEqual([]);
 });

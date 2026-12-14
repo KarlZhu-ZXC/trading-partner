@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { asObject as asDict, textTrimmed as text, numberOrZero as number } from "../lib/coerce";
 
 import { Button, Select, SelectableRow, Tag } from "../components/ui/controls";
@@ -138,7 +139,7 @@ function matchingSubjectsFor(
 function noteSummary(revision: Dict, payload: Dict): string {
   return text(
     payload.material_change_summary,
-    text(revision.summary, "No material change summary available."),
+    text(revision.summary, "暂无重大变更摘要。"),
   );
 }
 
@@ -242,11 +243,11 @@ function HistoryContent({
               </ActionGroup>
             </header>
             <small>
-              Observed {formatDate(historyRevision.observed_at)}
+              观察中 {formatDate(historyRevision.observed_at)}
               {historyRevision.source_timestamp
-                ? ` · Source ${formatDate(historyRevision.source_timestamp)}`
+                ? ` · 来源 ${formatDate(historyRevision.source_timestamp)}`
                 : ""}
-              {` · ${number(historyRevision.text_length)} characters`}
+              {` · ${number(historyRevision.text_length)} 个字符`}
             </small>
             {historyInterpretation.material_change_summary ? (
               <p>{text(historyInterpretation.material_change_summary)}</p>
@@ -342,7 +343,7 @@ export function ObservationInbox({
       setHistoryError((current) => ({
         ...current,
         [noteId]:
-          cause instanceof Error ? cause.message : "Revision history failed.",
+          cause instanceof Error ? cause.message : "修订历史失败。",
       }));
     } finally {
       setHistoryBusy(null);
@@ -479,13 +480,13 @@ export function ObservationInbox({
                     }}
                   >
                     <span className="notes-cell-heading">
-                      <strong>{text(identity.title, "Untitled Note")}</strong>
+                      <strong>{text(identity.title, "未命名笔记")}</strong>
                     </span>
                     <small>
                       {shortId(identity.primary_instrument_id)} · v{number(revision.version) || 1} · <time>{formatDate(revision.observed_at)}</time>
                     </small>
                     <span className="notes-cell-badges">
-                      {review.status ? <Badge value={`REVIEW · ${upper(review.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(review.status)) ? "good" : "warn"} /> : <Badge value={`ANALYSIS · ${status}`} tone={status === "FAILED" ? "bad" : status === "SUCCEEDED" ? "good" : "neutral"} />}
+                      {review.status ? <Badge value={`复核 · ${displayCode(review.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(review.status)) ? "good" : "warn"} /> : <Badge value={`ANALYSIS · ${status}`} tone={status === "FAILED" ? "bad" : status === "SUCCEEDED" ? "good" : "neutral"} />}
                     </span>
                   </SelectableRow>
                 );
@@ -505,7 +506,7 @@ export function ObservationInbox({
               <>
                 <header className="notes-detail-header">
                   <div>
-                    <h3>{text(selectedIdentity.title, "Untitled Note")}</h3>
+                    <h3>{text(selectedIdentity.title, "未命名笔记")}</h3>
                     <p>
                       {text(selectedIdentity.source, "EXTERNAL")} ·{" "}
                       {shortId(selectedIdentity.primary_instrument_id)} · v
@@ -520,7 +521,7 @@ export function ObservationInbox({
                     }}>返回笔记目录</Button>
                     <Badge value={`TEXT · ${selectedCoverage}`} />
                     <Badge value={`ANALYSIS · ${selectedInterpretationStatus}`} tone={selectedInterpretationStatus === "FAILED" ? "bad" : selectedInterpretationStatus === "SUCCEEDED" ? "good" : "neutral"} />
-                    {selectedReview.status ? <Badge value={`REVIEW · ${upper(selectedReview.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? "good" : "warn"} /> : null}
+                    {selectedReview.status ? <Badge value={`复核 · ${displayCode(selectedReview.status)}`} tone={["ADOPTED", "NO_ACTION"].includes(upper(selectedReview.status)) ? "good" : "warn"} /> : null}
                   </ActionGroup>
                 </header>
 
@@ -529,7 +530,7 @@ export function ObservationInbox({
                     selectedAttributionSections.length > 0 ? (
                       <div className="notes-attribution-sections">
                         {selectedAttributionSections.map((section, sectionIndex) => <section key={`${section.dateLabel ?? "undated"}-${sectionIndex}`}>
-                          <header><span>日期</span><strong>{section.dateLabel ?? "Undated"}</strong></header>
+                          <header><span>日期</span><strong>{section.dateLabel ?? "无日期"}</strong></header>
                           <div className="journal-timeline-list">{section.blocks.map((block, blockIndex) => <article key={`${block.speakerLabel}-${blockIndex}`}><Badge value={block.speakerLabel} /><div><p>{block.body}</p></div></article>)}</div>
                         </section>)}
                       </div>
@@ -548,7 +549,7 @@ export function ObservationInbox({
 
                 {(selectedMatchingSubjects.length > 1 || (selectedHasFullText && manualSubjectReady && onManualDecision)) &&
                   <ActionGroup className="portfolio-form-actions notes-actions">
-                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>研究档案</span><Select required aria-label="本篇笔记的研究档案" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">选择对应研究档案</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "Untitled Research Subject")} · {upper(candidate.status)}</option>; })}</Select><small>More than one Research Subject uses this Instrument. Selection is required; the system will not guess.</small></label> : null}
+                  {selectedMatchingSubjects.length > 1 ? <label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>研究档案</span><Select required aria-label="本篇笔记的研究档案" value={selectedMatchingSubjectId ?? ""} onChange={(event) => { const value = event.target.value; setSubjectOverrides((current) => ({ ...current, [selectedNoteId]: value })); if (value) onSelectSubject(value); }}><option value="">选择对应研究档案</option>{selectedMatchingSubjects.map((item) => { const candidate = asDict(item.subject); const candidateId = text(candidate.subject_id, ""); return <option key={candidateId} value={candidateId}>{text(candidate.title, "无标题的研究标的")} · {upper(candidate.status)}</option>; })}</Select><small>多个研究标的使用了该标的。需进行选择，系统不会自动推断。</small></label> : null}
                     {selectedHasFullText && manualSubjectReady && onManualDecision && (
                       <ActionButton disabled={manualDecisionDisabled}
                         onClick={() => { void onManualDecision(selected, selectedMatchingSubjectId); }}>
@@ -557,9 +558,9 @@ export function ObservationInbox({
                     )}
                   </ActionGroup>}
 
-                {!selectedInstrumentIdForContext ? <div className="inline-error">Canonical Instrument unresolved. Position and Trade Cycle absence cannot be verified, and Decision review remains unavailable until identity is attached.</div> : null}
+                {!selectedInstrumentIdForContext ? <div className="inline-error">标的资产身份未确定。持仓与交易周期无法验证，决策复核在关联身份前仍不可用。</div> : null}
 
-                {selectedInterpretationStatus === "FAILED" ? <div className="notes-recovery"><strong>分析失败</strong><span>{text(selectedInterpretation.error_code, "The durable draft could not be produced.")}</span>{selectedRevisionId ? <ActionButton busy={analysisBusyId === selectedRevisionId} onClick={() => onAnalyzeRevision(selectedRevisionId)}>重试分析</ActionButton> : null}</div> : null}
+                {selectedInterpretationStatus === "FAILED" ? <div className="notes-recovery"><strong>分析失败</strong><span>{text(selectedInterpretation.error_code, "无法生成正式草稿。")}</span>{selectedRevisionId ? <ActionButton busy={analysisBusyId === selectedRevisionId} onClick={() => onAnalyzeRevision(selectedRevisionId)}>重试分析</ActionButton> : null}</div> : null}
 
                 <Disclosure key={`summary-${selectedRevisionId}`} title="版本摘要" variant="compact" defaultOpen={!selectedReady}>
                 <section className="notes-summary">
@@ -572,7 +573,7 @@ export function ObservationInbox({
                       <Badge
                         value={text(
                           selectedPayload.change_relation,
-                          "MATERIAL CHANGE",
+                          "重大变更",
                         )}
                       />
                     ) : null}
@@ -582,7 +583,7 @@ export function ObservationInbox({
                   </p>
                   {selectedRevision.source_timestamp ? (
                     <small className="notes-source-meta">
-                      Source timestamp {formatDate(selectedRevision.source_timestamp)}
+                      来源时间戳 {formatDate(selectedRevision.source_timestamp)}
                     </small>
                   ) : null}
                 </section>
@@ -591,7 +592,7 @@ export function ObservationInbox({
                 {excerptPayload && <section className="notes-section" aria-label="已存摘录分析">
                   <h3>已存摘录分析</h3>
                   <p>{text(excerptPayload.material_change_summary)}</p>
-                  <p>Coverage is limited to the latest cached text. Full-note review requires the complete source.</p>
+                  <p>覆盖范围仅限于最新缓存文本。完整笔记复核需完整源数据。</p>
                   <ul>{listOf<string>(excerptPayload, "missing_evidence").map((gap, index) => <li key={index}>{gap}</li>)}</ul>
                 </section>}
                 <ObservationVerification key={`verification-${selectedRevisionId}`} revision={selectedRevision}
@@ -617,7 +618,7 @@ export function ObservationInbox({
                               <strong>{scenario}</strong>
                               <Badge value={upper(value?.action, "REVIEW")} />
                             </header>
-                            <p>{text(value?.condition, "No condition recorded.")}</p>
+                            <p>{text(value?.condition, "无条件记录。")}</p>
                           </article>
                         );
                       })}
@@ -625,10 +626,10 @@ export function ObservationInbox({
                   ) : (
                     <p className="notes-safety">
                       {!selectedHasFullText
-                        ? "Full-note analysis and Decision review require the complete source."
+                        ? "全文笔记分析和决策复核需要完整来源。"
                         : selectedInterpretationStatus === "FAILED"
-                          ? "Analysis failed for this full-text revision. Retry analysis to produce the four-scenario view."
-                          : "Analysis is not ready for this full-text revision. Analyze the note to produce the four-scenario view."}
+                          ? "该全文修订的分析失败。请重新分析以生成四情景视图。"
+                          : "该分析尚未准备就绪以进行全文修订。请分析笔记以生成四情景视图。"}
                     </p>
                   )}
                   {selectedReady && selectedViewpoints.length > 0 ? (
@@ -671,7 +672,7 @@ export function ObservationInbox({
                     </div>
                   ) : (
                     <p className="card-note">
-                      Position and cycle context is not provided in this view.
+                      此视图中未提供仓位和周期上下文。
                     </p>
                   )}
                 </section>
@@ -735,14 +736,14 @@ export function ObservationInbox({
                   ) : null}
                   {!selectedHasFullText ? (
                     <small>
-                      Full-note analysis and adoption require the complete source.
+                      完整笔记分析与采纳需完整来源支持。
                     </small>
                   ) : null}
                 </ActionGroup>
               </>
             ) : (
               <p className="observation-empty-inline">
-                Select a note to inspect its latest thinking.
+                请选择一条笔记以查看其最新思考。
               </p>
             )}
           </section>

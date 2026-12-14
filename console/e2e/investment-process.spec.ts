@@ -127,7 +127,7 @@ test("continuous review freezes exact membership, restores range and position, a
   const result = await setup(page);
   result.state.detail = anchor => ({ ...processDetail(anchor), note: { note_revision_id: anchor.note_revision_id, title: String(anchor.note_revision_id), version: 1, coverage: "FULL", observed_at: AT },
     decisions: [], activities: [], reviews: [] });
-  const session = page.getByRole("region", { name: "Continuous Review", exact: true });
+  const session = page.getByRole("region", { name: "持续复核", exact: true });
   await page.getByLabel("搜索笔记").fill("process note");
   await session.getByLabel("回看顺序").selectOption("oldest");
   await session.getByRole("button", { name: "开始连续回看" }).click();
@@ -158,16 +158,16 @@ test("continuous review freezes exact membership, restores range and position, a
   await session.getByRole("button", { name: "核对已存列表" }).click();
   await expect(page.getByRole("option", { name: /Second process note updated/ })).toBeVisible();
   await session.getByRole("button", { name: "返回列表" }).click();
-  const original = session.getByRole("region", { name: "Original Review Item" });
+  const original = session.getByRole("region", { name: "原始复核项目" });
   await expect(original).toBeFocused();
-  await expect(original).toContainText("The original note revision is outside the current list.");
+  await expect(original).toContainText("原始笔记版本不在当前列表中。");
   const readsBeforeReopen = result.processReads.length;
-  await original.getByRole("button", { name: "View Investment Process" }).click();
+  await original.getByRole("button", { name: "查看投资流程" }).click();
   await expect.poll(() => result.processReads.slice(readsBeforeReopen)).toEqual([noteAnchor(OTHER)]);
   const [id] = result.ranges.keys();
   result.ranges.delete(id);
   await session.getByRole("button", { name: "继续上次回看" }).click();
-  await expect(session).toContainText("This reading session expired");
+  await expect(session).toContainText("本次阅读会话已过期。请从当前列表重新开始新的范围");
   await expect(session.getByRole("button", { name: "开始连续回看" })).toBeVisible();
   expect(result.navigation.filter(path => path.endsWith("/sessions"))).toHaveLength(1);
   expect(result.contentReads).toEqual([]); expect(result.writes).toEqual([]);
@@ -190,43 +190,43 @@ for (const recovery of ["refresh", "in-place"] as const) {
         ...(recovery === "in-place" && receiptReads.length === 1 ? { account_ref: "other-account" } : {}),
       } } });
     });
-    await page.getByRole("button", { name: "Review This Fill" }).first().click();
-    await page.getByRole("combobox", { name: "Relationship", exact: true }).selectOption("UNPLANNED");
-    await page.getByLabel("Execution Note").fill("Synthetic private save draft");
-    await page.getByRole("button", { name: "Confirm Execution Review" }).click();
-    await expect(page.getByText(/Save outcome is unconfirmed/)).toBeVisible();
+    await page.getByRole("button", { name: "复核此成交" }).first().click();
+    await page.getByRole("combobox", { name: "关系", exact: true }).selectOption("UNPLANNED");
+    await page.getByLabel("执行笔记").fill("Synthetic private save draft");
+    await page.getByRole("button", { name: "确认执行复核" }).click();
+    await expect(page.getByText(/保存结果尚未确认/)).toBeVisible();
     expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/private save draft|synthetic-a|fill-one/u);
     if (recovery === "refresh") {
       page.on("dialog", dialog => dialog.accept());
       await page.reload();
-      const recovered = page.getByRole("region", { name: "Recovered execution request" });
-      await expect(recovered.getByText(/The receipt could not be verified/)).toBeVisible();
-      await recovered.getByRole("button", { name: "Check Original Receipt" }).click();
+      const recovered = page.getByRole("region", { name: "已恢复的执行复核请求" });
+      await expect(recovered.getByText(/回执无法验证/)).toBeVisible();
+      await recovered.getByRole("button", { name: "核对原始回执" }).click();
     } else {
-      const review = page.getByRole("region", { name: "Review Selected Fill" });
-      const check = review.getByRole("button", { name: "Check Original Receipt" });
+      const review = page.getByRole("region", { name: "复核选定成交" });
+      const check = review.getByRole("button", { name: "核对原始回执" });
       await check.click();
-      await expect(page.getByText(/original receipt could not be verified/)).toBeVisible();
-      await expect(review.getByLabel("Execution Note")).toHaveValue("Synthetic private save draft");
-      await expect(review.getByRole("button", { name: "Retry Same Execution Review" })).toBeEnabled();
+      await expect(page.getByText(/无法验证原始回执/)).toBeVisible();
+      await expect(review.getByLabel("执行笔记")).toHaveValue("Synthetic private save draft");
+      await expect(review.getByRole("button", { name: "重试相同执行复核" })).toBeEnabled();
       await check.click();
     }
-    await expect(page.getByText(/Saved record verified · activity_annotation_recovered/)).toBeVisible();
+    await expect(page.getByText(/已核对保存记录 · activity_annotation_recovered/)).toBeVisible();
     expect(result.processReads).toEqual([]);
     if (recovery === "in-place") {
-      await page.getByRole("button", { name: "Review This Fill" }).nth(1).click();
-      const second = page.getByRole("region", { name: "Review Selected Fill" });
-      await second.getByLabel("Execution Note").fill("Second fill draft");
-      await expect(page.getByRole("region", { name: "Recovered Execution Review" })).toBeVisible();
+      await page.getByRole("button", { name: "复核此成交" }).nth(1).click();
+      const second = page.getByRole("region", { name: "复核选定成交" });
+      await second.getByLabel("执行笔记").fill("Second fill draft");
+      await expect(page.getByRole("region", { name: "恢复执行复核" })).toBeVisible();
     }
     const view = recovery === "refresh"
-      ? page.getByRole("region", { name: "Recovered execution request" })
-        .getByRole("button", { name: "View Investment Process" })
-      : page.getByRole("button", { name: "View Recovered Fill" });
+      ? page.getByRole("region", { name: "已恢复的执行复核请求" })
+        .getByRole("button", { name: "查看投资流程" })
+      : page.getByRole("button", { name: "查看已恢复的成交" });
     await view.click();
     await expect.poll(() => result.processReads).toEqual([activityAnchor()]);
     if (recovery === "in-place") {
-      await expect(page.getByRole("region", { name: "Review Selected Fill" }).getByLabel("Execution Note")).toHaveValue("Second fill draft");
+      await expect(page.getByRole("region", { name: "复核选定成交" }).getByLabel("执行笔记")).toHaveValue("Second fill draft");
     }
     expect(submissions).toHaveLength(1);
     expect(receiptReads).toEqual(Array.from({ length: 2 },
@@ -237,7 +237,7 @@ for (const recovery of ["refresh", "in-place"] as const) {
 
 test("cancelling a pending Investment Process load keeps focus and defers the read", async ({ page }) => {
   const { processReads } = await setup(page);
-  const open = page.getByRole("button", { name: "View Investment Process", exact: true });
+  const open = page.getByRole("button", { name: "查看投资流程", exact: true });
   await open.focus();
   let release = () => {};
   const hold = new Promise<void>(resolve => { release = resolve; });
@@ -247,7 +247,7 @@ test("cancelling a pending Investment Process load keeps focus and defers the re
   try {
     await page.keyboard.press("Enter");
     await requested;
-    const close = page.getByRole("button", { name: "Close Investment Process", exact: true });
+    const close = page.getByRole("button", { name: "关闭投资流程", exact: true });
     await expect(close).toHaveAttribute("aria-expanded", "true");
     expect(processReads).toEqual([]);
     await page.keyboard.press("Enter");
@@ -257,7 +257,7 @@ test("cancelling a pending Investment Process load keeps focus and defers the re
     release();
   }
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("region", { name: "Related Period Reviews" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "相关时间段复核" })).toBeVisible();
   expect(processReads).toEqual([noteAnchor()]);
 });
 
@@ -299,47 +299,47 @@ test("Journal assembles the exact source, original Plan, separate accounts and l
       action_items: ["Different action", "Read the dated source first"],
     } } });
   });
-  const open = page.getByRole("button", { name: "View Investment Process", exact: true });
+  const open = page.getByRole("button", { name: "查看投资流程", exact: true });
   await expect(open).toBeVisible();
   expect(result.processReads).toEqual([]); expect(result.contentReads).toEqual([]);
   await open.click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
+  const detail = page.getByRole("region", { name: "投资流程详情" });
   await expect(detail).toContainText("Original rationale before execution");
-  await expect(detail).toContainText("The cited action’s read cutoff could not be verified.");
+  await expect(detail).toContainText("引用操作的读取截止时间无法验证。");
   expect(citedReads).toEqual([]);
-  await detail.locator("summary").filter({ hasText: "Read Cited Review Action 2" }).click();
+  await detail.locator("summary").filter({ hasText: "阅读引用的复核操作 2" }).click();
   await expect(detail).toContainText("Read the dated source first");
   expect(actionReads).toEqual([]);
-  await detail.getByText("Follow-Ups at Cited Cutoff", { exact: true }).click();
-  await expect(detail.getByRole("region", { name: "Follow-Ups at Cited Cutoff" }))
+  await detail.getByText("在引用截止点后的跟进事项", { exact: true }).click();
+  await expect(detail.getByRole("region", { name: "在引用截止点后的跟进事项" }))
     .toContainText("Checked before the Decision");
   expect(actionReads).toEqual(["GET"]);
-  const history = detail.getByRole("region", { name: "Follow-Ups at Cited Cutoff" });
-  await history.getByRole("button", { name: "Read Earlier Cited Follow-Ups" }).click();
-  await expect(history).toContainText("The requested follow-up page could not be verified.");
+  const history = detail.getByRole("region", { name: "在引用截止点后的跟进事项" });
+  await history.getByRole("button", { name: "阅读此前引用的跟进内容" }).click();
+  await expect(history).toContainText("请求的跟进页面无法验证。");
   await expect(history).toContainText("Checked before the Decision");
-  await history.getByRole("button", { name: "Retry Cited Follow-Ups" }).click();
+  await history.getByRole("button", { name: "重试提及的跟进事项" }).click();
   await expect(history).toContainText("Earlier saved follow-up");
   expect(olderAttempts).toBe(2);
   await expect(detail.getByText("Different action", { exact: true })).toHaveCount(0);
-  const followUp = detail.getByRole("link", { name: "Open Period Review Follow-Up", exact: true });
+  const followUp = detail.getByRole("link", { name: "开放期复核跟进建议", exact: true });
   const href = new URL(await followUp.getAttribute("href") ?? "", "http://localhost");
   expect(href.pathname).toBe("/retro");
   expect(Object.fromEntries(href.searchParams)).toEqual({
     run_id: "retro_previous", review_id: "retro_review_original", version: "1", cutoff: readAt, action: "2",
   });
   expect(citedReads).toEqual(["GET"]);
-  await detail.locator("summary").filter({ hasText: "Historical Trade Plan" }).click();
-  await expect(detail.getByRole("region", { name: "Historical Trade Plan" })).toContainText("9007199254740993.000000000000000001");
-  const execution = detail.getByRole("region", { name: "Related Execution" });
+  await detail.locator("summary").filter({ hasText: "历史交易计划" }).click();
+  await expect(detail.getByRole("region", { name: "历史交易计划", exact: true })).toContainText("9007199254740993.000000000000000001");
+  const execution = detail.getByRole("region", { name: "相关执行" });
   await expect(execution).toContainText("ETIC-A"); await expect(execution).toContainText("ETIC-B");
   await expect(execution).toContainText("USD"); await expect(execution).toContainText("HKD");
   await expect(execution).toContainText("Reduced after contrary evidence");
-  await expect(execution).toContainText("Unavailable");
+  await expect(execution).toContainText("不可用");
   await expect(detail).toContainText("Check the next filing");
-  await expect(detail.getByRole("link", { name: "Review Portfolio Performance" })).toHaveAttribute("href", "/portfolio#performance");
+  await expect(detail.getByRole("link", { name: "查看组合表现" })).toHaveAttribute("href", "/portfolio#performance");
   expect(result.contentReads).toEqual([]);
-  await detail.getByRole("button", { name: "Read Original Private Note" }).click();
+  await detail.getByRole("button", { name: "读取原始私人笔记" }).click();
   await expect(detail).toContainText("Explicitly read original private passage");
   await expect(detail).toContainText("Synthetic Author");
   expect(result.contentReads).toEqual([NOTE]);
@@ -368,18 +368,18 @@ test("Investment Process reads a summary-only revision's saved text on demand", 
         content_basis: "CACHED_LIST_TEXT", text: offset === "0" ? "First saved passage" : "Continued saved passage",
         next_text_offset: offset === "0" ? 20 : null } } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
-  const open = detail.getByRole("button", { name: "Read Cached Original Text" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
+  const open = detail.getByRole("button", { name: "读取缓存的原始文本" });
   await expect(open).toBeVisible();
   expect(offsets).toEqual([]);
   await open.click();
-  const note = detail.getByRole("region", { name: "Cached Original Note" });
+  const note = detail.getByRole("region", { name: "缓存原始笔记" });
   await expect(note).toContainText("First saved passage");
   await expect(note).toContainText("完整及作者归属尚未核验");
   await note.getByRole("button", { name: "继续阅读本段" }).click();
   await expect(note).toContainText("Continued saved passage");
-  await expect(detail.getByText("Saved Conclusions & Position Assumptions")).toHaveCount(0);
+  await expect(detail.getByText("已保存的结论与持仓假设")).toHaveCount(0);
   expect(offsets).toEqual(["0", "20"]);
   expect(result.writes).toEqual([]);
 });
@@ -417,41 +417,41 @@ test("a linked reduction opens its own note, rationale, sell and review from the
         ...decision, decision_id: `decision_fixture_${i}`, title: `Later judgment ${i}`,
       })) : [], coverage: "COMPLETE", as_of: NOW, offset, has_more: original && !offset } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
   await expect(detail).toContainText("Original rationale before execution");
   await expect(detail).toContainText("fill-one");
   await expect(detail).toContainText("fill-two");
   await expect(detail).not.toContainText("fill-three");
   expect(linkReads).toEqual([]);
-  await detail.getByText("Linked Decisions", { exact: true }).click();
-  await expect(detail.getByRole("button", { name: "View Later judgment 0", exact: true })).toBeVisible();
-  await detail.getByLabel("Replay Period").selectOption("cutoff");
-  await expect(detail.getByText("Linked Decisions", { exact: true })).toHaveCount(0);
-  await detail.getByLabel("Replay Period").selectOption("followup");
-  await detail.getByText("Linked Decisions", { exact: true }).click();
-  await detail.getByRole("button", { name: "Next 20", exact: true }).click();
-  await detail.getByRole("button", { name: `View ${reduction.title}` }).click();
+  await detail.getByText("关联决策", { exact: true }).click();
+  await expect(detail.getByRole("button", { name: "查看 Later judgment 0", exact: true })).toBeVisible();
+  await detail.getByLabel("回放周期").selectOption("cutoff");
+  await expect(detail.getByText("关联决策", { exact: true })).toHaveCount(0);
+  await detail.getByLabel("回放周期").selectOption("followup");
+  await detail.getByText("关联决策", { exact: true }).click();
+  await detail.getByRole("button", { name: "后 20 条", exact: true }).click();
+  await detail.getByRole("button", { name: `查看 ${reduction.title}` }).click();
   await expect(detail).toBeFocused();
   await expect(detail).toContainText("Later evidence note");
   await expect(detail).toContainText("The filing invalidated the original forecast");
   await expect(detail).toContainText("fill-three");
   await expect(detail).toContainText("Check the next filing");
   await expect(detail).not.toContainText("fill-one");
-  await detail.getByText("Linked Decisions", { exact: true }).click();
-  await detail.getByRole("button", { name: `View ${decision.title}` }).click();
+  await detail.getByText("关联决策", { exact: true }).click();
+  await detail.getByRole("button", { name: `查看 ${decision.title}` }).click();
   await expect(detail).toContainText("Original rationale before execution");
   result.state.processStatus = 409;
-  await detail.getByRole("button", { name: "Return to Starting Record" }).click();
-  await expect(detail.getByText(/Previously loaded context remains below/)).toBeVisible();
+  await detail.getByRole("button", { name: "返回起始记录" }).click();
+  await expect(detail.getByText(/之前加载的上下文仍显示如下/)).toBeVisible();
   await expect(detail).toBeFocused();
   await expect(detail).toContainText("Original synthetic thinking");
   await expect(detail).toContainText("fill-one");
   await expect(detail).not.toContainText("Later evidence note");
   result.state.processStatus = 200;
-  await detail.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(detail.getByRole("button", { name: "Reload Investment Process" })).toBeEnabled();
-  await expect(detail.getByText(/Previously loaded context remains below/)).toHaveCount(0);
+  await detail.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(detail.getByRole("button", { name: "重新加载投资流程" })).toBeEnabled();
+  await expect(detail.getByText(/之前加载的上下文仍显示如下/)).toHaveCount(0);
   expect(result.processReads).toEqual([noteAnchor(), reductionAnchor, originalAnchor, noteAnchor(), noteAnchor()]);
   expect(result.contentReads).toEqual([]);
   expect(result.writes).toEqual([]);
@@ -485,25 +485,25 @@ test("position assumptions open only from an explicitly read conclusion for the 
       text: cutoff ? "Synthetic first entry estimate" : "Synthetic saved second entry at 95"
     } } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
-  const history = detail.locator("summary").filter({ hasText: "Saved Conclusions & Position Assumptions" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
+  const history = detail.locator("summary").filter({ hasText: "已保存的结论与持仓假设" });
   await expect(history).toBeVisible();
   expect(reads).toEqual([]);
   await history.click();
   await expect(detail.getByText("Two planned entries")).toBeVisible();
   await expect(detail.getByText("Different revision")).toHaveCount(0);
   expect(reads).toEqual(["titles"]);
-  await detail.getByRole("article").filter({ hasText: "Two planned entries" }).getByRole("button", { name: "Read Saved Conclusion" }).click();
+  await detail.getByRole("article").filter({ hasText: "Two planned entries" }).getByRole("button", { name: "阅读已保存的结论" }).click();
   await expect(detail).toContainText("Synthetic saved second entry at 95");
-  await detail.getByLabel("Replay Period").selectOption("cutoff");
+  await detail.getByLabel("回放周期").selectOption("cutoff");
   await expect(detail.getByText("Synthetic saved second entry at 95")).toHaveCount(0);
   expect(reads).toEqual(["titles", "body"]); expect(result.writes).toEqual([]);
   await history.click();
   await expect(detail.getByText("Original position estimate")).toBeVisible();
   await expect(detail.getByText("Two planned entries")).toHaveCount(0);
   expect(reads).toEqual(["titles", "body", "cutoff titles"]);
-  await detail.getByRole("button", { name: "Read Saved Conclusion" }).click();
+  await detail.getByRole("button", { name: "阅读已保存的结论" }).click();
   await expect(detail).toContainText("Synthetic first entry estimate");
   expect(reads).toEqual(["titles", "body", "cutoff titles", "cutoff body"]);
 });
@@ -550,46 +550,46 @@ test("original intent compares exact native-currency fills and opens later Plan 
       recorded_at: NOW, subject_id: SUBJECT, plan_id: changedPlan.plan_id, plan_version: 3 });
     return route.fulfill({ json: { data: { scope, plan: changedPlan } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
-  await detail.locator("summary").filter({ hasText: "Plan and Actual Execution" }).click();
-  const comparison = detail.getByRole("region", { name: "Execution Comparison" });
-  await expect(comparison).toContainText("4 comparable fill records");
-  await comparison.getByText("Excluded Activities", { exact: true }).click();
-  await expect(comparison.getByText(/fill-missing · The exact activity source is unavailable/)).toBeVisible();
-  await expect(comparison).toContainText("USD · BUY · 4 observed units · 2 fills");
-  await expect(comparison).toContainText("HKD · BUY · 2 observed units · 1 fill");
-  await expect(comparison).toContainText("Decision direction BUY, recorded fill SELL");
-  await expect(comparison).toContainText("No verified position denominator");
-  await expect(comparison).toContainText("1.125 USD per unit · 112.50 bps");
-  await expect(comparison).toContainText("Fill and Plan currencies differ.");
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
+  await detail.locator("summary").filter({ hasText: "计划与实际执行情况" }).click();
+  const comparison = detail.getByRole("region", { name: "执行对比" });
+  await expect(comparison).toContainText("4 笔可比成交");
+  await comparison.getByText("已排除的活动", { exact: true }).click();
+  await expect(comparison.getByText(/fill-missing · 无法核实该笔流水的来源/)).toBeVisible();
+  await expect(comparison).toContainText("USD · 买入 · 4 单位 · 2 笔成交");
+  await expect(comparison).toContainText("HKD · 买入 · 2 单位 · 1 笔成交");
+  await expect(comparison).toContainText("决策方向为买入，已成交方向为卖出");
+  await expect(comparison).toContainText("未核实持仓基数");
+  await expect(comparison).toContainText("1.125 USD/单位 · 112.50 基点");
+  await expect(comparison).toContainText("成交与交易计划的币种不同。");
   await expect(comparison.getByText(planEnd, { exact: false })).toBeVisible();
   const lateFill = comparison.getByRole("article").filter({ hasText: "fill-three" });
   await expect(lateFill.getByText(laterFill, { exact: true })).toBeVisible();
-  await expect(lateFill).toContainText("Outside the original active window");
+  await expect(lateFill).toContainText("在原始活动窗口之外");
   await expect(comparison.getByRole("article").filter({ hasText: "fill-two" }))
-    .toContainText("Original Plan window · UNKNOWN The exact original Plan version could not be verified");
+    .toContainText("原交易计划时间窗 · 未知 该笔成交的原始交易计划版本无法核实");
   expect(linkedReads).toBe(0);
-  const execution = detail.getByRole("region", { name: "Related Execution" });
+  const execution = detail.getByRole("region", { name: "相关执行" });
   await expect(execution.getByText(laterFill, { exact: true })).toBeVisible();
-  await execution.getByRole("button", { name: "Read Linked Plan" }).click();
+  await execution.getByRole("button", { name: "阅读关联计划" }).click();
   await expect(execution.getByText("103.25 USD", { exact: true })).toBeVisible();
   expect(linkedReads).toBe(1);
-  await expect(detail.getByRole("region", { name: "Related Execution" })).toContainText(
-    "Slippage vs Saved Preview Quote · 0.125 USD per unit · 12.38 bps adverse · Schwab ask 101",
+  await expect(detail.getByRole("region", { name: "相关执行" })).toContainText(
+    "相对预览报价的滑点 · 0.125 USD/单位 · 12.38 基点（正值不利） · Schwab 卖一价 101",
   );
   await expect(comparison).toContainText("Reduced after contrary evidence");
   expect(result.navigation).toEqual([]);
-  await comparison.getByRole("button", { name: "Read Later Plan Versions" }).click();
-  const changes = comparison.getByRole("region", { name: "Later Plan Versions" });
-  await expect(changes).toContainText("v3 · PAUSED"); await expect(changes).toContainText("Paused after the later filing");
-  await expect(changes).toContainText("Proposal reason (user) · The revised guidance changed the risk limit");
+  await comparison.getByRole("button", { name: "稍后阅读计划版本" }).click();
+  const changes = comparison.getByRole("region", { name: "后续计划版本" });
+  await expect(changes).toContainText("v3 · 已暂停"); await expect(changes).toContainText("Paused after the later filing");
+  await expect(changes).toContainText("建议原因 (user) · The revised guidance changed the risk limit");
   expect(reviewReads).toBe(0);
-  await changes.getByText("Read Cited Review Action 1", { exact: true }).click();
+  await changes.getByText("阅读引用的复核操作 1", { exact: true }).click();
   await expect(changes.getByText("Recheck risk after the filing", { exact: true })).toBeVisible();
   expect(reviewReads).toBe(1);
   await expect(comparison).toContainText(decision.trade_plan_id + " · v2");
-  await expect(comparison).toContainText("Outside the original active window");
+  await expect(comparison).toContainText("在原始活动窗口之外");
   expect(result.writes).toEqual([]); expect(result.contentReads).toEqual([]);
 });
 
@@ -609,19 +609,19 @@ test("later Plan pages keep their first read time until history is reopened", as
     }));
     return route.fulfill({ json: { data: { scope, cutoff: AT, as_of: asOf, versions, has_more: first } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  await page.getByRole("region", { name: "Investment Process Details" })
-    .locator("summary").filter({ hasText: "Plan and Actual Execution" }).click();
-  const open = page.getByRole("button", { name: "Read Later Plan Versions" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  await page.getByRole("region", { name: "投资流程详情" })
+    .locator("summary").filter({ hasText: "计划与实际执行情况" }).click();
+  const open = page.getByRole("button", { name: "稍后阅读计划版本" });
   await open.click();
-  const changes = page.getByRole("region", { name: "Later Plan Versions" });
-  await changes.getByRole("button", { name: "Next 10" }).click();
-  await expect(changes.getByText("v13 · PAUSED")).toBeVisible();
-  await changes.getByRole("button", { name: "Previous 10" }).click();
-  await expect(changes.getByText("v3 · PAUSED", { exact: true })).toBeVisible();
-  await changes.getByRole("button", { name: "Close Version History" }).click();
+  const changes = page.getByRole("region", { name: "后续计划版本" });
+  await changes.getByRole("button", { name: "后 10 条" }).click();
+  await expect(changes.getByText("v13 · 已暂停")).toBeVisible();
+  await changes.getByRole("button", { name: "前 10 条" }).click();
+  await expect(changes.getByText("v3 · 已暂停", { exact: true })).toBeVisible();
+  await changes.getByRole("button", { name: "关闭版本历史" }).click();
   await open.click();
-  await expect(changes.getByText("v3 · PAUSED", { exact: true })).toBeVisible();
+  await expect(changes.getByText("v3 · 已暂停", { exact: true })).toBeVisible();
   expect(scopes.map(({ as_of, after_version }) => [as_of, after_version])).toEqual([
     [undefined, 2], [NOW, 12], [NOW, 2], [undefined, 2],
   ]);
@@ -661,43 +661,43 @@ test("fill entry keeps its exact account scope and tolerates independently missi
       execution_quote_gap: "PREVIEW_QUOTE_BASIS_UNAVAILABLE",
       annotation: { status: "LINKED_DECISION_PLAN", version: 1, decision_id: DECISION, subject_id: SUBJECT } }],
     reviews: [], coverage: { note: "UNAVAILABLE", decisions: "COMPLETE", activities: "PARTIAL", reviews: "UNAVAILABLE" } });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).nth(1).click();
-  await expect(page.getByRole("heading", { name: "Investment Process", exact: true })).toBeVisible();
-  await expect(page.getByText("The exact linked note is unavailable. Other saved records remain visible.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Related Execution" }).getByRole("button", { name: "查看成交复盘" })).toBeVisible();
-  const execution = page.getByRole("region", { name: "Related Execution" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).nth(1).click();
+  await expect(page.getByRole("heading", { name: "投资流程", exact: true })).toBeVisible();
+  await expect(page.getByText("精确关联的笔记不可用。其他已保存记录仍可见。")).toBeVisible();
+  await expect(page.getByRole("region", { name: "相关执行" }).getByRole("button", { name: "查看成交复盘" })).toBeVisible();
+  const execution = page.getByRole("region", { name: "相关执行" });
   await expect(execution.getByText(orderId, { exact: true })).toBeVisible();
-  const timeline = execution.locator("details").filter({ hasText: "Saved Order Timeline" });
-  const readTime = timeline.getByRole("button", { name: "Read Schwab Execution Time" });
+  const timeline = execution.locator("details").filter({ hasText: "保存订单时间线" });
+  const readTime = timeline.getByRole("button", { name: "读取 Schwab 执行时间" });
   await expect(readTime).toBeHidden();
-  await timeline.getByText("Saved Order Timeline", { exact: true }).click();
-  await expect(timeline.getByText("Local Submit Acknowledgment", { exact: true })).toBeVisible();
+  await timeline.getByText("保存订单时间线", { exact: true }).click();
+  await expect(timeline.getByText("本地提交确认", { exact: true })).toBeVisible();
   await expect(execution.getByText("2026-08-22T10:00:04Z", { exact: true })).toBeVisible();
-  await expect(execution.getByText("Unverified", { exact: true })).toHaveCount(2);
+  await expect(execution.getByText("未核实", { exact: true })).toHaveCount(2);
   expect(brokerReads).toEqual([]);
   await readTime.click();
   await expect(timeline.getByText("2026-10-02T08:00:00.123Z", { exact: true })).toBeVisible();
   expect(brokerReads).toEqual([{ anchor: activityAnchor("synthetic-b"), confirmation: "read_broker_execution" }]);
-  await execution.getByRole("button", { name: "Compare with SIP Quotes" }).click();
-  await expect(execution.getByText(/The SIP comparison could not be verified/)).toBeVisible();
+  await execution.getByRole("button", { name: "与 SIP 报价对比" }).click();
+  await expect(execution.getByText(/无法验证 SIP 对比结果/)).toBeVisible();
   await expect(execution.getByText("2026-10-02T08:00:00.123Z", { exact: true })).toBeVisible();
   await expect(execution.getByText("101.10–101.15 USD", { exact: true })).toHaveCount(0);
-  await execution.getByRole("button", { name: "Compare with SIP Quotes" }).click();
-  await expect(execution.getByText("The SIP quote window could not be verified.")).toBeVisible();
+  await execution.getByRole("button", { name: "与 SIP 报价对比" }).click();
+  await expect(execution.getByText("SIP 报价窗口无法验证。")).toBeVisible();
   await expect(execution.getByText("2026-10-02T08:00:00.123Z", { exact: true })).toBeVisible();
   await expect(execution.getByText("101.10–101.15 USD", { exact: true })).toHaveCount(0);
   wrongWindow = false;
-  await execution.getByRole("button", { name: "Compare with SIP Quotes" }).click();
+  await execution.getByRole("button", { name: "与 SIP 报价对比" }).click();
   await expect(execution.getByText("101.10–101.15 USD", { exact: true })).toBeVisible();
-  await expect(execution.getByText("-0.025 to 0.025 USD per share", { exact: true })).toBeVisible();
+  await expect(execution.getByText("-0.025 至 0.025 美元/股", { exact: true })).toBeVisible();
   expect(brokerReads[1]).toEqual({ anchor: activityAnchor("synthetic-b"), confirmation: "read_broker_execution_and_sip" });
   expect(brokerReads[2]).toEqual(brokerReads[1]);
   await page.route("**/api/investment-process/broker-execution-time/read", route =>
     route.fulfill({ status: 503, json: {
       detail: "Schwab authorization could not be verified. Check Schwab sign-in in Operations.",
     } }), { times: 1 });
-  await execution.getByRole("button", { name: "Read Schwab Execution Time" }).click();
-  await expect(execution.getByText(/Check Schwab sign-in in Operations/)).toBeVisible();
+  await execution.getByRole("button", { name: "读取 Schwab 执行时间" }).click();
+  await expect(execution.getByText(/无法验证 Schwab 授权。请在系统页检查 Schwab 登录状态/)).toBeVisible();
   await expect(execution.getByText("2026-10-02T08:00:00.123Z", { exact: true })).toBeVisible();
   await expect(page.getByText("Original rationale before execution")).toBeVisible();
   expect(result.processReads).toEqual([activityAnchor("synthetic-b")]);
@@ -709,10 +709,10 @@ test("Schwab execution remains readable for a source order without a local recei
   result.state.detail = anchor => ({ ...processDetail(anchor), note: null, decisions: [],
     activities: [{ identity: anchor, transaction: tx(String(anchor.account_ref), String(anchor.provider_transaction_id)),
       provider_order_id: "9007199254740993" }] });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).first().click();
-  const execution = page.getByRole("region", { name: "Related Execution" });
-  await expect(execution.getByRole("button", { name: "Read Schwab Execution Time" })).toBeVisible();
-  await expect(execution.getByText("Saved Order Timeline", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).first().click();
+  const execution = page.getByRole("region", { name: "相关执行" });
+  await expect(execution.getByRole("button", { name: "读取 Schwab 执行时间" })).toBeVisible();
+  await expect(execution.getByText("保存订单时间线", { exact: true })).toHaveCount(0);
 });
 
 test("primary Notes offers keyboard access at narrow width without requiring a formal Decision", async ({ page }) => {
@@ -722,45 +722,45 @@ test("primary Notes offers keyboard access at narrow width without requiring a f
   expect(result.contentReads).toEqual([]);
   await page.getByRole("button", { name: /^打开笔记 ·/ }).click();
   await expect.poll(() => result.contentReads).toEqual([NOTE]);
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).focus();
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/No Decision is linked to this note version/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Read Original Private Note" })).toBeVisible();
+  await expect(page.getByText(/该笔记版本未关联任何决策。您可在此完成复核/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "读取原始私人笔记" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect(result.replayReads).toEqual([]); expect(result.contentReads).toEqual([NOTE]); expect(result.writes).toEqual([]);
   result.state.detail = anchor => ({ ...processDetail(anchor), note: { ...processDetail().note as Row, coverage: "SUMMARY_ONLY" },
     decisions: [], activities: [], reviews: [], coverage: { note: "PARTIAL", decisions: "COMPLETE" } });
-  await page.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(page.getByRole("button", { name: "Read Original Private Note" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Open Note Review in Journal" })).toBeVisible();
+  await page.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(page.getByRole("button", { name: "读取原始私人笔记" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "在日志中打开笔记复核" })).toBeVisible();
   expect(result.contentReads).toEqual([NOTE]);
 });
 
 test("a conflicting historical Plan or replay cutoff withholds only the affected context", async ({ page }) => {
   const result = await setup(page);
   result.state.detail = anchor => ({ ...processDetail(anchor), decisions: [{ ...decision, trade_plan_version: 1 }] });
-  await page.getByRole("button", { name: "View Investment Process" }).click();
-  await expect(page.getByText(/retrieved Plan reference differs/)).toBeVisible();
+  await page.getByRole("button", { name: "查看投资流程" }).click();
+  await expect(page.getByText(/交易计划参考号与本决策保存版本不一致/)).toBeVisible();
   await expect(page.getByText("Original rationale before execution")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Historical Trade Plan" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "历史交易计划", exact: true })).toHaveCount(0);
   const earlier = "2026-09-30T08:00:00Z";
   result.state.detail = anchor => ({ ...processDetail(anchor), decisions: [{ ...decision, decided_at: earlier }] });
-  await page.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(page.getByText(/original Decision could not be verified/)).toBeVisible();
+  await page.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(page.getByText(/原始决策无法验证/)).toBeVisible();
   await expect(page.getByText("Original rationale before execution")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Related Execution" })
+  await expect(page.getByRole("region", { name: "相关执行" })
     .getByText("Reduced after contrary evidence", { exact: true })).toBeVisible();
-  await page.getByText("Plan and Actual Execution", { exact: true }).click();
-  const comparison = page.getByRole("region", { name: "Execution Comparison" });
-  await expect(comparison).toContainText("4 comparable fill records");
-  await expect(comparison).toContainText("Decision direction BUY, recorded fill SELL.");
-  await expect(comparison).toContainText("The original Plan version is unavailable.");
-  await expect(comparison.getByText(/Price Difference vs Plan/)).toHaveCount(0);
+  await page.getByText("计划与实际执行情况", { exact: true }).click();
+  const comparison = page.getByRole("region", { name: "执行对比" });
+  await expect(comparison).toContainText("4 笔可比成交");
+  await expect(comparison).toContainText("决策方向为买入，已成交方向为卖出。");
+  await expect(comparison).toContainText("无法读取原交易计划版本。");
+  await expect(comparison.getByText(/与计划参考价的差额/)).toHaveCount(0);
   result.state.replay = () => ({ ...replay({
     valid_from: earlier, valid_until: null, reference_price: "100",
   }), cutoff: earlier });
-  await page.getByRole("button", { name: "Retry Original Decision" }).click();
-  await expect(comparison).toContainText("1.125 USD per unit · 112.50 bps");
+  await page.getByRole("button", { name: "重新读取原决策" }).click();
+  await expect(comparison).toContainText("1.125 USD/单位 · 112.50 基点");
   expect(result.writes).toEqual([]);
 });
 
@@ -768,25 +768,25 @@ test("switching notes rejects a late process response and mismatched source", as
   const result = await setup(page);
   let release: () => void = () => {};
   result.state.hold = new Promise(resolve => { release = resolve; });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
   await expect.poll(() => result.processReads.length).toBe(1);
   await page.getByRole("option", { name: /Second process note/ }).click();
   release(); result.state.hold = null;
-  await expect(page.getByRole("heading", { name: "Investment Process", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "投资流程", exact: true })).toHaveCount(0);
   result.state.detail = () => processDetail(noteAnchor());
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  await expect(page.getByText("The process could not be refreshed.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  await expect(page.getByText("无法刷新该进程。", { exact: false })).toBeVisible();
   await expect(page.getByText("Original rationale before execution")).toHaveCount(0);
   result.state.detail = anchor => ({ ...processDetail(anchor), note: { ...processDetail().note as Row, note_revision_id: OTHER }, decisions: [], activities: [], reviews: [] });
-  await page.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(page.getByText(/No Decision is linked to this note version/)).toBeVisible();
+  await page.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(page.getByText(/该笔记版本未关联任何决策。您可在此完成复核/)).toBeVisible();
   expect(result.contentReads).toEqual([]); expect(result.writes).toEqual([]);
 });
 
 test("Cycle Activity Path opens only the exact fill in that account", async ({ page }) => {
   const result = await setup(page, "/decision-workbench#cycles");
-  const path = page.getByRole("region", { name: "Cycle Activity Path" });
-  const open = path.getByRole("button", { name: "View Investment Process" });
+  const path = page.getByRole("region", { name: "交易周期活动路径" });
+  const open = path.getByRole("button", { name: "查看投资流程" });
   await expect(open).toHaveCount(1);
   await open.click();
   await expect(path.getByText("Original rationale before execution")).toBeVisible();
@@ -801,46 +801,46 @@ test("a note with several judgments keeps their execution and reviews separate u
   };
   let choices = [decision, other];
   result.state.detail = anchor => ({ ...processDetail(anchor), decisions: choices });
-  await page.getByRole("button", { name: "View Investment Process" }).click();
-  await expect(page.getByText("Choose a Decision to see its execution and period reviews.")).toBeVisible();
+  await page.getByRole("button", { name: "查看投资流程" }).click();
+  await expect(page.getByText("请选择一个决策以查看其执行情况及周期复核。")).toBeVisible();
   await expect(page.getByText("Check the next filing")).toHaveCount(0);
   expect(result.replayReads).toEqual([]);
-  await page.getByRole("combobox", { name: "Saved Decision" }).selectOption(DECISION);
+  await page.getByRole("combobox", { name: "已保存决策" }).selectOption(DECISION);
   await expect(page.getByText("Check the next filing")).toBeVisible();
   await expect(page.getByText("Original rationale before execution")).toBeVisible();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
+  const detail = page.getByRole("region", { name: "投资流程详情" });
   choices = [other];
-  await detail.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(detail.getByRole("status")).toContainText("The selected Decision is no longer available");
-  await expect(detail.getByRole("combobox", { name: "Saved Decision" })).toHaveValue("");
+  await detail.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(detail.getByRole("status")).toContainText("所选的决策在此阅读中已不可用");
+  await expect(detail.getByRole("combobox", { name: "已保存决策" })).toHaveValue("");
   await expect(detail.getByRole("heading", { name: other.title })).toHaveCount(0);
   await expect(detail.getByText("Check the next filing")).toHaveCount(0);
-  await detail.getByRole("combobox", { name: "Saved Decision" }).selectOption(other.decision_id);
+  await detail.getByRole("combobox", { name: "已保存决策" }).selectOption(other.decision_id);
   await expect(detail.getByRole("heading", { name: other.title })).toBeVisible();
   expect(result.writes).toEqual([]);
 });
 
 test("failed reload preserves the saved view and changed note relationships require a fresh private read", async ({ page }) => {
   const result = await setup(page, "/decision-workbench#execution");
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).first().click();
-  await page.getByRole("button", { name: "Read Original Private Note" }).click();
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).first().click();
+  await page.getByRole("button", { name: "读取原始私人笔记" }).click();
   await expect(page.getByText("Explicitly read original private passage")).toBeVisible();
   result.state.processStatus = 409;
-  await page.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(page.getByText(/Previously loaded context remains below/)).toBeVisible();
+  await page.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(page.getByText(/之前加载的上下文仍显示如下/)).toBeVisible();
   await expect(page.getByText("Original rationale before execution")).toBeVisible();
   result.state.processStatus = 200;
   result.state.detail = anchor => ({ ...processDetail(anchor), note: { ...processDetail().note as Row, note_revision_id: OTHER },
     decisions: [{ ...decision, decision_id: "decision_relinked", external_note_revision_id: OTHER }], reviews: [],
     activities: [{ identity: anchor, transaction: tx(String(anchor.account_ref), "fill-one"),
       annotation: { status: "LINKED_DECISION_PLAN", version: 2, decision_id: "decision_relinked", subject_id: SUBJECT } }] });
-  await page.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(page.getByRole("button", { name: "Read Original Private Note" })).toBeVisible();
+  await page.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(page.getByRole("button", { name: "读取原始私人笔记" })).toBeVisible();
   await expect(page.getByText("Explicitly read original private passage")).toHaveCount(0);
   expect(result.contentReads).toEqual([NOTE]); expect(result.writes).toEqual([]);
   await page.reload();
-  await expect(page.getByRole("button", { name: "View Investment Process", exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Investment Process", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看投资流程", exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "投资流程", exact: true })).toHaveCount(0);
 });
 
 test("at-decision view removes later notes, backfilled rationale, execution and retracted evidence", async ({ page }) => {
@@ -898,51 +898,51 @@ test("at-decision view removes later notes, backfilled rationale, execution and 
         source_locator: locator, source_reviewed_as_of: AT, stance: "supports", state: "RETRACTED",
         rationale: "Later correction of the report", confirmed_at: NOW, confirmed_by: "owner" }] } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
   await expect(detail).toContainText("Later private note title");
-  await detail.getByRole("button", { name: "Read Original Private Note" }).click();
+  await detail.getByRole("button", { name: "读取原始私人笔记" }).click();
   await expect(detail).toContainText("Explicitly read original private passage");
-  await detail.getByLabel("Replay Period").selectOption("cutoff");
-  await expect(detail).toContainText("entered after this cutoff");
+  await detail.getByLabel("回放周期").selectOption("cutoff");
+  await expect(detail).toContainText("提交时间晚于此截止时间");
   for (const hidden of ["Later private note title", "Explicitly read original private passage", "Original rationale before execution", "Reduced after contrary evidence", "Check the next filing", decision.title]) {
     await expect(detail).not.toContainText(hidden);
   }
-  await expect(detail.getByRole("region", { name: "Related Execution" })).toHaveCount(0);
-  await detail.getByText("Prepare Review Materials", { exact: true }).click();
-  await expect(detail.getByLabel("Decision reference and record times")).toHaveCount(0);
-  await expect(detail.getByLabel("Original Plan version")).toHaveCount(0);
+  await expect(detail.getByRole("region", { name: "相关执行" })).toHaveCount(0);
+  await detail.getByText("准备复核材料", { exact: true }).click();
+  await expect(detail.getByLabel("决策参考与记录时间")).toHaveCount(0);
+  await expect(detail.getByLabel("原计划版本")).toHaveCount(0);
   await detail.getByLabel("EVIDENCE · evidence_1").check();
-  const historicalPrompt = await detail.getByRole("textbox", { name: "Selected Review Materials" }).inputValue();
+  const historicalPrompt = await detail.getByRole("textbox", { name: "已选复核材料" }).inputValue();
   expect(historicalPrompt).toContain("判断后来才入库");
   expect(historicalPrompt).not.toContain(DECISION);
   await expect(detail.getByRole("button", { name: "查看成交复盘" })).toHaveCount(0);
-  await detail.getByText("Original Thesis & Sources", { exact: true }).click();
+  await detail.getByText("原始投资判断及来源", { exact: true }).click();
   await expect(detail.getByText("Late replay evidence", { exact: true })).toHaveCount(0);
   await detail.getByText("Evidence available at the cutoff", { exact: true }).click();
   expect(sourceReads).toBe(0);
-  const reader = detail.getByRole("region", { name: "Exact Source Reader" });
-  await reader.getByRole("button", { name: "Read Source", exact: true }).press("Enter");
+  const reader = detail.getByRole("region", { name: "精确源读取器" });
+  await reader.getByRole("button", { name: "读取来源", exact: true }).press("Enter");
   await expect(reader.getByRole("alert")).toBeVisible();
   await expect(reader.getByText("Saved historical passage", { exact: true })).toHaveCount(0);
-  await reader.getByRole("button", { name: "Retry Source Read" }).click();
+  await reader.getByRole("button", { name: "重试 源数据读取" }).click();
   await expect(reader.getByText("Saved historical passage", { exact: true })).toBeVisible();
-  await expect(detail).toContainText("Original supply assumption"); await expect(detail).toContainText("Historical status unavailable");
+  await expect(detail).toContainText("Original supply assumption"); await expect(detail).toContainText("历史状态不可用");
   await expect(detail.getByText("Original assumption basis", { exact: true })).toBeVisible();
-  await detail.locator("summary").filter({ hasText: "Historical Invalidation Conditions" }).press("Enter");
+  await detail.locator("summary").filter({ hasText: "历史失效条件" }).press("Enter");
   await expect(detail.getByText("Original observable", { exact: true })).toBeVisible();
   await expect(detail.getByText("Late observable", { exact: true })).toHaveCount(0);
   expect(followups).toBe(0);
-  await detail.getByLabel("Replay Period").selectOption("followup");
-  await detail.getByText("Later Evidence for Original Assumptions", { exact: true }).click();
-  await detail.getByRole("button", { name: "Read Later Evidence" }).click();
-  await expect(detail.getByRole("region", { name: "Later Assumption Changes" })).toContainText("Retracted · v2");
+  await detail.getByLabel("回放周期").selectOption("followup");
+  await detail.getByText("针对原始假设的后续证据", { exact: true }).click();
+  await detail.getByRole("button", { name: "阅读稍后 证据" }).click();
+  await expect(detail.getByRole("region", { name: "后续假设变更" })).toContainText("已撤回 · v2");
   await expect(detail).toContainText("Later correction of the report");
   expect(fieldReads).toBe(0);
-  await detail.getByRole("button", { name: "Read Selected Field" }).click();
+  await detail.getByRole("button", { name: "读取选定字段" }).click();
   await expect(detail.getByText("Passage retained after withdrawal", { exact: true })).toBeVisible();
   expect(fieldReads).toBe(1);
-  await expect(detail.getByRole("region", { name: "Original Private Note" })).toHaveCount(0);
+  await expect(detail.getByRole("region", { name: "原始私人笔记" })).toHaveCount(0);
   expect(state.contentReads).toEqual([NOTE]); expect(state.writes).toEqual([]);
 });
 
@@ -959,11 +959,11 @@ test("the original note reader verifies the Decision cutoff on each passage", as
       content: { block_index: 0, text_offset: 0, text: "Original passage bound to the Decision" },
     } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
-  await detail.getByLabel("Replay Period").selectOption("cutoff");
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
+  await detail.getByLabel("回放周期").selectOption("cutoff");
   expect(reads).toBe(0);
-  await detail.getByRole("button", { name: "Read Original Private Note" }).click();
+  await detail.getByRole("button", { name: "读取原始私人笔记" }).click();
   await expect(detail.getByText("Original passage bound to the Decision")).toHaveCount(0);
   await detail.getByRole("button", { name: "重试读取原文" }).click();
   await expect(detail.getByText("Original passage bound to the Decision")).toBeVisible();
@@ -995,46 +995,46 @@ test("saved chart uses the selected archive, exact price basis and read-only day
       : { has_more: false, partial: false, items: [saved] };
     return route.fulfill({ json: { data: { scope, cutoff: AT, as_of: NOW, ...content } } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
-  await detail.getByText("Saved Charts", { exact: true }).click();
-  await detail.getByLabel("Chart Library").selectOption("instrument");
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
+  await detail.getByText("已保存图表", { exact: true }).click();
+  await detail.getByLabel("图表库").selectOption("instrument");
   expect(calls).toEqual([]);
-  await detail.getByRole("button", { name: "Read Saved Charts" }).click();
-  await detail.getByRole("button", { name: "Next 10", exact: true }).click();
-  await detail.getByRole("button", { name: /Open 1d Chart/ }).click();
+  await detail.getByRole("button", { name: "读取保存的图表" }).click();
+  await detail.getByRole("button", { name: "后 10 条", exact: true }).click();
+  await detail.getByRole("button", { name: /打开 1d 图表/ }).click();
   await expect(detail.getByRole("img", { name: /交互价格图，共 2 根 K 线/ })).toBeVisible();
   await expect(detail).toContainText("Saved archive provider"); await expect(detail).toContainText("synthetic_split_adjusted");
-  await expect(detail).toContainText("Trading day 2026-10-02"); await expect(detail.getByRole("button", { name: "画线", exact: true })).toHaveCount(0);
+  await expect(detail).toContainText("交易日 2026-10-02"); await expect(detail.getByRole("button", { name: "画线", exact: true })).toHaveCount(0);
   await expect(detail.getByRole("button", { name: "开始绘制", exact: true })).toHaveCount(0);
   expect(calls.map(q => [q.window, q.library, q.offset, q.journal_id])).toEqual([
     ["followup", "instrument", 0, null], ["followup", "instrument", 10, null],
     ["followup", "instrument", 10, receipt.journal_id],
   ]);
-  await detail.getByRole("button", { name: "Back to Saved Versions" }).click();
-  const archiveRow = detail.getByRole("button", { name: /Open 1d Chart/ });
+  await detail.getByRole("button", { name: "返回已保存版本" }).click();
+  const archiveRow = detail.getByRole("button", { name: /打开 1d 图表/ });
   await expect(archiveRow).toBeFocused();
   expect(calls).toHaveLength(3);
   await archiveRow.press("Enter");
   await expect(detail.getByRole("img", { name: /交互价格图，共 2 根 K 线/ })).toBeVisible();
-  await detail.getByLabel("Chart Instrument").selectOption(observed);
+  await detail.getByLabel("图表标的").selectOption(observed);
   await expect(detail.getByRole("img")).toHaveCount(0);
   expect(calls).toHaveLength(4);
-  await detail.getByRole("button", { name: "Read Saved Charts" }).click();
-  await detail.getByRole("button", { name: /Open 1d Chart/ }).click();
+  await detail.getByRole("button", { name: "读取保存的图表" }).click();
+  await detail.getByRole("button", { name: /打开 1d 图表/ }).click();
   await expect(detail.getByRole("img", { name: /交互价格图，共 1 根 K 线/ })).toBeVisible();
-  await expect(detail).toContainText(`The price scale belongs to ${observed}.`);
-  await expect(detail.getByText(/BUY ·.*101\.125 USD · Different instrument\./).first()).toBeVisible();
-  await expect(detail.getByText(/Trading day 2026-10-02/)).toHaveCount(0);
+  await expect(detail).toContainText(`价格刻度对应 ${observed}。`);
+  await expect(detail.getByText(/买入 ·.*101\.125 USD · 不同标的。/).first()).toBeVisible();
+  await expect(detail.getByText(/交易日 2026-10-02/)).toHaveCount(0);
   expect(calls.slice(4).map(q => [q.instrument_id, q.library, q.journal_id])).toEqual([
     [observed, "instrument", null], [observed, "instrument", receipt.journal_id],
   ]);
-  await detail.getByLabel("Replay Period").selectOption("cutoff");
+  await detail.getByLabel("回放周期").selectOption("cutoff");
   await expect(detail.getByRole("img")).toHaveCount(0);
-  await detail.getByText("Saved Charts", { exact: true }).click();
-  await detail.getByLabel("Chart Instrument").selectOption(observed);
-  await detail.getByRole("button", { name: "Read Saved Charts" }).click();
-  await expect(detail).toContainText("No verified saved version"); expect(calls.at(-1)?.window).toBe("cutoff");
+  await detail.getByText("已保存图表", { exact: true }).click();
+  await detail.getByLabel("图表标的").selectOption(observed);
+  await detail.getByRole("button", { name: "读取保存的图表" }).click();
+  await expect(detail).toContainText("所选期间此页面无已验证的保存版本"); expect(calls.at(-1)?.window).toBe("cutoff");
   expect(state.writes).toEqual([]); expect(state.contentReads).toEqual([]);
 });
 
@@ -1102,93 +1102,93 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
     } });
   });
   await page.getByRole("tab", { name: "交易行为", exact: true }).click();
-  const panel = page.getByRole("region", { name: "Behavior Questions" });
-  await panel.getByLabel("Review Question").selectOption({ label: "How did this method perform?" });
-  await panel.getByText("Method and Horizon Filters", { exact: true }).click();
-  await panel.getByLabel("Method Code").fill("sample"); await panel.getByLabel("Method Version").fill("2"); await panel.getByLabel("Recorded Horizon").fill("swing");
-  await panel.getByRole("button", { name: "Apply Method Filters" }).click();
-  await expect(panel).toContainText("sample · Version 2 · Horizon swing");
-  await panel.getByLabel("Source Sample").selectOption(cycleId); await expect(panel).toContainText("18.125 USD"); await expect(panel).toContainText(/open cycle/i);
+  const panel = page.getByRole("region", { name: "行为问题" });
+  await panel.getByLabel("复核问题").selectOption({ label: "该方法表现如何？" });
+  await panel.getByText("方法与时间范围筛选", { exact: true }).click();
+  await panel.getByLabel("方法代码").fill("sample"); await panel.getByLabel("方法版本").fill("2"); await panel.getByLabel("记录的展望周期").fill("swing");
+  await panel.getByRole("button", { name: "应用方法筛选" }).click();
+  await expect(panel).toContainText("sample · 版本 2 · 持有周期 swing");
+  await panel.getByLabel("数据源样本").selectOption(cycleId); await expect(panel).toContainText("18.125 USD"); await expect(panel).toContainText(/open cycle/i);
   rejectCohort = true;
-  await panel.getByRole("button", { name: "Reload Cohort" }).click();
-  await expect(panel.getByRole("alert")).toContainText("Showing the last verified result for this scope.");
-  await expect(panel.getByLabel("Source Sample")).toHaveValue(cycleId);
+  await panel.getByRole("button", { name: "重新加载队列" }).click();
+  await expect(panel.getByRole("alert")).toContainText("显示此范围最后经过验证的结果。");
+  await expect(panel.getByLabel("数据源样本")).toHaveValue(cycleId);
   rejectCohort = false;
-  await panel.getByRole("button", { name: "Retry Cohort Read" }).click();
+  await panel.getByRole("button", { name: "重试群体读取" }).click();
   await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(panel.getByLabel("Source Sample")).toHaveValue(cycleId);
-  await panel.getByLabel("Source Activity").selectOption("fill-one"); await panel.getByRole("button", { name: "View Investment Process" }).click();
+  await expect(panel.getByLabel("数据源样本")).toHaveValue(cycleId);
+  await panel.getByLabel("活动来源").selectOption("fill-one"); await panel.getByRole("button", { name: "查看投资流程" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual(activityAnchor());
-  await panel.getByRole("button", { name: "Close Investment Process" }).click();
-  await expect(panel.getByLabel("Review Question")).toHaveValue("How did this method perform?");
-  await panel.getByLabel("Sample Membership").selectOption("excluded"); await panel.getByLabel("Source Sample").selectOption("open_cycle");
-  await expect(panel).toContainText("Sample excluded · OPEN CYCLE");
-  await expect(panel).toContainText("This exact Cycle is unavailable"); await expect(panel).not.toContainText("18.125 USD");
-  await panel.getByLabel("Review Question").selectOption({ label: "Which trades had a Decision before the first fill?" });
+  await panel.getByRole("button", { name: "关闭投资流程" }).click();
+  await expect(panel.getByLabel("复核问题")).toHaveValue("该方法表现如何？");
+  await panel.getByLabel("示例归属关系").selectOption("excluded"); await panel.getByLabel("数据源样本").selectOption("open_cycle");
+  await expect(panel).toContainText("示例排除 · OPEN CYCLE");
+  await expect(panel).toContainText("该确切的交易周期在加载的历史中不可用"); await expect(panel).not.toContainText("18.125 USD");
+  await panel.getByLabel("复核问题").selectOption({ label: "哪些交易在首次成交前已有决策？" });
   coverageRecordedAt = NOW.replace("Z", ".000001Z");
-  await panel.getByRole("button", { name: "Reload Cohort" }).click();
-  await expect(panel.getByLabel("Question Metric")).toHaveValue("recorded_pre_fill_decision_coverage");
-  await expect(panel).toContainText("Numerator 0 · Denominator 1");
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  const preFill = panel.getByRole("region", { name: "Pre-Fill Decision Sources" });
-  await preFill.getByLabel("Linked Pre-Fill Decision").selectOption(DECISION);
-  await expect(preFill).toContainText("The exact Decision source is unavailable at the statistics cutoff.");
-  await expect(preFill.getByRole("button", { name: "View Linked Pre-Fill Decision" })).toHaveCount(0);
-  await panel.getByLabel("Question Metric").selectOption("plan_coverage");
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  await expect(panel).toContainText("The exact Plan link is unavailable at the statistics cutoff.");
+  await panel.getByRole("button", { name: "重新加载队列" }).click();
+  await expect(panel.getByLabel("问题指标")).toHaveValue("recorded_pre_fill_decision_coverage");
+  await expect(panel).toContainText("分子 0 · 分母 1");
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  const preFill = panel.getByRole("region", { name: "预填决策来源" });
+  await preFill.getByLabel("关联成交决策").selectOption(DECISION);
+  await expect(preFill).toContainText("决策来源的精确信息在统计截止时不可用。");
+  await expect(preFill.getByRole("button", { name: "查看关联的成交前决策" })).toHaveCount(0);
+  await panel.getByLabel("问题指标").selectOption("plan_coverage");
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  await expect(panel).toContainText("统计截止时无法获取完整的交易计划链接。");
   await expect(panel.getByText("plan_original · v1", { exact: true })).toHaveCount(0);
   coverageRecordedAt = NOW;
-  await panel.getByRole("button", { name: "Reload Cohort" }).click();
+  await panel.getByRole("button", { name: "重新加载队列" }).click();
   await expect(panel.getByText("plan_original · v1", { exact: true })).toBeVisible();
-  await panel.getByLabel("Question Metric").selectOption("recorded_pre_fill_decision_coverage");
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  await preFill.getByLabel("Linked Pre-Fill Decision").selectOption(DECISION);
-  await expect(preFill).toContainText("Recorded after the opening fill");
+  await panel.getByLabel("问题指标").selectOption("recorded_pre_fill_decision_coverage");
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  await preFill.getByLabel("关联成交决策").selectOption(DECISION);
+  await expect(preFill).toContainText("成交后记录");
   const originalDetail = state.state.detail;
   let sourceRecordedAt = NOW.replace("Z", ".000001Z");
   state.state.detail = anchor => anchor.kind === "decision" && anchor.decision_id === DECISION
     ? { ...processDetail(anchor), decisions: [{ ...decision, recorded_at: sourceRecordedAt }] }
     : originalDetail(anchor);
-  await preFill.getByRole("button", { name: "View Linked Pre-Fill Decision" }).click();
+  await preFill.getByRole("button", { name: "查看关联的成交前决策" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual({ kind: "decision", subject_id: SUBJECT, decision_id: DECISION });
-  await expect(preFill.getByText(/The process could not be refreshed/)).toBeVisible();
+  await expect(preFill.getByText(/无法刷新该进程/)).toBeVisible();
   await expect(preFill.getByRole("heading", { name: decision.title })).toHaveCount(0);
   sourceRecordedAt = NOW;
-  await preFill.getByRole("button", { name: "Reload Investment Process" }).click();
+  await preFill.getByRole("button", { name: "重新加载投资流程" }).click();
   await expect(preFill.getByRole("heading", { name: decision.title })).toBeVisible();
   state.state.detail = originalDetail;
-  await panel.getByLabel("Question Metric").selectOption("pre_fill_decision_coverage");
-  await expect(panel).toContainText("Numerator 1 · Denominator 1");
-  await panel.getByLabel("Sample Membership").selectOption("matched");
-  await expect(panel.getByLabel("Source Sample").locator("option")).toHaveCount(2);
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  await preFill.getByLabel("Linked Pre-Fill Decision").selectOption(DECISION);
-  await expect(preFill.getByText("Counted", { exact: true })).toBeVisible();
-  await panel.getByLabel("Sample Membership").selectOption("excluded");
-  await panel.getByLabel("Source Sample").selectOption("open_cycle");
-  await expect(panel).toContainText("Sample excluded · OPEN CYCLE");
-  await panel.getByLabel("Question Metric").selectOption("plan_coverage");
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  const plans = panel.getByRole("region", { name: "Counted Plan Links" });
+  await panel.getByLabel("问题指标").selectOption("pre_fill_decision_coverage");
+  await expect(panel).toContainText("分子 1 · 分母 1");
+  await panel.getByLabel("示例归属关系").selectOption("matched");
+  await expect(panel.getByLabel("数据源样本").locator("option")).toHaveCount(2);
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  await preFill.getByLabel("关联成交决策").selectOption(DECISION);
+  await expect(preFill.getByText("已计入", { exact: true })).toBeVisible();
+  await panel.getByLabel("示例归属关系").selectOption("excluded");
+  await panel.getByLabel("数据源样本").selectOption("open_cycle");
+  await expect(panel).toContainText("示例排除 · OPEN CYCLE");
+  await panel.getByLabel("问题指标").selectOption("plan_coverage");
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  const plans = panel.getByRole("region", { name: "已计数的交易计划链接" });
   await plans.locator("summary").filter({ hasText: "plan_original · v1" }).press("Enter");
-  await expect(plans.getByText("Recorded after the opening fill.", { exact: true })).toBeVisible();
+  await expect(plans.getByText("成交后记录。", { exact: true })).toBeVisible();
   expect(planReads).toBe(0);
-  await plans.getByRole("button", { name: "Read Linked Plan" }).click();
-  await expect(plans.getByText("The exact linked Plan version is unavailable.")).toBeVisible();
-  await plans.getByRole("button", { name: "Retry Linked Plan" }).click();
+  await plans.getByRole("button", { name: "阅读关联计划" }).click();
+  await expect(plans.getByText("无法获取确切关联的交易计划版本。")).toBeVisible();
+  await plans.getByRole("button", { name: "重试关联计划" }).click();
   await expect(plans.getByText("9007199254740993.000000000000000001 USD", { exact: true })).toBeVisible();
-  await plans.getByRole("button", { name: "View Source Activity" }).click();
+  await plans.getByRole("button", { name: "查看源活动" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual(activityAnchor());
-  await plans.getByRole("button", { name: "View Linked Decision" }).click();
+  await plans.getByRole("button", { name: "查看关联决策" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual({ kind: "decision", subject_id: SUBJECT, decision_id: DECISION });
-  await panel.getByLabel("Review Question").selectOption({ label: "Did I revisit my NO_ACTION decisions?" });
-  await panel.getByLabel("Sample Membership").selectOption("matched");
-  await expect(panel.getByLabel("Source Sample").locator("option")).toHaveCount(2);
-  await panel.getByLabel("Source Sample").selectOption(DECISION); await panel.getByRole("button", { name: "View Investment Process" }).click();
+  await panel.getByLabel("复核问题").selectOption({ label: "我是否回看过决定不行动的理由？" });
+  await panel.getByLabel("示例归属关系").selectOption("matched");
+  await expect(panel.getByLabel("数据源样本").locator("option")).toHaveCount(2);
+  await panel.getByLabel("数据源样本").selectOption(DECISION); await panel.getByRole("button", { name: "查看投资流程" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual({ kind: "decision", subject_id: SUBJECT, decision_id: DECISION });
-  const review = panel.getByRole("region", { name: "Counted Follow-Up Decision" });
-  await expect(review).toContainText("Follow-Up Recorded At");
+  const review = panel.getByRole("region", { name: "已计数的后续决策" });
+  await expect(review).toContainText("跟进记录时间");
   const earlierDetail = state.state.detail;
   let predecessor = "decision_wrong_predecessor";
   state.state.detail = anchor => anchor.decision_id === followUp
@@ -1197,69 +1197,69 @@ test("a behavior question keeps the exact cohort when opening a contributing cyc
       supersedes_decision_id: predecessor, recorded_at: NOW,
     }] }
     : earlierDetail(anchor);
-  await review.getByRole("button", { name: "View Counted Follow-Up" }).click();
+  await review.getByRole("button", { name: "查看已计数的跟进" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual({ kind: "decision", subject_id: SUBJECT, decision_id: followUp });
-  await expect(review.getByText(/The process could not be refreshed/)).toBeVisible();
+  await expect(review.getByText(/无法刷新该进程/)).toBeVisible();
   await expect(review.getByText("Exact counted successor")).toHaveCount(0);
   predecessor = DECISION;
-  await review.getByRole("button", { name: "Reload Investment Process" }).click();
+  await review.getByRole("button", { name: "重新加载投资流程" }).click();
   await expect(review.getByRole("heading", { name: "Exact counted successor" })).toBeVisible();
-  await review.getByRole("button", { name: "Close Investment Process" }).click();
-  await expect(panel.getByLabel("Source Sample")).toHaveValue(DECISION);
-  await panel.getByLabel("Sample Membership").selectOption("eligible");
-  await panel.getByLabel("Source Sample").selectOption(DECISION);
-  await expect(review).toContainText("Original Review Due");
-  await panel.getByLabel("Sample Membership").selectOption("related");
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
+  await review.getByRole("button", { name: "关闭投资流程" }).click();
+  await expect(panel.getByLabel("数据源样本")).toHaveValue(DECISION);
+  await panel.getByLabel("示例归属关系").selectOption("eligible");
+  await panel.getByLabel("数据源样本").selectOption(DECISION);
+  await expect(review).toContainText("原始复核截止日期");
+  await panel.getByLabel("示例归属关系").selectOption("related");
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
   await expect(panel).toContainText("18.125 USD");
   expect(cohortReads).toHaveLength(5);
   expect(cohortReads[0]).toMatchObject({ strategy_code: "sample", strategy_version: "2", horizon: "swing", account_refs: [], end: NOW });
   expect(cohortReads.every(request => JSON.stringify(request) === JSON.stringify(cohortReads[0]))).toBe(true);
   await page.getByRole("tab", { name: "交易周期", exact: true }).click();
   await page.getByRole("tab", { name: "交易行为", exact: true }).click();
-  await expect(panel.getByLabel("Review Question")).toHaveValue("Did I revisit my NO_ACTION decisions?");
-  await expect(panel.getByLabel("Sample Membership")).toHaveValue("related");
-  await expect(panel.getByLabel("Source Sample")).toHaveValue(cycleId);
-  await page.getByRole("button", { name: "Open Journal Page Actions" }).click();
+  await expect(panel.getByLabel("复核问题")).toHaveValue("我是否回看过决定不行动的理由？");
+  await expect(panel.getByLabel("示例归属关系")).toHaveValue("related");
+  await expect(panel.getByLabel("数据源样本")).toHaveValue(cycleId);
+  await page.getByRole("button", { name: "打开日志页操作" }).click();
   const readsBeforeRefresh = cohortReads.length;
   await page.getByRole("menuitem", { name: /^刷新/ }).click();
   await expect.poll(() => cohortReads.length).toBeGreaterThan(readsBeforeRefresh);
-  await expect(panel.getByLabel("Source Sample")).toHaveValue(cycleId);
+  await expect(panel.getByLabel("数据源样本")).toHaveValue(cycleId);
   await expect(panel).toContainText("18.125 USD");
-  await panel.getByLabel("Review Question").selectOption({ label: "What do the records show about adding or re-entering?" });
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  await expect(panel.getByText("Opening / Adding Buys", { exact: true })).toBeVisible();
-  const countedBuys = panel.getByLabel("Counted Buy");
-  await expect(countedBuys.locator("option")).toHaveText(["Choose an exact activity", "fill-one", "fill-two"]);
+  await panel.getByLabel("复核问题").selectOption({ label: "记录中关于新增或重新输入的情况如何？" });
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  await expect(panel.getByText("开仓/新增买入", { exact: true })).toBeVisible();
+  const countedBuys = panel.getByLabel("已计入的买入");
+  await expect(countedBuys.locator("option")).toHaveText(["请选择具体活动", "fill-one", "fill-two"]);
   await countedBuys.selectOption("fill-two");
-  await panel.getByRole("button", { name: "View Investment Process" }).click();
+  await panel.getByRole("button", { name: "查看投资流程" }).click();
   await expect.poll(() => state.processReads.at(-1)).toEqual(activityAnchor("synthetic-a", "fill-two"));
-  await panel.getByLabel("Question Metric").selectOption("same_day_reentry");
-  await panel.getByLabel("Sample Membership").selectOption("matched");
-  await panel.getByLabel("Source Sample").selectOption(cycleId);
-  const reentry = panel.getByRole("region", { name: "Counted Reentry" });
-  await reentry.getByRole("button", { name: "View Prior Close" }).press("Enter");
+  await panel.getByLabel("问题指标").selectOption("same_day_reentry");
+  await panel.getByLabel("示例归属关系").selectOption("matched");
+  await panel.getByLabel("数据源样本").selectOption(cycleId);
+  const reentry = panel.getByRole("region", { name: "计数重入" });
+  await reentry.getByRole("button", { name: "查看前一收盘" }).press("Enter");
   await expect.poll(() => state.processReads.at(-1)).toEqual(activityAnchor("synthetic-a", "prior-sell"));
-  await reentry.getByRole("button", { name: "View Reopening" }).press("Enter");
+  await reentry.getByRole("button", { name: "查看重新开启" }).press("Enter");
   await expect.poll(() => state.processReads.at(-1)).toEqual(activityAnchor());
   const afterCutoff = new Date(Date.parse(NOW) + 1).toISOString();
   followUpRecordedAt = afterCutoff;
-  await panel.getByLabel("Review Question").selectOption({ label: "Did I revisit my NO_ACTION decisions?" });
-  await panel.getByLabel("Sample Membership").selectOption("matched");
-  await panel.getByLabel("Source Sample").selectOption(DECISION);
-  await panel.getByRole("button", { name: "Reload Cohort" }).click();
-  await expect(panel.getByText("The exact follow-up used in this count is unavailable.")).toBeVisible();
+  await panel.getByLabel("复核问题").selectOption({ label: "我是否回看过决定不行动的理由？" });
+  await panel.getByLabel("示例归属关系").selectOption("matched");
+  await panel.getByLabel("数据源样本").selectOption(DECISION);
+  await panel.getByRole("button", { name: "重新加载队列" }).click();
+  await expect(panel.getByText("本计数中所使用的具体跟进操作不可用。")).toBeVisible();
   await expect(review).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "View Investment Process" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "查看投资流程" })).toBeVisible();
   reviewed = false;
   state.state.detail = anchor => ({ ...processDetail(anchor), note: null, activities: [],
     decisions: [{ ...decision, decision_type: "no_action", external_note_revision_id: null, review_due_at: AT }] });
-  await panel.getByLabel("Sample Membership").selectOption("eligible");
-  await panel.getByLabel("Source Sample").selectOption(DECISION);
-  await panel.getByRole("button", { name: "Reload Cohort" }).click();
-  await expect(panel.getByText("No follow-up was counted by the review cutoff.")).toBeVisible();
-  await panel.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  await expect(panel.getByRole("region", { name: "Original Decision and Plan" })).toContainText("Original Review Due");
+  await panel.getByLabel("示例归属关系").selectOption("eligible");
+  await panel.getByLabel("数据源样本").selectOption(DECISION);
+  await panel.getByRole("button", { name: "重新加载队列" }).click();
+  await expect(panel.getByText("复核截止点未计任何跟进事项。")).toBeVisible();
+  await panel.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  await expect(panel.getByRole("region", { name: "原始决策与计划" })).toContainText("原始复核截止日期");
   expect(requests.every(q => !q.has("behavior_strategy"))).toBe(true);
   expect(state.writes).toEqual([]);
 });
@@ -1298,68 +1298,68 @@ test("explicitly selected review references prefill locally and only Send starts
     }] } });
     return route.fulfill({ json: { items: [], latest_turn: null } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
-  await detail.getByText("Prepare Review Materials", { exact: true }).click();
-  await expect(detail.getByRole("textbox", { name: "Selected Review Materials" })).toHaveCount(0);
-  await detail.getByLabel("Period review · retro_review_synthetic · v2").check();
-  const selectedReview = await detail.getByRole("textbox", { name: "Selected Review Materials" }).inputValue();
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
+  await detail.getByText("准备复核材料", { exact: true }).click();
+  await expect(detail.getByRole("textbox", { name: "已选复核材料" })).toHaveCount(0);
+  await detail.getByLabel("周期复核 · retro_review_synthetic · v2").check();
+  const selectedReview = await detail.getByRole("textbox", { name: "已选复核材料" }).inputValue();
   expect(selectedReview).toContain(`retro_review_synthetic v2，记录于 ${NOW}，读取截止 ${NOW}`);
   expect(selectedReview).not.toContain("Check the next filing");
   expect(selectedReview).not.toContain(DECISION);
   const sourceTab = page.waitForEvent("popup");
-  await detail.getByRole("link", { name: "Read Period Review v2 in New Tab" }).press("Enter");
+  await detail.getByRole("link", { name: "阅读周期复核 v2 在新标签页" }).press("Enter");
   const reviewPage = await sourceTab;
   await expect(reviewPage).toHaveURL(/\/retro\?/);
   expect(Object.fromEntries(new URL(reviewPage.url()).searchParams)).toEqual({
     run_id: "retro_process", review_id: "retro_review_synthetic", version: "2", cutoff: NOW,
   });
   await reviewPage.close();
-  await expect(detail.getByRole("textbox", { name: "Selected Review Materials" })).toHaveValue(selectedReview);
-  await detail.getByLabel("Original Plan version").check();
+  await expect(detail.getByRole("textbox", { name: "已选复核材料" })).toHaveValue(selectedReview);
+  await detail.getByLabel("原计划版本").check();
   readAt = "2026-11-06T09:00:00Z";
-  await detail.getByRole("button", { name: "Reload Investment Process" }).click();
-  await expect(detail.getByText(/Some selected references changed/)).toBeVisible();
-  await expect(detail.getByLabel("Period review · retro_review_synthetic · v2")).not.toBeChecked();
-  await expect(detail.getByLabel("Original Plan version")).toBeChecked();
-  await expect(detail.getByRole("textbox", { name: "Selected Review Materials" })).not.toHaveValue(/retro_review_synthetic/);
-  await detail.getByLabel("Period review · retro_review_synthetic · v2").check();
-  await expect(detail.getByRole("textbox", { name: "Selected Review Materials" }))
+  await detail.getByRole("button", { name: "重新加载投资流程" }).click();
+  await expect(detail.getByText(/部分选定的参考文献已变更。在再次选择之前，请先复核更新后的来源/)).toBeVisible();
+  await expect(detail.getByLabel("周期复核 · retro_review_synthetic · v2")).not.toBeChecked();
+  await expect(detail.getByLabel("原计划版本")).toBeChecked();
+  await expect(detail.getByRole("textbox", { name: "已选复核材料" })).not.toHaveValue(/retro_review_synthetic/);
+  await detail.getByLabel("周期复核 · retro_review_synthetic · v2").check();
+  await expect(detail.getByRole("textbox", { name: "已选复核材料" }))
     .toHaveValue(new RegExp(`读取截止 ${readAt}`));
-  await detail.getByLabel("Replay Period").selectOption("cutoff");
-  await detail.getByText("Prepare Review Materials", { exact: true }).click();
-  await expect(detail.getByLabel("Period review · retro_review_synthetic · v2")).toHaveCount(0);
-  await expect(detail.getByRole("link", { name: "Read Period Review v2 in New Tab" })).toHaveCount(0);
-  await detail.getByLabel("Replay Period").selectOption("followup");
-  await detail.getByText("Prepare Review Materials", { exact: true }).click();
-  await detail.getByLabel("Original Plan version", { exact: true }).check();
-  const prompt = await detail.getByRole("textbox", { name: "Selected Review Materials" }).inputValue();
+  await detail.getByLabel("回放周期").selectOption("cutoff");
+  await detail.getByText("准备复核材料", { exact: true }).click();
+  await expect(detail.getByLabel("周期复核 · retro_review_synthetic · v2")).toHaveCount(0);
+  await expect(detail.getByRole("link", { name: "阅读周期复核 v2 在新标签页" })).toHaveCount(0);
+  await detail.getByLabel("回放周期").selectOption("followup");
+  await detail.getByText("准备复核材料", { exact: true }).click();
+  await detail.getByLabel("原计划版本", { exact: true }).check();
+  const prompt = await detail.getByRole("textbox", { name: "已选复核材料" }).inputValue();
   expect(prompt).toContain(String(decision.trade_plan_id)); expect(prompt).not.toMatch(/synthetic-a|101\.125|Original entry threshold|Original rationale|Reduced after|Check the next filing/);
   expect(prompt).not.toContain(DECISION);
-  await detail.getByRole("button", { name: "Prefill Copilot Draft" }).click();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue(prompt);
-  await page.getByRole("button", { name: "Edit This Prompt and Resend" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Send or clear the prepared review draft" })).toBeVisible();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue(prompt);
+  await detail.getByRole("button", { name: "预填 Copilot 草稿" }).click();
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(prompt);
+  await page.getByRole("button", { name: "编辑此提示并重新发送" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "发送或清除已准备的复核草稿后再编辑之前的提示" })).toBeVisible();
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(prompt);
   expect(writes).toEqual([]);
   await page.locator('#console-agent-panel input[type="file"]').setInputFiles({
     name: "review-fixture.png", mimeType: "image/png",
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6jYQAAAAASUVORK5CYII=", "base64"),
   });
-  const removeImage = page.getByRole("button", { name: "Remove review-fixture.png" });
+  const removeImage = page.getByRole("button", { name: "移除 review-fixture.png" });
   await expect(removeImage).toBeVisible();
-  await page.getByRole("button", { name: "Retry the Prompt for This Response" }).click();
+  await page.getByRole("button", { name: "重试这条消息" }).click();
   await expect.poll(() => writes.map(w => w.path)).toEqual([`/api/agent/conversations/${old}/messages/stream`]);
   expect(writes[0].body.content).toBe("Earlier synthetic prompt");
   expect(writes[0].body.attachments).toBeUndefined();
-  await expect(page.getByLabel("Message Copilot")).toHaveValue(prompt);
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue(prompt);
   await removeImage.click();
   writes.length = 0;
-  await page.getByLabel("Message Copilot").fill(prompt + "\nSynthetic correction.");
+  await page.getByLabel("给 Copilot 发消息").fill(prompt + "\nSynthetic correction.");
   await detail.getByText("Reduced after contrary evidence", { exact: true }).evaluate(element => {
     const range = document.createRange(); range.selectNodeContents(element); window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range);
   });
-  await page.getByRole("button", { name: "Send Message", exact: true }).evaluate(el => (el as HTMLButtonElement).click());
+  await page.getByRole("button", { name: "发送消息", exact: true }).evaluate(el => (el as HTMLButtonElement).click());
   await expect.poll(() => writes.map(w => w.path)).toEqual(["/api/agent/conversations", `/api/agent/conversations/${fresh}/messages/stream`]);
   expect(writes[1].body.content).toBe(prompt + "\nSynthetic correction.");
   expect(writes[1].body.ephemeral_context).toBeUndefined(); expect(writes[1].body.question_context_token).toBeUndefined();
@@ -1379,14 +1379,14 @@ test("a Decision reads its original Playbook version at the recorded Decision cu
     if (!available) return route.fulfill({ status: 409, json: { detail: "Synthetic unavailable" } });
     return route.fulfill({ json: { data: version } });
   });
-  await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-  const detail = page.getByRole("region", { name: "Investment Process Details" });
+  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const detail = page.getByRole("region", { name: "投资流程详情" });
   expect(reads).toBe(0);
-  const disclosure = detail.locator("summary").filter({ hasText: "Original Playbook Version" });
+  const disclosure = detail.locator("summary").filter({ hasText: "原始经验手册版本" });
   await disclosure.click();
-  await expect(detail.getByText("The exact historical method could not be read.")).toBeVisible();
+  await expect(detail.getByText("无法读取确切的历史方法。")).toBeVisible();
   available = true;
-  await detail.getByRole("button", { name: "Retry Original Playbook Read" }).click();
+  await detail.getByRole("button", { name: "重试 原始经验手册阅读" }).click();
   await expect(detail).toContainText("Read the original release.");
   await expect(detail).toContainText(version.version_id);
   available = false;
@@ -1407,23 +1407,23 @@ test("a late-page fill opens on its own account beside its original decision, no
     }));
     return { ...basis, activities: [...others, activities.at(-1)] };
   };
-  const path = page.getByRole("region", { name: "Cycle Activity Path" });
-  await path.getByRole("button", { name: "View Investment Process" }).click();
-  const detail = path.getByRole("region", { name: "Investment Process Details" });
-  await expect(detail.getByText("Selected Fill", { exact: true })).toBeVisible();
-  await expect(detail.getByText("Selected Fill").locator("..")).toContainText("ETIC-B");
+  const path = page.getByRole("region", { name: "交易周期活动路径" });
+  await path.getByRole("button", { name: "查看投资流程" }).click();
+  const detail = path.getByRole("region", { name: "投资流程详情" });
+  await expect(detail.getByText("已选成交", { exact: true })).toBeVisible();
+  await expect(detail.getByText("已选成交").locator("..")).toContainText("ETIC-B");
   await expect(detail).toContainText("Original rationale before execution");
-  await detail.getByRole("button", { name: "Read Original Private Note" }).click();
+  await detail.getByRole("button", { name: "读取原始私人笔记" }).click();
   await expect(detail).toContainText("Explicitly read original private passage");
-  await detail.locator("summary").filter({ hasText: "Historical Trade Plan" }).click();
-  await expect(detail.getByRole("region", { name: "Historical Trade Plan" })).toContainText("9007199254740993");
+  await detail.locator("summary").filter({ hasText: "历史交易计划" }).click();
+  await expect(detail.getByRole("region", { name: "历史交易计划", exact: true })).toContainText("9007199254740993");
   expect(result.processReads).toEqual([activityAnchor("synthetic-b")]); expect(result.writes).toEqual([]);
 });
 
 for (const timing of [
-  { source: "2026-10-01T08:00:00.000001Z", observed: AT, reason: "The original source time is later", visible: false },
-  { source: AT, observed: "2026-10-02T08:00:00Z", reason: "first observed this note version after", visible: false },
-  { source: null, observed: AT, reason: "Eligibility uses the system observation time", visible: true },
+  { source: "2026-10-01T08:00:00.000001Z", observed: AT, reason: "原始数据时间晚于", visible: false },
+  { source: AT, observed: "2026-10-02T08:00:00Z", reason: "系统在决策时间之后首次观察到此笔记版本", visible: false },
+  { source: null, observed: AT, reason: "资格判定使用系统观察时间", visible: true },
 ]) {
   test(`source timing explains historical eligibility · ${timing.reason}`, async ({ page }) => {
     const result = await setup(page);
@@ -1431,12 +1431,12 @@ for (const timing of [
       const basis = processDetail(anchor);
       return { ...basis, note: { ...basis.note as Row, source_timestamp: timing.source, observed_at: timing.observed } };
     };
-    await page.getByRole("button", { name: "View Investment Process", exact: true }).click();
-    const detail = page.getByRole("region", { name: "Investment Process Details" });
-    await detail.getByLabel("Replay Period").selectOption("cutoff");
-    const original = detail.getByRole("region", { name: "Original Basis" });
+    await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+    const detail = page.getByRole("region", { name: "投资流程详情" });
+    await detail.getByLabel("回放周期").selectOption("cutoff");
+    const original = detail.getByRole("region", { name: "原始依据" });
     await expect(original).toContainText(timing.reason);
-    await expect(original.getByRole("button", { name: "Read Original Private Note" })).toHaveCount(timing.visible ? 1 : 0);
+    await expect(original.getByRole("button", { name: "读取原始私人笔记" })).toHaveCount(timing.visible ? 1 : 0);
     expect(result.contentReads).toEqual([]);
   });
 }

@@ -42,15 +42,15 @@ test("Today Review opens the same Subject in Quick Review and Evidence", async (
   const today = page.locator("#today-review");
   const apple = today.locator("article").filter({ hasText: "Apple" }).first();
   await expect(apple).toContainText("Review the earnings assumptions");
-  await apple.getByRole("link", { name: "Quick Review", exact: true }).click();
+  await apple.getByRole("link", { name: "快速复核", exact: true }).click();
 
   await expect(page).toHaveURL(new RegExp(`subject_id=${RESEARCH_SAMPLE}.*section=quick-review`));
   await expect(page.getByRole("tabpanel", { name: "快速回顾", exact: true }).getByText("Maintain the reviewed long-term judgment", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Latest Moomoo thinking/ })).toBeVisible();
-  await expect(page.getByText("2 notes still need their own review.", { exact: false })).toBeVisible();
+  await expect(page.getByText("2 笔记仍需单独复核。", { exact: false })).toBeVisible();
 
   await page.getByRole("tab", { name: "研究证据", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Evidence Comparison", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "证据对比", exact: true })).toBeVisible();
   await expect(page.getByRole("strong").filter({ hasText: "Quarterly filing" })).toBeVisible();
   expect(api.reads).toContain(`/api/research/${RESEARCH_SAMPLE}/quick-review`);
   expect(api.reads).toContain(`/api/research/${RESEARCH_SAMPLE}/evidence-links`);

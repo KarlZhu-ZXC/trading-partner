@@ -321,14 +321,14 @@ test("model directory failure can recover without losing the draft", async ({ pa
     }
   });
   await page.goto("/?agent=open");
-  await page.getByLabel("Message Copilot").fill("Keep this draft");
-  await expect(page.getByText("Live model list unavailable; using the configured default.")).toBeVisible();
+  await page.getByLabel("给 Copilot 发消息").fill("Keep this draft");
+  await expect(page.getByText("实时模型列表不可用，将使用配置的默认值。")).toBeVisible();
   unavailable = false;
-  await page.getByRole("button", { name: "Retry Model List" }).click();
-  await expect(page.getByLabel("Copilot Model")).toBeEnabled();
-  await expect(page.getByLabel("Copilot Model").locator("option")).toHaveCount(2);
-  await expect(page.getByRole("button", { name: "Retry Model List" })).toHaveCount(0);
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("Keep this draft");
+  await page.getByRole("button", { name: "重新加载模型列表" }).click();
+  await expect(page.getByLabel("Copilot 模型")).toBeEnabled();
+  await expect(page.getByLabel("Copilot 模型").locator("option")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "重新加载模型列表" })).toHaveCount(0);
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("Keep this draft");
 });
 
 test("legacy Chat opens the shared Rail and preserves Provider-scoped choices", async ({ page }) => {
@@ -336,12 +336,12 @@ test("legacy Chat opens the shared Rail and preserves Provider-scoped choices", 
   await page.goto("/chat");
   await expect(page).toHaveURL(/\/\?agent=open$/);
   await expect(page.getByRole("complementary", { name: "Copilot" })).toBeVisible();
-  await expect(page.getByText("READY", { exact: true })).toBeVisible();
+  await expect(page.getByText("已就绪", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Telegram" })).toHaveCount(0);
 
-  const provider = page.getByLabel("Copilot Provider");
-  const model = page.getByLabel("Copilot Model");
-  const reasoning = page.getByLabel("Reasoning Effort");
+  const provider = page.getByLabel("Copilot 服务");
+  const model = page.getByLabel("Copilot 模型");
+  const reasoning = page.getByLabel("推理强度");
   await model.selectOption("qwen3.7-plus");
   await reasoning.selectOption("low");
   await provider.selectOption("deepseek");
@@ -366,7 +366,7 @@ test("legacy Chat opens the shared Rail and preserves Provider-scoped choices", 
   await provider.selectOption("opencode_zen");
   await expect(model).toHaveValue("gpt-5.6-sol");
   await model.selectOption("x-preview-f-free");
-  await expect(reasoning.locator("option")).toHaveText(["Auto", "Low", "High", "Max"]);
+  await expect(reasoning.locator("option")).toHaveText(["自动", "低", "高", "最高"]);
   await reasoning.selectOption("high");
   await expect(reasoning).toHaveValue("high");
 });
@@ -374,9 +374,9 @@ test("legacy Chat opens the shared Rail and preserves Provider-scoped choices", 
 test("an incomplete send stream reconnects by durable turn id without resending", async ({ page }) => {
   const api = await mockConsoleApi(page);
   await page.goto("/?agent=open");
-  await expect(page.getByText("READY", { exact: true })).toBeVisible();
-  await page.getByLabel("Message Copilot").fill("test durable reconnect");
-  await page.getByRole("button", { name: "Send Message" }).click();
+  await expect(page.getByText("已就绪", { exact: true })).toBeVisible();
+  await page.getByLabel("给 Copilot 发消息").fill("test durable reconnect");
+  await page.getByRole("button", { name: "发送消息" }).click();
   await expect(page.getByText("Recovered durable answer", { exact: true })).toBeVisible();
   expect(api.reconnectCalls()).toBe(1);
 });
@@ -415,11 +415,11 @@ test("retrying a response sends only its original prompt and image after the ima
     return route.fallback();
   });
   await page.goto("/?agent=open");
-  const retry = page.getByRole("button", { name: "Retry the Prompt for This Response" });
+  const retry = page.getByRole("button", { name: "重试这条消息" });
   await expect(retry).toBeEnabled();
-  await page.getByLabel("Message Copilot").fill("Keep my current draft.");
+  await page.getByLabel("给 Copilot 发消息").fill("Keep my current draft.");
   await retry.click();
-  await expect(page.getByText("Unable to reload the attached image.", { exact: true })).toBeVisible();
+  await expect(page.getByText("无法重新加载所附图像。", { exact: true })).toBeVisible();
   expect(requests).toEqual([]);
   blocked = false;
   await retry.click();
@@ -429,37 +429,37 @@ test("retrying a response sends only its original prompt and image after the ima
     attachments: [{ name: "chart.png", data_url: `data:image/png;base64,${png.toString("base64")}` }],
   });
   expect(requests[0]).not.toHaveProperty("ephemeral_context");
-  await expect(page.getByLabel("Message Copilot")).toHaveValue("Keep my current draft.");
+  await expect(page.getByLabel("给 Copilot 发消息")).toHaveValue("Keep my current draft.");
 });
 
 test("Provider failures render a structured durable notification", async ({ page }) => {
   const api = await mockConsoleApi(page);
   api.failNext();
   await page.goto("/?agent=open");
-  await expect(page.getByText("READY", { exact: true })).toBeVisible();
-  await page.getByLabel("Copilot Provider").selectOption("opencode_zen");
-  await page.getByLabel("Copilot Model").selectOption("hy3-free");
-  await expect(page.getByLabel("Reasoning Effort")).toHaveCount(0);
-  await page.getByLabel("Message Copilot").fill("trigger provider failure");
-  await page.getByRole("button", { name: "Send Message" }).click();
+  await expect(page.getByText("已就绪", { exact: true })).toBeVisible();
+  await page.getByLabel("Copilot 服务").selectOption("opencode_zen");
+  await page.getByLabel("Copilot 模型").selectOption("hy3-free");
+  await expect(page.getByLabel("推理强度")).toHaveCount(0);
+  await page.getByLabel("给 Copilot 发消息").fill("trigger provider failure");
+  await page.getByRole("button", { name: "发送消息" }).click();
 
-  const notice = page.getByRole("alert", { name: "Copilot Provider Error Notification" });
+  const notice = page.getByRole("alert", { name: "Copilot 服务异常通知" });
   await expect(notice).toBeVisible();
   await expect(notice).toContainText("Provider Rate Limited");
   await expect(notice).toContainText("PROVIDER_RATE_LIMIT_ERROR");
-  await expect(notice).toContainText("HTTP Status");
+  await expect(notice).toContainText("HTTP 状态");
   await expect(notice).toContainText("429");
   await expect(notice).toContainText("opencode_zen");
   await expect(notice).toContainText("hy3-free");
-  await expect(notice).toContainText("Retryable");
+  await expect(notice).toContainText("可重试");
   expect(await notice.evaluate((element) =>
     element.nextElementSibling?.classList.contains("agent-rail-scroll") ?? false)).toBe(true);
 
-  await notice.getByRole("button", { name: "Dismiss Provider Error Notification" }).click();
+  await notice.getByRole("button", { name: "取消服务商错误通知" }).click();
   await expect(notice).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText("READY", { exact: true })).toBeVisible();
-  await expect(page.getByRole("alert", { name: "Copilot Provider Error Notification" })).toHaveCount(0);
+  await expect(page.getByText("已就绪", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert", { name: "Copilot 服务异常通知" })).toHaveCount(0);
 });
 
 const researchReceipt = {
@@ -511,61 +511,61 @@ async function mockResearchTurn(
 test("explicit Research budget stops visibly and restores exact report without resubmission", async ({ page }) => {
   const posts = await mockResearchTurn(page);
   await page.goto("/?agent=open");
-  await expect(page.getByLabel("Copilot Mode", { exact: true })).toHaveValue("standard");
-  await page.getByLabel("Copilot Mode", { exact: true }).selectOption("research");
-  await page.getByText("Research Budget", { exact: true }).click();
-  await page.getByLabel("Maximum Seconds", { exact: true }).fill("60");
-  await page.getByLabel("Maximum Model Calls", { exact: true }).fill("2");
-  await page.getByLabel("Maximum Tool Calls", { exact: true }).fill("3");
-  await page.getByLabel("Message Copilot").fill("Research synthetic evidence");
-  await page.getByRole("button", { name: "Send Message", exact: true }).click();
-  await expect(page.getByText("Model call budget reached", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Copilot 模式", { exact: true })).toHaveValue("standard");
+  await page.getByLabel("Copilot 模式", { exact: true }).selectOption("research");
+  await page.getByText("研究预算", { exact: true }).click();
+  await page.getByLabel("最大秒数", { exact: true }).fill("60");
+  await page.getByLabel("最大模型调用次数", { exact: true }).fill("2");
+  await page.getByLabel("最大工具调用次数", { exact: true }).fill("3");
+  await page.getByLabel("给 Copilot 发消息").fill("Research synthetic evidence");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByText("模型调用预算已用尽", { exact: true })).toBeVisible();
   expect(posts).toHaveLength(1);
-  const progress = page.getByRole("region", { name: "Research Progress" });
+  const progress = page.getByRole("region", { name: "研究进展" });
   await expect(progress.getByText("123", { exact: true })).toBeVisible();
   await expect(progress.getByText("45", { exact: true })).toBeVisible();
-  await expect(progress.getByText("Partial", { exact: true })).toBeVisible();
-  await expect(progress.getByText("Exact Field Matches", { exact: true })).toBeVisible();
-  await expect(progress).toContainText("not the meaning of model explanations");
-  await expect(progress.getByText("Blocked Blocks", { exact: true })).toBeVisible();
-  await expect(progress.getByRole("list", { name: "Research Focus" }).getByRole("listitem")).toHaveCount(3);
+  await expect(progress.getByText("部分", { exact: true })).toBeVisible();
+  await expect(progress.getByText("精确字段匹配", { exact: true })).toBeVisible();
+  await expect(progress).toContainText("而非模型解释的含义");
+  await expect(progress.getByText("被阻塞的区块", { exact: true })).toBeVisible();
+  await expect(progress.getByRole("list", { name: "研究重点" }).getByRole("listitem")).toHaveCount(3);
   expect(posts[0].body).toMatchObject({ research_mode: "research", research_max_seconds: 60, research_max_model_calls: 2, research_max_tool_calls: 3 });
   await page.getByRole("link", { name: "request_synthetic/result/last" }).click();
   await expect(page.locator("#copilot-receipt-receipt_synthetic")).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Model call budget reached", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Research Progress" })).toContainText("Unavailable");
+  await expect(page.getByText("模型调用预算已用尽", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "研究进展" })).toContainText("不可用");
   expect(posts).toHaveLength(1);
 });
 
 test("failed Research reload reconstructs saved steps without inventing usage", async ({ page }) => {
   const posts = await mockResearchTurn(page, true);
   await page.goto("/?agent=open");
-  await page.getByLabel("Copilot Mode", { exact: true }).selectOption("research");
-  await page.getByLabel("Message Copilot").fill("Research synthetic evidence");
-  await page.getByRole("button", { name: "Send Message", exact: true }).click();
-  await expect(page.getByText(/Progress and model usage unavailable after recovery/)).toBeVisible();
+  await page.getByLabel("Copilot 模式", { exact: true }).selectOption("research");
+  await page.getByLabel("给 Copilot 发消息").fill("Research synthetic evidence");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByText(/恢复后无法获取进度和模型使用情况。以下保存的工具回执显示已完成步骤，原始预算仍保留/)).toBeVisible();
   await page.reload();
-  await expect(page.getByText(/Progress and model usage unavailable after recovery/)).toBeVisible();
-  await expect(page.getByRole("region", { name: "Research Progress" }).getByText("Exact Field Matches", { exact: true })).toHaveCount(0);
-  await page.getByText("Saved Tool Steps · 1", { exact: true }).click();
-  await expect(page.getByRole("region", { name: "Research Progress" })).toContainText("market_data_get");
+  await expect(page.getByText(/恢复后无法获取进度和模型使用情况。以下保存的工具回执显示已完成步骤，原始预算仍保留/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "研究进展" }).getByText("精确字段匹配", { exact: true })).toHaveCount(0);
+  await page.getByText("已保存的工具步骤 · 1", { exact: true }).click();
+  await expect(page.getByRole("region", { name: "研究进展" })).toContainText("market_data_get");
   expect(posts).toHaveLength(1);
 });
 
 test("Counter-review requires explicit selection and validates budgets before submission", async ({ page }) => {
   const posts = await mockResearchTurn(page);
   await page.goto("/?agent=open");
-  await page.getByLabel("Copilot Mode", { exact: true }).selectOption("challenge");
-  await page.getByText("Research Budget", { exact: true }).click();
-  await page.getByLabel("Maximum Seconds", { exact: true }).fill("29");
-  await page.getByLabel("Message Copilot").fill("Research synthetic evidence");
-  await page.getByLabel("Message Copilot").press("Enter");
-  await expect(page.getByText(/Research budget must use whole numbers/)).toBeVisible();
+  await page.getByLabel("Copilot 模式", { exact: true }).selectOption("challenge");
+  await page.getByText("研究预算", { exact: true }).click();
+  await page.getByLabel("最大秒数", { exact: true }).fill("29");
+  await page.getByLabel("给 Copilot 发消息").fill("Research synthetic evidence");
+  await page.getByLabel("给 Copilot 发消息").press("Enter");
+  await expect(page.getByText(/研究预算必须为整数：30–600秒，1–16次模型调用，1–48次工具调用/)).toBeVisible();
   expect(posts).toHaveLength(0);
-  await page.getByLabel("Maximum Seconds", { exact: true }).fill("60");
-  await page.getByLabel("Message Copilot").press("Enter");
-  await expect(page.getByText("Model call budget reached", { exact: true })).toBeVisible();
+  await page.getByLabel("最大秒数", { exact: true }).fill("60");
+  await page.getByLabel("给 Copilot 发消息").press("Enter");
+  await expect(page.getByText("模型调用预算已用尽", { exact: true })).toBeVisible();
   expect(posts).toHaveLength(1);
   expect(posts[0].body.research_mode).toBe("challenge");
 });
@@ -583,9 +583,9 @@ for (const width of [390, 1440]) {
         writeText: async (value: string) => { document.body.dataset.syntheticCopied = value; },
       } });
     });
-    await page.getByLabel("Message Copilot").fill("Read synthetic evidence");
-    await page.getByRole("button", { name: "Send Message", exact: true }).click();
-    const fields = page.getByRole("region", { name: "Research Evidence · Last Price", exact: true });
+    await page.getByLabel("给 Copilot 发消息").fill("Read synthetic evidence");
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    const fields = page.getByRole("region", { name: "研究证据 · 最新价格", exact: true });
     await expect(fields).toHaveCount(2);
     await expect(fields.nth(0)).toContainText("equity:US:SYNTH");
     await expect(fields.nth(0)).toContainText("USD");
@@ -597,19 +597,19 @@ for (const width of [390, 1440]) {
     await expect(page.getByRole("heading", { name: "推断", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "事实", exact: true })).toHaveCount(0);
     await expect(page.getByText("，币种与时点不同，不能合并判断。", { exact: true })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Research Evidence · Fees", exact: true })).toContainText("Unavailable (null)");
+    await expect(page.getByRole("region", { name: "研究证据 · 费用", exact: true })).toContainText("不可用（空值）");
     await expect(fields.nth(0).locator("pre")).not.toBeVisible();
-    await fields.nth(0).getByText("View Raw Evidence Field", { exact: true }).click();
+    await fields.nth(0).getByText("查看原始证据字段", { exact: true }).click();
     await expect(fields.nth(0).locator("pre")).toHaveText(first);
-    await page.getByText("View Answer References", { exact: true }).click();
+    await page.getByText("查看答案参考", { exact: true }).click();
     await expect(page.getByText("`evidence=req_synthetic/result/quotes/0/last, req_synthetic/result/quotes/1/last`", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Copy Message", exact: true }).last().click();
+    await page.getByRole("button", { name: "复制消息", exact: true }).last().click();
     await expect.poll(() => page.evaluate(() => document.body.dataset.syntheticCopied)).toBe(content);
     expect(posts).toHaveLength(1);
     const answer = page.locator(".agent-rail-message.assistant").last();
     expect(await answer.evaluate((node) => node.scrollWidth <= node.clientWidth + 2)).toBeTruthy();
     if (width === 1440) {
-      await page.getByRole("button", { name: "Expand Copilot Focus View", exact: true }).click();
+      await page.getByRole("button", { name: "展开 Copilot 专注视图", exact: true }).click();
       await fields.nth(0).scrollIntoViewIfNeeded();
       await page.screenshot({ path: "../artifacts/research-evidence-preview.png" });
     }
@@ -649,23 +649,23 @@ test("typed research presentation survives reload and Copy Message keeps exact d
     } });
   });
   await page.goto("/?agent=open");
-  await page.getByLabel("Message Copilot").fill("Read typed synthetic evidence");
-  await page.getByRole("button", { name: "Send Message", exact: true }).click();
+  await page.getByLabel("给 Copilot 发消息").fill("Read typed synthetic evidence");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
 
-  const fieldView = page.getByRole("region", { name: "Research Evidence · Last Price", exact: true });
+  const fieldView = page.getByRole("region", { name: "研究证据 · 最新价格", exact: true });
   await expect(fieldView).toHaveCount(1);
   await expect(fieldView).toContainText("equity:US:TYPED");
   await expect(fieldView).toContainText("literal · equals=x");
   await expect(page.getByRole("heading", { name: "推断", exact: true })).toBeVisible();
-  await expect(page.getByText("View Answer References", { exact: true })).toBeVisible();
-  await page.getByText("View Answer References", { exact: true }).click();
+  await expect(page.getByText("查看答案参考", { exact: true })).toBeVisible();
+  await page.getByText("查看答案参考", { exact: true }).click();
   await expect(page.getByText(metadataText, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Copy Message", exact: true }).last().click();
+  await page.getByRole("button", { name: "复制消息", exact: true }).last().click();
   await expect.poll(() => page.evaluate(() => document.body.dataset.syntheticCopied)).toBe(content);
 
   await page.reload();
-  await expect(page.getByRole("region", { name: "Research Evidence · Last Price", exact: true })).toHaveCount(1);
-  await page.getByRole("button", { name: "Copy Message", exact: true }).last().click();
+  await expect(page.getByRole("region", { name: "研究证据 · 最新价格", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "复制消息", exact: true }).last().click();
   await expect.poll(() => page.evaluate(() => document.body.dataset.syntheticCopied)).toBe(content);
   expect(posts).toHaveLength(1);
 });
@@ -674,10 +674,10 @@ test("Research malformed field remains original prose", async ({ page }) => {
   const content = "## 推断\n\n原文〔result/last: 100 · unknown=USD〕保留。";
   await mockResearchTurn(page, false, content);
   await page.goto("/?agent=open");
-  await page.getByLabel("Message Copilot").fill("Read synthetic malformed evidence");
-  await page.getByRole("button", { name: "Send Message", exact: true }).click();
+  await page.getByLabel("给 Copilot 发消息").fill("Read synthetic malformed evidence");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByText("原文〔result/last: 100 · unknown=USD〕保留。", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: /Research Evidence/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /研究证据/ })).toHaveCount(0);
 });
 test("the rail offers only the visible instrument and never inserts it or starts a turn by itself", async ({ page }) => {
   await mockConsoleApi(page);
@@ -691,7 +691,7 @@ test("the rail offers only the visible instrument and never inserts it or starts
   } } }));
   await page.goto("/instrument?instrument_id=equity%3AUS%3ASYN&agent=open");
   await expect(page.getByText("Synthetic private title")).toBeVisible();
-  const editor = page.getByLabel("Message Copilot");
+  const editor = page.getByLabel("给 Copilot 发消息");
   await expect(editor).toHaveValue("");
   const insert = page.getByRole("button", { name: /插入标的 · equity:US:SYN/ });
   await insert.click();
@@ -716,9 +716,9 @@ test("a bound Neon default supersedes the legacy choice but respects later manua
     models: [{ id: model, label: model, is_default: true, reasoning_efforts: [] }],
   } }));
   await page.goto("/?agent=open");
-  const provider = page.getByLabel("Copilot Provider");
+  const provider = page.getByLabel("Copilot 服务");
   await expect(provider).toHaveValue("agy");
-  await expect(page.getByLabel("Copilot Model")).toHaveValue(model);
+  await expect(page.getByLabel("Copilot 模型")).toHaveValue(model);
   await expect(page.getByText(/Neon 云端推理/)).toBeVisible();
   await provider.selectOption("deepseek");
   await page.reload();

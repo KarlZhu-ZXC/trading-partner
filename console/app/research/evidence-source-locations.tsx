@@ -10,11 +10,11 @@ import styles from "../styles/evidence-source-reader.module.css";
 export function SavedEvidenceLocation({ subjectId, source, locator, asOf }: { subjectId: string; source: SourceReadScope["source"]; locator: unknown; asOf: unknown }) {
   let selection: SourceLocationSelection | null;
   try { selection = parseLocationSelection(locator, asOf, source.kind); }
-  catch { return <ErrorNote role="status">The saved location or its review cutoff is unavailable. The saved association is retained; no replacement source is inferred.</ErrorNote>; }
-  if (!selection) return <p className="muted">Reference scope: whole source.</p>;
+  catch { return <ErrorNote role="status">保存的位置或其复核截止时间不可用。保存的关联关系保留，未推断出替代数据源。</ErrorNote>; }
+  if (!selection) return <p className="muted">参考范围：完整来源。</p>;
   const scope = { subjectId, source, asOf: selection.asOf };
-  return <section className={styles.reader} aria-label="Selected Source Location">
-    <DescriptionList columns={2} items={[{ label: "Reference Scope", value: sourceLocationLabel(selection.locator) }, { label: "Location Review Cutoff", value: formatDate(selection.asOf) }]} />
+  return <section className={styles.reader} aria-label="选定的源位置">
+    <DescriptionList columns={2} items={[{ label: "参考范围", value: sourceLocationLabel(selection.locator) }, { label: "位置复核截止时间", value: formatDate(selection.asOf) }]} />
     <ExactLocationReader key={`${sourceReadScopeKey(scope)}:${sourceLocatorKey(selection.locator)}`} scope={scope} selection={selection} />
   </section>;
 }
@@ -39,19 +39,19 @@ function ExactLocationReader({ scope, selection }: { scope: SourceReadScope; sel
   function close() { sequence.current += 1; controller.current?.abort(); setPage(null); setError(false); setBusy(false); setHistory([]); }
   return <div className={styles.reader}>
     <ActionGroup className={styles.actions}>
-      {!page && !busy && !error && <Button type="button" onClick={() => void read(0, [])}>Read Selected Field</Button>}
-      {(page || busy || error) && <Button type="button" onClick={close}>Close Field</Button>}
-      {error && <Button type="button" onClick={() => void read(pending.current.offset, pending.current.history)}>Retry Field Read</Button>}
+      {!page && !busy && !error && <Button type="button" onClick={() => void read(0, [])}>读取选定字段</Button>}
+      {(page || busy || error) && <Button type="button" onClick={close}>关闭字段</Button>}
+      {error && <Button type="button" onClick={() => void read(pending.current.offset, pending.current.history)}>重试字段读取</Button>}
     </ActionGroup>
-    {busy && <p role="status">Reading the exact saved field…</p>}
-    {error && <ErrorNote role="alert">This exact field is unavailable or its fingerprint no longer matches. Your selection, draft and saved links are retained.</ErrorNote>}
+    {busy && <p role="status">正在读取精确保存的字段…</p>}
+    {error && <ErrorNote role="alert">该字段不可用，或其指纹已不匹配。您的选择、草稿和已保存链接将被保留。</ErrorNote>}
     {page && <>
-      <DescriptionList columns={2} items={[{ label: "Passage", value: page.label }, { label: "Read Cutoff", value: formatDate(scope.asOf) }, { label: "Author / Speaker", value: page.author ?? "Unavailable" }, ...(page.recordedBy ? [{ label: "Recorded by (Not Source Author)", value: page.recordedBy }] : [])]} />
-      <pre className={styles.text}>{page.text || "This stored field is empty."}</pre>
-      <p className="muted">Reading does not select or confirm a link. Paging offsets refer to redacted display text, not the saved location.</p>
-      {page.redacted && <p role="status">Sensitive values and URLs were redacted before paging.</p>}
+      <DescriptionList columns={2} items={[{ label: "路径", value: page.label }, { label: "读取截止时间", value: formatDate(scope.asOf) }, { label: "作者/演讲人", value: page.author ?? "不可用" }, ...(page.recordedBy ? [{ label: "记录来源（非原始作者）", value: page.recordedBy }] : [])]} />
+      <pre className={styles.text}>{page.text || "此存储字段为空。"}</pre>
+      <p className="muted">阅读不会选择或确认链接。页码偏移指的是被红字遮蔽的显示文本，而非保存位置。</p>
+      {page.redacted && <p role="status">敏感信息和网址已在分页前隐藏。</p>}
       {page.warnings.length > 0 && <ul>{page.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-      <ActionGroup className={styles.actions}><Button type="button" disabled={!history.length} onClick={() => void read(history[history.length - 1], history.slice(0, -1))}>Previous Field Passage</Button><Button type="button" disabled={page.nextOffset === null} onClick={() => page.nextOffset !== null && void read(page.nextOffset, [...history, page.offset])}>Next Field Passage</Button></ActionGroup>
+      <ActionGroup className={styles.actions}><Button type="button" disabled={!history.length} onClick={() => void read(history[history.length - 1], history.slice(0, -1))}>上一段字段内容</Button><Button type="button" disabled={page.nextOffset === null} onClick={() => page.nextOffset !== null && void read(page.nextOffset, [...history, page.offset])}>下一段字段内容</Button></ActionGroup>
     </>}
   </div>;
 }
@@ -74,26 +74,26 @@ function LocationCatalog({ onSelectLocation, disabled, ...scope }: SourceReadSco
     finally { if (serial === sequence.current) setBusy(false); }
   }
   function close() { sequence.current += 1; controller.current?.abort(); setPage(null); setError(false); setBusy(false); }
-  return <section className={styles.reader} aria-label="Source Fields">
+  return <section className={styles.reader} aria-label="来源字段">
     <ActionGroup className={styles.actions}>
-      {!page && !busy && !error && <Button type="button" disabled={!scope.asOf} onClick={() => void read(0)}>Inspect Source Fields</Button>}
-      {(page || busy || error) && <Button type="button" onClick={close}>Close Source Fields</Button>}
-      {error && <Button type="button" onClick={() => void read(pending.current)}>Retry Source Fields</Button>}
+      {!page && !busy && !error && <Button type="button" disabled={!scope.asOf} onClick={() => void read(0)}>检查源字段</Button>}
+      {(page || busy || error) && <Button type="button" onClick={close}>关闭源字段</Button>}
+      {error && <Button type="button" onClick={() => void read(pending.current)}>重试源字段</Button>}
     </ActionGroup>
-    {busy && <p role="status">Reading available source fields…</p>}
-    {error && <ErrorNote role="alert">Source fields could not be read in this exact scope. Your existing selection and draft are retained.</ErrorNote>}
+    {busy && <p role="status">正在读取可用字段…</p>}
+    {error && <ErrorNote role="alert">在此具体范围内无法读取源字段。您的现有选择和草稿已保留。</ErrorNote>}
     {page && <>
-      <p className="muted">This bounded catalog lists available original blocks or fields at {formatDate(scope.asOf)}. Reading alone does not select a field. Whole-source references remain available.</p>
-      {!page.items.length && <p>No selectable fields are available in this source catalog.</p>}
+      <p className="muted">此受限目录列出了可用的原始区块或字段 {formatDate(scope.asOf)}仅阅读不会选中字段。完整源引用仍可获取。</p>
+      {!page.items.length && <p>此数据源目录中无可用的可选字段。</p>}
       {page.items.map((item) => <article className={styles.reader} key={sourceLocatorKey(item.locator)} aria-label={item.label}>
-        <strong>{item.label}</strong><pre className={styles.text}>{item.preview || "Empty field"}</pre>
-        <DescriptionList columns={2} items={[{ label: "Author / Speaker", value: item.author ?? "Unavailable" }, ...(item.recordedBy ? [{ label: "Recorded by (Not Source Author)", value: item.recordedBy }] : [])]} />
+        <strong>{item.label}</strong><pre className={styles.text}>{item.preview || "空字段"}</pre>
+        <DescriptionList columns={2} items={[{ label: "作者/演讲人", value: item.author ?? "不可用" }, ...(item.recordedBy ? [{ label: "记录来源（非原始作者）", value: item.recordedBy }] : [])]} />
         {item.warnings.length > 0 && <ul>{item.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
         <ExactLocationReader scope={scope} selection={{ locator: item.locator, asOf: scope.asOf }} />
-        {onSelectLocation && <Button type="button" disabled={disabled} onClick={() => onSelectLocation({ locator: item.locator, asOf: scope.asOf })}>Use This Field</Button>}
+        {onSelectLocation && <Button type="button" disabled={disabled} onClick={() => onSelectLocation({ locator: item.locator, asOf: scope.asOf })}>使用此字段</Button>}
       </article>)}
       {page.warnings.length > 0 && <ul>{page.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-      <ActionGroup className={styles.actions}><Button type="button" disabled={page.offset === 0} onClick={() => void read(Math.max(0, page.offset - 20))}>Previous Fields</Button><Button type="button" disabled={!page.hasMore} onClick={() => void read(page.offset + 20)}>Next Fields</Button></ActionGroup>
+      <ActionGroup className={styles.actions}><Button type="button" disabled={page.offset === 0} onClick={() => void read(Math.max(0, page.offset - 20))}>之前字段</Button><Button type="button" disabled={!page.hasMore} onClick={() => void read(page.offset + 20)}>下一字段</Button></ActionGroup>
     </>}
   </section>;
 }

@@ -11,17 +11,17 @@ export function ProspectiveQuestion({ busy, replacing, apply }: {
   const [event, setEvent] = useState(""), [probability, setProbability] = useState("");
   const [deadline, setDeadline] = useState(""), [rule, setRule] = useState("");
   const fields = prospectiveQuestion(event, probability, deadline, rule, Date.now());
-  return <Disclosure title="Prepare a Probability Question" variant="compact">
+  return <Disclosure title="准备一个概率问题" variant="compact">
     <div className="research-form-grid">
-      <FormField label="Event to Observe" required><Textarea required disabled={busy} maxLength={900} value={event} onChange={e => setEvent(e.target.value)} /></FormField>
-      <FormField label="Prior Probability (%)" required><Input required disabled={busy} inputMode="decimal" value={probability} onChange={e => setProbability(e.target.value)} /></FormField>
-      <FormField label="Observation Deadline (UTC)" required><Input required disabled={busy} type="date" value={deadline} onChange={e => setDeadline(e.target.value)} /></FormField>
-      <FormField label="Rule for Resolving the Event" required><Textarea required disabled={busy} maxLength={900} value={rule} onChange={e => setRule(e.target.value)} /></FormField>
+      <FormField label="需观察事件" required><Textarea required disabled={busy} maxLength={900} value={event} onChange={e => setEvent(e.target.value)} /></FormField>
+      <FormField label="先验概率（%）" required><Input required disabled={busy} inputMode="decimal" value={probability} onChange={e => setProbability(e.target.value)} /></FormField>
+      <FormField label="观察截止时间（UTC）" required><Input required disabled={busy} type="date" value={deadline} onChange={e => setDeadline(e.target.value)} /></FormField>
+      <FormField label="事件处理规则" required><Textarea required disabled={busy} maxLength={900} value={rule} onChange={e => setRule(e.target.value)} /></FormField>
     </div>
-    <p>Enter 0–100% and a future deadline. The confirmed question keeps the original terms. Use dated sources to review the outcome.</p>
+    <p>输入 0–100% 及一个未来截止日期。确认的问题保持原有条款。使用有日期的来源来复核结果。</p>
     <Button disabled={busy || !fields} onClick={() => {
       const current = prospectiveQuestion(event, probability, deadline, rule, Date.now());
       if (current) apply(current);
-    }}>{replacing ? "Replace Draft Question, Evidence Requirements and Deadline" : "Use Forecast in Question Draft"}</Button>
+    }}>{replacing ? "替换草稿问题、证据要求及截止日期" : "在问题草稿中使用预测"}</Button>
   </Disclosure>;
 }

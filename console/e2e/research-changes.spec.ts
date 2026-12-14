@@ -77,13 +77,13 @@ test("review context pins exact baseline and selection through refresh and reloa
   await expect(panel.getByText("Demand stable", { exact: true })).toBeVisible();
   await expect(panel.getByText("Demand weakening", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`changes_baseline=${REVIEW}.*change_id=${CHANGE}#subject-${A}`));
-  await expect(panel.getByRole("link", { name: "Review This Change" })).toHaveAttribute("href", `/decision-workbench?subject_id=${A}&change_id=${CHANGE}&changes_baseline=${REVIEW}&note_revision_id=${REVISION}#notes`);
-  await panel.getByRole("button", { name: "Refresh Changes" }).click();
+  await expect(panel.getByRole("link", { name: "复核此变更" })).toHaveAttribute("href", `/decision-workbench?subject_id=${A}&change_id=${CHANGE}&changes_baseline=${REVIEW}&note_revision_id=${REVISION}#notes`);
+  await panel.getByRole("button", { name: "刷新变更" }).click();
   await expect.poll(() => api.requests.at(-1)?.searchParams.get("baseline_decision_id")).toBe(REVIEW);
   await page.reload();
   await expect(panel.getByText("Demand weakening", { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("keep")).toBe("opaque");
-  await panel.getByRole("button", { name: "Use Latest Review" }).click();
+  await panel.getByRole("button", { name: "使用最新复核" }).click();
   await expect.poll(() => api.requests.at(-1)?.searchParams.has("baseline_decision_id")).toBe(false);
   await expect(panel.getByText("Demand weakening", { exact: true })).toHaveCount(0);
 });
@@ -92,11 +92,11 @@ test("partial coverage remains explicit and refresh retries failed sources", asy
   const api = await mock(page, { partial: true });
   await page.goto(`/research#subject-${A}`);
   const panel = page.locator("#research-changes");
-  await expect(panel.getByText(/Coverage is incomplete/)).toBeVisible();
+  await expect(panel.getByText(/覆盖范围不完整。以下列出可用的变更，不可用的来源可能包含更多变更。刷新变更将重新尝试这些读取/)).toBeVisible();
   await expect(panel.getByText("MONITOR_READ_FAILED", { exact: true })).toBeVisible();
   api.recover();
-  await panel.getByRole("button", { name: "Refresh Changes" }).click();
-  await expect(panel.getByText(/Coverage is incomplete/)).toHaveCount(0);
+  await panel.getByRole("button", { name: "刷新变更" }).click();
+  await expect(panel.getByText(/覆盖范围不完整。以下列出可用的变更，不可用的来源可能包含更多变更。刷新变更将重新尝试这些读取/)).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /Demand note changed/ })).toBeVisible();
 });
 
@@ -121,29 +121,29 @@ test("page and selected change restore together after reload", async ({ page }) 
   const api = await mock(page, { pages: true });
   await page.goto(`/research#subject-${A}`);
   const panel = page.locator("#research-changes");
-  await panel.getByRole("button", { name: "Next Changes" }).click();
+  await panel.getByRole("button", { name: "下次变更" }).click();
   await panel.getByRole("button", { name: /Demand note changed/ }).click();
   await expect(panel.getByText("Demand weakening", { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("changes_offset")).toBe("25");
-  await expect(panel.getByRole("link", { name: "Review This Change" })).toHaveAttribute("href", new RegExp("changes_offset=25"));
+  await expect(panel.getByRole("link", { name: "复核此变更" })).toHaveAttribute("href", new RegExp("changes_offset=25"));
   await page.reload();
   await expect(panel.getByText("Demand weakening", { exact: true })).toBeVisible();
   expect(api.requests.at(-1)?.searchParams.get("offset")).toBe("25");
-  await expect(panel.getByRole("button", { name: "Next Changes" })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "下次变更" })).toBeDisabled();
 });
 
 test("no review is explicit and a failed read can be retried", async ({ page }) => {
   const api = await mock(page, { noBaseline: true, fail: true });
   await page.goto(`/research#subject-${A}`);
   const panel = page.locator("#research-changes");
-  await expect(panel.getByText(/Changes could not be read/)).toBeVisible();
-  await expect(panel.getByText(/No recorded changes/)).toHaveCount(0);
+  await expect(panel.getByText(/无法读取变更/)).toBeVisible();
+  await expect(panel.getByText(/本复核周期内无记录变更/)).toHaveCount(0);
   api.recover();
-  await panel.getByRole("button", { name: "Refresh Changes" }).click();
-  await expect(panel.getByText(/No completed user review/)).toBeVisible();
+  await panel.getByRole("button", { name: "刷新变更" }).click();
+  await expect(panel.getByText(/尚无完成的用户复核。变更尚无复核基准/)).toBeVisible();
   expect(new URL(page.url()).searchParams.get("changes_baseline")).toBe("none");
   await page.reload();
-  await expect(panel.getByText(/No completed user review/)).toBeVisible();
+  await expect(panel.getByText(/尚无完成的用户复核。变更尚无复核基准/)).toBeVisible();
   expect(api.requests.at(-1)?.searchParams.get("baseline_decision_id")).toBe("none");
 });
 
@@ -152,15 +152,15 @@ test("Research review opens the exact historical Observation and returns after r
   const api = await mock(page, { pages: true });
   await page.goto(`/research#subject-${A}`);
   const panel = page.locator("#research-changes");
-  await panel.getByRole("button", { name: "Next Changes" }).click();
+  await panel.getByRole("button", { name: "下次变更" }).click();
   await panel.getByRole("button", { name: /Demand note changed/ }).click();
-  await panel.getByRole("link", { name: "Review This Change" }).click();
+  await panel.getByRole("link", { name: "复核此变更" }).click();
   await expect(page.getByRole("region", { name: "当前笔记" }).getByRole("heading", { name: "Historical Synthetic Note" })).toBeVisible();
   await expect(page.getByRole("region", { name: "当前笔记" })).toContainText("v2");
   await expect(page.getByText("Latest revision three", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("region", { name: "当前笔记" }).getByRole("heading", { name: "Historical Synthetic Note" })).toBeVisible();
-  await page.getByRole("link", { name: "Return to Research Changes" }).click();
+  await page.getByRole("link", { name: "返回研究变更" }).click();
   await expect(panel.getByText("Demand weakening", { exact: true })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("changes_offset")).toBe("25");
   expect(new URL(page.url()).searchParams.get("changes_baseline")).toBe(REVIEW);

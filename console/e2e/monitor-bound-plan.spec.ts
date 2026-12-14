@@ -39,40 +39,40 @@ async function setup(page: Page, options: { mismatch?: boolean; failure?: boolea
     return route.fulfill({ json: {} });
   });
   await page.goto(`/monitors?monitor_id=${monitor.monitor_id}`);
-  await expect(page.getByRole("button", { name: "Review Bound Plan", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "复核计划", exact: true })).toBeVisible();
   return { reads, writes, release };
 }
 
 test("explicit Monitor review reads its original Plan and distinguishes current intent", async ({ page }) => {
   const state = await setup(page);
   expect(state.reads).toEqual([]);
-  const panel = page.getByRole("region", { name: "Bound Plan Review" });
-  await panel.getByRole("button", { name: "Review Bound Plan", exact: true }).click();
+  const panel = page.getByRole("region", { name: "计划复核" });
+  await panel.getByRole("button", { name: "复核计划", exact: true }).click();
   await expect(panel.getByText("Synthetic historical Plan notes", { exact: true })).toBeVisible();
-  await expect(panel).toContainText("The current Plan is trade_plan_synthetic_bound · v2");
+  await expect(panel).toContainText("当前计划为 trade_plan_synthetic_bound · v2");
   await expect(panel).toContainText("100.123456789123456789 USD");
   await expect(panel).toContainText("equity:US:REFERENCE");
   await expect(panel).toContainText("equity:US:EXECUTION");
   await panel.getByText("REVIEW · REVIEW · MANUAL", { exact: true }).click();
   await expect(panel.getByText("Synthetic original review condition", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("link", { name: "Review Current Research" })).toHaveAttribute("href", "/research?subject_id=case_synthetic_bound&section=trade-plan");
+  await expect(panel.getByRole("link", { name: "复核当前研究" })).toHaveAttribute("href", "/research?subject_id=case_synthetic_bound&section=trade-plan");
   const requested = new URL(state.reads[0], "http://synthetic.local");
   expect(Object.fromEntries(requested.searchParams)).toEqual({ version: "1", monitor_id: monitor.monitor_id, monitor_version: "3" });
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: "暂停", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
   expect(state.writes).toEqual([]);
 });
 
 test("missing history permits only an explicit retry and never substitutes the current Plan", async ({ page }) => {
   const state = await setup(page, { failure: true });
-  await page.getByRole("button", { name: "Review Bound Plan", exact: true }).click();
-  const panel = page.getByRole("region", { name: "Bound Plan Review" });
+  await page.getByRole("button", { name: "复核计划", exact: true }).click();
+  const panel = page.getByRole("region", { name: "计划复核" });
   await expect(panel.getByRole("alert")).toBeVisible();
   await expect(panel.getByText("Synthetic historical Plan notes")).toHaveCount(0);
-  await expect(panel.getByRole("link", { name: "Review Current Research" })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "复核当前研究" })).toHaveCount(0);
   expect(state.reads).toHaveLength(1);
-  await panel.getByRole("button", { name: "Reload Bound Plan" }).click();
+  await panel.getByRole("button", { name: "重新加载计划" }).click();
   await expect(panel.getByText("Synthetic historical Plan notes", { exact: true })).toBeVisible();
   expect(state.reads).toHaveLength(2);
   expect(state.writes).toEqual([]);
@@ -80,20 +80,20 @@ test("missing history permits only an explicit retry and never substitutes the c
 
 test("a returned different Plan version is refused", async ({ page }) => {
   const state = await setup(page, { mismatch: true });
-  await page.getByRole("button", { name: "Review Bound Plan", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Bound Plan Review" }).getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "复核计划", exact: true }).click();
+  await expect(page.getByRole("region", { name: "计划复核" }).getByRole("alert")).toBeVisible();
   await expect(page.getByText("Synthetic historical Plan notes", { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });
 
 test("changing the selected Monitor discards a pending historical read", async ({ page }) => {
   const state = await setup(page, { delay: true });
-  await page.getByRole("button", { name: "Review Bound Plan", exact: true }).click();
+  await page.getByRole("button", { name: "复核计划", exact: true }).click();
   await expect.poll(() => state.reads.length).toBe(1);
   await page.getByRole("option", { name: /Synthetic Other Monitor/ }).click();
   state.release();
   await expect(page.getByRole("heading", { name: "Synthetic Other Monitor", exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Bound Plan Review" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "计划复核" })).toHaveCount(0);
   await expect(page.getByText("Synthetic historical Plan notes", { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });

@@ -167,9 +167,9 @@ test("Research load and evidence inspection do not write", async ({ page }) => {
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   await expect(page.getByRole("tab", { name: /^概览/ })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "研究证据", exact: true }).click();
-  const evidence = page.getByRole("region", { name: "Supports evidence", exact: true });
+  const evidence = page.getByRole("region", { name: "支持证据", exact: true });
   await expect(evidence.getByRole("strong").filter({ hasText: /^Synthetic revenue guidance$/ })).toBeVisible();
-  await evidence.getByText("Source Details", { exact: true }).click();
+  await evidence.getByText("来源详情", { exact: true }).click();
   await expect(evidence.getByText(`EVIDENCE · ${SOURCE_ID}`, { exact: true })).toBeVisible();
   expect(api.writes).toEqual([]);
 });
@@ -177,16 +177,16 @@ test("Research load and evidence inspection do not write", async ({ page }) => {
 test("probability calibration exposes cohort denominators, unknown bins and exact exclusions without writes", async ({ page }) => {
   const api = await mockResearch(page, { probability: true, questionVersion: 4 });
   await page.goto(`/research?subject_id=${SUBJECT_ID}&section=calibration`);
-  const panel = page.locator("section.card").filter({ has: page.getByRole("heading", { name: "Probability Calibration", exact: true }) });
+  const panel = page.locator("section.card").filter({ has: page.getByRole("heading", { name: "概率校准", exact: true }) });
   await expect(panel.getByRole("row", { name: /60–80%/ })).toContainText("100.00%");
-  await expect(panel.getByRole("row", { name: /0–20%/ })).toContainText("Unavailable");
-  await panel.locator("summary").filter({ hasText: "Forecast Records and Exclusions" }).click();
-  const cohort = panel.getByRole("combobox", { name: "Forecast Cohort", exact: true });
+  await expect(panel.getByRole("row", { name: /0–20%/ })).toContainText("不可用");
+  await panel.locator("summary").filter({ hasText: "预测记录及排除项" }).click();
+  const cohort = panel.getByRole("combobox", { name: "预测群体", exact: true });
   await cohort.selectOption("60");
   await expect(panel.getByText("Synthetic confirmed forecast", { exact: true })).toBeVisible();
   await expect(panel.getByText("Synthetic non-occurrence forecast", { exact: true })).toHaveCount(0);
   await cohort.selectOption("40");
-  await expect(panel.getByText("No forecast records in this selection.", { exact: true })).toBeVisible();
+  await expect(panel.getByText("此选择中无预测记录。", { exact: true })).toBeVisible();
   await cohort.selectOption("awaiting-answer");
   await expect(panel.getByText("Synthetic forecast awaiting an answer", { exact: true })).toBeVisible();
   await expect(panel.getByText("Synthetic non-occurrence forecast", { exact: true })).toHaveCount(0);
@@ -195,12 +195,12 @@ test("probability calibration exposes cohort denominators, unknown bins and exac
   await expect(panel.getByText("Synthetic confirmed forecast", { exact: true })).toHaveCount(0);
   const earlySource = panel.locator("summary").filter({ hasText: "Synthetic event with an early source" });
   await earlySource.press("Enter");
-  await expect(panel).toContainText("The cited evidence predates the reported event time");
-  await expect(earlySource.locator("..")).toContainText("Version unavailable");
-  await expect(earlySource.locator("..").getByRole("link", { name: "Open This Research Question" })).toHaveCount(0);
+  await expect(panel).toContainText("引用的证据时间早于报告事件时间");
+  await expect(earlySource.locator("..")).toContainText("版本不可用");
+  await expect(earlySource.locator("..").getByRole("link", { name: "打开此研究问题" })).toHaveCount(0);
   await earlySource.press("Enter");
   await panel.locator("summary").filter({ hasText: "Synthetic non-occurrence forecast" }).click();
-  await expect(panel).toContainText("The cited evidence predates the end of the observation window");
+  await expect(panel).toContainText("所引用的证据早于观察窗口的结束时间");
   await expect(panel).toContainText("I reviewed the original observation window.");
   await expect(panel).toContainText("2026-09-29T10:00:00Z");
   await expect(panel).toContainText(QUESTION_ID);
@@ -215,15 +215,15 @@ test("probability calibration exposes cohort denominators, unknown bins and exac
       metadata: source, block_count: 1, content: { block_index: 0, text_offset: 0,
         offset_basis: "REDACTED_DISPLAY_TEXT", text: "A report from before the window ended." } } } });
   });
-  await panel.getByRole("button", { name: "Read Source", exact: true }).click();
+  await panel.getByRole("button", { name: "读取来源", exact: true }).click();
   await expect(panel).toContainText("A report from before the window ended.");
   expect(reads).toBe(1);
-  const sourceLink = panel.getByRole("link", { name: "Open This Research Question" });
+  const sourceLink = panel.getByRole("link", { name: "打开此研究问题" });
   await sourceLink.focus();
   await sourceLink.press("Enter");
   const question = page.locator(`#question-${QUESTION_ID}`);
   await expect(question).toBeFocused();
-  await expect(question).toContainText("The review link refers to v3. The current question is v4.");
+  await expect(question).toContainText("复核链接指向 v3当前问题为 v4.");
   let versionReads = 0;
   await page.route(`**/questions/${QUESTION_ID}/versions/3`, route => {
     versionReads++;
@@ -235,16 +235,16 @@ test("probability calibration exposes cohort denominators, unknown bins and exac
       },
     } } });
   });
-  const history = page.locator("summary").filter({ hasText: "Read Saved Question v3" });
+  const history = page.locator("summary").filter({ hasText: "阅读已保存的问题 · v3" });
   expect(versionReads).toBe(0);
   await history.press("Enter");
-  await expect(page.getByText("The requested question version could not be verified.")).toBeVisible();
+  await expect(page.getByText("请求的问题版本无法验证。")).toBeVisible();
   await expect(page.getByText("Wrong version", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Retry Saved Question Version" }).click();
+  await page.getByRole("button", { name: "重试已保存的问题版本" }).click();
   await expect(page.getByText("Saved answer at v3", { exact: true })).toBeVisible();
   expect(reads).toBe(1);
   const savedVersion = history.locator("..");
-  await savedVersion.getByRole("button", { name: "Read Source", exact: true }).click();
+  await savedVersion.getByRole("button", { name: "读取来源", exact: true }).click();
   await expect(savedVersion).toContainText("A report from before the window ended.");
   expect(reads).toBe(2);
   await page.goBack();
@@ -252,15 +252,15 @@ test("probability calibration exposes cohort denominators, unknown bins and exac
   await expect(cohort).toHaveValue("excluded");
   await expect(panel).toContainText("A report from before the window ended.");
   await page.route("**/probability-calibration", route => route.fulfill({ status: 409, json: { detail: "Synthetic read failure" } }));
-  await panel.getByRole("button", { name: "Refresh Probability Calibration", exact: true }).click();
-  await expect(panel).toContainText("Showing the last successful snapshot.");
+  await panel.getByRole("button", { name: "刷新概率校准", exact: true }).click();
+  await expect(panel).toContainText("显示最近一次成功的快照。");
   await expect(panel.getByRole("row", { name: /60–80%/ })).toContainText("100.00%");
   await page.route("**/probability-calibration", route => route.fulfill({ json: {
     data: { subject_id: "another-subject", bins: [], forecasts: [] },
   } }));
-  await panel.getByRole("button", { name: "Refresh Probability Calibration", exact: true }).click();
-  await expect(panel).toContainText("Probability records do not match this Research Subject.");
-  await expect(panel).toContainText("Showing the last successful snapshot.");
+  await panel.getByRole("button", { name: "刷新概率校准", exact: true }).click();
+  await expect(panel).toContainText("概率记录与该研究标的不匹配。请刷新后重试。");
+  await expect(panel).toContainText("显示最近一次成功的快照。");
   await expect(panel.getByRole("row", { name: /60–80%/ })).toContainText("100.00%");
   await expect(cohort).toHaveValue("excluded");
   await expect(panel).toContainText("A report from before the window ended.");
@@ -276,24 +276,24 @@ test("a forecast defaults to the end of its window and progress retains the exac
   await page.clock.setFixedTime(new Date("2026-09-20T10:00:00Z"));
   await page.goto(`/research?subject_id=${SUBJECT_ID}&section=thesis`);
   const panel = page.locator("#research-section-questions");
-  await panel.getByRole("button", { name: "Add Research Question" }).click();
-  await panel.getByText("Prepare a Probability Question", { exact: true }).click();
-  await panel.getByLabel("Event to Observe").fill("The issuer releases an update.");
-  await panel.getByLabel("Prior Probability (%)").fill("60");
-  await panel.getByLabel("Observation Deadline (UTC)").fill("2026-09-30");
-  await panel.getByLabel("Rule for Resolving the Event").fill("Check the publication timestamp.");
-  await panel.getByRole("button", { name: "Use Forecast in Question Draft" }).click();
+  await panel.getByRole("button", { name: "添加研究问题" }).click();
+  await panel.getByText("准备一个概率问题", { exact: true }).click();
+  await panel.getByLabel("需观察事件").fill("The issuer releases an update.");
+  await panel.getByLabel("先验概率（%）").fill("60");
+  await panel.getByLabel("观察截止时间（UTC）").fill("2026-09-30");
+  await panel.getByLabel("事件处理规则").fill("Check the publication timestamp.");
+  await panel.getByRole("button", { name: "在问题草稿中使用预测" }).click();
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
+  await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
   expect((api.writes[0].body.arguments as Record<string, unknown>).request).toMatchObject({
     payload: { action: "create", due_at: "2026-10-01T00:00:00.000Z", text: expect.stringContaining("2026-09-30 end of day") },
   });
 
-  await panel.getByRole("button", { name: "Update Plan", exact: true }).click();
-  await expect(panel.getByLabel("Reminder Date (UTC)")).toHaveValue("2026-09-30");
-  await panel.getByLabel("Progress Note").fill("Reviewed the observation window.");
+  await panel.getByRole("button", { name: "更新计划", exact: true }).click();
+  await expect(panel.getByLabel("提醒日期（UTC）")).toHaveValue("2026-09-30");
+  await panel.getByLabel("进展笔记").fill("Reviewed the observation window.");
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
+  await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
   expect(api.writes).toHaveLength(2);
   expect((api.writes[1].body.arguments as Record<string, unknown>).request).toMatchObject({
     payload: { action: "update_research", question_id: QUESTION_ID, expected_version: 3, due_at: savedReminder },
@@ -304,22 +304,22 @@ test("an explicit probability outcome stays in the separately reviewed question 
   const api = await mockResearch(page, { probability: true, savedSourceOnly: true });
   await page.goto(`/research?subject_id=${SUBJECT_ID}&section=thesis`);
   const panel = page.locator("#research-section-questions");
-  await panel.getByRole("button", { name: "Answer", exact: true }).click();
-  await expect(panel.getByLabel("Probability Outcome")).toHaveValue("");
-  await panel.getByLabel("Probability Outcome").selectOption("OCCURRED");
-  await expect(panel.getByLabel("Outcome Observation Time (UTC)")).toHaveAttribute("required", "");
-  await panel.getByLabel("Outcome Observation Time (UTC)").fill("2026-09-25T10:00");
-  await panel.getByLabel("Answer Summary").fill("The synthetic report establishes the original threshold.");
-  const savedSource = panel.getByRole("group", { name: "Source References" }).getByRole("checkbox");
+  await panel.getByRole("button", { name: "回答", exact: true }).click();
+  await expect(panel.getByLabel("概率结果")).toHaveValue("");
+  await panel.getByLabel("概率结果").selectOption("OCCURRED");
+  await expect(panel.getByLabel("结果观察时间（UTC）")).toHaveAttribute("required", "");
+  await panel.getByLabel("结果观察时间（UTC）").fill("2026-09-25T10:00");
+  await panel.getByLabel("答案摘要").fill("The synthetic report establishes the original threshold.");
+  const savedSource = panel.getByRole("group", { name: "来源引用" }).getByRole("checkbox");
   await expect(savedSource).toBeChecked();
   await savedSource.uncheck();
-  await panel.getByText(/I reviewed the stated evidence requirements/).locator("input").check();
+  await panel.getByText(/我已复核所述的证据要求，所选来源均符合这些要求/).locator("input").check();
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel).toContainText("At least one source is required to answer a tracked question.");
+  await expect(panel).toContainText("至少需要一个来源来回答跟踪的问题。");
   expect(api.writes).toEqual([]);
   await savedSource.check();
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
+  await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
   expect(api.writes).toHaveLength(1);
   expect(api.writes[0].body.tool_name).toBe("research_judgment_propose");
   expect((api.writes[0].body.arguments as Record<string, unknown>).request).toMatchObject({ payload: {
@@ -333,13 +333,13 @@ test("insufficient forecast evidence can be proposed without attesting the crite
   const api = await mockResearch(page, { probability: true });
   await page.goto(`/research?subject_id=${SUBJECT_ID}&section=thesis`);
   const panel = page.locator("#research-section-questions");
-  await panel.getByRole("button", { name: "Answer", exact: true }).click();
-  await panel.getByLabel("Probability Outcome").selectOption("INSUFFICIENT_EVIDENCE");
-  await expect(panel.getByLabel("Outcome Observation Time (UTC)")).toHaveCount(0);
-  await expect(panel.getByText(/I reviewed the stated evidence requirements/)).toHaveCount(0);
-  await panel.getByLabel("Answer Summary").fill("The original filing archive has a coverage gap.");
+  await panel.getByRole("button", { name: "回答", exact: true }).click();
+  await panel.getByLabel("概率结果").selectOption("INSUFFICIENT_EVIDENCE");
+  await expect(panel.getByLabel("结果观察时间（UTC）")).toHaveCount(0);
+  await expect(panel.getByText(/我已复核所述的证据要求，所选来源均符合这些要求/)).toHaveCount(0);
+  await panel.getByLabel("答案摘要").fill("The original filing archive has a coverage gap.");
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
+  await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
   expect(api.writes).toHaveLength(1);
   expect(api.writes[0].body.tool_name).toBe("research_judgment_propose");
   expect((api.writes[0].body.arguments as Record<string, unknown>).request).toMatchObject({
@@ -356,12 +356,12 @@ test("creating an evidence impact proposes one exact Candidate and never confirm
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const panel = page.locator("#research-section-evidence-impact");
-  await panel.getByRole("button", { name: "Link Evidence to Thesis" }).click();
-  await panel.getByLabel("Thesis Revision and Assumption").selectOption({ label: "Demand remains resilient · v4 · current · Gross margin remains above the planning threshold." });
-  await panel.getByLabel("Evidence Source").selectOption({ label: "Synthetic revenue guidance · EVIDENCE · evidence_019ff000-0000-7000-8000-000000000107" });
+  await panel.getByRole("button", { name: "将证据关联到投资判断" }).click();
+  await panel.getByLabel("投资判断修订与假设").selectOption({ label: "Demand remains resilient · v4 · current · Gross margin remains above the planning threshold." });
+  await panel.getByLabel("证据来源").selectOption({ label: "Synthetic revenue guidance · EVIDENCE · evidence_019ff000-0000-7000-8000-000000000107" });
   await panel.getByLabel("判断依据").fill("The reported margin supports the assumption.");
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
+  await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
   expect(api.writes).toHaveLength(1);
   const request = api.writes[0];
   expect(request.path).toBe("/api/tools/invoke");
@@ -388,7 +388,7 @@ test("pending evidence Candidate shows exact source, pinned revision, assumption
   await mockResearch(page);
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   const candidate = page.locator(".research-candidate").first();
-  await expect(candidate).toContainText("Evidence Impact · CREATE");
+  await expect(candidate).toContainText("证据影响 · CREATE");
   await expect(candidate).toContainText(SOURCE_ID);
   await expect(candidate).toContainText(REVISION_ID);
   await expect(candidate).toContainText(ASSUMPTION_ID);
@@ -400,14 +400,14 @@ test("answering a tracked question requires criteria and source, while source fa
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   await page.getByRole("tab", { name: "研究判断", exact: true }).click();
   const panel = page.locator("#research-section-questions");
-  await panel.getByRole("button", { name: "Answer", exact: true }).click();
-  await panel.getByLabel("Answer Summary").fill("The next report confirms the required margin.");
+  await panel.getByRole("button", { name: "回答", exact: true }).click();
+  await panel.getByLabel("答案摘要").fill("The next report confirms the required margin.");
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByRole("alert")).toContainText("criteria");
+  await expect(panel.getByRole("alert")).toContainText("标准");
   await panel.locator("input[type=checkbox]").first().check();
-  await panel.getByText(/I reviewed the stated evidence requirements/).locator("input").check();
+  await panel.getByText(/我已复核所述的证据要求，所选来源均符合这些要求/).locator("input").check();
   await panel.getByRole("button", { name: "提交提议" }).click();
-  await expect(panel.getByText("Candidate proposal created", { exact: false })).toBeVisible();
+  await expect(panel.getByText("已生成候选提案", { exact: false })).toBeVisible();
   expect(api.writes).toHaveLength(1);
   expect((api.writes[0].body.arguments as Record<string, unknown>).request).toMatchObject({ payload: { kind: "open_question", action: "answer", question_id: QUESTION_ID, expected_version: 3, criteria_met: true, source_refs: [{ kind: "EVIDENCE", source_id: SOURCE_ID }] } });
 
@@ -416,9 +416,9 @@ test("answering a tracked question requires criteria and source, while source fa
   await failedPage.goto(`/research#subject-${SUBJECT_ID}`);
   await failedPage.getByRole("tab", { name: "研究判断", exact: true }).click();
   const failedPanel = failedPage.locator("#research-section-questions");
-  await expect(failedPanel.getByRole("alert")).toContainText("Source and Decision choices could not be read");
-  await failedPanel.getByRole("button", { name: "Answer", exact: true }).click();
-  await expect(failedPanel.getByText("writes are blocked", { exact: false })).toBeVisible();
+  await expect(failedPanel.getByRole("alert")).toContainText("源和决策选项无法读取。问题撰写将被阻塞，直到该范围可用");
+  await failedPanel.getByRole("button", { name: "回答", exact: true }).click();
+  await expect(failedPanel.getByText("问题撰写将被阻塞", { exact: false })).toBeVisible();
   await expect(failedPanel.getByRole("button", { name: "提交提议" })).toBeDisabled();
   await failedPage.close();
 });
@@ -428,11 +428,11 @@ test("question version conflict preserves the answer draft", async ({ page }) =>
   await page.goto(`/research#subject-${SUBJECT_ID}`);
   await page.getByRole("tab", { name: "研究判断", exact: true }).click();
   const panel = page.locator("#research-section-questions");
-  await panel.getByRole("button", { name: "Answer", exact: true }).click();
-  await panel.getByLabel("Answer Summary").fill("Keep this draft after a version conflict.");
+  await panel.getByRole("button", { name: "回答", exact: true }).click();
+  await panel.getByLabel("答案摘要").fill("Keep this draft after a version conflict.");
   await panel.locator("input[type=checkbox]").first().check();
-  await panel.getByText(/I reviewed the stated evidence requirements/).locator("input").check();
+  await panel.getByText(/我已复核所述的证据要求，所选来源均符合这些要求/).locator("input").check();
   await panel.getByRole("button", { name: "提交提议" }).click();
   await expect(panel.getByRole("alert")).toContainText("VERSION_CONFLICT");
-  await expect(panel.getByLabel("Answer Summary")).toHaveValue("Keep this draft after a version conflict.");
+  await expect(panel.getByLabel("答案摘要")).toHaveValue("Keep this draft after a version conflict.");
 });

@@ -44,7 +44,7 @@ async function setup(page: Page, source: () => Promise<{ status: number; data: D
   });
   await page.goto(initial);
   const panel = page.getByRole("tabpanel", { name: "复查", exact: false });
-  return { reads, allReads, writes, panel, reader: panel.getByRole("region", { name: `Original Decision ${DECISION}`, exact: true }) };
+  return { reads, allReads, writes, panel, reader: panel.getByRole("region", { name: `原始决策 ${DECISION}`, exact: true }) };
 }
 test("Today Review opens the original Decision inside the follow-up without changing the draft", async ({ page }) => {
   const plan = syntheticHistoricalPlan(SUBJECT);
@@ -55,7 +55,7 @@ test("Today Review opens the original Decision inside the follow-up without chan
     coverage: { trade_plan: "COMPLETE" },
   } }), "/?review_window=today", { current_trade_plan: { plan_id: plan.plan_id, version: 3, instrument_id: plan.instrument_id } });
   const today = page.locator("#today-review");
-  await today.getByText("Review Items", { exact: true }).click();
+  await today.getByText("复核项目", { exact: true }).click();
   await today.getByRole("link", { name: /Reviewed Decision follow-up/ }).click();
   const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
   await expect(editor).toBeVisible();
@@ -65,19 +65,19 @@ test("Today Review opens the original Decision inside the follow-up without chan
   const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep this separately drafted follow-up.");
   expect(result.reads).toEqual([]);
-  await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
-  await expect(editor.getByRole("alert")).toContainText("does not match this source");
+  await editor.getByRole("button", { name: "复核原始决策", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("与本来源不匹配");
   recordedAt = "2026-10-23T00:00:00Z";
-  await editor.getByRole("button", { name: "Reload Original Decision", exact: true }).click();
-  await expect(editor.getByRole("region", { name: "Historical Trade Plan" })).toContainText(`${plan.plan_id} · v2`);
+  await editor.getByRole("button", { name: "重新加载原决策", exact: true }).click();
+  await expect(editor.getByRole("region", { name: "历史交易计划", exact: true })).toContainText(`${plan.plan_id} · v2`);
   await expect(editor).toContainText("Original saved rationale");
   await expect(reason).toHaveValue("Keep this separately drafted follow-up.");
   failReload = true;
-  await editor.getByRole("button", { name: "Reload Original Decision", exact: true }).click();
-  await expect(editor.getByRole("alert")).toContainText("The last verified original Decision is still shown");
-  await expect(editor.getByRole("region", { name: "Historical Trade Plan" })).toContainText(`${plan.plan_id} · v2`);
+  await editor.getByRole("button", { name: "重新加载原决策", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("最后已验证的原始决策仍显示");
+  await expect(editor.getByRole("region", { name: "历史交易计划", exact: true })).toContainText(`${plan.plan_id} · v2`);
   await expect(editor).toContainText("Original saved rationale");
-  await editor.getByRole("button", { name: "Close Original Decision", exact: true }).click();
+  await editor.getByRole("button", { name: "关闭原决策", exact: true }).click();
   await expect(reason).toHaveValue("Keep this separately drafted follow-up.");
   expect(result.reads).toEqual(Array(3).fill(`/api/research/${SUBJECT}/decisions/${DECISION}/replay`));
   expect(result.writes).toEqual([]);
@@ -89,18 +89,18 @@ test("Today Review opens the original Decision inside the follow-up without chan
 });
 test("a due reminder explicitly reads its original Decision and pinned Thesis without opening an editor", async ({ page }) => {
   const result = await setup(page);
-  await expect(result.reader.getByRole("button", { name: "Review Original Decision", exact: true })).toBeVisible();
+  await expect(result.reader.getByRole("button", { name: "复核原始决策", exact: true })).toBeVisible();
   expect(result.reads).toEqual([]);
-  await result.reader.getByRole("button", { name: "Review Original Decision", exact: true }).click();
+  await result.reader.getByRole("button", { name: "复核原始决策", exact: true }).click();
   await expect(result.reader).toContainText("Original saved rationale");
   await result.reader.getByText("Original pinned Thesis statement", { exact: true }).click();
-  await result.reader.locator("summary").filter({ hasText: /^Historical Invalidation Conditions$/ }).press("Enter");
+  await result.reader.locator("summary").filter({ hasText: /^历史失效条件$/ }).press("Enter");
   await expect(result.reader.getByText("Original risk observable", { exact: true })).toBeVisible();
   await expect(result.reader.getByText("Later risk observable", { exact: true })).toHaveCount(0);
   await expect(result.reader).toContainText("Original falsification condition");
-  await expect(result.reader).toContainText("Historical status unavailable");
-  await expect(result.reader).toContainText("Historical coverage is incomplete");
-  await expect(result.reader).toContainText("does not include historical Trade Plan coverage");
+  await expect(result.reader).toContainText("历史状态不可用");
+  await expect(result.reader).toContainText("历史覆盖不完整");
+  await expect(result.reader).toContainText("本次回放不包含历史交易计划的覆盖内容");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(result.panel.getByRole("link", { name: /Decision review due/ })).toHaveAttribute("href", `/decision-workbench?subject_id=${SUBJECT}&capture=decision&supersedes_decision_id=${DECISION}`);
   expect(result.reads).toEqual([`/api/research/${SUBJECT}/decisions/${DECISION}/replay`]);
@@ -117,7 +117,7 @@ test("a pending save takes precedence over reopening a reminder from its link", 
   });
   const result = await setup(page, undefined,
     `/decision-workbench?subject_id=${SUBJECT}&capture=decision&supersedes_decision_id=${DECISION}`);
-  await expect(page.getByRole("region", { name: "Recovered decision request" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "已恢复的决策请求" })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(result.writes.filter(path => path !== "/api/investment-process/receipts/read")).toEqual([]);
 });
@@ -151,8 +151,8 @@ test("the original Decision note reads only its saved revision and cutoff inside
   const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
   const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep the separate follow-up draft.");
-  await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
-  const source = editor.locator("summary").filter({ hasText: "Read Original Decision Note" });
+  await editor.getByRole("button", { name: "复核原始决策", exact: true }).click();
+  const source = editor.locator("summary").filter({ hasText: "阅读原始决策笔记" });
   await expect(source).toBeVisible();
   expect(offsets).toEqual([]);
   await source.press("Enter");
@@ -173,11 +173,11 @@ test("a follow-up opened from the queue keeps the reminder's first-seen cutoff",
   const editor = page.getByRole("dialog", { name: "记录决策", exact: true });
   const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep the follow-up draft during source recovery.");
-  await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
-  await expect(editor.getByRole("alert")).toContainText("does not match this source");
+  await editor.getByRole("button", { name: "复核原始决策", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("与本来源不匹配");
   await expect(editor.getByText("Original saved rationale")).toHaveCount(0);
   saved = { ...saved, recorded_at: "2026-10-23T00:00:00Z" };
-  await editor.getByRole("button", { name: "Reload Original Decision", exact: true }).click();
+  await editor.getByRole("button", { name: "重新加载原决策", exact: true }).click();
   await expect(editor.getByText("Original saved rationale")).toBeVisible();
   await expect(reason).toHaveValue("Keep the follow-up draft during source recovery.");
   expect(result.writes).toEqual([]);
@@ -194,7 +194,7 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
   const record = page.getByRole("button", { name: "记录决策", exact: true });
   await reminder.focus();
   await reminder.press("Enter");
-  await expect(editor.getByRole("region", { name: `Original Decision ${DECISION}`, exact: true })).toBeVisible();
+  await expect(editor.getByRole("region", { name: `原始决策 ${DECISION}`, exact: true })).toBeVisible();
   await expect(date).toHaveValue("");
   await reason.fill("Discard this first draft.");
   await date.fill("2099-01-09");
@@ -208,12 +208,12 @@ test("Journal opens a due reminder in place and reopens it with a fresh follow-u
   await expect(date).toHaveValue("");
   await expect(action).toHaveValue("no_action");
   await expect(scenario).toHaveValue("SIDEWAYS");
-  await expect(editor.getByRole("region", { name: `Original Decision ${DECISION}`, exact: true })).toHaveCount(0);
+  await expect(editor.getByRole("region", { name: `原始决策 ${DECISION}`, exact: true })).toHaveCount(0);
   await editor.getByRole("button", { name: "取消", exact: true }).click();
   await reminder.press("Enter");
   await expect(reason).toHaveValue("");
   await expect(date).toHaveValue("");
-  await editor.getByRole("button", { name: "Review Original Decision", exact: true }).click();
+  await editor.getByRole("button", { name: "复核原始决策", exact: true }).click();
   await expect(editor).toContainText("Original saved rationale");
   expect(result.reads).toEqual([`/api/research/${SUBJECT}/decisions/${DECISION}/replay`]);
   expect(result.writes).toEqual([]);
@@ -265,13 +265,13 @@ test("an unsaved review date is protected when no reason has been entered", asyn
 test("a due reminder displays its exact old Plan as historical intent without current-plan reads", async ({ page }) => {
   const plan = syntheticHistoricalPlan(SUBJECT);
   const result = await setup(page, async () => ({ status: 200, data: { ...replay(), trade_plan_id: plan.plan_id, trade_plan_version: 2, trade_plan: plan, coverage: { trade_plan: "COMPLETE" } } }));
-  await result.reader.getByRole("button", { name: "Review Original Decision", exact: true }).click();
-  const historical = result.reader.getByRole("region", { name: "Historical Trade Plan", exact: true });
+  await result.reader.getByRole("button", { name: "复核原始决策", exact: true }).click();
+  const historical = result.reader.getByRole("region", { name: "历史交易计划", exact: true });
   await expect(historical).toContainText(`${plan.plan_id} · v2`);
   await expect(historical).toContainText("9007199254740993.000000000000000001 USD");
-  await expect(historical.getByText("ACTIVE", { exact: true })).toBeVisible();
+  await expect(historical.getByText("生效中", { exact: true })).toBeVisible();
   await historical.getByText("Original manual invalidation", { exact: true }).click();
-  await expect(historical.getByText("Manual review was required; no historical outcome is inferred.", { exact: true })).toBeVisible();
+  await expect(historical.getByText("需人工复核，无法推断历史结果。", { exact: true })).toBeVisible();
   await expect(result.reader).toContainText("Original saved rationale");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(result.reads).toEqual([`/api/research/${SUBJECT}/decisions/${DECISION}/replay`]);
@@ -302,7 +302,7 @@ test("a due follow-up links the current Plan only when explicitly selected", asy
   await reason.fill("The trigger remains unmet.");
   await action.selectOption("add_intent");
   await save.click();
-  await expect(editor.getByRole("alert")).toContainText("Select the exact Trade Plan version");
+  await expect(editor.getByRole("alert")).toContainText("请选择确切的交易计划版本以记录启动或新增决策");
   expect(saves).toHaveLength(0);
   await action.selectOption("no_action");
   await save.click();
@@ -354,15 +354,15 @@ test("an uncertain due follow-up reads the original receipt in place", async ({ 
   const reason = editor.getByRole("textbox", { name: "决策理由", exact: true });
   await reason.fill("Keep the same Decision while checking its receipt.");
   await editor.getByRole("button", { name: "保存决策", exact: true }).click();
-  await expect(editor).toContainText("Save outcome is unconfirmed.");
+  await expect(editor).toContainText("保存结果尚未确认。");
   expect(await page.evaluate(() => sessionStorage.getItem("trading-partner:journal-receipt:decision"))).toBeNull();
-  const check = editor.getByRole("button", { name: "Check Original Receipt", exact: true });
+  const check = editor.getByRole("button", { name: "核对原始回执", exact: true });
   await check.click();
-  await expect(editor).toContainText("The original receipt could not be verified.");
+  await expect(editor).toContainText("原始回执无法验证。");
   await expect(reason).toHaveValue("Keep the same Decision while checking its receipt.");
   await check.click();
   await expect(editor).toHaveCount(0);
-  await expect(page.getByRole("status").filter({ hasText: "Saved record verified · decision_followup_saved" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "已核对保存记录 · decision_followup_saved" })).toBeVisible();
   expect(saves).toHaveLength(1);
   expect(saves[0].supersedes_decision_id).toBe(DECISION);
   expect(receiptReads).toEqual([saves[0].idempotency_key, saves[0].idempotency_key]);
@@ -379,11 +379,11 @@ test("Plan availability failures leave the original Decision readable in its rem
   let read = 0;
   const result = await setup(page, async () => ({ status: 200, data: { ...replay(), ...variants[read++] } }));
   for (let index = 0; index < variants.length; index += 1) {
-    await result.reader.getByRole("button", { name: index === 0 ? "Review Original Decision" : "Reload Original Decision", exact: true }).click();
+    await result.reader.getByRole("button", { name: index === 0 ? "复核原始决策" : "重新加载原决策", exact: true }).click();
     await expect.poll(() => read).toBe(index + 1);
     await expect(result.reader).toContainText("Original saved rationale");
-    const historical = result.reader.getByRole("region", { name: "Historical Trade Plan", exact: true });
-    await expect(historical).toContainText(index === 0 ? "did not bind a Trade Plan version" : index === 1 ? "exact Trade Plan version bound to this Decision is unavailable" : "could not be verified");
+    const historical = result.reader.getByRole("region", { name: "历史交易计划", exact: true });
+    await expect(historical).toContainText(index === 0 ? "此决策未绑定任何交易计划版本" : index === 1 ? "与该决策关联的精确交易计划版本不可用" : "无法与当前决策");
     await expect(result.reader).not.toContainText("Unverified Plan content");
   }
   expect(new Set(result.reads)).toEqual(new Set([`/api/research/${SUBJECT}/decisions/${DECISION}/replay`]));
@@ -396,13 +396,13 @@ test("failed or mismatched original reads retain the reminder and retry the same
     attempt += 1;
     return attempt === 1 ? { status: 409, data: {} } : attempt === 2 ? { status: 200, data: { ...replay(), decision_id: "decision_wrong", title: "Must remain hidden" } } : { status: 200, data: replay() };
   });
-  await result.reader.getByRole("button", { name: "Review Original Decision", exact: true }).click();
-  await expect(result.reader).toContainText("original Decision is unavailable");
-  await result.reader.getByRole("button", { name: "Reload Original Decision", exact: true }).click();
+  await result.reader.getByRole("button", { name: "复核原始决策", exact: true }).click();
+  await expect(result.reader).toContainText("原始决策不可用");
+  await result.reader.getByRole("button", { name: "重新加载原决策", exact: true }).click();
   await expect.poll(() => result.reads.length).toBe(2);
-  await expect(result.reader).toContainText("original Decision is unavailable");
+  await expect(result.reader).toContainText("原始决策不可用");
   await expect(result.reader).not.toContainText("Must remain hidden");
-  await result.reader.getByRole("button", { name: "Reload Original Decision", exact: true }).click();
+  await result.reader.getByRole("button", { name: "重新加载原决策", exact: true }).click();
   await expect(result.reader).toContainText("Original saved rationale");
   expect(result.reads).toHaveLength(3); expect(new Set(result.reads).size).toBe(1); expect(result.writes).toEqual([]);
 });
@@ -411,12 +411,12 @@ test("closing an in-flight original read prevents its late response from reappea
   const hold = new Promise<void>(resolve => { release = resolve; });
   let count = 0;
   const result = await setup(page, async () => { count += 1; if (count === 1) await hold; return { status: 200, data: replay() }; });
-  await result.reader.getByRole("button", { name: "Review Original Decision", exact: true }).click();
+  await result.reader.getByRole("button", { name: "复核原始决策", exact: true }).click();
   await expect.poll(() => result.reads.length).toBe(1);
-  await result.reader.getByRole("button", { name: "Close Original Decision", exact: true }).click();
+  await result.reader.getByRole("button", { name: "关闭原决策", exact: true }).click();
   release?.();
   await expect(result.reader).not.toContainText("Original saved rationale");
-  await result.reader.getByRole("button", { name: "Review Original Decision", exact: true }).click();
+  await result.reader.getByRole("button", { name: "复核原始决策", exact: true }).click();
   await expect(result.reader).toContainText("Original saved rationale");
   expect(result.reads).toHaveLength(2); expect(result.writes).toEqual([]);
 });

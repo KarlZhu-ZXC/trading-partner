@@ -5,7 +5,7 @@ import { assumptionsSummary, matchingAnalysisResult, responsibilitiesSummary, te
 test("manual assumptions retain exact attribution and uncertainty", () => {
   const text = assumptionsSummary([{ id: "synthetic", assumption: "Demand holds", support: "My explanation", opposition: "", recheck: "Next report", source: { id: "source", label: "Read paragraph", attribution: "QUOTED_AUTHOR", revision: "revision_synthetic", blockIndex: 2, textOffset: 800, journalId: "journal_synthetic" } }]);
   for (const value of ["QUOTED_AUTHOR", "revision_synthetic", "段落 2", "文本偏移 800", "journal_synthetic", "个人解释", "不代表不存在反证"]) assert.ok(text.includes(value));
-  assert.match(assumptionsSummary([{ id: "x", assumption: "Unknown", support: "", opposition: "", recheck: "" }]), /未关联来源/);
+  assert.match(assumptionsSummary([{ id: "x", assumption: "未知", support: "", opposition: "", recheck: "" }]), /未关联来源/);
 });
 
 test("technical projection keeps independent periods, zero, missing metrics and provenance", () => {

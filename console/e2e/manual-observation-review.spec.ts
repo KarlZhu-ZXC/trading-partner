@@ -144,7 +144,7 @@ test("FULL failed interpretation opens manual review without prepare/model/adopt
 
   const reason = dialog.getByLabel("决策理由");
   await reason.fill("Wait for operating evidence before reviewing an entry.");
-  await dialog.locator("summary").filter({ hasText: "Read Original Note" }).press("Enter");
+  await dialog.locator("summary").filter({ hasText: "阅读笔记原文" }).press("Enter");
   await expect(dialog.getByRole("button", { name: "重试读取原文" })).toBeVisible();
   await expect(dialog.getByText("A different revision must remain hidden.")).toHaveCount(0);
   wrongRevision = false;
@@ -160,7 +160,7 @@ test("FULL failed interpretation opens manual review without prepare/model/adopt
   expect(request?.external_note_revision_id).toBe(REVISION);
   expect(request?.decision_type).toBe("no_action");
   expect(request).toMatchObject({ trade_plan_id: null, trade_plan_version: null, review_due_at: null });
-  expect(request?.rationale).toContain("Manual Source Review");
+  expect(request?.rationale).toContain("人工来源复核");
   expect(request?.rationale).toContain("Wait for operating evidence before reviewing an entry.");
   expect(request?.rationale).not.toContain(wrongDraft);
   await testInfo.attach("workflow-acceptance", { contentType: "application/json", body: JSON.stringify({
@@ -182,7 +182,7 @@ test("an independent Add Decision requires explicit selection of the current Pla
   await dialog.getByRole("combobox", { name: /^\*?\s*决策行动$/ }).selectOption("add_intent");
   await dialog.getByLabel("决策理由").fill("The reviewed operating evidence supports an addition.");
   await confirm.click();
-  await expect(dialog.getByRole("alert")).toContainText("Select the exact Trade Plan version");
+  await expect(dialog.getByRole("alert")).toContainText("请选择确切的交易计划版本以记录启动或新增决策");
   await dialog.getByRole("checkbox", { name: "关联当前交易计划 v2" }).check();
   planVersion = 3;
   await page.evaluate(() => window.dispatchEvent(new Event("tp-observation-data-changed")));
@@ -244,7 +244,7 @@ test("SUMMARY_ONLY source cannot open Manual Source Review", async ({ page }) =>
   await mockJournal(page, "summary-only");
   await page.goto(`/decision-workbench?subject_id=${SUBJECT_A}#notes`);
   await expect(page.getByRole("button", { name: "单独记录决策", exact: true })).toHaveCount(0);
-  await expect(page.getByText(/Full-note analysis and Decision review require/)).toBeVisible();
+  await expect(page.getByText(/全文笔记分析和决策复核需要/)).toBeVisible();
 });
 
 test("multiple active Subjects require explicit selection before manual review", async ({ page }) => {
@@ -312,7 +312,7 @@ for (const failure of ["missing", "mismatched"]) {
       ? { status: 404, json: { detail: "Synthetic exact revision unavailable" } }
       : { json: { data: { ...note("failed-full"), revision: { ...note("failed-full").revision, note_revision_id: "wrong_revision" } } } }));
     await page.goto(`/decision-workbench?note_revision_id=${REVISION}#notes`);
-    await expect(page.getByRole("button", { name: "Retry Exact Revision" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "重新尝试精确修订" })).toBeVisible();
     await expect(page.getByRole("button", { name: "单独记录决策", exact: true })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "当前笔记" }).getByRole("heading", { name: "Apple Manual Source" })).toHaveCount(0);
     expect(writes).toEqual([]);
@@ -415,15 +415,15 @@ test("saved conclusion handoff reads exact complete text on demand and preserves
   await expect(dialog.getByLabel("决策理由")).toHaveValue(/Original 📝 conclusion/);
   await expect(dialog.getByRole("button", { name: "用作决策理由" })).toBeDisabled();
   await dialog.getByRole("button", { name: "确认记录独立决策", exact: true }).click();
-  await expect(dialog.getByText(/Save outcome is unconfirmed/)).toBeVisible();
+  await expect(dialog.getByText(/保存结果尚未确认/)).toBeVisible();
   await expect(dialog.getByLabel("决策理由")).toBeDisabled();
   await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("button", { name: "关闭对话框", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  const checkReceipt = dialog.getByRole("button", { name: "Check Original Receipt", exact: true });
+  const checkReceipt = dialog.getByRole("button", { name: "核对原始回执", exact: true });
   await checkReceipt.click();
-  await expect(dialog).toContainText("The original receipt could not be verified.");
+  await expect(dialog).toContainText("原始回执无法验证。");
   await expect(dialog.getByLabel("决策理由")).toHaveValue(/Original 📝 conclusion/);
   await checkReceipt.click();
   await expect(dialog).not.toBeVisible();
@@ -432,22 +432,22 @@ test("saved conclusion handoff reads exact complete text on demand and preserves
   expect(receiptReads).toEqual([request.idempotency_key, request.idempotency_key]);
   expect(request.external_note_revision_id).toBe(REVISION);
   expect(request.rationale).toContain("journal_conclusion");
-  await page.getByRole("link", { name: "Review Related Fills", exact: true }).click();
+  await page.getByRole("link", { name: "复核相关成交", exact: true }).click();
   const panel = page.locator("#journal-panel-execution");
-  const editor = panel.getByRole("region", { name: "Review Selected Fill" });
-  const fills = panel.getByRole("button", { name: "Review This Fill" });
+  const editor = panel.getByRole("region", { name: "复核选定成交" });
+  const fills = panel.getByRole("button", { name: "复核此成交" });
   await fills.first().click();
-  await expect(editor.getByLabel("Relationship")).toHaveValue("UNPLANNED");
-  await expect(editor.getByLabel("Execution Note")).toHaveValue("Previous classification");
-  await editor.getByRole("button", { name: "Close Fill Review" }).click();
+  await expect(editor.getByLabel("关系")).toHaveValue("UNPLANNED");
+  await expect(editor.getByLabel("执行笔记")).toHaveValue("Previous classification");
+  await editor.getByRole("button", { name: "关闭成交复核" }).click();
   expect(replayReads).toBe(0);
   await fills.nth(1).click();
-  await expect(editor.getByLabel("Original Decision")).toHaveValue(decisionId);
+  await expect(editor.getByLabel("原始决策")).toHaveValue(decisionId);
   await expect(editor.getByText("Original 📝 conclusion.", { exact: true })).toBeVisible();
-  await expect(editor.getByText(/This Decision was recorded after the fill/)).toBeVisible();
+  await expect(editor.getByText(/该决策在成交后才被记录。现在关联它，并不能证明交易计划在执行前已被记录/)).toBeVisible();
   expect(executionWrites).toHaveLength(0);
-  await editor.getByRole("button", { name: "Confirm Execution Review" }).click();
-  await expect(panel.getByText(/Execution review saved/)).toBeVisible();
+  await editor.getByRole("button", { name: "确认执行复核" }).click();
+  await expect(panel.getByText(/成交复核已保存/)).toBeVisible();
   expect(executionWrites).toHaveLength(1);
   expect(executionWrites[0]).toMatchObject({
     provider: nextFill.provider, account_ref: nextFill.account_ref, provider_transaction_id: nextFill.provider_transaction_id,
@@ -464,7 +464,7 @@ test("conclusion handoff rejects another revision without changing an occupied r
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("决策理由").fill("Keep my current reason.");
   await dialog.getByRole("button", { name: "读取已存结论" }).click();
-  await expect(dialog.getByText(/complete saved conclusion could not be verified/)).toBeVisible();
+  await expect(dialog.getByText(/无法验证该确切版本笔记的完整保存结论/)).toBeVisible();
   await expect(dialog.getByLabel("决策理由")).toHaveValue("Keep my current reason.");
   expect(writes).toHaveLength(0);
 });

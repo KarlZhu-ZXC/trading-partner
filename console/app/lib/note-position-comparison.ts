@@ -13,7 +13,7 @@ export function samePositionScope(left: PositionPreview, right: PositionPreview)
 
 export function positionComparisonRows(scenarios: PositionScenario[]): string[][] {
   if (!scenarios.length) return [];
-  if (scenarios.some(item => !samePositionScope(scenarios[0].result, item.result))) throw new Error("Comparison scope mismatch");
+  if (scenarios.some(item => !samePositionScope(scenarios[0].result, item.result))) throw new Error("对比范围不匹配");
   return [
     ["假设成交价", ...scenarios.map(item => item.result.inputs.price)],
     ["目标仓位", ...scenarios.map(item => `${item.result.inputs.target_percent}%`)],

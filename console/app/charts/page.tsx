@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { ChartNoAxesCombined } from "lucide-react";
 import { shelf } from "../lib/reading-shelf";
@@ -221,14 +222,14 @@ export default function ChartsPage() {
     {subject && <Card kicker="已确认意图" title="正式交易计划">
       <p>计划价格缺少可比的复权口径，单独列示。SMC 仅作辅助参考。</p>
       {research.loading ? <p>正在读取已存计划…</p> : research.error ? <ErrorNote>{research.error}</ErrorNote> : !subjectState ? <p>该研究档案与所选标的不匹配。</p> : !subjectState.state.ok ? <ErrorNote>研究资料暂不可用。</ErrorNote> : matchingPlan ? <div>
-        <p>{matchingPlan.plan_id} · v{matchingPlan.version} · ACTIVE</p>
+        <p>{matchingPlan.plan_id} · v{matchingPlan.version} · 激活</p>
         <p>参考价 {matchingPlan.reference_price} {matchingPlan.currency} · {matchingPlan.reference_price_at} · 止损价 {matchingPlan.stop_price ?? "未设置"}</p>
         <p>有效期 {matchingPlan.valid_from} – {matchingPlan.valid_until ?? "未记录结束时间"}</p>
-        {matchingPlan.conditions.map((condition) => <p key={condition.condition_code}>{condition.phase} · {condition.mode} · {condition.description}{condition.threshold !== null ? ` · ${condition.comparator ?? ""} ${condition.threshold} ${condition.unit ?? ""}` : ""}{condition.instrument_id ? ` · ${condition.instrument_id}` : ""}</p>)}
+        {matchingPlan.conditions.map((condition) => <p key={condition.condition_code}>{displayCode(condition.phase)} · {displayCode(condition.mode)} · {condition.description}{condition.threshold !== null ? ` · ${condition.comparator ?? ""} ${condition.threshold} ${condition.unit ?? ""}` : ""}{condition.instrument_id ? ` · ${condition.instrument_id}` : ""}</p>)}
       </div> : <p>暂无匹配的生效计划。</p>}
       <LinkButton href={`/research?subject_id=${encodeURIComponent(subject)}`}>在研究档案中核对计划</LinkButton>
     </Card>}
-    {selection && <Card kicker="本人审阅" title="图表解读"><div ref={editor} tabIndex={-1} className={styles.editor}><p>{selection.structure.kind} · {selection.structure.values}。这里只暂存草稿，研究判断和交易计划仍需单独确认。</p>
+    {selection && <Card kicker="本人审阅" title="图表解读"><div ref={editor} tabIndex={-1} className={styles.editor}><p>{displayCode(selection.structure.kind)} · {selection.structure.values}。这里只暂存草稿，研究判断和交易计划仍需单独确认。</p>
       {!subject && <p>从研究档案进入图表，才可把解读带回对应档案。</p>}
       <label><span>草稿去向</span><Select value={target} onChange={(event) => setTarget(event.target.value as "thesis" | "plan")}><option value="thesis">研究判断</option><option value="plan">交易计划</option></Select></label>
       <label><span>我的解读</span><Textarea maxLength={8000} value={note} onChange={(event) => setNote(event.target.value)} /></label>

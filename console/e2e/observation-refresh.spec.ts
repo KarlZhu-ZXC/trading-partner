@@ -48,30 +48,30 @@ test("Observation refresh survives reload without replaying its write", async ({
   const mock = await setup(page);
   await page.goto("/decision-workbench#notes");
   await page.getByRole("button", { name: "刷新来源", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Observation Refresh", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "观察刷新", exact: true })).toBeVisible();
   await expect.poll(() => mock.writes.length).toBe(1);
   const requestId = mock.writes[0].body.request_id;
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Observation Refresh", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "观察刷新", exact: true })).toBeVisible();
   await expect.poll(() => mock.reads.filter((path) => path === `/api/observation-refresh/${requestId}`).length).toBeGreaterThan(1);
   expect(mock.writes).toHaveLength(1);
   mock.complete();
-  await expect(page.getByText("Some data or drafts need attention.", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Resume Failed Stages" })).toHaveCount(0);
+  await expect(page.getByText("部分数据或草稿需要关注。请求刷新前，请先查看笔记收件箱。", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "继续失败阶段" })).toHaveCount(0);
   expect(mock.writes[0].path).toBe("/api/observation-refresh");
 });
 
 test("Observation context exposes exact revisions using reads only", async ({ page }) => {
   const mock = await setup(page);
   await page.goto("/decision-workbench#notes");
-  await page.getByRole("button", { name: "Load Review Context", exact: true }).click();
+  await page.getByRole("button", { name: "加载复核上下文", exact: true }).click();
   await expect(page.getByText(REVISION, { exact: true })).toBeVisible();
   await expect(page.getByText("synthetic-thesis-revision-7", { exact: true })).toBeVisible();
   await expect(page.getByText("synthetic-plan · v3", { exact: true })).toBeVisible();
   await expect(page.getByText(/synthetic-decision ·/)).toBeVisible();
   await expect(page.getByText("NOTE_REVIEW_UNGROUNDED_TIME_CONDITION", { exact: true })).toBeVisible();
-  await expect(page.getByText(/not a reconstruction of what was known/)).toBeVisible();
-  await expect(page.getByRole("region", { name: "Observation Review Context" }).getByRole("link", { name: "Open Research", exact: true })).toHaveAttribute("href", "/research#subject-synthetic-subject");
+  await expect(page.getByText(/并非对观察日期时已知内容的重建/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "观察复核上下文" }).getByRole("link", { name: "打开研究", exact: true })).toHaveAttribute("href", "/research#subject-synthetic-subject");
   expect(mock.reads).toContain(`/api/observations/${REVISION}/review`);
   expect(mock.writes).toEqual([]);
 });

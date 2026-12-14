@@ -63,7 +63,8 @@ async function setup(page: Page, delayed = false) {
 
 test("position preview appends reviewed historical values to one exact-revision conclusion and restores its receipt", async ({ page }, testInfo) => {
   const state = await setup(page);
-  // Filled against the actual shared field labels below; no technical fetch is required.
+  // The first account request must finish before the fixture changes to a newer snapshot.
+  await expect(page.getByRole("combobox", { name: "账户快照", exact: true })).toHaveValue(account.snapshot_id);
   await page.getByRole("textbox", { name: "假设成交价", exact: true }).fill("100");
   await page.getByRole("textbox", { name: "目标仓位（占账户净资产 %）", exact: true }).fill("5");
   await page.getByLabel("压力价", { exact: true }).fill("80");
@@ -102,7 +103,7 @@ test("position preview appends reviewed historical values to one exact-revision 
   await page.getByText("我的结论", { exact: true }).first().click();
   await expect(page.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();
   await page.getByRole("button", { name: "阅读已存结论" }).click();
-  const source = page.getByRole("region", { name: "Saved Conclusion Text" });
+  const source = page.getByRole("region", { name: "已保存的结论正文" });
   await expect(source).toContainText("Synthetic personal reason stays first.");
   expect(state.sourceReads).toEqual([]);
   await source.getByText("核对结论引用的账户快照", { exact: true }).click();
@@ -316,13 +317,13 @@ test("saving a parent conclusion preserves an open historical analysis draft", a
     items: [{ event_id: "older-note", kind: "NOTE_REVISION", note_revision_id: "external_note_revision_older_fixture", title: "Synthetic older source", version: 1, coverage: "FULL", instrument_id: instrument, at }],
   } } }));
   await page.getByText("思考历史", { exact: true }).click();
-  await page.getByRole("button", { name: /^Open Note Version ·/ }).click();
+  await page.getByRole("button", { name: /^打开笔记版本 ·/ }).click();
   const history = page.getByRole("region", { name: "思考历史", exact: true });
   await history.getByText("分析与仓位", { exact: true }).click();
   await history.getByRole("button", { name: "添加关键假设", exact: true }).click();
   await history.getByLabel("关键假设 1").fill("Synthetic historical draft must survive");
   await page.getByText("我的结论", { exact: true }).first().click();
-  const parent = page.getByRole("region", { name: "Personal Conclusion", exact: true }).first();
+  const parent = page.getByRole("region", { name: "个人结论", exact: true }).first();
   await parent.getByLabel("我的结论").fill("Parent conclusion only");
   await parent.getByRole("button", { name: "保存我的结论", exact: true }).click();
   await expect(parent.getByText("本次结论已保存并关联到当前笔记版本。")).toBeVisible();

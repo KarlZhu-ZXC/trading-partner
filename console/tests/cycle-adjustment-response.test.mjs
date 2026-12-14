@@ -29,7 +29,7 @@ for (const [name, value] of [
     const original = structuredClone(request);
     const receipt = name.startsWith("foreign") || ["wrong version", "string version", "empty identity", "preview identity"].includes(name)
       ? syntheticCycleOverrideReceipt(request, value) : value;
-    assert.throws(() => requireCycleOverrideReceipt(receipt, request), /original request key are retained/);
+    assert.throws(() => requireCycleOverrideReceipt(receipt, request), /保留了复核草稿和原请求标识/);
     assert.deepEqual(request, original);
   });
 }
@@ -71,7 +71,7 @@ for (const [name, corrupt] of corruptions) {
     const preview = syntheticCycleOverridePreview(request);
     const original = structuredClone(request);
     corrupt(preview);
-    assert.throws(() => requireCycleOverridePreview(preview, request), /nothing was applied/);
+    assert.throws(() => requireCycleOverridePreview(preview, request), /未应用任何更改/);
     assert.deepEqual(request, original);
   });
 }
@@ -82,7 +82,7 @@ test("an older matching-looking impact cannot substitute for the proposed revisi
   preview.impacts.unshift(structuredClone(preview.impacts[0]));
   assert.equal(requireCycleOverridePreview(preview, request), preview);
   preview.impacts[1].source_cycle_ids = ["foreign"];
-  assert.throws(() => requireCycleOverridePreview(preview, request), /nothing was applied/);
+  assert.throws(() => requireCycleOverridePreview(preview, request), /未应用任何更改/);
 });
 
 for (const [name, overrides] of [
@@ -99,8 +99,8 @@ for (const [name, overrides] of [
     const receipt = syntheticCycleOverrideReceipt(reviewed, overrides);
     const preview = syntheticCycleOverridePreview(reviewed);
     Object.assign(preview.applied_revisions[0], overrides);
-    assert.throws(() => requireCycleOverrideReceipt(receipt, reviewed), /original request key are retained/);
-    assert.throws(() => requireCycleOverridePreview(preview, reviewed), /nothing was applied/);
+    assert.throws(() => requireCycleOverrideReceipt(receipt, reviewed), /保留了复核草稿和原请求标识/);
+    assert.throws(() => requireCycleOverridePreview(preview, reviewed), /未应用任何更改/);
     assert.deepEqual(reviewed, original);
   });
 }
@@ -120,6 +120,6 @@ test("an omitted receipt note cannot stand in for an explicitly reviewed null no
   const preview = syntheticCycleOverridePreview(request);
   delete receipt.note;
   delete preview.applied_revisions[0].note;
-  assert.throws(() => requireCycleOverrideReceipt(receipt, request), /original request key are retained/);
-  assert.throws(() => requireCycleOverridePreview(preview, request), /nothing was applied/);
+  assert.throws(() => requireCycleOverrideReceipt(receipt, request), /保留了复核草稿和原请求标识/);
+  assert.throws(() => requireCycleOverridePreview(preview, request), /未应用任何更改/);
 });

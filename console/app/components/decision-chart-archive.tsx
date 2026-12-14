@@ -25,11 +25,11 @@ function validReceipt(row: Receipt, bound: string) {
 function ArchivedScene({ version, decision, fills, window }: { version: Saved; decision: ProcessDecision; fills: ProcessActivity[]; window: ReplayWindow }) {
   const { markers, rows } = useMemo(() => archiveEvents(version.snapshot, decision, fills, window, version.cutoff), [version, decision, fills, window]);
   return <>
-    <p>Saved {formatDate(version.created_at)} · Source snapshot {formatDate(version.snapshot_as_of)} · {version.price_basis} · {version.interval}</p>
-    <p>Source {(version.snapshot.sources ?? []).map(source => source.name).join(", ") || "unavailable"} · Retrieved {formatDate(version.snapshot.fetched_at)} · Saved display cutoff {version.cutoff ? formatDate(version.cutoff) : "whole snapshot"}</p>
+    <p>已保存 {formatDate(version.created_at)} · 数据源快照 {formatDate(version.snapshot_as_of)} · {version.price_basis} · {version.interval}</p>
+    <p>来源 {(version.snapshot.sources ?? []).map(source => source.name).join(", ") || "不可用"} · 获取时间 {formatDate(version.snapshot.fetched_at)} · 保存的显示截止 {version.cutoff ? formatDate(version.cutoff) : "完整快照"}</p>
     <Chart scene={version.snapshot} initialDrawings={version.drawings} initialCutoff={version.cutoff} archivedMarkers={markers} />
-    <p>Labels locate exchange trading days. The list gives recorded fill prices in their original currencies. Day bars cannot establish intraday order or a comparable fill-price scale.</p>
-    <ul>{rows.map(row => <li key={row.key}>{row.label} · {formatDate(row.time)}{row.label !== "Decision" && ` · ${row.price ?? "Price or currency unavailable"}`} · {row.gap ?? `Trading day ${row.date}`}</li>)}</ul>
+    <p>标签标注了交易所交易日。列表显示了原始货币的成交价格记录。日线图表无法建立日内订单或相应的成交价尺度。</p>
+    <ul>{rows.map(row => <li key={row.key}>{row.label === "BUY" ? "买入" : row.label === "SELL" ? "卖出" : row.label} · {formatDate(row.time)}{row.label !== "决策" && ` · ${row.price ?? "价格或货币不可用"}`} · {row.gap ?? `交易日 ${row.date}`}</li>)}</ul>
   </>;
 }
 
@@ -73,12 +73,12 @@ function ArchiveRead({ scope, decision, fills, pick, page }: {
     return () => ctl.abort();
   }, [body, decision.decided_at, retry]);
   return <div aria-live="polite">
-    {scope.journal_id && <Button autoFocus onClick={() => pick(null)}>Back to Saved Versions</Button>}
-    {failed ? <><ErrorNote>The archive could not be verified for this Decision and period.</ErrorNote><Button onClick={() => setRetry(value => value + 1)}>Retry Archive Read</Button></>
-      : !result ? <p>Reading saved charts…</p> : "version" in result ? <ArchivedScene version={result.version} decision={decision} fills={fills} window={scope.window} /> : <>
-        {result.items.length === 0 && <Empty>No verified saved version on this page for the selected period.</Empty>}
-        {result.items.map(item => <p key={item.journal_id}><Button wrap onClick={() => pick(item.journal_id)}>Open {item.interval} Chart · {formatDate(item.created_at)}</Button> · {item.price_basis} · {item.journal_id}</p>)}
-        {result.partial && <p>Some stored versions could not be verified.</p>}
+    {scope.journal_id && <Button autoFocus onClick={() => pick(null)}>返回已保存版本</Button>}
+    {failed ? <><ErrorNote>该决策及期间的归档无法验证。</ErrorNote><Button onClick={() => setRetry(value => value + 1)}>重试归档读取</Button></>
+      : !result ? <p>正在读取保存的图表…</p> : "version" in result ? <ArchivedScene version={result.version} decision={decision} fills={fills} window={scope.window} /> : <>
+        {result.items.length === 0 && <Empty>所选期间此页面无已验证的保存版本。</Empty>}
+        {result.items.map(item => <p key={item.journal_id}><Button wrap onClick={() => pick(item.journal_id)}>打开 {item.interval} 图表 · {formatDate(item.created_at)}</Button> · {item.price_basis} · {item.journal_id}</p>)}
+        {result.partial && <p>部分存储版本无法验证。</p>}
         {(scope.offset > 0 || result.has_more) && <Paginator offset={scope.offset} step={10} hasMore={result.has_more && scope.offset < 10000} onOffsetChange={page} />}
       </>}
   </div>;
@@ -110,15 +110,15 @@ export function DecisionChartArchive({ decision, fills, window, plan, readAt }: 
     if (id) returnTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSelected(id);
   }
-  return <Disclosure title="Saved Charts" variant="compact">
-    <p>{instrument} · These versions are available for comparison. A saved chart alone does not establish that it informed this Decision.</p>
-    {observations.length > 0 && <FormField label="Chart Instrument"><Select value={observing ? observation : ""} onChange={event => {
+  return <Disclosure title="已保存图表" variant="compact">
+    <p>{instrument} · 这些版本可供对比。仅凭保存的图表并不能证明其影响了此决策。</p>
+    {observations.length > 0 && <FormField label="图表标的"><Select value={observing ? observation : ""} onChange={event => {
       setObservation(event.target.value); setOffset(0); setSelected(null); setOpen(false);
-    }}><option value="">Decision Instrument · {primary}</option>{observations.map(id => <option key={id} value={id}>Plan Observation · {id}</option>)}</Select></FormField>}
-    {observing ? <p>Instrument-only charts for the observation in Plan v{plan?.version}. The price scale belongs to {observation}.</p>
-    : <FormField label="Chart Library"><Select value={library} onChange={event => {
+    }}><option value="">决策标的 · {primary}</option>{observations.map(id => <option key={id} value={id}>计划观察 · {id}</option>)}</Select></FormField>}
+    {observing ? <p>此图展示交易计划第 {plan?.version} 版的观察标的，价格刻度对应 {observation}。</p>
+    : <FormField label="图表库"><Select value={library} onChange={event => {
       setLibrary(event.target.value as ArchiveScope["library"]); setOffset(0); setSelected(null); setOpen(false);
-    }}><option value="subject">This Research Subject</option><option value="instrument">Instrument-only charts</option></Select></FormField>}
+    }}><option value="subject">该研究标的</option><option value="instrument">仅标的图表</option></Select></FormField>}
     {open && (!observation || observing) ? <>
       <div hidden={selected !== null}>
         <ArchiveRead key={JSON.stringify(scope)} scope={scope} decision={decision} fills={fills} pick={pick} page={setOffset} />
@@ -128,6 +128,6 @@ export function DecisionChartArchive({ decision, fills, window, plan, readAt }: 
       : <Button onClick={() => {
         if (observation && !observing) { setObservation(""); setOffset(0); setSelected(null); }
         setOpen(true);
-      }}>Read Saved Charts</Button>}
+      }}>读取保存的图表</Button>}
   </Disclosure>;
 }

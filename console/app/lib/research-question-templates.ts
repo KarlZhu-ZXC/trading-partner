@@ -14,34 +14,34 @@ export const RESEARCH_QUESTION_TEMPLATES: readonly ResearchQuestionTemplate[] = 
   {
     id: "earnings_review",
     version: 1,
-    title: "Earnings Review",
-    question: "What did the latest earnings report change about the assumptions behind the active Thesis?",
+    title: "财报复核",
+    question: "最新财报改变了当前投资判断中的哪些假设？",
     evidence_requirements: [
-      "Latest reported revenue, margin, and cash-flow facts are available for the relevant period.",
-      "The reported facts are comparable with the Thesis assumption's basis and time window.",
-      "Any variance from the assumption is explained by a durable or temporary factor.",
+      "列出对应期间最新披露的营收、利润率及现金流。",
+      "核对披露数据与原假设的统计口径和时间范围。",
+      "解释偏差来自短期因素还是持续性变化。",
     ],
   },
   {
     id: "competitive_position",
     version: 1,
-    title: "Competitive Position",
-    question: "What evidence shows that the Research Subject's competitive position is strengthening, stable, or weakening?",
+    title: "竞争地位",
+    question: "有哪些证据表明该研究标的的竞争地位在增强、稳定或减弱？",
     evidence_requirements: [
-      "At least one current customer, product, market-share, or competitor fact is available.",
-      "The evidence is dated and scoped to this Research Subject.",
-      "The conclusion distinguishes an observed change from an unverified interpretation.",
+      "至少有一个当前客户、产品、市场份额或竞争对手的事实可用。",
+      "证据日期及范围限定于该研究标的。",
+      "结论将观察到的变化与未经验证的解读区分开来。",
     ],
   },
   {
     id: "thesis_invalidation",
     version: 1,
-    title: "Thesis Invalidation",
-    question: "What observable fact would falsify the active Thesis, and does current evidence meet that condition?",
+    title: "投资判断失效",
+    question: "哪些可观察的事实会推翻当前投资判断？现有证据是否满足这些条件？",
     evidence_requirements: [
-      "The falsification condition is stated as an observable fact or threshold.",
-      "Current evidence is checked against the exact condition and time window.",
-      "Any missing or conflicting source is recorded before concluding that invalidation occurred.",
+      "将失效条件表述为可观察的事实或明确阈值。",
+      "逐项核对证据是否符合原条件和时间范围。",
+      "判定失效前，先列出缺失或相互矛盾的来源。",
     ],
   },
 ] as const;
@@ -78,7 +78,7 @@ export function prospectiveQuestion(event: string, percent: string, deadline: st
   if (!Number.isFinite(cutoff) || cutoff <= now) return null;
   const text = `Event: ${event.trim()}\nPrior probability: ${percent}%\nObservation deadline (UTC): ${deadline} end of day\nResolution rule: ${rule.trim()}`;
   if (text.length > 2000) return null;
-  return { text, dueAt: deadline, evidenceRequirements: "Link dated evidence for the stated event and observation window.\nRecord occurred, did not occur, or insufficient evidence against the original rule." };
+  return { text, dueAt: deadline, evidenceRequirements: "关联能核实事件和观察期的带日期证据。\n按原规则记录已发生、未发生或证据不足。" };
 }
 
 export function hasProbabilityTerms(text: string): boolean {

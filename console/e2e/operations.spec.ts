@@ -16,8 +16,8 @@ test("health summary distinguishes missing scheduler reads from successful recov
   await expect(page.getByText("迁移版本不匹配")).toBeVisible();
   await expect(page.getByText("最旧快照 120 分钟前")).toBeVisible();
   await expect(page.getByText(/投递失败待处理 2 条/)).toBeVisible();
-  await expect(page.getByText("Monitor status unavailable.")).toBeVisible();
-  await expect(page.getByText("READY", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("监控状态不可用。")).toBeVisible();
+  await expect(page.getByText("已就绪", { exact: true })).toHaveCount(0);
   await page.getByText("查看异常和恢复依据").click();
   await expect(page.getByText(/预计自动恢复，仍需后续回执/)).toBeVisible();
   expect(writes).toEqual([]);
@@ -43,12 +43,12 @@ test("Operations refreshes current Schwab health independently of the last succe
   });
 
   await page.goto("/operations");
-  await expect(page.getByText("Schwab requires reauthorization to resume API access.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Reauthorize Manually" })).toBeEnabled();
+  await expect(page.getByText("Schwab 需重新授权才能恢复 API 访问。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "手动重新授权" })).toBeEnabled();
   requiresReauthorization = false;
-  await page.getByRole("button", { name: "Operations Page Actions" }).click();
-  await page.getByRole("menuitem", { name: /Refresh/ }).click();
-  await expect(page.getByText("The last reauthorization completed successfully.")).toBeVisible();
+  await page.getByRole("button", { name: "系统页操作" }).click();
+  await page.getByRole("menuitem", { name: /刷新/ }).click();
+  await expect(page.getByText("上一次重新授权完成成功。")).toBeVisible();
   expect(writes).toEqual([]);
 });
 
@@ -72,17 +72,17 @@ test("Operations loads local status before an explicitly requested backup scan",
     return route.fulfill({ json: {} });
   });
   await page.goto("/operations");
-  await expect(page.getByRole("heading", { name: "Build & Database Identity" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "构建与数据库身份" })).toBeVisible();
   await expect(page.getByText("synthetic-local.db", { exact: true })).toBeVisible();
   expect(scans).toBe(0);
-  await page.getByRole("button", { name: "Read Backup Inventory" }).click();
+  await page.getByRole("button", { name: "读取备份库存" }).click();
   try {
-    await expect(page.getByRole("status").filter({ hasText: "Reading backup inventory" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "正在读取备份库存…" })).toBeVisible();
     await expect(page.getByText("synthetic-local.db", { exact: true })).toBeVisible();
   } finally {
     releaseScan();
   }
-  await expect(page.getByText("SQLite Backups", { exact: true })).toBeVisible();
+  await expect(page.getByText("SQLite 备份", { exact: true })).toBeVisible();
   await expect(page.getByText("7", { exact: true })).toBeVisible();
   expect(scans).toBe(1);
 });

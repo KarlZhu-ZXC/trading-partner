@@ -36,10 +36,10 @@ export function ReadLinkedPlan({ anchor, source, instrument }: {
       setReadState(current => current?.key === key ? { key, result: "failed" } : current);
     }
   }
-  if (result === "loading") return <p role="status">Reading the linked Plan version…</p>;
+  if (result === "loading") return <p role="status">正在阅读关联的计划版本…</p>;
   if (result && result !== "failed") return <SavedTradePlan plan={result} />;
   return <>
-    {result === "failed" && <Empty>The exact linked Plan version is unavailable.</Empty>}
-    <Button onClick={() => void read()}>{result === "failed" ? "Retry Linked Plan" : "Read Linked Plan"}</Button>
+    {result === "failed" && <Empty>无法获取确切关联的交易计划版本。</Empty>}
+    <Button onClick={() => void read()}>{result === "failed" ? "重试关联计划" : "阅读关联计划"}</Button>
   </>;
 }

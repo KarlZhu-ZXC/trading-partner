@@ -53,7 +53,7 @@ export function ObservationRefreshStatus() {
         }
       } catch (cause) {
         if (disposed) return;
-        setError(cause instanceof Error ? cause.message : "Progress unavailable");
+        setError(cause instanceof Error ? cause.message : "进度不可用");
         timer = setTimeout(poll, 5000);
       }
     };
@@ -66,15 +66,15 @@ export function ObservationRefreshStatus() {
   async function resume() {
     setBusy(true);
     try { await startObservationRefresh(requestId ?? undefined); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Resume failed"); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "恢复失败"); }
     finally { setBusy(false); }
   }
-  return <Card title="Observation Refresh" kicker="RUN PROGRESS" action={<LinkButton href="/operations">Open Operations</LinkButton>}>
-    <p role="status"><Badge value={degraded ? "DEGRADED" : value?.run.status ?? "LOADING"} />{value ? ` · Attempt ${value.run.attempt}` : ""}</p>
-    <p>Capture and save → Interpret → Review. Successful drafts are retained across interruptions.</p>
+  return <Card title="观察刷新" kicker="运行进度" action={<LinkButton href="/operations">打开系统页</LinkButton>}>
+    <p role="status"><Badge value={degraded ? "DEGRADED" : value?.run.status ?? "LOADING"} />{value ? ` · 尝试 ${value.run.attempt}` : ""}</p>
+    <p>捕获并保存 → 解读 → 复核。成功草稿在中断后仍会被保留。</p>
     {value ? <DescriptionList columns={3} items={Object.entries(value.stages).map(([stage, run]) => ({ label: stage, value: run?.status ?? "NOT_STARTED", detail: run?.error_code ?? (run?.result_code === "OBSERVATION_STAGE_DEGRADED" ? "DEGRADED" : undefined) }))} /> : null}
-    {retryable ? <ActionButton busy={busy} onClick={() => void resume()}>Resume Failed Stages</ActionButton> : null}
-    {degraded ? <p>Some data or drafts need attention. Review the Notes inbox before requesting another refresh.</p> : null}
+    {retryable ? <ActionButton busy={busy} onClick={() => void resume()}>继续失败阶段</ActionButton> : null}
+    {degraded ? <p>部分数据或草稿需要关注。请求刷新前，请先查看笔记收件箱。</p> : null}
     <ErrorNote>{error}</ErrorNote>
   </Card>;
 }

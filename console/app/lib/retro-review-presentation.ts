@@ -21,12 +21,12 @@ export function orderedFollowups<T extends Row>(rows: T[]): T[] {
     || String(a.finding_key ?? "").localeCompare(String(b.finding_key ?? "")));
 }
 export function findingChoiceChanges(saved: Row, draft: Row): Array<{ field: string; saved: string; draft: string }> {
-  const fields = [["status", "Finding disposition"], ["followup", "Follow-up choice"], ["note", "Reason"], ["question_id", "Linked question"], ["question_version", "Question version"]];
-  const labels: Record<string, string> = { ACCEPTED: "Accepted", DISPUTED: "Disputed", RESOLVED: "Resolved", QUESTION: "Confirmed question", NO_FOLLOWUP: "No follow-up needed", DEFER: "Deferred" };
+  const fields = [["status", "发现持仓状态"], ["followup", "后续选择"], ["note", "原因"], ["question_id", "关联问题"], ["question_version", "问题版本"]];
+  const labels: Record<string, string> = { ACCEPTED: "已采纳", DISPUTED: "有异议", RESOLVED: "已解决", QUESTION: "确认问题", NO_FOLLOWUP: "无需跟进", DEFER: "已暂缓" };
   return fields.flatMap(([key, field]) => {
     const before = saved[key] == null ? "" : String(saved[key]);
     const after = draft[key] == null ? "" : String(draft[key]);
     if (before === after) return [];
-    return [{ field, saved: labels[before] ?? (before || "Not recorded"), draft: labels[after] ?? (after || "Not recorded") }];
+    return [{ field, saved: labels[before] ?? (before || "未记录"), draft: labels[after] ?? (after || "未记录") }];
   });
 }

@@ -51,10 +51,10 @@ export default function ResearchPage() {
     if (!observation) return { seed: null, error: null };
     const draft = asDict(observation.data ?? observation) as ObservationResearchDraft;
     if (asDict(draft.source).note_revision_id !== observationRevisionId) {
-      return { seed: null, error: "Research source revision did not match the requested Observation revision." };
+      return { seed: null, error: "研究源修订版本与请求的观察修订版本不匹配。" };
     }
     try { return { seed: observationResearchSeed(draft), error: null }; }
-    catch { return { seed: null, error: "The saved Observation revision could not be read." }; }
+    catch { return { seed: null, error: "已保存的观察复核无法读取。" }; }
   }, [observation, observationRevisionId]);
   const observationSeedError = observationRead.error ?? observationError;
   const noteReadBlocked = Boolean(observationRevisionId && (observationRead.loading || observationSeedError));
@@ -83,8 +83,8 @@ export default function ResearchPage() {
     const symbol = shortId(instrumentId);
     setSubjectDraft({
       subjectType: instrumentId.startsWith("equity:") ? "company" : "theme",
-      title: `${sourceTitle} Research`,
-      summary: `Research ${symbol} fundamentals, catalysts, valuation, market structure, and evolving external observations.`,
+      title: `${sourceTitle} 研究`,
+      summary: `研究 ${symbol} 基本面、催化事件、估值、市场结构以及不断变化的外部观察。`,
       instrument: instrumentId,
       tags: `${symbol.toLowerCase()}, observation_source`,
       linkedSubjectIds: "",
@@ -181,11 +181,11 @@ export default function ResearchPage() {
   const noteDraftScopeChanged = openingNoteDraft && !noteReadBlocked && detailSubject !== undefined
     && !isNoteDraftSubject(detailSubject, noteInstrument);
   const noteDraftReadError = observationSeed && detail && detailSubject === undefined
-    ? stateError(detail.state) ?? "The selected Research Subject could not be verified."
+    ? stateError(detail.state) ?? "所选研究标的无法验证。"
     : null;
   const detailError = detailResult.error ?? noteDraftReadError ?? (
     selected && detailData && (!detail || mismatchedDetail) && !detailResult.loading
-      ? "Research state does not match the selected Subject. Refresh to retry." : null
+      ? "研究状态与所选标的不匹配。请刷新后重试。" : null
   );
   const retainedDetail = !openingNoteDraft && ((observationSeed && selected) || editingNoteSubjectId === selectedSubjectId)
     && lastVerifiedDetail?.subject?.subject_id === selectedSubjectId ? lastVerifiedDetail : null;
@@ -193,8 +193,8 @@ export default function ResearchPage() {
   const visibleDetail = (!selected || detailSubject === undefined || mismatchedDetail) && retainedDetail
     ? retainedDetail : selectedDetail;
   const subjectReadError = detailError ?? (subjectMissingFromLibrary
-    ? "The selected Research Subject is missing from the latest Library results. Refresh Research to verify it."
-    : detailResult.loading ? "Checking Research Detail." : null);
+    ? "所选研究标的未出现在最新库结果中。请刷新研究以确认。"
+    : detailResult.loading ? "正在检查研究详情。" : null);
   const refreshResearch = useCallback(() => {
     result.refresh();
     detailResult.refresh();
@@ -241,7 +241,7 @@ export default function ResearchPage() {
       if (request.operation !== "thesis_revision") notifyConsole({ title: "研究资料已更新", message: "正在刷新本地记录。", tone: "success" });
       return envelope;
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "Local write failed";
+      const message = cause instanceof Error ? cause.message : "本地写入失败";
       if (request.operation !== "thesis_revision") setWriteError(message);
       throw cause;
     } finally {
@@ -252,7 +252,7 @@ export default function ResearchPage() {
   function finishSubjectCreation(receipt: Dict, instrument: unknown) {
     const createdId = receipt.case_id;
     if (typeof createdId !== "string" || !createdId.startsWith("case_")) {
-      throw new Error("Research Subject receipt could not be verified.");
+      throw new Error("无法验证研究标的的回执。");
     }
     try { sessionStorage.removeItem(creationSlot()); } catch { /* Storage can be unavailable. */ }
     setCreationKey(null);
@@ -286,7 +286,7 @@ export default function ResearchPage() {
     setSubjectEditorError(null);
     try {
       const result = asDict(await getJson(`/api/research/subject-creation-receipt?key=${encodeURIComponent(creationKey)}`));
-      if (result.key !== creationKey) throw new Error("Receipt scope changed.");
+      if (result.key !== creationKey) throw new Error("回执范围已变更。");
       if (result.receipt === null) {
         setCreationMissing(true);
         if (!creationRequest.current && !subjectEditor) {
@@ -298,7 +298,7 @@ export default function ResearchPage() {
         const receipt = asDict(result.receipt);
         finishSubjectCreation(receipt, receipt.primary_instrument_id);
       }
-    } catch { setSubjectEditorError("Could not check the saved Research Subject. Try checking again."); }
+    } catch { setSubjectEditorError("无法检查已保存的研究标的。请重新尝试。"); }
     finally { creationLock.current = false; setCheckingCreation(false); }
   }
 
@@ -332,17 +332,17 @@ export default function ResearchPage() {
         setCreationKey(null);
         creationRequest.current = null;
         setSubjectEditorError(cause.message);
-      } else setSubjectEditorError("Save outcome is unconfirmed. Check the original Research Subject request.");
+      } else setSubjectEditorError("保存结果尚未确认。请检查原始研究标的请求。");
     } finally { creationLock.current = false; }
   }
 
   return (
-    <ConsoleShell active="research" pageActions={<PageActionMenu ariaLabel="Research Page Actions" items={[
+    <ConsoleShell active="research" pageActions={<PageActionMenu ariaLabel="研究页操作" items={[
       { id: "create", primary: true, label: subjectEditor ? "关闭新建" : "新建研究档案", description: "打开研究档案编辑器", icon: <Plus aria-hidden="true" />, disabled: creationKey !== null, onSelect: () => { if (subjectEditor) { changes.cancel(); return; } if (noteThesisRequested) stopNoteThesisRequest(); subjectEditorTouchedRef.current = true; setSubjectDraft(EMPTY_SUBJECT_DRAFT); setSubjectEditorError(null); setSubjectEditor((value) => !value); } },
       { id: "refresh", label: result.loading || detailResult.loading ? "刷新中…" : "刷新", description: "重新读取本地研究资料", icon: <RefreshCw aria-hidden="true" className={result.loading || detailResult.loading ? "spin" : undefined} />, disabled: result.loading || detailResult.loading, onSelect: () => { refreshResearch(); if (editingNoteSubjectId !== null) observationRead.refresh(); } },
     ]} />}>
       <DataBoundary loading={result.loading && result.data === null} error={result.data ? null : result.error}>
-        {result.data && result.error ? <ErrorNote role="alert">Refresh failed; the last loaded view and your draft are preserved. {result.error}</ErrorNote> : null}
+        {result.data && result.error ? <ErrorNote role="alert">刷新失败，上次加载的视图和您的草稿已保留。 {result.error}</ErrorNote> : null}
         <div className="research-page">
           {changes.dialog}
           <div className="research-master-detail">
@@ -380,7 +380,7 @@ export default function ResearchPage() {
                     const subjectId = String(researchSubject.subject_id ?? "");
                     const state = stateData(item) ?? {};
                     const thesisCount = item.summary ? item.summary.thesis_count ?? "—" : listOf<Dict>(state, "theses").length;
-                    return <SelectableRow type="button" role="option" selected={isSelected} aria-selected={isSelected} disabled={noteThesisRequested && !noteSubjects.some(subject => subject.subject_id === subjectId)} id={`research-subject-${subjectId}`} className={`research-index-item ${isSelected ? "selected" : ""}`} onClick={() => select(subjectId)} key={subjectId}><span className="research-index-status"><Badge value={text(researchSubject.status, "UNKNOWN")} display={optionLabel(text(researchSubject.status, "未知").toLowerCase())} /></span><strong>{text(researchSubject.title, "Unnamed Research Subject")}</strong><small>{shortId(researchSubject.primary_instrument_id)} · {thesisCount} 条判断</small><time>{formatDate(researchSubject.updated_at)}</time></SelectableRow>;
+                    return <SelectableRow type="button" role="option" selected={isSelected} aria-selected={isSelected} disabled={noteThesisRequested && !noteSubjects.some(subject => subject.subject_id === subjectId)} id={`research-subject-${subjectId}`} className={`research-index-item ${isSelected ? "selected" : ""}`} onClick={() => select(subjectId)} key={subjectId}><span className="research-index-status"><Badge value={text(researchSubject.status, "UNKNOWN")} display={optionLabel(text(researchSubject.status, "未知").toLowerCase())} /></span><strong>{text(researchSubject.title, "无名研究标的")}</strong><small>{shortId(researchSubject.primary_instrument_id)} · {thesisCount} 条判断</small><time>{formatDate(researchSubject.updated_at)}</time></SelectableRow>;
                   }}
                 />
               </Card>
@@ -398,10 +398,10 @@ export default function ResearchPage() {
               {observationRevisionId && observationRead.loading ? <Card className="research-observation-source-loading" kicker="审阅来源" title="读取笔记版本"><p className="card-note">正在读取指定的笔记版本…</p></Card> : null}
               {!observationRead.loading && observationSeedError ? <ErrorNote role="alert">{observationSeedError} <Button onClick={observationRead.refresh}>重试读取原笔记</Button></ErrorNote> : null}
               {noteThesisRequested ? <>
-                {observationSeed && !noteInstrument && <ErrorNote role="alert">Drafting from a note requires a full revision and an exact Instrument.</ErrorNote>}
-                {result.error && <ErrorNote role="alert">Research Subjects could not be read. <Button onClick={result.refresh}>重新读取档案列表</Button></ErrorNote>}
+                {observationSeed && !noteInstrument && <ErrorNote role="alert">从笔记中草拟需要完整修订并精确指定交易品种。</ErrorNote>}
+                {result.error && <ErrorNote role="alert">无法读取研究标的。 <Button onClick={result.refresh}>重新读取档案列表</Button></ErrorNote>}
                 {resumeUnavailable &&
-                  <ErrorNote role="alert">The previous draft’s Research Subject is no longer available for this note. <Button onClick={stopNoteThesisRequest}>返回档案列表</Button></ErrorNote>}
+                  <ErrorNote role="alert">此笔记的先前草稿研究标的已不可用。 <Button onClick={stopNoteThesisRequest}>返回档案列表</Button></ErrorNote>}
                 {(!noteThesisResumeId ? noteSubjects.length > 1 : resumeUnavailable && noteSubjects.length > 0) && <Card title="选择研究档案">
                   {!noteThesisResumeId && <p>这篇笔记的标的对应多个档案，请选择要继续的档案。</p>}
                   <ActionGroup>{noteSubjects.map(subject => <Button key={text(subject.subject_id)}
@@ -418,7 +418,7 @@ export default function ResearchPage() {
                 />}
                 <DataBoundary loading={!visibleDetail && detailResult.loading} error={null}>
                   {noteDraftScopeChanged ? <ErrorNote role="alert">
-                    The selected Research Subject has changed and is no longer eligible for this note.
+                    所选研究标的已变更，不再符合此笔记的要求。
                     <Button onClick={refreshResearch}>重新读取档案详情</Button>
                     <Button onClick={stopNoteThesisRequest}>返回档案列表</Button>
                   </ErrorNote> : visibleDetail && !(openingNoteDraft && (subjectReadError || noteReadBlocked)) ? <ResearchSubjectDetail library={items} key={selectedSubjectId} item={visibleDetail} monitorData={monitorResult.data} monitorLoading={monitorResult.loading} onSelectSubject={selectSubject} onRefresh={refreshResearch} onWrite={write} busy={writing} observationSeed={subjectEditor ? null : observationSeed} autoOpenSeedThesis={openingNoteDraft} onSeedThesisOpened={() => setAutoOpenSeedSubjectId(null)} onNoteThesisEditingChange={setEditingNoteSubjectId} subjectReadError={subjectReadError} noteReadBlocked={noteReadBlocked} /> : null}
@@ -426,7 +426,7 @@ export default function ResearchPage() {
               </> : <Empty>从上方选择研究档案。</Empty>}
             </main>
           </div>
-          {monitorResult.error && <div className="inline-error">Failed to read linked Monitors: {monitorResult.error}. The Research Subject remains available for viewing and editing.</div>}
+          {monitorResult.error && <div className="inline-error">无法读取关联监控： {monitorResult.error}研究标的仍可查看和编辑。</div>}
         </div>
       </DataBoundary>
     </ConsoleShell>

@@ -58,23 +58,23 @@ export function ResearchChangeReview({ context, subjectId, canRecord, onRecord }
   onRecord: (change: Dict, baselineId: string | null) => void;
 }) {
   const { researchReturnHref, pinnedRevisionId, pinnedSubjectId, changeReviewApi, reviewedChange, changeReviewContext } = context;
-  return researchReturnHref ? <Card kicker="RESEARCH REVIEW" title="Review Context" action={<QuickLink href={researchReturnHref}>Return to Research Changes</QuickLink>}>
-          <p className="card-note">This review keeps the selected source revision and review baseline. Returning to Research preserves that comparison; use Latest Review there to move to a newly confirmed Decision.</p>
-          {changeReviewApi.loading ? <p role="status">Loading the pinned change…</p> : null}
-          {changeReviewApi.error ? <ErrorNote>{changeReviewApi.error}<Button onClick={changeReviewApi.refresh}>Retry Review Context</Button></ErrorNote> : null}
+  return researchReturnHref ? <Card kicker="研究复核" title="复核上下文" action={<QuickLink href={researchReturnHref}>返回研究变更</QuickLink>}>
+          <p className="card-note">此复核保留选定的源版本和复核基准。返回研究模块将保持该对比，在研究中选择“最新复核”可转至已确认的决策。</p>
+          {changeReviewApi.loading ? <p role="status">加载固定变更…</p> : null}
+          {changeReviewApi.error ? <ErrorNote>{changeReviewApi.error}<Button onClick={changeReviewApi.refresh}>重试复核上下文</Button></ErrorNote> : null}
           {reviewedChange && !changeReviewApi.loading && !changeReviewApi.error ? <>
             <h3>{text(reviewedChange.title)}</h3>
             <p>{text(reviewedChange.relation_detail)}</p>
             <DescriptionList items={[
-              { label: "Previous Value", value: text(reviewedChange.old_value, "Not available") },
-              { label: "New Value", value: text(reviewedChange.new_value, "Not available") },
-              { label: "Source", value: text(reviewedChange.source_id) },
-              { label: "Recorded", value: formatDate(reviewedChange.recorded_at) },
+              { label: "前值", value: text(reviewedChange.old_value, "暂无数据") },
+              { label: "新值", value: text(reviewedChange.new_value, "暂无数据") },
+              { label: "来源", value: text(reviewedChange.source_id) },
+              { label: "已记录", value: formatDate(reviewedChange.recorded_at) },
             ]} />
-            {!pinnedRevisionId ? <Button disabled={!canRecord || pinnedSubjectId !== subjectId} onClick={() => onRecord(reviewedChange, changeReviewContext?.baseline ?? null)}>Record Review Decision</Button> : null}
+            {!pinnedRevisionId ? <Button disabled={!canRecord || pinnedSubjectId !== subjectId} onClick={() => onRecord(reviewedChange, changeReviewContext?.baseline ?? null)}>记录复核决策</Button> : null}
           </> : null}
-          {pinnedRevisionId ? <p>Observation revision <code>{pinnedRevisionId}</code></p> : null}
-          {pinnedSubjectId !== subjectId ? <ErrorNote>The selected Research Subject changed. Return to the original review context before reviewing this source.</ErrorNote> : null}
+          {pinnedRevisionId ? <p>观察修订 <code>{pinnedRevisionId}</code></p> : null}
+          {pinnedSubjectId !== subjectId ? <ErrorNote>所选研究标的已变更。在复核此数据源前，请返回原始复核上下文。</ErrorNote> : null}
         </Card> : null;
 
 }
@@ -84,8 +84,8 @@ export function PinnedObservationStatus({ context }: { context: ReturnType<typeo
   const api = context.pinnedObservationApi;
   const revisionMatches = text(asDict(asDict(api.data?.data).revision).note_revision_id, "") === context.pinnedRevisionId;
   return <>
-    {!context.researchReturnHref && <p>This review keeps the exact note revision. Choose Record Independent Decision to review it without a model interpretation or discussion. <QuickLink href="/">Return to Your Notes</QuickLink></p>}
-    {api.loading ? <p role="status">Loading exact Observation revision…</p> : null}
-    {api.error || (!api.loading && !revisionMatches) ? <ErrorNote>{api.error ?? "The requested note revision is unavailable. No other revision has been substituted."}<Button onClick={api.refresh}>Retry Exact Revision</Button></ErrorNote> : null}
+    {!context.researchReturnHref && <p>该复核保留原始笔记版本。选择“独立决策记录”可无需模型解读或讨论进行复核。 <QuickLink href="/">返回你的笔记</QuickLink></p>}
+    {api.loading ? <p role="status">加载精确观测复核…</p> : null}
+    {api.error || (!api.loading && !revisionMatches) ? <ErrorNote>{api.error ?? "请求的笔记修订版本不可用。没有其他修订版本被替代。"}<Button onClick={api.refresh}>重新尝试精确修订</Button></ErrorNote> : null}
   </>;
 }

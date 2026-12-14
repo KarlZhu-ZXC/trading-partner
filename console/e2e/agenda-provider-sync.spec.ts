@@ -58,31 +58,31 @@ async function setup(page: Page, responses: Array<{ status?: number; data: Dict 
 }
 
 async function openSync(page: Page) {
-  await page.getByText("Configure Provider Calendar Sync", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sync Provider Calendars", exact: true })).toBeVisible();
+  await page.getByText("配置服务商日历同步", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "同步服务商日历", exact: true })).toBeVisible();
 }
 
 test("saved CNINFO provenance remains date-only across timezones; sync explicitly includes A-share, US and FRED scopes", async ({ page }) => {
   const calls = await setup(page);
   const event = page.locator(`#agenda-${item.agenda_item_id}`);
-  await expect(event).toContainText("2026-10-30 (date only, Asia/Shanghai)");
-  await expect(event.getByText("First Locally Observed", { exact: true }).locator("..")).toContainText(observed);
-  await expect(event).toContainText("not the source publication time");
-  await expect(event).toContainText("No historical vintage or complete appointment revision history");
+  await expect(event).toContainText("2026-10-30 （仅日期，上海时区）");
+  await expect(event.getByText("首次本地观测", { exact: true }).locator("..")).toContainText(observed);
+  await expect(event).toContainText("此保存版本，并非原始发布时间");
+  await expect(event).toContainText("无历史版本或完整的会议修订历史。本地版本仅保留观察到的变更");
   await expect(event).toContainText(item.source_reference);
   expect(calls.filter((call) => call.method === "POST")).toEqual([]);
 
-  await event.getByRole("button", { name: "Load Version History" }).click();
-  await event.getByText("Version History (1)", { exact: true }).click();
-  await expect(event).toContainText("2026-10-29 (date only, Asia/Shanghai)");
+  await event.getByRole("button", { name: "加载版本历史" }).click();
+  await event.getByText("版本历史（1）", { exact: true }).click();
+  await expect(event).toContainText("2026-10-29 （仅日期，上海时区）");
   expect(calls.filter((call) => call.method === "POST")).toEqual([]);
 
   await openSync(page);
-  await page.getByLabel("Instrument IDs (Comma/New-Line Separated)", { exact: true }).fill(`${instrument}\nequity:US:AAPL`);
-  await page.getByLabel("FRED Release IDs (Repeatable, Comma/New-Line Separated)", { exact: true }).fill("10");
-  await page.getByRole("button", { name: "Sync Provider Calendars", exact: true }).click();
-  await expect(page.getByText("Last Sync Receipt", { exact: true })).toBeVisible();
-  await expect(page.locator(".agenda-sync-receipt")).toContainText("local observation, not source publication");
+  await page.getByLabel("标的代码（逗号/换行分隔）", { exact: true }).fill(`${instrument}\nequity:US:AAPL`);
+  await page.getByLabel("FRED 发布 ID（可重复，逗号/换行分隔）", { exact: true }).fill("10");
+  await page.getByRole("button", { name: "同步服务商日历", exact: true }).click();
+  await expect(page.getByText("最后同步回执", { exact: true })).toBeVisible();
+  await expect(page.locator(".agenda-sync-receipt")).toContainText("CNINFO 时间戳记录本地观测，而非来源发布");
   await expect(page.locator(".agenda-sync-receipt")).toContainText(`cninfo / ${instrument}: SUCCESS`);
   const posts = calls.filter((call) => call.method === "POST");
   expect(posts.map((call) => call.path)).toEqual(["/api/agenda/sync"]);
@@ -101,21 +101,21 @@ test("provider failure, empty results and transport errors keep saved appointmen
     { status: 503, data: { detail: "Synthetic calendar service unavailable" } },
   ]);
   await openSync(page);
-  const sync = page.getByRole("button", { name: "Sync Provider Calendars", exact: true });
+  const sync = page.getByRole("button", { name: "同步服务商日历", exact: true });
   await sync.click();
   await expect(page.locator(".agenda-sync-receipt")).toContainText("UPSTREAM_UNAVAILABLE");
   await expect(page.getByText(item.title, { exact: true })).toBeVisible();
   await openSync(page);
   await expect(sync).toBeEnabled();
   await sync.click();
-  await expect(page.locator(".agenda-sync-receipt")).toContainText("a future filing may still exist");
+  await expect(page.locator(".agenda-sync-receipt")).toContainText("未返回可用的巨潮资讯预约日期，未来提交的文件仍可能存在");
   await expect(page.getByText(item.title, { exact: true })).toBeVisible();
   await openSync(page);
   await expect(sync).toBeEnabled();
   await sync.click();
   await expect(page.locator(".agenda-sync-disclosure .inline-error")).toContainText("Synthetic calendar service unavailable");
   await expect(page.getByText(item.title, { exact: true })).toBeVisible();
-  await expect(page.getByText(/Empty or failed results do not mean no event exists/)).toBeVisible();
+  await expect(page.getByText(/查询为空或失败不代表没有事件/)).toBeVisible();
   expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual(Array(3).fill("/api/agenda/sync"));
 });
 
@@ -157,21 +157,21 @@ test("an explicitly separate CNINFO meeting retains its original identity and Sh
       },
     } } });
   });
-  await page.getByRole("button", { name: "Create Agenda Item", exact: true }).click();
+  await page.getByRole("button", { name: "创建日历事项", exact: true }).click();
   const editor = page.locator(".agenda-editor");
-  await editor.getByRole("textbox", { name: "Title", exact: true }).fill("Synthetic same-name meeting");
-  await editor.getByRole("combobox", { name: "Kind", exact: true }).selectOption("INVESTOR_EVENT");
-  await editor.getByLabel("Instrument ID", { exact: true }).fill(instrument);
-  await editor.getByRole("combobox", { name: "Timezone", exact: true }).selectOption("Asia/Shanghai");
-  await editor.getByRole("combobox", { name: "Date Certainty", exact: true }).selectOption("CONFIRMED");
-  await editor.getByLabel(/Window Start$/u).fill("2026-11-26T15:00");
-  await editor.getByLabel(/Window End$/u).fill("2026-11-26T15:00");
-  await editor.getByLabel("Source Reference", { exact: true }).fill(original);
-  const separate = page.getByRole("checkbox", { name: "Track as a Separate Meeting" });
+  await editor.getByRole("textbox", { name: "标题", exact: true }).fill("Synthetic same-name meeting");
+  await editor.getByRole("combobox", { name: "类型", exact: true }).selectOption("INVESTOR_EVENT");
+  await editor.getByLabel("标的代码", { exact: true }).fill(instrument);
+  await editor.getByRole("combobox", { name: "时区", exact: true }).selectOption("Asia/Shanghai");
+  await editor.getByRole("combobox", { name: "日期确定性", exact: true }).selectOption("CONFIRMED");
+  await editor.getByLabel(/窗口开始时间$/u).fill("2026-11-26T15:00");
+  await editor.getByLabel(/窗口结束$/u).fill("2026-11-26T15:00");
+  await editor.getByLabel("来源引用", { exact: true }).fill(original);
+  const separate = page.getByRole("checkbox", { name: "作为单独会议跟踪" });
   await expect(separate).not.toBeChecked();
   await separate.check();
   expect(requests).toEqual([]);
-  await editor.getByRole("button", { name: "Create", exact: true }).click();
+  await editor.getByRole("button", { name: "创建", exact: true }).click();
   await expect(page.getByText("Synthetic same-name meeting", { exact: true })).toBeVisible();
   expect(requests[0]).toMatchObject({ action: "CREATE", payload: {
     instrument_id: instrument, source_reference: original, upstream_event_key: key,
@@ -179,21 +179,21 @@ test("an explicitly separate CNINFO meeting retains its original identity and Sh
   } });
 
   const savedItem = page.locator("#agenda-agenda_synthetic_meeting");
-  await savedItem.getByRole("button", { name: "Revise", exact: true }).click();
-  await expect(editor.getByLabel(/Window Start$/u)).toHaveValue("2026-11-26T15:00");
-  await editor.getByLabel("Source Reference", { exact: true }).fill(revision);
-  await editor.getByRole("button", { name: "Revise", exact: true }).click();
+  await savedItem.getByRole("button", { name: "修订", exact: true }).click();
+  await expect(editor.getByLabel(/窗口开始时间$/u)).toHaveValue("2026-11-26T15:00");
+  await editor.getByLabel("来源引用", { exact: true }).fill(revision);
+  await editor.getByRole("button", { name: "修订", exact: true }).click();
   await expect.poll(() => requests.length).toBe(2);
   expect(requests[1]).toMatchObject({ action: "REVISE", expected_version: 1, payload: {
     source_reference: revision, upstream_event_key: key, window_start: "2026-11-26T07:00:00.000Z",
   } });
   expect(noticeReads).toEqual([]);
   await savedItem.getByText(/v2/).first().waitFor();
-  await savedItem.getByRole("button", { name: "Review Meeting Notices" }).click();
-  await expect(savedItem.getByRole("link", { name: "Original notice 2026-015" })).toHaveAttribute("href", original);
-  await expect(savedItem.getByRole("link", { name: "Postponement 2026-017" })).toHaveAttribute("href", revision);
-  await expect(savedItem).toContainText("2026-10-21 (date only)");
-  await expect(savedItem).toContainText("2026-10-24 07:52:08 China time");
+  await savedItem.getByRole("button", { name: "复核会议通知" }).click();
+  await expect(savedItem.getByRole("link", { name: "原通知 2026-015" })).toHaveAttribute("href", original);
+  await expect(savedItem.getByRole("link", { name: "延期 2026-017" })).toHaveAttribute("href", revision);
+  await expect(savedItem).toContainText("2026-10-21 （仅日期）");
+  await expect(savedItem).toContainText("2026-10-24 07:52:08 中国时间");
   expect(noticeReads).toEqual([{ version: 2 }]);
   expect(requests).toHaveLength(2);
 });

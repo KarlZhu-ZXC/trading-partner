@@ -25,7 +25,7 @@ export function pendingReceipt(kind: ReceiptKind): PendingReceipt | null {
   const row = JSON.parse(raw);
   if (row?.kind !== kind || !validId(kind, row.id) || !validDigest(row.scope)
     || (row.observation !== undefined && (kind !== "decision" || !validDigest(row.observation)))
-    || (row.noteSha256 !== undefined && (kind !== "execution" || !validDigest(row.noteSha256)))) throw new Error("Unrecognized Journal recovery marker.");
+    || (row.noteSha256 !== undefined && (kind !== "execution" || !validDigest(row.noteSha256)))) throw new Error("未识别到日志恢复标记。");
   return { kind, id: row.id, scope: row.scope, observation: row.observation, noteSha256: row.noteSha256 };
 }
 
@@ -64,7 +64,7 @@ async function scopeDigest(kind: ReceiptKind, value: Row, saved: boolean) {
 
 export async function journalReceiptMarker(kind: ReceiptKind, request: Row, source?: JournalObservationSource | null): Promise<PendingReceipt> {
   const id = request.idempotency_key;
-  if (!validId(kind, id)) throw new Error("The request is missing its exact recovery identity.");
+  if (!validId(kind, id)) throw new Error("请求缺少确切的恢复身份。");
   return { kind, id, scope: await scopeDigest(kind, request, false),
     ...(kind === "execution" ? { noteSha256: await executionNoteDigest(id, request.note) } : {}),
     observation: source ? await digest([source.reviewId, source.version]) : undefined };
@@ -74,7 +74,7 @@ export function rememberJournalMarker(marker: PendingReceipt): boolean {
   try {
     const prior = pendingReceipt(marker.kind);
     if (prior && (prior.id !== marker.id || prior.scope !== marker.scope || prior.observation !== marker.observation
-      || (prior.noteSha256 !== undefined && prior.noteSha256 !== marker.noteSha256))) throw new Error("Check the previous Journal receipt before starting another request.");
+      || (prior.noteSha256 !== undefined && prior.noteSha256 !== marker.noteSha256))) throw new Error("开始新请求前，请检查之前的日志回执。");
     sessionStorage.setItem(slot(marker.kind), JSON.stringify(marker));
     return true;
   } catch (error) {
@@ -134,15 +134,15 @@ export function releaseJournalRequest(kind: ReceiptKind, id: unknown) {
 }
 
 export async function verifyJournalReceipt(marker: PendingReceipt, data: Row): Promise<VerifiedJournalReceipt | null> {
-  if (data.request_id !== marker.id) throw new Error("The receipt belongs to another request.");
+  if (data.request_id !== marker.id) throw new Error("该回执属于另一个请求。");
   if (data.status === "NOT_FOUND" && data.receipt === null) return null;
-  if (data.status !== "RECORDED" || !data.receipt || typeof data.receipt !== "object") throw new Error("The receipt is unavailable.");
+  if (data.status !== "RECORDED" || !data.receipt || typeof data.receipt !== "object") throw new Error("回执不可用。");
   const receipt = data.receipt as Row;
-  if (await scopeDigest(marker.kind, receipt, true) !== marker.scope) throw new Error("The saved scope differs from the submitted request.");
-  if (marker.noteSha256 !== undefined && receipt.note_sha256 !== marker.noteSha256) throw new Error("The saved execution note differs from the submitted request.");
+  if (await scopeDigest(marker.kind, receipt, true) !== marker.scope) throw new Error("保存的范围与提交的请求不一致。");
+  if (marker.noteSha256 !== undefined && receipt.note_sha256 !== marker.noteSha256) throw new Error("已保存的执行笔记与提交的请求内容不一致。");
   const id = marker.kind === "decision" ? receipt.decision_id : receipt.annotation_id;
   if (typeof id !== "string" || !id.startsWith(marker.kind === "decision" ? "decision_" : "activity_annotation_")
-    || (marker.kind === "execution" && receipt.idempotency_key !== marker.id)) throw new Error("The saved identity is unavailable.");
+    || (marker.kind === "execution" && receipt.idempotency_key !== marker.id)) throw new Error("已保存的身份不可用。");
   if (marker.kind === "decision" && typeof receipt.subject_id === "string" && receipt.subject_id.trim()) {
     const instrumentId = receipt.primary_instrument_id;
     const observation = await observationReceipt(marker, receipt, data.observation_review, id, receipt.subject_id);
@@ -158,11 +158,11 @@ export async function verifyJournalReceipt(marker: PendingReceipt, data: Row): P
     && typeof provider_transaction_id === "string" && provider_transaction_id.trim()) {
     return { id, anchor: { kind: "activity", provider, account_ref, provider_transaction_id } };
   }
-  throw new Error("The saved record has no exact process anchor.");
+  throw new Error("已保存的记录无确切流程锚点。");
 }
 
 export async function verifyExecutionSave(marker: PendingReceipt, receipt: Row) {
-  if (receipt.note != null && typeof receipt.note !== "string") throw new Error("The saved execution note is unavailable.");
+  if (receipt.note != null && typeof receipt.note !== "string") throw new Error("已保存的成交笔记不可用。");
   return verifyJournalReceipt(marker, {
     request_id: marker.id, status: "RECORDED",
     receipt: { ...receipt, note_sha256: await executionNoteDigest(marker.id, receipt.note) },

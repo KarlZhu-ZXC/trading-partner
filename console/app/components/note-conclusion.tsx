@@ -78,7 +78,7 @@ export function NoteConclusion({ revision, onSaved, analysis, onDirtyChange }: {
   async function checkReceipt(id: string) {
     const response = asObject(await getJson(`/api/note-desk/${encodeURIComponent(revision)}/conclusion-receipt?request_id=${encodeURIComponent(id)}`));
     const data = asObject(response.data);
-    if (data.note_revision_id !== revision) throw new Error("Mismatched receipt");
+    if (data.note_revision_id !== revision) throw new Error("回执不匹配");
     if (data.status !== "RECORDED" || typeof data.journal_id !== "string") return false;
     if (alive.current) {
       setReceipt(data); setMessage(null); setBody("");
@@ -100,12 +100,12 @@ export function NoteConclusion({ revision, onSaved, analysis, onDirtyChange }: {
       const saved = sessionStorage.getItem(storageKey);
       if (saved) {
         const pending = JSON.parse(saved);
-        if (typeof pending.id !== "string" || !/^[a-f0-9]{64}$/.test(pending.bodyHash)) throw new Error("Invalid recovery data");
+        if (typeof pending.id !== "string" || !/^[a-f0-9]{64}$/.test(pending.bodyHash)) throw new Error("无效的恢复数据");
         id = pending.id; setExpectedHash(pending.bodyHash);
       }
     } catch (error) {
       if (!storageUnavailable(error)) {
-        setMessage("The browser recovery record is unavailable. Check saved history before writing another conclusion.");
+        setMessage("浏览器恢复记录不可用。在撰写新结论前，请检查已保存的历史记录。");
         return () => { alive.current = false; };
       }
       setStorageLimited(true);
@@ -115,9 +115,9 @@ export function NoteConclusion({ revision, onSaved, analysis, onDirtyChange }: {
     if (id) {
       locked.current = true; setBusy(true);
       void checkReceipt(id).then(found => {
-        if (!found && alive.current) setMessage("No saved receipt found yet. Re-enter the original conclusion to retry the same request, or check again.");
+        if (!found && alive.current) setMessage("尚未找到保存的回执。请重新输入原始结论以重试相同请求，或再次检查。");
       }).catch(() => {
-        if (alive.current) setMessage("Save outcome is unconfirmed. Check the saved receipt before starting another conclusion.");
+        if (alive.current) setMessage("保存结果尚未确认。请在开始下一次结论前检查保存的回执。");
       }).finally(() => {
         locked.current = false;
         if (alive.current) { setBusy(false); setReady(true); }
@@ -136,7 +136,7 @@ export function NoteConclusion({ revision, onSaved, analysis, onDirtyChange }: {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(reflection.fingerprintInput));
       const bodyHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
       if (expectedHash && bodyHash !== expectedHash) {
-        setMessage("This differs from the original pending conclusion. Re-enter the original text and selected reflection tags, or check its saved receipt.");
+        setMessage("这与原始待确认内容不同。请重新输入原始文本及选定的反思标签，或查看其保存的回执。");
         return;
       }
       // Store only request identity and an equality fingerprint, never private text.
@@ -179,12 +179,12 @@ export function NoteConclusion({ revision, onSaved, analysis, onDirtyChange }: {
     if (!requestId || locked.current) return;
     locked.current = true; setBusy(true);
     try {
-      if (!await checkReceipt(requestId) && alive.current) setMessage("No saved receipt found yet. Retry the same request; do not start a duplicate conclusion.");
-    } catch { if (alive.current) setMessage("The saved receipt could not be read. Try checking again."); }
+      if (!await checkReceipt(requestId) && alive.current) setMessage("目前尚未找到保存的回执。请重新提交相同请求，不要启动重复的结论。");
+    } catch { if (alive.current) setMessage("无法读取已保存的回执。请重新检查。"); }
     finally { locked.current = false; if (alive.current) setBusy(false); }
   }
 
-  return <section aria-label="Personal Conclusion">
+  return <section aria-label="个人结论">
     <p>为这版笔记记下自己的看法。无需先讨论或创建研究档案，正式判断和订单都需单独确认。</p>
     {analysis && <>
       <Button disabled={!analysis.valid || !ready || busy || Boolean(requestId) || Boolean(receipt)} onClick={appendAnalysis}>附到我的结论</Button>

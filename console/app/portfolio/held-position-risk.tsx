@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useId, useState } from "react";
 import { useAccountLabel } from "../components/account-aliases";
 import { MultiSelectAutosuggest } from "../components/multi-select-autosuggest";
@@ -46,17 +47,17 @@ const held = (account: Row | undefined) => [...new Set(listOf<Row>(account, "pos
 ))];
 
 function sourceText(side: MarketSide) {
-  return [side.source ?? "Unavailable", side.fetched_at ? formatDate(side.fetched_at) : null,
-    side.missing_dates?.length ? `Missing closes on ${side.missing_dates.join(", ")}` : null,
+  return [side.source ?? "不可用", side.fetched_at ? formatDate(side.fetched_at) : null,
+    side.missing_dates?.length ? `缺少收盘价 ${side.missing_dates.join(", ")}` : null,
     ...new Set([...(side.warning_codes ?? []), ...(side.source_warning_codes ?? [])]),
   ].filter(Boolean).join(" · ");
 }
 
 function SnapshotSelect({ accounts, value, onChange }: { accounts: Row[]; value: string; onChange: (id: string) => void }) {
   const accountLabel = useAccountLabel();
-  return <FormField label="Saved Account Snapshot" required>
+  return <FormField label="账户快照" required>
     <Select required value={value} onChange={event => onChange(event.target.value)}>
-      <option value="">Choose an account</option>{accounts.map(account =>
+      <option value="">选择一个账户</option>{accounts.map(account =>
         <option key={String(account.snapshot_id)} value={String(account.snapshot_id)}>{accountLabel(account)} · {formatDate(account.account_as_of)}</option>
       )}
     </Select>
@@ -82,39 +83,39 @@ export function HeldPairRisk({ accounts }: { accounts: Row[] }) {
   });
   const holdings = held(candidates.find(account => account.snapshot_id === snapshot));
   const ready = holdings.includes(first) && holdings.includes(second) && first !== second && marketOf(first) === marketOf(second);
-  return <Disclosure title="Held Pair Correlation" variant="panel">
-    <p>Compare daily adjusted-price returns for two long stock or ETF positions in one saved account and market.</p>
-    {candidates.length === 0 ? <Empty>No saved account contains two eligible positions in the same market.</Empty> :
+  return <Disclosure title="持仓对相关性" variant="panel">
+    <p>比较同一保存账户中两个长期股票或 ETF 持仓的每日调整后价格收益。</p>
+    {candidates.length === 0 ? <Empty>未发现任何已保存账户中存在同一市场的两个合格持仓。</Empty> :
       <form onSubmit={event => { event.preventDefault(); if (ready && !busy) void run({ snapshot_id: snapshot, instrument_id: first, benchmark_id: second, window }); }}>
         <div className="portfolio-form-grid">
           <SnapshotSelect accounts={candidates} value={snapshot} onChange={id => {
             clear(); setSnapshot(id); setFirst(""); setSecond("");
           }} />
-          <FormField label="First Holding" required><Select required value={first} disabled={!snapshot} onChange={event => {
+          <FormField label="首次持仓" required><Select required value={first} disabled={!snapshot} onChange={event => {
             clear(); setFirst(event.target.value); setSecond("");
-          }}><option value="">Choose a holding</option>{holdings.map(id => <option key={id} value={id}>{shortId(id)}</option>)}</Select></FormField>
-          <FormField label="Second Holding" required><Select required value={second} disabled={!first} onChange={event => {
+          }}><option value="">选择持仓</option>{holdings.map(id => <option key={id} value={id}>{shortId(id)}</option>)}</Select></FormField>
+          <FormField label="第二持仓" required><Select required value={second} disabled={!first} onChange={event => {
             clear(); setSecond(event.target.value);
-          }}><option value="">Choose a holding</option>{holdings.filter(id => id !== first && marketOf(id) === marketOf(first))
+          }}><option value="">选择持仓</option>{holdings.filter(id => id !== first && marketOf(id) === marketOf(first))
             .map(id => <option key={id} value={id}>{shortId(id)}</option>)}</Select></FormField>
-          <FormField label="Daily Return Window"><Select value={window} onChange={event => {
+          <FormField label="日收益窗口"><Select value={window} onChange={event => {
             clear(); setWindow(Number(event.target.value));
-          }}><option value={20}>20 complete returns</option><option value={60}>60 complete returns</option></Select></FormField>
+          }}><option value={20}>20个完整收益</option><option value={60}>60个完整收益</option></Select></FormField>
         </div>
-        <FormActions><Button type="submit" disabled={!ready || busy}>{busy ? "Reading Price History…" : "Compare Held Pair"}</Button></FormActions>
+        <FormActions><Button type="submit" disabled={!ready || busy}>{busy ? "读取价格历史…" : "比较持仓配对"}</Button></FormActions>
       </form>}
     {error && <ErrorNote>{error}</ErrorNote>}
     {ready && result && <>
       {result.missing_reason && <ErrorNote>{result.missing_reason}</ErrorNote>}
       <DescriptionList items={[
-        { label: "Pearson Correlation", value: result.correlation === null ? "Unavailable" : formatDecimal(result.correlation, 4) },
-        { label: "Aligned Daily Returns", value: result.aligned_observations === null ? "Unavailable" : String(result.aligned_observations) },
-        { label: "Window", value: result.market_evidence.start_date ? `${result.market_evidence.start_date} – ${result.market_evidence.end_date} · ${result.market_evidence.calendar}` : "Unavailable" },
-        { label: "Policy Limit (Absolute)", value: result.policy ? `${result.policy.max_absolute} · v${result.policy.version}${result.policy.system_default ? " · System Default" : ""}${result.policy.above_limit === null ? "" : result.policy.above_limit ? " · Above Limit" : " · Within Limit"}` : "Unavailable" },
-        { label: "Adjustment", value: result.market_evidence.adjustment },
-        { label: "Snapshot Time", value: formatDate(result.snapshot_as_of) },
-        { label: `${shortId(first)} Source`, value: sourceText(result.market_evidence.subject) },
-        { label: `${shortId(second)} Source`, value: sourceText(result.market_evidence.benchmark) },
+        { label: "皮尔逊相关性", value: result.correlation === null ? "不可用" : formatDecimal(result.correlation, 4) },
+        { label: "对齐日收益率", value: result.aligned_observations === null ? "不可用" : String(result.aligned_observations) },
+        { label: "时间范围", value: result.market_evidence.start_date ? `${result.market_evidence.start_date} – ${result.market_evidence.end_date} · ${result.market_evidence.calendar}` : "不可用" },
+        { label: "政策限制（绝对值）", value: result.policy ? `${result.policy.max_absolute} · v${result.policy.version}${result.policy.system_default ? " · 系统默认" : ""}${result.policy.above_limit === null ? "" : result.policy.above_limit ? " · 超过限额" : " · 在限额内"}` : "不可用" },
+        { label: "调整", value: result.market_evidence.adjustment },
+        { label: "快照时间", value: formatDate(result.snapshot_as_of) },
+        { label: `${shortId(first)} 来源`, value: sourceText(result.market_evidence.subject) },
+        { label: `${shortId(second)} 来源`, value: sourceText(result.market_evidence.benchmark) },
       ]} />
     </>}
   </Disclosure>;
@@ -165,15 +166,15 @@ export function HeldPortfolioRisk({ accounts }: { accounts: Row[] }) {
   const ready = validAccounts && markets.includes(market);
   const dates = result?.market_evidence.session_dates;
   function metric(value: string | null, suffix = "") {
-    return value === null ? "Unavailable" : formatDecimal(value, 4) + suffix;
+    return value === null ? "不可用" : formatDecimal(value, 4) + suffix;
   }
   function sourceAccount(id: string) {
     const row = result?.accounts.find(account => account.snapshot_id === id);
-    return row ? `${accountLabel(row)} · ${formatDate(row.account_as_of)}` : "Unavailable";
+    return row ? `${accountLabel(row)} · ${formatDate(row.account_as_of)}` : "不可用";
   }
-  return <Disclosure title="Portfolio Correlation" variant="panel">
-    <p>Compare 2–16 distinct long stocks and ETFs in one market across up to 10 saved accounts. A holding’s values are summed across accounts before weighting each pair.</p>
-    {!hasEligibleHoldings ? <Empty>No saved account contains eligible holdings.</Empty> :
+  return <Disclosure title="组合相关性" variant="panel">
+    <p>选择同一市场的 2 至 16 只不同股票或 ETF 多头持仓，最多使用 10 个已保存账户。先跨账户汇总每个标的的持仓市值，再计算各对标的的权重。</p>
+    {!hasEligibleHoldings ? <Empty>未找到符合条件的持仓账户。</Empty> :
       <form onSubmit={event => {
         event.preventDefault();
         if (ready && !busy) void run(scoped.length === 1 ? { snapshot_id: selected[0], market, window } :
@@ -185,50 +186,50 @@ export function HeldPortfolioRisk({ accounts }: { accounts: Row[] }) {
             const available = eligiblePortfolioMarkets(selectedAccounts(ids));
             setMarket(available.includes(market) ? market : available.length === 1 ? available[0] : "");
           }} />
-          <FormField label="Market" required><Select required value={market} disabled={!markets.length} onChange={event => {
+          <FormField label="市场" required><Select required value={market} disabled={!markets.length} onChange={event => {
             clear(); setMarket(event.target.value);
-          }}><option value="">Choose a market</option>{markets.map(id =>
-            <option key={id} value={id}>{id === "US" ? "US · USD" : "A Share · CNY"}</option>
+          }}><option value="">选择一个市场</option>{markets.map(id =>
+            <option key={id} value={id}>{id === "US" ? "美国 · 美元" : "A股 · 人民币"}</option>
           )}</Select></FormField>
-          <FormField label="Daily Return Window"><Select value={window} onChange={event => {
+          <FormField label="日收益窗口"><Select value={window} onChange={event => {
             clear(); setWindow(Number(event.target.value));
-          }}><option value={20}>20 complete returns</option><option value={60}>60 complete returns</option></Select></FormField>
+          }}><option value={20}>20个完整收益</option><option value={60}>60个完整收益</option></Select></FormField>
         </div>
-        {selected.length > 0 && !validAccounts && <ErrorNote>Choose up to 10 distinct accounts. Multiple snapshots require real accounts.</ErrorNote>}
-        {selected.length > 0 && validAccounts && !markets.length && <p>Choose accounts with 2–16 distinct eligible holdings in one market.</p>}
-        <FormActions><Button type="submit" disabled={!ready || busy}>{busy ? "Reading Price History…" : "Compare Portfolio Correlation"}</Button></FormActions>
+        {selected.length > 0 && !validAccounts && <ErrorNote>最多选择10个不同账户。多个快照需使用真实账户。</ErrorNote>}
+        {selected.length > 0 && validAccounts && !markets.length && <p>选择一个市场内具有2至16只不同合格持仓的账户。</p>}
+        <FormActions><Button type="submit" disabled={!ready || busy}>{busy ? "读取价格历史…" : "比较投资组合相关性"}</Button></FormActions>
       </form>}
     {error && <ErrorNote>{error}</ErrorNote>}
     {ready && result && <>
       {result.incomplete_position_snapshots?.length ? <ErrorNote>
-        Holding coverage is unverified for {result.incomplete_position_snapshots.map(sourceAccount).join(" / ")}.
+        该持仓的覆盖范围未经验证 {result.incomplete_position_snapshots.map(sourceAccount).join(" / ")}.
       </ErrorNote> : result.weighted_correlation === null &&
-        <ErrorNote>All pairs need complete daily returns and positive saved values for a portfolio result.</ErrorNote>}
+        <ErrorNote>所有配对都需要完整的每日收益和正数保存值才能生成组合结果。</ErrorNote>}
       <DescriptionList items={[
-        { label: "Weighted Correlation", value: metric(result.weighted_correlation) },
-        { label: "Pair Weight Above Absolute Limit", value: metric(result.above_limit_pair_weight_percent, "%") },
-        { label: "Pair Weight Evaluated", value: metric(result.evaluated_pair_weight_percent, "%") },
-        { label: "Policy Limit (Absolute)", value: result.policy ? `${result.policy.max_absolute} · v${result.policy.version}${result.policy.system_default ? " · System Default" : ""}` : "Unavailable" },
-        { label: "Saved Snapshots", value: result.accounts.map(row => sourceAccount(row.snapshot_id)).join(" / ") },
-        { label: "Window", value: dates?.length ? `${dates[0]} – ${dates.at(-1)} · ${result.market_evidence.calendar} · ${result.market_evidence.adjustment}` : "Unavailable" },
+        { label: "加权相关性", value: metric(result.weighted_correlation) },
+        { label: "配对权重超过绝对限制", value: metric(result.above_limit_pair_weight_percent, "%") },
+        { label: "配对权重评估", value: metric(result.evaluated_pair_weight_percent, "%") },
+        { label: "政策限制（绝对值）", value: result.policy ? `${result.policy.max_absolute} · v${result.policy.version}${result.policy.system_default ? " · 系统默认" : ""}` : "不可用" },
+        { label: "已保存快照", value: result.accounts.map(row => sourceAccount(row.snapshot_id)).join(" / ") },
+        { label: "时间范围", value: dates?.length ? `${dates[0]} – ${dates.at(-1)} · ${result.market_evidence.calendar} · ${result.market_evidence.adjustment}` : "不可用" },
       ]} />
-      <Disclosure title="Holding Pairs" variant="compact"><div className="table-wrap">
-        <Table><thead><tr><th scope="col">Holdings</th><th scope="col">Correlation</th><th scope="col">Policy</th></tr></thead>
+      <Disclosure title="持仓配对" variant="compact"><div className="table-wrap">
+        <Table><thead><tr><th scope="col">持仓</th><th scope="col">相关性</th><th scope="col">策略</th></tr></thead>
           <tbody>{result.pairs.map(pair => <tr key={pair.instrument_ids.join("/")}>
             <th scope="row">{pair.instrument_ids.map(shortId).join(" / ")}</th><td>{metric(pair.correlation)}</td>
-            <td>{pair.missing_reason ?? (pair.above_limit === null ? "Unavailable" : pair.above_limit ? "Above Limit" : "Within Limit")}</td>
+            <td>{pair.missing_reason ?? (pair.above_limit === null ? "不可用" : pair.above_limit ? "超出限制" : "在限额内")}</td>
           </tr>)}</tbody></Table>
       </div></Disclosure>
-      <Disclosure title="Holding Sources" variant="compact"><DescriptionList items={Object.entries(result.market_values).map(([id, value]) => {
+      <Disclosure title="持仓来源" variant="compact"><DescriptionList items={Object.entries(result.market_values).map(([id, value]) => {
         const source = result.market_evidence.sources.find(row => row.instrument_id === id);
         const contributions = result.position_sources[id].map(row =>
           `${sourceAccount(row.snapshot_id)} · ${metric(row.market_value, ` ${result.currency}`)}`);
         return { label: shortId(id), value: [metric(value, ` ${result.currency}`),
-          source ? sourceText(source) : "Instrument or history unavailable", ...contributions].join(" / ") };
+          source ? sourceText(source) : "标的或历史数据不可用", ...contributions].join(" / ") };
       })} /></Disclosure>
-      {result.excluded_positions.length > 0 && <Disclosure title="Positions Outside This Comparison" variant="compact">
+      {result.excluded_positions.length > 0 && <Disclosure title="本比较范围外的持仓" variant="compact">
         <ul>{result.excluded_positions.map(row =>
-          <li key={`${row.snapshot_id}/${row.instrument_id}`}>{shortId(row.instrument_id)} · {row.currency} · {row.side} · {sourceAccount(row.snapshot_id)}</li>
+          <li key={`${row.snapshot_id}/${row.instrument_id}`}>{shortId(row.instrument_id)} · {row.currency} · {displayCode(row.side)} · {sourceAccount(row.snapshot_id)}</li>
         )}</ul>
       </Disclosure>}
     </>}
@@ -267,18 +268,18 @@ export function HeldPositionLiquidity({ accounts }: { accounts: Row[] }) {
     changeShares("");
   }
   function amount(value: string | null) {
-    return value === null ? "Unavailable" : `${formatDecimal(value)} ${result?.currency}`;
+    return value === null ? "不可用" : `${formatDecimal(value)} ${result?.currency}`;
   }
-  return <Disclosure title="Held Position Liquidity" variant="panel">
-    <p>Compare the saved value of one US long position with 20 complete regular sessions of reported turnover.</p>
-    {candidates.length === 0 ? <Empty>No eligible USD US stock or ETF position is saved.</Empty> :
+  return <Disclosure title="持仓位置流动性" variant="panel">
+    <p>用已保存的美股多头持仓市值，对照最近 20 个完整常规交易时段的成交额。</p>
+    {candidates.length === 0 ? <Empty>未保存任何符合条件的美元美股或 ETF 持仓。</Empty> :
       <form onSubmit={event => { event.preventDefault(); if (ready && !busy) void run({ snapshot_id: snapshot, instrument_id: instrument }); }}>
         <div className="portfolio-form-grid">
           <SnapshotSelect accounts={candidates} value={snapshot} onChange={id => { change(); setSnapshot(id); setInstrument(""); }} />
-          <FormField label="Holding" required><Select required value={instrument} disabled={!snapshot} onChange={event => {
+          <FormField label="持仓" required><Select required value={instrument} disabled={!snapshot} onChange={event => {
             change(); setInstrument(event.target.value);
-          }}><option value="">Choose a holding</option>{holdings.map(id => <option key={id} value={id}>{shortId(id)}</option>)}</Select></FormField>
-          <FormField label="Shares to Test Selling">
+          }}><option value="">选择持仓</option>{holdings.map(id => <option key={id} value={id}>{shortId(id)}</option>)}</Select></FormField>
+          <FormField label="测试卖出股数">
             <Input inputMode="decimal" maxLength={29} disabled={!ready} value={shares}
               aria-describedby={savedShares !== null ? sharesHint : undefined}
               aria-invalid={!validQuantity || aboveHolding}
@@ -286,61 +287,61 @@ export function HeldPositionLiquidity({ accounts }: { accounts: Row[] }) {
           </FormField>
         </div>
         {ready && savedShares !== null && <ActionGroup>
-          <span id={sharesHint}>Saved Holding: {savedShares} shares</span>
-          {canUseSavedShares && <Button type="button" onClick={() => changeShares(savedShares)}>Use Saved Shares</Button>}
+          <span id={sharesHint}>已保存持仓： {savedShares} 股</span>
+          {canUseSavedShares && <Button type="button" onClick={() => changeShares(savedShares)}>使用已保存的份额</Button>}
         </ActionGroup>}
         <FormActions>
-          <Button type="submit" disabled={!ready || busy}>{busy ? "Reading Turnover…" : "Compare With Turnover"}</Button>
+          <Button type="submit" disabled={!ready || busy}>{busy ? "正在读取换手率…" : "与换手率对比"}</Button>
           <Button type="button" disabled={!ready || !validQuantity || aboveHolding || depth.busy} onClick={() => {
             if (ready && validQuantity && !aboveHolding) void depth.run({
               snapshot_id: snapshot, instrument_id: instrument,
               ...(quantity ? { sell_quantity: quantity } : {}),
             });
-          }}>{depth.busy ? "Reading Order Book…" : "Read Displayed Order Book"}</Button>
+          }}>{depth.busy ? "阅读订单簿中…" : "读取显示的订单簿"}</Button>
         </FormActions>
       </form>}
     {error && <ErrorNote>{error}</ErrorNote>}
-    {!validQuantity && <ErrorNote>Enter a positive share quantity.</ErrorNote>}
-    {aboveHolding && <ErrorNote>Enter a quantity within the saved holding.</ErrorNote>}
+    {!validQuantity && <ErrorNote>请输入正股数量。</ErrorNote>}
+    {aboveHolding && <ErrorNote>持仓中请输入有效数量。</ErrorNote>}
     {depth.error && <ErrorNote>{depth.error}</ErrorNote>}
     {depth.result?.gap && <ErrorNote>{depth.result.gap}</ErrorNote>}
     {ready && result && <>
       {result.gap && <ErrorNote>{result.gap}</ErrorNote>}
       <DescriptionList items={[
-        { label: "Saved Holding Value", value: `${amount(result.market_value)} · ${formatDate(result.snapshot_as_of)}` },
-        { label: "Average Daily Turnover", value: amount(result.average_daily_turnover) },
-        { label: "Share of Average Turnover", value: result.participation_percent === null ? "Unavailable" :
+        { label: "已保存持仓价值", value: `${amount(result.market_value)} · ${formatDate(result.snapshot_as_of)}` },
+        { label: "日均成交额", value: amount(result.average_daily_turnover) },
+        { label: "平均成交额占比", value: result.participation_percent === null ? "不可用" :
           Number(result.participation_percent) < 0.000001 ? "<0.000001%" : `${formatDecimal(result.participation_percent, 6)}%` },
-        { label: "Policy Limit", value: result.policy ? `${result.policy.limit_percent}% · v${result.policy.version}${result.policy.system_default ? " · System Default" : ""}${result.above_limit === null ? "" : result.above_limit ? " · Above Limit" : " · Within Limit"}` : "Unavailable" },
-        { label: "Market Source", value: market ? `${market.source} · ${market.report} · ${formatDate(market.fetched_at)}` : "Unavailable" },
+        { label: "政策限额", value: result.policy ? `${result.policy.limit_percent}% · v${result.policy.version}${result.policy.system_default ? " · 系统默认" : ""}${result.above_limit === null ? "" : result.above_limit ? " · 超过限额" : " · 在限额内"}` : "不可用" },
+        { label: "市场来源", value: market ? `${market.source} · ${market.report} · ${formatDate(market.fetched_at)}` : "不可用" },
       ]} />
-      {market && <Disclosure title="Turnover by Session" variant="compact"><div className="table-wrap">
-        <Table><thead><tr><th scope="col">Session</th><th scope="col">Reported Turnover</th></tr></thead>
+      {market && <Disclosure title="各会话的换手率" variant="compact"><div className="table-wrap">
+        <Table><thead><tr><th scope="col">会话</th><th scope="col">已报告换手率</th></tr></thead>
           <tbody>{market.sessions.map(session => <tr key={session.date}><th scope="row">{session.date}</th><td>{amount(session.turnover)}</td></tr>)}</tbody>
         </Table>
       </div></Disclosure>}
     </>}
-    {ready && book && <section aria-label="Displayed Order Book">
+    {ready && book && <section aria-label="显示订单簿">
       <DescriptionList items={[
-        { label: "Book Source", value: `${book.source} · ${book.report}` },
-        { label: "Read Time", value: formatDate(book.fetched_at) },
-        { label: "Source Quote Time", value: book.source_as_of ? formatDate(book.source_as_of) : "Unavailable" },
-        { label: "Displayed Spread", value: book.spread === null ? "Unavailable" :
+        { label: "书目来源", value: `${book.source} · ${book.report}` },
+        { label: "阅读时间", value: formatDate(book.fetched_at) },
+        { label: "源报价时间", value: book.source_as_of ? formatDate(book.source_as_of) : "不可用" },
+        { label: "显示价差", value: book.spread === null ? "不可用" :
           `${formatDecimal(book.spread, 6)} ${depth.result?.currency}` },
       ]} />
-      <p>Sizes are as reported by OpenD. Source quote time and actual execution are unverified.</p>
-      {sale && <section aria-label="Displayed Sale Scenario">
+      <p>交易规模由 OpenD 提供。源报价时间和实际成交未经验证。</p>
+      {sale && <section aria-label="显示卖出情景">
         <DescriptionList items={[
-          { label: "Shares Priced by Displayed Bids", value: `${formatDecimal(sale.displayed_shares_used, 12)} of ${formatDecimal(sale.requested_shares, 12)}` },
-          { label: "Unpriced Shares", value: formatDecimal(sale.unpriced_shares, 12) },
-          { label: "Proceeds for Priced Shares", value: `${formatDecimal(sale.displayed_proceeds, 6)} ${depth.result?.currency}` },
-          { label: "Average Price of Priced Shares", value: `${formatDecimal(sale.displayed_average_price, 6)} ${depth.result?.currency}` },
-          { label: "Below Best Displayed Bid", value: `${formatDecimal(sale.difference_per_share, 6)} ${depth.result?.currency} per share · ${formatDecimal(sale.difference_basis_points, 6)} bp` },
+          { label: "按显示报价的股票", value: `${formatDecimal(sale.displayed_shares_used, 12)} / ${formatDecimal(sale.requested_shares, 12)}` },
+          { label: "未定价股份", value: formatDecimal(sale.unpriced_shares, 12) },
+          { label: "定价股份的所得额", value: `${formatDecimal(sale.displayed_proceeds, 6)} ${depth.result?.currency}` },
+          { label: "定价股份的平均价格", value: `${formatDecimal(sale.displayed_average_price, 6)} ${depth.result?.currency}` },
+          { label: "优于当前报价的最低买入价", value: `${formatDecimal(sale.difference_per_share, 6)} ${depth.result?.currency} 每股 · ${formatDecimal(sale.difference_basis_points, 6)} bp` },
         ]} />
       </section>}
       <div className="table-wrap"><Table>
-        <thead><tr><th scope="col">Level</th><th scope="col">Bid Price</th><th scope="col">Bid Size</th>
-          <th scope="col">Ask Price</th><th scope="col">Ask Size</th>{sale && <th scope="col">Shares Used</th>}</tr></thead>
+        <thead><tr><th scope="col">价位</th><th scope="col">买入价</th><th scope="col">买一量</th>
+          <th scope="col">卖出价</th><th scope="col">卖一量</th>{sale && <th scope="col">使用股数</th>}</tr></thead>
         <tbody>{Array.from({ length: Math.max(book.bids.length, book.asks.length) }, (_, index) =>
           <tr key={index}><th scope="row">{index + 1}</th>
             {[book.bids[index], book.asks[index]].flatMap(side => [side?.[0], side?.[1]]).map((value, cell) =>
@@ -385,44 +386,44 @@ export function ThemeExposure({ accounts }: { accounts: Row[] }) {
     void run(version ? { accounts: exactAccounts, theme_version_id: version.version_id } :
       { accounts: exactAccounts, instrument_ids: members });
   }
-  return <Disclosure title="Theme Exposure Scenario" variant="panel">
-    <p>Select the holdings that belong to the theme for this comparison. Exposure uses gross recorded market value in each currency.</p>
+  return <Disclosure title="主题敞口情景" variant="panel">
+    <p>选择属于本比较主题的持仓。敞口使用每种货币的原始记录市场价值。</p>
     <div className="portfolio-form-grid">
       <SavedSnapshotsSelect accounts={accounts} value={selected} onChange={values => {
         clear(); setSelected(values); setMembers([]);
       }} />
-      {!version && <MultiSelectAutosuggest label="Theme Holdings" required placeholder="Choose held Instruments"
+      {!version && <MultiSelectAutosuggest label="主题持仓" required placeholder="选择持仓证券"
         options={options.map(value => ({ value, label: shortId(value) }))} value={members}
         onChange={values => { clear(); setMembers(values); }} />}
     </div>
-    {version && <ActionGroup><p>Using membership · {shortId(version.version_id)} · {formatDate(version.created_at)}</p>
-      <Button onClick={() => { clear(); setVersion(null); }}>Choose Holdings Manually</Button></ActionGroup>}
+    {version && <ActionGroup><p>使用归属关系 · {shortId(version.version_id)} · {formatDate(version.created_at)}</p>
+      <Button onClick={() => { clear(); setVersion(null); }}>手动选择持仓</Button></ActionGroup>}
     <SavedThemeMembership holdings={options} onUse={selectedVersion => { clear(); setVersion(selectedVersion); }} />
-    {scoped.length > 1 && scoped.some(account => account.environment !== "real") && <ErrorNote>Multiple snapshots must belong to real accounts.</ErrorNote>}
-    {selected.length > 10 && <ErrorNote>Select up to 10 accounts.</ErrorNote>}
-    <FormActions><Button disabled={!ready || busy} onClick={submit}>{busy ? "Comparing Theme Exposure…" : "Compare Theme Exposure"}</Button></FormActions>
+    {scoped.length > 1 && scoped.some(account => account.environment !== "real") && <ErrorNote>多个快照必须属于真实账户。</ErrorNote>}
+    {selected.length > 10 && <ErrorNote>最多选择10个账户。</ErrorNote>}
+    <FormActions><Button disabled={!ready || busy} onClick={submit}>{busy ? "比较主题敞口…" : "比较主题敞口"}</Button></FormActions>
     {error && <ErrorNote>{error}</ErrorNote>}
     {ready && result?.theme_membership?.unheld_instrument_ids.length ? <p>
-      Saved members outside these snapshots · {result.theme_membership.unheld_instrument_ids.map(shortId).join(", ")}
+      这些快照外的已保存成员 · {result.theme_membership.unheld_instrument_ids.map(shortId).join(", ")}
     </p> : null}
     {ready && result?.groups.map(group => {
-      const amount = (value: string | null) => value === null ? "Unavailable" : `${formatDecimal(value)} ${group.currency}`;
+      const amount = (value: string | null) => value === null ? "不可用" : `${formatDecimal(value)} ${group.currency}`;
       const policy = result.policy;
-      const status = group.status === "BREACH" ? "Above Limit" : group.status === "WITHIN_THRESHOLD" ? "Within Limit" : "Not Evaluated";
-      return <section key={group.currency} aria-label={`${group.currency} Theme Exposure`}>
+      const status = group.status === "BREACH" ? "超出限制" : group.status === "WITHIN_THRESHOLD" ? "在限额内" : "未评估";
+      return <section key={group.currency} aria-label={`${group.currency} 主题敞口`}>
         <DescriptionList items={[
-          { label: "Selected Holdings Value", value: amount(group.selected_value) },
-          { label: "Gross Recorded Value", value: amount(group.denominator_value) },
-          { label: "Theme Exposure", value: group.value_percent === null ? "Unavailable" : `${formatDecimal(group.value_percent, 6)}%` },
-          { label: "Policy Limit", value: policy ? `${policy.limit_percent}% · v${policy.version}${policy.is_system_default ? " · System Default" : ""} · ${status}` : "Unavailable" },
+          { label: "所选持仓价值", value: amount(group.selected_value) },
+          { label: "已记录总额", value: amount(group.denominator_value) },
+          { label: "主题敞口", value: group.value_percent === null ? "不可用" : `${formatDecimal(group.value_percent, 6)}%` },
+          { label: "政策限额", value: policy ? `${policy.limit_percent}% · v${policy.version}${policy.is_system_default ? " · 系统默认" : ""} · ${status}` : "不可用" },
         ]} />
-        {group.missing_value_instrument_ids.length > 0 && <p>Missing market values · {group.missing_value_instrument_ids.map(shortId).join(", ")}</p>}
-        {group.members.length > 0 && <Disclosure title="Selected Holding Sources" variant="compact"><div className="table-wrap"><Table>
-          <thead><tr><th scope="col">Holding</th><th scope="col">Saved Snapshot</th><th scope="col">Recorded Value</th></tr></thead>
+        {group.missing_value_instrument_ids.length > 0 && <p>缺失市场价值 · {group.missing_value_instrument_ids.map(shortId).join(", ")}</p>}
+        {group.members.length > 0 && <Disclosure title="已选持仓来源" variant="compact"><div className="table-wrap"><Table>
+          <thead><tr><th scope="col">持仓</th><th scope="col">已保存快照</th><th scope="col">记录值</th></tr></thead>
           <tbody>{group.members.map(member => {
             const source = result.accounts.find(row => row.snapshot_id === member.snapshot_id);
-            return <tr key={`${member.snapshot_id}:${member.instrument_id}`}><th scope="row">{shortId(member.instrument_id)} · {member.side}</th>
-              <td>{source ? `${accountLabel(source)} · ${formatDate(source.account_as_of)}` : "Unavailable"}</td><td>{amount(member.market_value)}</td></tr>;
+            return <tr key={`${member.snapshot_id}:${member.instrument_id}`}><th scope="row">{shortId(member.instrument_id)} · {displayCode(member.side)}</th>
+              <td>{source ? `${accountLabel(source)} · ${formatDate(source.account_as_of)}` : "不可用"}</td><td>{amount(member.market_value)}</td></tr>;
           })}</tbody>
         </Table></div></Disclosure>}
       </section>;

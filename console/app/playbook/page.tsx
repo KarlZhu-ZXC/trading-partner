@@ -52,7 +52,7 @@ export default function PlaybookPage() {
   const [saved, setSaved] = useState<PlaybookVersion | null>(null);
   const pending = useRef<SaveRequest | null>(null);
   const lock = useRef(false);
-  useJournalDraftGuard(Boolean(draft) || Boolean(requestId), Boolean(requestId), "Playbook version");
+  useJournalDraftGuard(Boolean(draft) || Boolean(requestId), Boolean(requestId), "经验手册版本");
   useEffect(() => {
     try {
       const value = sessionStorage.getItem(RECOVERY_KEY);
@@ -97,7 +97,7 @@ export default function PlaybookPage() {
         || content.authorization_note !== expected.authorization_note
         || JSON.stringify(content.rules) !== JSON.stringify(expected.rules)
         || JSON.stringify(version.instrument_ids) !== JSON.stringify([...new Set(expected.instrument_ids)])
-      ))) throw new Error("Playbook receipt unavailable");
+      ))) throw new Error("经验手册回执不可用");
   }
 
   function finish(version: PlaybookVersion) {
@@ -113,11 +113,11 @@ export default function PlaybookPage() {
     setRecovered(null); setRecoveryNote(null);
     try {
       const response = await getJson(`/api/playbook/receipts/${encodeURIComponent(requestId)}`) as SaveReceipt;
-      if (response.request_id !== requestId) throw new Error("Playbook receipt request mismatch");
+      if (response.request_id !== requestId) throw new Error("经验手册回执请求不匹配");
       if (response.data !== null) verifyReceipt(response.data);
       setRecovered(response.data);
-      setRecoveryNote(response.data ? "Review the recovered exact version below." : "No receipt was found in this read. Inspect saved history before clearing the recovery marker.");
-    } catch { setError("The receipt could not be read. The original request remains pending."); }
+      setRecoveryNote(response.data ? "请查看下方恢复的指定版本。" : "本次读取中未找到回执。清除恢复标记前，请检查已保存的历史记录。");
+    } catch { setError("回执无法读取。原始请求仍处于待处理状态。"); }
     finally { lock.current = false; setBusy(false); }
   }
 
@@ -126,7 +126,7 @@ export default function PlaybookPage() {
     if (!pending.current && draft) {
       const rules = draft.rules.split("\n").map(rule => rule.trim()).filter(Boolean);
       if (!rules.length || rules.length > 12 || rules.some(rule => rule.length > 500)) {
-        setError("Enter 1–12 rules with up to 500 characters each."); return;
+        setError("输入1到12条规则，每条最多500个字符。"); return;
       }
     }
     lock.current = true; setBusy(true); setError(null); setSaved(null);
@@ -146,16 +146,16 @@ export default function PlaybookPage() {
       if ([403, 422].includes(response.status)) {
         pending.current = null; setRequestId(null);
         try { sessionStorage.removeItem(RECOVERY_KEY); } catch { /* Preserve the editable draft. */ }
-        setError("The request was rejected before saving. Review its fields and Console session.");
+        setError("请求在保存前被拒。请检查其字段和控制台会话。");
         return;
       }
       if (!response.ok) throw new Error();
       const receipt: SaveReceipt = await response.json();
       if (receipt.request_id !== pending.current?.idempotency_key || !receipt.data) {
-        throw new Error("Playbook receipt request mismatch");
+        throw new Error("经验手册回执请求不匹配");
       }
       finish(receipt.data);
-    } catch { setError("Save outcome is unconfirmed. Check its receipt or retry the same request."); }
+    } catch { setError("保存结果尚未确认。请检查其回执或重新提交相同请求。"); }
     finally { lock.current = false; setBusy(false); }
   }
 
@@ -177,52 +177,52 @@ export default function PlaybookPage() {
     (!cutoff || asOf === historicalTime(cutoff));
   const items = (exact || retained) && Array.isArray(data?.items) ? data.items : [];
   return <ConsoleShell active="playbook"><div className="stack">
-    <Card kicker="PERSONAL METHOD" title="Playbook" action={<ActionGroup>
-      <Button disabled={busy} onClick={refreshHistory}>Refresh Playbook</Button>
-      <Button variant="primary" disabled={busy || Boolean(draft) || Boolean(requestId)} onClick={() => { setDraft(emptyDraft()); setSaved(null); }}>New Playbook</Button>
+    <Card kicker="个人方法" title="经验手册" action={<ActionGroup>
+      <Button disabled={busy} onClick={refreshHistory}>刷新经验手册</Button>
+      <Button variant="primary" disabled={busy || Boolean(draft) || Boolean(requestId)} onClick={() => { setDraft(emptyDraft()); setSaved(null); }}>新建经验手册</Button>
     </ActionGroup>}>
       {activity && <Button disabled={busy || Boolean(draft || requestId)} onClick={() => void loadLessons()}>读取已采用的经验并建立草稿</Button>}
-      <p>Save reusable rules with their applicability. Revisions retain the original version. Choose and review an exact version when recording a Decision.</p>
-      {history.loading && <p role="status">Reading saved Playbook versions…</p>}
-      {history.error && <ErrorNote>Saved versions could not be read. Any previous snapshot remains available.</ErrorNote>}
-      {exact && data.unavailable_count ? <p>Some saved entries could not be decoded in this read.</p> : null}
-      {!history.loading && !history.error && !exact && <ErrorNote>Playbook coverage could not be verified.</ErrorNote>}
-      {!history.loading && !history.error && exact && items.length === 0 && <Empty>No saved Playbook versions in this page.</Empty>}
+      <p>保存可复用的规则及其适用性。修订版本保留原始版本。在记录决策时，可选择并复核特定版本。</p>
+      {history.loading && <p role="status">正在读取已保存的经验手册版本…</p>}
+      {history.error && <ErrorNote>无法读取已保存版本。任何之前的快照仍可获取。</ErrorNote>}
+      {exact && data.unavailable_count ? <p>部分已保存条目在此读取中无法解码。</p> : null}
+      {!history.loading && !history.error && !exact && <ErrorNote>无法验证经验手册的覆盖范围。</ErrorNote>}
+      {!history.loading && !history.error && exact && items.length === 0 && <Empty>本页中无已保存的经验手册版本。</Empty>}
       {items.map(version => <Disclosure key={version.version_id} title={version.title} meta={<Badge value={version.snapshot.status} />}>
         <PlaybookVersionDetails version={version} />
         {exact && data && <VersionUses id={version.version_id} through={data.as_of} />}
-        <Button disabled={busy || !exact || history.loading || Boolean(history.error) || Boolean(draft) || Boolean(requestId)} onClick={() => revise(version)}>Revise This Version</Button>
+        <Button disabled={busy || !exact || history.loading || Boolean(history.error) || Boolean(draft) || Boolean(requestId)} onClick={() => revise(version)}>修订此版本</Button>
       </Disclosure>)}
-      {offset > 0 && !history.loading && !exact && <Button onClick={history.refresh}>Retry Playbook Page</Button>}
+      {offset > 0 && !history.loading && !exact && <Button onClick={history.refresh}>重试经验手册页面</Button>}
       <Paginator offset={offset} step={100} hasMore={exact && !history.loading && !history.error && data.has_more}
         onOffsetChange={next => { if (!history.loading && (cutoff || exact)) setPage({ offset: next, cutoff: cutoff || data!.as_of }); }} />
     </Card>
-    {saved && <Card title="Playbook Version Saved"><PlaybookVersionDetails version={saved} /></Card>}
-    {requestId && <Card title="Playbook Save Recovery">
-      <p>Request {requestId}</p><p>The original request is retained while this editor remains open. Reload retains only its opaque identifier.</p>
-      <ActionGroup><Button wrap busy={busy} onClick={() => { void checkReceipt(); }}>Check Playbook Receipt</Button>
-        {pending.current && <Button wrap busy={busy} onClick={() => { void save(); }}>Retry Same Playbook Request</Button>}
+    {saved && <Card title="经验手册版本保存"><PlaybookVersionDetails version={saved} /></Card>}
+    {requestId && <Card title="经验手册保存恢复">
+      <p>请求 {requestId}</p><p>原始请求被保留，而此编辑器保持打开状态。重新加载仅保留其不透明标识符。</p>
+      <ActionGroup><Button wrap busy={busy} onClick={() => { void checkReceipt(); }}>检查经验手册回执</Button>
+        {pending.current && <Button wrap busy={busy} onClick={() => { void save(); }}>重试相同经验手册请求</Button>}
         <Button wrap disabled={busy} onClick={() => {
-          if (window.confirm("Have you checked the saved versions and this request? Clearing permits a new request.")) {
+          if (window.confirm("你是否已检查保存的版本和此请求？清除将允许新的请求。")) {
             pending.current = null; setRequestId(null); setRecovered(null); setRecoveryNote(null);
             try { sessionStorage.removeItem(RECOVERY_KEY); } catch { /* The in-memory marker is cleared. */ }
           }
-        }}>Clear Recovery Marker After Reviewing History</Button></ActionGroup>
+        }}>复核历史后清除恢复标记</Button></ActionGroup>
       {recoveryNote && <p role="status">{recoveryNote}</p>}
-      {recovered && <><PlaybookVersionDetails version={recovered} /><Button onClick={() => finish(recovered)}>Use Recovered Playbook Receipt</Button></>}
+      {recovered && <><PlaybookVersionDetails version={recovered} /><Button onClick={() => finish(recovered)}>使用已恢复的经验手册回执</Button></>}
     </Card>}
-    {draft && <Card kicker="OWNER REVIEW" title={draft.parent ? "Revise Playbook" : "New Playbook"}>
-      {draft.accountOnly && <p>这些经验只适用于原账户。保存前请在 Applicability 写明账户范围。</p>}
-      {draft.parent && <p>Original version {draft.parent}</p>}
-      <FormField label="Playbook Name" required><Input required disabled={busy || Boolean(requestId)} maxLength={200} value={draft.title} onChange={event => setDraft({ ...draft, confirmed: false, title: event.target.value })} /></FormField>
-      <FormField label="Applicability" required><Textarea required disabled={busy || Boolean(requestId)} maxLength={2000} value={draft.applicability} onChange={event => setDraft({ ...draft, confirmed: false, applicability: event.target.value })} /></FormField>
-      <FormField label="Rules" required><Textarea required disabled={busy || Boolean(requestId)} rows={6} value={draft.rules} onChange={event => setDraft({ ...draft, confirmed: false, rules: event.target.value })} placeholder="One rule per line, up to 12 rules" /></FormField>
-      <FormField label="Instrument Scope"><Textarea disabled={busy || Boolean(requestId)} rows={2} value={draft.instruments} onChange={event => setDraft({ ...draft, confirmed: false, instruments: event.target.value })} placeholder="One exact Instrument ID per line. Empty applies across Instruments." /></FormField>
-      <FormField label="Version Status" required><Select required disabled={busy || Boolean(requestId)} value={draft.status} onChange={event => setDraft({ ...draft, confirmed: false, status: event.target.value as Draft["status"] })}><option value="ACTIVE">Active</option><option value="RETIRED">Retired</option></Select></FormField>
-      <FormField label="Reason for Saving" required><Textarea required disabled={busy || Boolean(requestId)} maxLength={1000} value={draft.authorization} onChange={event => setDraft({ ...draft, confirmed: false, authorization: event.target.value })} /></FormField>
-      <FormField label="Confirm This Exact Version" required><Input required disabled={busy || Boolean(requestId)} type="checkbox" checked={draft.confirmed} onChange={event => setDraft({ ...draft, confirmed: event.target.checked })} /></FormField>
-      <FormActions><Button wrap variant="primary" busy={busy} disabled={Boolean(requestId) || !draft.confirmed || !draft.title.trim() || !draft.applicability.trim() || !draft.rules.trim() || !draft.authorization.trim()} onClick={() => { void save(); }}>Confirm and Save Playbook Version</Button>
-        <Button disabled={busy || Boolean(requestId)} onClick={() => { if (window.confirm("Discard this unsaved Playbook draft?")) setDraft(null); }}>Discard Draft</Button></FormActions>
+    {draft && <Card kicker="负责人复核" title={draft.parent ? "修订经验手册" : "新建经验手册"}>
+      {draft.accountOnly && <p>这些经验只适用于原账户。保存前请在适用范围中写明账户。</p>}
+      {draft.parent && <p>原始版本 {draft.parent}</p>}
+      <FormField label="经验手册名称" required><Input required disabled={busy || Boolean(requestId)} maxLength={200} value={draft.title} onChange={event => setDraft({ ...draft, confirmed: false, title: event.target.value })} /></FormField>
+      <FormField label="适用范围" required><Textarea required disabled={busy || Boolean(requestId)} maxLength={2000} value={draft.applicability} onChange={event => setDraft({ ...draft, confirmed: false, applicability: event.target.value })} /></FormField>
+      <FormField label="规则" required><Textarea required disabled={busy || Boolean(requestId)} rows={6} value={draft.rules} onChange={event => setDraft({ ...draft, confirmed: false, rules: event.target.value })} placeholder="每行一条规则，最多12条规则" /></FormField>
+      <FormField label="标的范围"><Textarea disabled={busy || Boolean(requestId)} rows={2} value={draft.instruments} onChange={event => setDraft({ ...draft, confirmed: false, instruments: event.target.value })} placeholder="每行一个指定的标的 ID。空行表示适用于所有标的。" /></FormField>
+      <FormField label="版本状态" required><Select required disabled={busy || Boolean(requestId)} value={draft.status} onChange={event => setDraft({ ...draft, confirmed: false, status: event.target.value as Draft["status"] })}><option value="ACTIVE">活跃</option><option value="RETIRED">已退休</option></Select></FormField>
+      <FormField label="保存原因" required><Textarea required disabled={busy || Boolean(requestId)} maxLength={1000} value={draft.authorization} onChange={event => setDraft({ ...draft, confirmed: false, authorization: event.target.value })} /></FormField>
+      <FormField label="确认此版本" required><Input required disabled={busy || Boolean(requestId)} type="checkbox" checked={draft.confirmed} onChange={event => setDraft({ ...draft, confirmed: event.target.checked })} /></FormField>
+      <FormActions><Button wrap variant="primary" busy={busy} disabled={Boolean(requestId) || !draft.confirmed || !draft.title.trim() || !draft.applicability.trim() || !draft.rules.trim() || !draft.authorization.trim()} onClick={() => { void save(); }}>确认并保存经验手册版本</Button>
+        <Button disabled={busy || Boolean(requestId)} onClick={() => { if (window.confirm("放弃这个未保存的经验手册草稿？")) setDraft(null); }}>放弃草稿</Button></FormActions>
     </Card>}
     {error && <ErrorNote role="alert">{error}</ErrorNote>}
   </div></ConsoleShell>;

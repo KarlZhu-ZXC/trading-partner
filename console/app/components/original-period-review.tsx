@@ -42,18 +42,18 @@ function CitedActionHistory({ runId, reviewId, version, cutoff, action, accepted
   const current = !read.loading && !read.error && exact ? data : null;
   useEffect(() => { if (current) setVerified(current); }, [current]);
   const page = current ?? verified;
-  return <section aria-label="Follow-Ups at Cited Cutoff">
-    {read.loading ? <p role="status">Reading follow-ups at the cited cutoff…</p> : !current && <>
-      <ErrorNote>The requested follow-up page could not be verified.</ErrorNote>
-      <Button onClick={read.refresh}>Retry Cited Follow-Ups</Button>
+  return <section aria-label="在引用截止点后的跟进事项">
+    {read.loading ? <p role="status">正在阅读指定截止点的跟进内容…</p> : !current && <>
+      <ErrorNote>请求的跟进页面无法验证。</ErrorNote>
+      <Button onClick={read.refresh}>重试提及的跟进事项</Button>
     </>}
     {page && <>
-      <p>{page.deadline?.due_on ? `Due ${page.deadline.due_on} (UTC)` : page.deadline ? "Due date cleared" : "Due date unknown"}</p>
-      {!page.items.length && <p>No saved follow-up at this cutoff.</p>}
+      <p>{page.deadline?.due_on ? `到期 ${page.deadline.due_on} (UTC)` : page.deadline ? "已清除到期日" : "截止日期未知"}</p>
+      {!page.items.length && <p>在此截止点无已保存的后续跟进。</p>}
       {page.items.map(row => <p key={row.journal_id}><Badge value={row.status} /> {row.note} · {formatDate(row.created_at)}</p>)}
     </>}
-    {current?.next_before && <Button onClick={() => setBoundary(current.items.at(-1) ?? null)}>Read Earlier Cited Follow-Ups</Button>}
-    {boundary && <Button disabled={read.loading} onClick={() => setBoundary(null)}>Return to Latest at Cutoff</Button>}
+    {current?.next_before && <Button onClick={() => setBoundary(current.items.at(-1) ?? null)}>阅读此前引用的跟进内容</Button>}
+    {boundary && <Button disabled={read.loading} onClick={() => setBoundary(null)}>返回截止点最新数据</Button>}
   </section>;
 }
 
@@ -76,7 +76,7 @@ export function OriginalPeriodReview({ runId, reviewId, version, cutoff, action,
   const exact = review?.run_id === runId && review.review_id === reviewId && review.version === version
     && created !== null && limit !== null && created <= limit && Array.isArray(review.action_items)
     && (action === undefined || typeof review.action_items[action - 1] === "string");
-  const disclosureTitle = title ?? (action === undefined ? "Read Exact Period Review" : `Read Cited Review Action ${action}`);
+  const disclosureTitle = title ?? (action === undefined ? "读取精确周期复核" : `阅读引用的复核操作 ${action}`);
   const accepted = review?.status === "ACCEPTED" && review.reviewed_by === "user";
   const summaryPath = `/api/retro/action-summary?${new URLSearchParams({
     run_id: runId, review_id: reviewId, version: String(version), through: cutoff,
@@ -98,13 +98,13 @@ export function OriginalPeriodReview({ runId, reviewId, version, cutoff, action,
   const outcomes = new Map(summary?.actions.map(item => [item.action, item]));
   const followUpHref = (index?: number) => originalPeriodReviewHref({ runId, reviewId, version, cutoff, action: index });
   return <Disclosure title={disclosureTitle} meta={`v${version}`} variant="compact" onToggle={setOpen}>
-    {open && (read.loading ? <p role="status">Reading saved review…</p>
-      : read.error || !exact ? <><ErrorNote>The exact saved review could not be verified.</ErrorNote>
-        <Button onClick={read.refresh}>Retry Review Read</Button></>
+    {open && (read.loading ? <p role="status">正在读取已保存的复核…</p>
+      : read.error || !exact ? <><ErrorNote>无法验证确切的保存复核。</ErrorNote>
+        <Button onClick={read.refresh}>重试 复核 阅读</Button></>
       : <>
         <p><Badge value={review.status} /> {formatDate(review.created_at)} · {review.reviewed_by}</p>
         {review.note_markdown && <p>{review.note_markdown}</p>}
-        {action === undefined && !!review.finding_reviews?.length && <Disclosure title="Finding Dispositions" variant="compact">
+        {action === undefined && !!review.finding_reviews?.length && <Disclosure title="查找处置情况" variant="compact">
           <ul>{review.finding_reviews.map(finding => <li key={finding.finding_key}>
             <strong>{findingTitles?.[finding.finding_key] ?? finding.finding_key}</strong>{" "}
             <Badge value={finding.status} /> {finding.followup && <span>{finding.followup}</span>}
@@ -113,40 +113,40 @@ export function OriginalPeriodReview({ runId, reviewId, version, cutoff, action,
           </li>)}</ul>
         </Disclosure>}
         {action === undefined && accepted && review.action_items.length > 0 && <>
-          {!readOutcomes && <Button onClick={() => setReadOutcomes(true)}>Read Action Outcomes</Button>}
-          {readOutcomes && (summaryRead.loading ? <p role="status">Reading saved outcomes…</p>
-            : summaryRead.error || !summary ? <><ErrorNote>Action outcomes are unavailable.</ErrorNote>
-              <Button onClick={summaryRead.refresh}>Retry Action Outcomes</Button></>
+          {!readOutcomes && <Button onClick={() => setReadOutcomes(true)}>阅读操作结果</Button>}
+          {readOutcomes && (summaryRead.loading ? <p role="status">阅读已保存的成果…</p>
+            : summaryRead.error || !summary ? <><ErrorNote>操作结果不可用。</ErrorNote>
+              <Button onClick={summaryRead.refresh}>重试操作结果</Button></>
             : <>
               <DescriptionList columns={3} items={[
-                { label: "Actions in This Version", value: summary.total },
-                { label: "Follow-Ups Recorded", value: summary.counts.APPLIED + summary.counts.REVISED + summary.counts.RESOLVED },
-                { label: "Explicitly Resolved", value: summary.counts.RESOLVED },
-                { label: "Known Due", value: summary.known_due_count },
-                { label: "Known Open and Due", value: summary.known_open_due_count },
-                { label: "Due Date Unknown", value: summary.unknown_due_date_count },
+                { label: "本版本的操作", value: summary.total },
+                { label: "跟进事项已记录", value: summary.counts.APPLIED + summary.counts.REVISED + summary.counts.RESOLVED },
+                { label: "明确已解决", value: summary.counts.RESOLVED },
+                { label: "已知到期日", value: summary.known_due_count },
+                { label: "已知开放和待处理", value: summary.known_open_due_count },
+                { label: "截止日期未知", value: summary.unknown_due_date_count },
               ]} />
-              <p>Counts use the outcome and due date saved by the selected cutoff. Dates are evaluated in UTC.</p>
+              <p>计数使用选定截止日期保存的成果和截止日期。日期以 UTC 时间进行评估。</p>
             </>)}
         </>}
         {action === undefined ? <ul>{review.action_items.map((item, index) => {
           const outcome = summaryRead.error ? undefined : outcomes.get(index + 1);
           return <li key={index}>
             <p>{item}</p>
-            {outcome && <p><Badge value={outcome.status} /> {outcome.due_on ? `Due ${outcome.due_on} (UTC)` : "Due date unknown"}</p>}
+            {outcome && <p><Badge value={outcome.status} /> {outcome.due_on ? `到期 ${outcome.due_on} (UTC)` : "截止日期未知"}</p>}
             {accepted && <LinkButton href={followUpHref(index + 1)}>
-              Follow Up on Action {index + 1}
+              对行动进行跟进 {index + 1}
             </LinkButton>}
           </li>;
         })}</ul>
           : <><p>{review.action_items[action - 1]}</p>
-            {accepted && <Disclosure title="Follow-Ups at Cited Cutoff" variant="compact" onToggle={setReadCited}>
+            {accepted && <Disclosure title="在引用截止点后的跟进事项" variant="compact" onToggle={setReadCited}>
               {readCited && created !== null && <CitedActionHistory key={JSON.stringify([runId, reviewId, version, cutoff, action])}
                 runId={runId} reviewId={reviewId} version={version} cutoff={cutoff} action={action} acceptedAt={created} />}
             </Disclosure>}
           </>}
         <small>{runId} · {reviewId}</small>
-        {linkToFollowUp && <LinkButton href={followUpHref(action)}>Open Period Review Follow-Up</LinkButton>}
+        {linkToFollowUp && <LinkButton href={followUpHref(action)}>开放期复核跟进建议</LinkButton>}
       </>)}
     {exact && accepted && children}
   </Disclosure>;
@@ -159,7 +159,7 @@ export function CitedReviewActions({ rationale, cutoff }: { rationale: unknown; 
     if (readAt !== undefined) {
       const readTime = historicalTime(readAt), savedTime = historicalTime(cutoff);
       if (readTime === null || savedTime === null || readTime > savedTime) {
-        return <ErrorNote key={key}>The cited action’s read cutoff could not be verified.</ErrorNote>;
+        return <ErrorNote key={key}>引用操作的读取截止时间无法验证。</ErrorNote>;
       }
     }
     return <OriginalPeriodReview key={key} {...reference} cutoff={readAt ?? cutoff} />;

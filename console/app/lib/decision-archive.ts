@@ -26,7 +26,7 @@ export function sameArchive(value: unknown, expected: ArchiveScope) {
 export function archiveEvents(scene: InteractiveTechnicalScene, decision: ProcessDecision, fills: ProcessActivity[], window: ReplayWindow, savedCutoff: string | null) {
   const events: { key: string; label: string; time: unknown; instrument: unknown; price: string | null }[] = [];
   if (window === "followup" || withinCutoff(decision.recorded_at, decision.decided_at)) events.push({
-    key: decision.decision_id, label: "Decision", time: decision.decided_at, instrument: decision.primary_instrument_id, price: null,
+    key: decision.decision_id, label: "决策", time: decision.decided_at, instrument: decision.primary_instrument_id, price: null,
   });
   if (window === "followup") {
     const seen = new Set<string>();
@@ -35,7 +35,7 @@ export function archiveEvents(scene: InteractiveTechnicalScene, decision: Proces
       if (!key || seen.has(key) || !tx || activityKey(tx) !== key || String(tx.kind).toLowerCase() !== "trade" || link?.status !== "LINKED_DECISION_PLAN"
         || link.subject_id !== decision.subject_id || link.decision_id !== decision.decision_id || tx.instrument_id !== decision.primary_instrument_id) continue;
       seen.add(key);
-      events.push({ key, label: String(tx.side ?? "Fill").toUpperCase(), time: tx.occurred_at, instrument: tx.instrument_id,
+      events.push({ key, label: String(tx.side ?? "成交").toUpperCase(), time: tx.occurred_at, instrument: tx.instrument_id,
         price: typeof tx.price === "string" && typeof tx.currency === "string" ? `${tx.price} ${tx.currency}` : null });
     }
   }
@@ -47,8 +47,8 @@ export function locateTradingDays<T extends { label: string; time: unknown; inst
 ) {
   const frame = scene.timeframes.find(row => row.interval === scene.bars_interval);
   const zone = timeZones[scene.instrument_id.split(":")[1]];
-  const unavailable = scene.bars_interval !== "1d" ? "Weekly bars cannot locate a trading day."
-    : !zone || !frame || hasDateLabelTimes(frame) ? "The exchange date or bar-time convention is unverified." : null;
+  const unavailable = scene.bars_interval !== "1d" ? "周线无法定位交易日。"
+    : !zone || !frame || hasDateLabelTimes(frame) ? "交易所日期或棒时间约定未核实。" : null;
   const calendar = new Intl.DateTimeFormat("en-CA", { timeZone: zone ?? "UTC", year: "numeric", month: "2-digit", day: "2-digit" });
   const day = (at: Date) => {
     const parts = Object.fromEntries(calendar.formatToParts(at).map(part => [part.type, part.value]));
@@ -67,9 +67,9 @@ export function locateTradingDays<T extends { label: string; time: unknown; inst
     const valid = historicalTime(event.time) !== null;
     const date = valid ? day(new Date(String(event.time))) : null;
     const timestamp = date === null ? null : days.get(date);
-    const gap = unavailable ?? (event.instrument !== scene.instrument_id ? "Different instrument."
-      : !valid ? "Event time unavailable." : !withinCutoff(event.time, savedCutoff ?? scene.as_of) ? "After the saved chart period."
-      : !timestamp ? "No unambiguous bar for this trading day." : null);
+    const gap = unavailable ?? (event.instrument !== scene.instrument_id ? "不同标的。"
+      : !valid ? "事件时间不可用。" : !withinCutoff(event.time, savedCutoff ?? scene.as_of) ? "保存图表周期之后。"
+      : !timestamp ? "该交易日无明确的K线。" : null);
     if (!gap && timestamp) byBar.set(timestamp, [...(byBar.get(timestamp) ?? []), event.label]);
     return { ...event, date, gap, barAt: gap ? null : timestamp ?? null };
   });

@@ -33,10 +33,10 @@ async function setup(page: Page, options: { failFirst?: boolean; delayed?: boole
   await page.goto(`/research#subject-${SUBJECT}`);
   await page.getByRole("tab", { name: "研究证据", exact: true }).click();
   const panel = page.locator("#research-section-evidence-impact");
-  await panel.getByRole("button", { name: "Link Evidence to Thesis" }).click();
-  const draft = panel.getByRole("region", { name: "Create Evidence Impact" });
-  await draft.getByLabel("Thesis Revision and Assumption").selectOption({ index: 1 });
-  await draft.getByLabel("Evidence Source").selectOption({ index: 1 });
+  await panel.getByRole("button", { name: "将证据关联到投资判断" }).click();
+  const draft = panel.getByRole("region", { name: "创建证据关联" });
+  await draft.getByLabel("投资判断修订与假设").selectOption({ index: 1 });
+  await draft.getByLabel("证据来源").selectOption({ index: 1 });
   await draft.getByLabel("判断依据").fill("My unsaved synthetic rationale");
   return { panel, draft, reads, writes, release: () => release?.() };
 }
@@ -44,13 +44,13 @@ async function setup(page: Page, options: { failFirst?: boolean; delayed?: boole
 test("source reading is explicit, exactly paged and leaves association drafts unchanged", async ({ page }) => {
   const api = await setup(page);
   expect(api.reads).toHaveLength(0);
-  await api.draft.getByRole("button", { name: "Read Source", exact: true }).click();
+  await api.draft.getByRole("button", { name: "读取来源", exact: true }).click();
   await expect(api.draft.getByText(PRIVATE_PASSAGE, { exact: true })).toBeVisible();
   await expect(api.draft.getByText("NAMED_PERSON · Synthetic quoted speaker", { exact: true })).toBeVisible();
-  await api.draft.getByRole("button", { name: "Next Passage" }).click();
+  await api.draft.getByRole("button", { name: "下一段内容" }).click();
   await expect(api.draft.getByText("Exact continuation", { exact: true })).toBeVisible();
   expect(api.reads[1].searchParams.get("text_offset")).toBe("6000");
-  await api.draft.getByRole("button", { name: "Next Passage" }).click();
+  await api.draft.getByRole("button", { name: "下一段内容" }).click();
   await expect(api.draft.getByText("Second attributed block", { exact: true })).toBeVisible();
   expect(api.reads[2].searchParams.get("block_index")).toBe("1");
   expect(api.reads[2].searchParams.get("text_offset")).toBe("0");
@@ -67,11 +67,11 @@ test("source reading is explicit, exactly paged and leaves association drafts un
 
 test("read failures retain draft and saved link; retry only repeats the read", async ({ page }) => {
   const api = await setup(page, { failFirst: true });
-  await api.draft.getByRole("button", { name: "Read Source", exact: true }).click();
-  await expect(api.draft.getByRole("alert")).toContainText("Your draft and saved links are retained");
+  await api.draft.getByRole("button", { name: "读取来源", exact: true }).click();
+  await expect(api.draft.getByRole("alert")).toContainText("草稿和保存链接仍被保留");
   await expect(api.panel.getByText("Saved synthetic association retained", { exact: true }).first()).toBeVisible();
   await expect(api.draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic rationale");
-  await api.draft.getByRole("button", { name: "Retry Source Read" }).click();
+  await api.draft.getByRole("button", { name: "重试 源数据读取" }).click();
   await expect(api.draft.getByText(PRIVATE_PASSAGE, { exact: true })).toBeVisible();
   expect(api.reads[0].toString()).toBe(api.reads[1].toString());
   expect(api.writes).toEqual([]);
@@ -79,11 +79,11 @@ test("read failures retain draft and saved link; retry only repeats the read", a
 
 test("changing selected source hides and rejects a late private response", async ({ page }) => {
   const api = await setup(page, { delayed: true });
-  await api.draft.getByRole("button", { name: "Read Source", exact: true }).click();
+  await api.draft.getByRole("button", { name: "读取来源", exact: true }).click();
   await expect.poll(() => api.reads.length).toBe(1);
-  await api.draft.getByLabel("Evidence Source").selectOption({ index: 2 });
+  await api.draft.getByLabel("证据来源").selectOption({ index: 2 });
   api.release();
-  await expect(api.draft.getByRole("button", { name: "Read Source", exact: true })).toBeVisible();
+  await expect(api.draft.getByRole("button", { name: "读取来源", exact: true })).toBeVisible();
   await expect(api.draft.getByText(PRIVATE_PASSAGE, { exact: true })).toHaveCount(0);
   await expect(api.draft.getByLabel("判断依据")).toHaveValue("My unsaved synthetic rationale");
   expect(api.reads).toHaveLength(1);

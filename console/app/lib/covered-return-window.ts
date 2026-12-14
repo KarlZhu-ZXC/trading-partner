@@ -140,10 +140,10 @@ export function coveredReturnWindow(series: Row): CoveredWindow | null {
 }
 
 export function accountReturnAvailability(series: Row[]): string {
-  if (series.some(row => row.twr != null || row.xirr != null)) return "Requested period";
+  if (series.some(row => row.twr != null || row.xirr != null)) return "请求周期";
   if (series.some(row => {
     const interval = coveredReturnWindow(row);
     return interval && (interval.twr !== null || interval.xirr !== null || interval.transfer_free_return !== null);
-  })) return "Covered interval";
-  return "Unavailable";
+  })) return "覆盖区间";
+  return "不可用";
 }

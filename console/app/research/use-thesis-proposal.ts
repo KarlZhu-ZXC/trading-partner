@@ -13,10 +13,10 @@ function receipt(value: unknown): Receipt {
   const { candidate_id, status, revision_id } = asObject(value);
   if (typeof candidate_id !== "string" || !candidate_id.startsWith("run_")
     || typeof status !== "string" || !["proposed", "confirmed", "rejected", "withdrawn", "expired"].includes(status)) {
-    throw new Error("The saved candidate could not be verified.");
+    throw new Error("已保存的候选标的无法验证。");
   }
   if (revision_id !== undefined && (status !== "confirmed" || typeof revision_id !== "string" || !revision_id.startsWith("rev_"))) {
-    throw new Error("The confirmed revision could not be verified.");
+    throw new Error("已确认的修订无法验证。");
   }
   return { candidate_id, status, ...(revision_id ? { revision_id } : {}) };
 }
@@ -56,7 +56,7 @@ export function useThesisProposal(
 
   function finish(id: string, result: Receipt, submitted: boolean) {
     if (result.status === "confirmed" && !result.revision_id) {
-      setError("The proposal is confirmed. Its exact Thesis revision is unavailable. Check the saved proposal again.");
+      setError("该提案已确认。其指定的投资判断修订版本不可用。请再次检查已保存的提案。");
       return;
     }
     release(id);
@@ -92,14 +92,14 @@ export function useThesisProposal(
       const data = asObject(envelope.data);
       if (envelope.ok !== true || data.idempotency_key !== current.key || data.subject_id !== subjectId
         || data.kind !== "thesis_revision" || data.thesis_id !== current.request.thesis_id) {
-        throw new Error("Unexpected candidate receipt.");
+        throw new Error("意外收到候选回执。");
       }
       finish(current.key, receipt(data), true);
     } catch (cause) {
       if (fields && cause instanceof ResearchWriteRejected) {
         release(current.key);
         setError(cause.message);
-      } else setError("Save outcome is unconfirmed. Check the original proposal before submitting again.");
+      } else setError("保存结果尚未确认。提交前请检查原始提案。");
     } finally { locked.current = false; setWorking(false); }
   }
 
@@ -109,10 +109,10 @@ export function useThesisProposal(
     setWorking(true); setError(null); setNotFound(false);
     try {
       const result = asObject(await getJson(`/api/research/${encodeURIComponent(subjectId)}/thesis-proposal-receipt?key=${encodeURIComponent(key)}`));
-      if (result.subject_id !== subjectId || result.key !== key) throw new Error("Receipt scope mismatch.");
+      if (result.subject_id !== subjectId || result.key !== key) throw new Error("回执范围不匹配。");
       if (result.receipt === null) setNotFound(true);
       else finish(key, receipt(result.receipt), false);
-    } catch { setError("Unable to verify the saved proposal. Check again when Research is available."); }
+    } catch { setError("无法验证已保存的提案。研究可用时请再次检查。"); }
     finally { locked.current = false; setWorking(false); }
   }
 

@@ -41,7 +41,7 @@ export function PlaybookPicker({ instrument, locked, applied, onUse, onRemove }:
       const seen = new Set(earlier.map(item => item.version_id));
       if (cutoff === null || data.offset !== offset || !Array.isArray(data.items)
         || (previous && cutoff !== historicalTime(previous.as_of))
-        || data.items.some(item => seen.has(item.version_id))) throw new Error("Playbook page mismatch");
+        || data.items.some(item => seen.has(item.version_id))) throw new Error("经验手册页面不匹配");
       setHistory({
         ...data,
         items: [...earlier, ...data.items],
@@ -64,38 +64,38 @@ export function PlaybookPicker({ instrument, locked, applied, onUse, onRemove }:
     if (open && !history) void load();
   }}>
     {opened && <>
-      {busy && <p role="status">Reading saved rule versions…</p>}
-      {failedPage && <ErrorNote>Playbook versions could not be read.</ErrorNote>}
-      {history && available.length === 0 && <Empty>No matching active versions in the loaded pages.</Empty>}
-      <FormField label="Playbook Version"><Select disabled={locked || applied || busy || !history} value={selected} onChange={event => {
+      {busy && <p role="status">正在读取已保存的规则版本…</p>}
+      {failedPage && <ErrorNote>无法读取经验手册版本。</ErrorNote>}
+      {history && available.length === 0 && <Empty>加载页面中未找到匹配的活跃版本。</Empty>}
+      <FormField label="经验手册版本"><Select disabled={locked || applied || busy || !history} value={selected} onChange={event => {
         setSelected(event.target.value); setChoices([]);
-      }}><option value="">Choose a saved version</option>{available.map(item => <option key={item.version_id} value={item.version_id}>{item.title} · {formatDate(item.created_at)} · {item.version_id.slice(-8)}</option>)}</Select></FormField>
+      }}><option value="">选择已保存版本</option>{available.map(item => <option key={item.version_id} value={item.version_id}>{item.title} · {formatDate(item.created_at)} · {item.version_id.slice(-8)}</option>)}</Select></FormField>
       {version && <>
         <DescriptionList items={[
-          { label: "Exact Version", value: version.version_id },
-          { label: "Applicability", value: version.snapshot.applicability },
-          { label: "Instrument Scope", value: version.instrument_ids.join(" · ") || "All Instruments, subject to the stated applicability" },
+          { label: "指定版本", value: version.version_id },
+          { label: "适用范围", value: version.snapshot.applicability },
+          { label: "标的范围", value: version.instrument_ids.join(" · ") || "所有标的，受所述适用性限制" },
         ]} />
         {version.snapshot.rules.map((rule, index) => <FormField key={index} label={rule} required>
           <Select required disabled={locked || applied} value={choices[index] ?? ""} onChange={event => {
             setChoices(current => version.snapshot.rules.map((_, position) => position === index ? event.target.value : current[position] ?? ""));
-          }}><option value="">Review this rule</option>{Object.entries(PLAYBOOK_CHOICES).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select>
+          }}><option value="">复核此规则</option>{Object.entries(PLAYBOOK_CHOICES).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select>
         </FormField>)}
         <Button wrap disabled={locked || applied || busy || !review} onClick={() => {
           if (review) onUse(version, review);
-        }}>{applied ? "Playbook Added to Decision Draft" : "Add Playbook Review to Decision Draft"}</Button>
+        }}>{applied ? "将经验手册添加至决策草稿" : "为决策草稿添加经验手册复核"}</Button>
       </>}
-      {applied && <Button disabled={locked} onClick={onRemove}>Remove Playbook from Decision Draft</Button>}
-      {Boolean(history?.unavailable_count) && <p>Some saved versions are unavailable in this read.</p>}
+      {applied && <Button disabled={locked} onClick={onRemove}>从决策草稿中移除经验手册</Button>}
+      {Boolean(history?.unavailable_count) && <p>部分已保存版本在此阅读中不可用。</p>}
       {failedPage ? <Button disabled={locked || busy} onClick={() => { void load(failedPage === "first" ? null : history); }}>
-        Retry Playbook Read
+        重试经验手册阅读
       </Button> : history?.has_more && <Button disabled={locked || applied || busy} onClick={() => { void load(); }}>
-        Load More Playbook Versions
+        加载更多经验手册版本
       </Button>}
       {history && failedPage !== "first" && <Button disabled={locked || busy} onClick={() => { void load(null); }}>
-        Refresh Playbook Versions
+        刷新经验手册版本
       </Button>}
     </>}
-    <LinkButton href="/playbook">Open Playbook Library</LinkButton>
+    <LinkButton href="/playbook">打开经验手册库</LinkButton>
   </Disclosure>;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { displayCode } from "../lib/display-code";
 import { useEffect, useId, useRef, useState } from "react";
 import { postApi } from "../lib/api";
 import { keepSelectedBudgetAccounts, readBudgetAccounts, selectScenarioInstrument, usePortfolioScenarioDraftGuard, useScenarioInstrumentSearch, type InstrumentSearchRow } from "../lib/portfolio-scenario";
@@ -69,7 +70,7 @@ export function PortfolioOpportunities() {
       }
       setAccounts(old => keepSelectedBudgetAccounts(old, savedAccounts, [snapshot]));
       if (!snapshot && savedAccounts.length === 1) setSnapshot(savedAccounts[0].snapshot_id);
-      if (!savedAccounts.length) setError("没有可读账户快照，不能据此认定账户为空。请先在 Portfolio 保存账户快照。");
+      if (!savedAccounts.length) setError("没有可读账户快照，不能据此认定账户为空。请先在投资组合中保存账户快照。");
     } catch { if (version === contextRequest.current) setError("读取账户失败，已选快照和输入保留。可重试；不会同步券商。"); }
     finally { if (version === contextRequest.current) setLoading(false); }
   }
@@ -108,7 +109,7 @@ export function PortfolioOpportunities() {
     } catch { if (version === copying.current) { setCopyText(summary); setCopied(false); } }
   }
 
-  return <Card kicker="ONE ALLOCATION · ALTERNATIVES" title="资金去向比较">
+  return <Card kicker="一个分配 · 替代性投资" title="资金去向比较">
     <div ref={root} className={styles.root}>
       <p>选择 2–3 个已有持仓或新机会，用同一笔资金分别比较它们与留现金。你填写理由并选择倾向；这里不预测收益、不排序。草稿只保留在当前页面，刷新或离开会丢失。</p>
       <FormField label="快照截止日（UTC）"><Input type="date" value={cutoff} onChange={event => {
@@ -158,7 +159,7 @@ export function PortfolioOpportunities() {
             {([["快照持仓", held], ["其他候选", searched]] as const).map(([label, items]) =>
               items.length > 0 && <optgroup key={label} label={label}>{items.map(item =>
                 <option key={item.instrument_id} value={item.instrument_id}>
-                  {item.symbol} · {item.name} · {item.asset_type} · {item.currency} · {item.instrument_id}
+                  {item.symbol} · {item.name} · {displayCode(item.asset_type)} · {item.currency} · {item.instrument_id}
                 </option>
               )}</optgroup>,
             )}
