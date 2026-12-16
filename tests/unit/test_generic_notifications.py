@@ -498,3 +498,33 @@ async def test_outbox_due_selection_and_delivery_status_respect_exact_offset_tim
         assert repo.last_delivery_at(channel) == newer
     finally:
         engine.dispose()
+
+
+def test_delivery_timing_uses_actual_expiry_and_does_not_advance_pending_rows(fixed_clock):
+    from dataclasses import replace
+
+    now = fixed_clock.now()
+    service = NotificationService(
+        SimpleNamespace(), None, fixed_clock, enabled=False, configured=True, ttl_hours=2,
+    )
+    pending = NotificationOutboxEntry(
+        notification_id="notification_example", source_type=NotificationSourceType.SYSTEM,
+        source_id="system-test", channel=NotificationChannel.TELEGRAM, title="Synthetic",
+        body="Synthetic", status=NotificationStatus.PENDING, attempt_count=0,
+        created_at=now, next_attempt_at=now,
+    )
+    deadline = now + timedelta(hours=2)
+    assert service.delivery_deadline(pending) == deadline
+    assert service.delivery_state(pending, now) == "FIRST_ATTEMPT_DUE"
+    assert service.delivery_state(pending, deadline) == "AWAITING_EXPIRY"
+    retry_at = now + timedelta(minutes=1)
+    later = replace(pending, next_attempt_at=retry_at)
+    assert service.delivery_state(later, now) == "SCHEDULED"
+    retry = replace(later, attempt_count=1, last_attempt_at=now)
+    assert service.delivery_state(retry, retry_at - timedelta(microseconds=1)) == "RETRY_SCHEDULED"
+    assert service.delivery_state(retry, retry_at) == "RETRY_DUE"
+    expiring = replace(retry, expires_at=retry_at)
+    assert service.delivery_state(expiring, now) == "EXPIRES_BEFORE_ATTEMPT"
+    failed = replace(retry, status=NotificationStatus.DEAD_LETTER)
+    assert service.delivery_state(failed, deadline) == "DEAD_LETTER"
+    assert pending.status is NotificationStatus.PENDING and pending.attempt_count == 0

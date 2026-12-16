@@ -576,9 +576,14 @@ enqueue 必须带 `title`、幂等键、`user`/`external_agent` 确认者和授�
 JSON 回执不会回显正文或授权说明，也不会产生订单或其他交易状态效果。
 内部确定性生产者使用封闭的 `SYSTEM` source；`MANUAL` 仅用于显式授权的调用者写入。
 
-投递语义：durable Outbox 携带 Monitor 告警和显式授权的手工文本；重复的 Monitor
-观测只留在 Run 历史，不会重复通知。每小时本地 dispatcher 重试 pending 消息，不打开
-Codex 任务；统一 dispatcher 同时负责 A 股/美股/KR 收盘后 Monitor 执行，Codex
+系统页分别显示 Telegram 配置和发送开关。发送关闭时，待处理消息仍可入队。
+重新启用后，仍在有效期内的消息可能发出。通知明细按读取时刻区分待首次投递、
+等待重试、已到重试时间和已超时但尚未标记过期的记录。未指定截止时间时沿用发送服务的有效期。
+筛选仅限最近 50 条记录。确认「发送待处理通知」会按队列顺序处理一批到期记录，范围不受筛选限制。
+「运行到期监控」也会调用投递流程。监控任务成功不能证明消息已送达。
+
+通知队列保存监控告警和已获授权的手工消息。重复的监控观测只留在运行历史中。
+发送启用时，每小时由本地调度器处理到期消息，无需打开 Codex。调度器同时负责 A 股/美股/KR 收盘后 Monitor 执行，Codex
 market-review Automations 不得重复 Monitor 评估或告警。真正产生状态转换的 Monitor 会在
 通知末尾增加一次不超过 160 个中文字符的模型分析；同一 Monitor 同轮多个事件合并一次，
 无变化不调用模型，使用 `max` 推理强度；80 秒超时或格式失败不会阻止确定性通知。显式启用 composite judgment
@@ -729,7 +734,10 @@ python3 "$LAUNCHER" "$STORE" activate "$NAME" --digest "$DIGEST" --expect "$CURR
 ### 检查切换就绪与自然回执
 
 运行 `python3 scripts/release_readiness.py "$STORE" --start <带时区的起点> --end <带时区的终点>`
-检查当前 Web、API 与静态清单，并只读汇总指定半开区间的运行状态。投递状态按出箱创建时间汇总。
+检查当前 Web、API 与静态清单，并只读汇总指定半开区间的运行状态。
+`probe_failure` 为空表示就绪。检查会核对运行标识、数据库迁移头、Python 源码指纹，并逐字节比较
+本机服务返回的构建清单与封存清单。切换前遇到临时连接故障或 HTTP 502、503、504 时，
+切换器只重试一次只读探测。标识或内容不匹配时停止切换。投递状态按通知入队时间汇总。
 区间内的多个汇总没有逐项绑定关系，当前选中版本也不能证明历史任务的运行版本。
 更新独立启动器和应用后，固定 daily、weekly、monthly 入口会尝试在
 `RUNTIME_ROOT/data/diagnostics/review-launches/` 写入仅本人可读的完成回执。

@@ -1,12 +1,13 @@
 "use client";
 
 import { displayCode } from "../lib/display-code";
+import { ActionReceipt, NotificationOverview, NotificationQueue, deliveryAvailability } from "./notification-queue";
 import { HealthSummary } from "./health-summary";
 import { ObservationRefreshStatus } from "../components/observation-refresh-status";
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { ConsoleShell } from "../components/console-shell";
-import { ConfirmationDialog, Disclosure, ErrorNote, ActionButton, Badge, Card, DataBoundary, MetricTile, PageActionMenu, displayJson, formatBytes, formatDate,
+import { ConfirmationDialog, Disclosure, ErrorNote, ActionButton, Badge, Card, DataBoundary, MetricTile, PageActionMenu, formatBytes, formatDate,
   Button,
   DescriptionList,
   Table,
@@ -76,7 +77,9 @@ export default function OperationsPage() {
     .map((item) => ({ monitor: (item.monitor ?? {}) as Dict, item }))
     .sort((left, right) => String(left.item.next_due_at ?? "").localeCompare(String(right.item.next_due_at ?? "")));
   const syncReceipts = listOf<Dict>(result.data, "sync_receipts");
-  const outboxEntries = listOf<Dict>(result.data, "outbox_entries");
+  const outboxEntries = Array.isArray(result.data?.outbox_entries) ? listOf<Dict>(result.data, "outbox_entries") : null;
+  const delivery = deliveryAvailability(notification);
+  const sendingDisabled = !delivery.available || result.loading || busy !== null;
 
   useEffect(() => {
     if (oauthFlowState !== "ACTIVE") return;
@@ -106,9 +109,9 @@ export default function OperationsPage() {
   function runAction(action: string, warning?: string) {
     if (warning) {
       setConfirmation({
-        title: "确认操作",
+        title: action === "notification_flush" ? "处理 Telegram 通知队列" : "确认操作",
         description: warning,
-        confirmLabel: "运行操作",
+        confirmLabel: action === "notification_flush" ? "确认发送" : "运行操作",
         tone: action.includes("prune_apply") ? "warning" : "default",
         onConfirm: () => { setConfirmation(null); void executeAction(action); },
       });
@@ -160,7 +163,7 @@ export default function OperationsPage() {
     : oauthFlowState === "SUCCEEDED"
       ? oauthHealthState === "REAUTH_REQUIRED"
         ? "Schwab 需重新授权才能恢复 API 访问。"
-        : "上一次重新授权完成成功。"
+        : "上次重新授权已成功。"
       : oauthFlowState === "FAILED" || oauthFlowState === "INTERRUPTED"
         ? `${oauthFailureReasons[String(oauthFlow?.message_code ?? "")] ?? "前次授权未完成，未记录具体失败原因。"} 仅收到回调并不表示新代币已被存储。开始新流程前必须关闭旧标签页。`
         : "手动启动将创建一个指定的授权流程。";
@@ -186,20 +189,23 @@ export default function OperationsPage() {
         </Card>
         <Card className="action-console" kicker="运营" title="常用操作">
           <div className="action-grid">
-            <div><strong>监控与同步</strong><span>仅运行应执行的内容，不强制重复运行。</span><div><ActionButton onClick={() => runAction("monitor_run_due")} busy={busy === "monitor_run_due"}>运行待监控任务</ActionButton><ActionButton onClick={() => runAction("post_market_sync_due", "此操作连接到配置的美国账户和监控列表来源。是否运行盘后同步？")} busy={busy === "post_market_sync_due"}>运行盘后同步</ActionButton><ActionButton onClick={() => runAction("post_market_sync_catch_up", "此操作将重新运行最新美国市场时段，但未收到成功回执。是否继续？")} busy={busy === "post_market_sync_catch_up"}>追上最新会话</ActionButton></div></div>
-            <div><strong>通知</strong><span>该测试会发送真实 Telegram 消息，仅因出站记录触发进程刷新。</span><div><ActionButton onClick={() => runAction("notification_test", "是否向配置的 Telegram 目标发送测试消息？")} busy={busy === "notification_test"}>发送测试消息</ActionButton><ActionButton onClick={() => runAction("notification_flush")} busy={busy === "notification_flush"}>发送待处理通知</ActionButton></div></div>
+            <div><strong>监控与同步</strong><span>运行到期监控时也会处理已启用的通知队列。</span><div><ActionButton onClick={() => runAction("monitor_run_due", "将检查到期的监控规则。若已启用通知，还会尝试发送队列中的到期消息。是否继续？")} busy={busy === "monitor_run_due"}>运行到期监控</ActionButton><ActionButton onClick={() => runAction("post_market_sync_due", "此操作连接到配置的美国账户和监控列表来源。是否运行盘后同步？")} busy={busy === "post_market_sync_due"}>运行盘后同步</ActionButton><ActionButton onClick={() => runAction("post_market_sync_catch_up", "此操作将重新运行最新美国市场时段，但未收到成功回执。是否继续？")} busy={busy === "post_market_sync_catch_up"}>追上最新会话</ActionButton></div></div>
+            <div><strong>通知 · {delivery.label}</strong><span>{delivery.hint}</span><div>
+              <ActionButton disabled={sendingDisabled} onClick={() => runAction("notification_test", "是否向配置的 Telegram 接收方发送一条真实测试消息？")} busy={busy === "notification_test"}>发送测试消息</ActionButton>
+              <ActionButton disabled={sendingDisabled} onClick={() => runAction("notification_flush", "将尝试发送一批到期的 Telegram 通知，并标记已过期的记录。处理范围包括当前筛选以外的通知。是否继续？")} busy={busy === "notification_flush"}>发送待处理通知</ActionButton>
+            </div></div>
             <div><strong>数据保护</strong><span>备份仅限所有者访问，应用前可预览缓存清理。</span><div><ActionButton onClick={() => runAction("database_backup")} busy={busy === "database_backup"}>创建数据库备份</ActionButton><ActionButton onClick={() => runAction("cache_prune_preview")} busy={busy === "cache_prune_preview"}>预览30天缓存清理</ActionButton><ActionButton tone="warning" onClick={() => runAction("cache_prune_apply", "此操作将删除超过30天的过期服务商/Reddit 缓存。研究、监控及账户历史不受影响。继续吗？")} busy={busy === "cache_prune_apply"}>应用缓存修剪</ActionButton></div></div>
           </div>
           <ErrorNote>{actionError}</ErrorNote>
-          {actionResult !== null && <div className="action-result"><div className="result-head"><span>最新操作回执</span><Button type="button" onClick={() => setActionResult(null)}>清除</Button></div><pre>{displayJson(actionResult)}</pre></div>}
+          {actionResult !== null && <div className="action-result"><div className="result-head"><span>最新操作回执</span><Button type="button" onClick={() => setActionResult(null)}>清除</Button></div><ActionReceipt value={actionResult} /></div>}
         </Card>
         <div className="dashboard-grid">
-          <Card className="span-6" kicker="盘后同步" title="盘后同步">
+          <Card className="span-6" kicker="账户与自选" title="盘后同步">
             <div className="operation-hero"><Badge value={String(sync?.health ?? "—")} /><strong>{displayCode(sync?.run_status, "无回执")}</strong><span>{String(sync?.receipt_session_date ?? "—")}</span></div>
             <dl className="detail-list"><div><dt>账户</dt><dd>{displayCode(sync?.portfolio_status)}</dd></div><div><dt>自选列表</dt><dd>{displayCode(sync?.watchlist_status)}</dd></div><div><dt>尝试次数</dt><dd>{String(sync?.attempt_count ?? 0)}</dd></div><div><dt>计划时间</dt><dd>{formatDate(sync?.expected_scheduled_for)}</dd></div></dl>
           </Card>
           <Card className="span-3" kicker="Schwab 授权" title="授权健康状态">
-            <div className="operation-hero compact"><Badge value={String(oauthHealthState ?? "—")} /><strong>{oauthHealthLabel}</strong><span>重新授权由 {formatDate(oauth?.reauthorization_due_at)}</span></div>
+            <div className="operation-hero compact"><Badge value={String(oauthHealthState ?? "—")} /><strong>{oauthHealthLabel}</strong><span>建议重新授权时间 {formatDate(oauth?.reauthorization_due_at)}</span></div>
             <div className="oauth-control">
               <div><span>授权流程</span><Badge value={oauthConfigured ? oauthFlowState : "未配置"} /></div>
               <p>{oauthFlowMessage}</p>
@@ -222,11 +228,9 @@ export default function OperationsPage() {
               )}
             </div>
           </Card>
-          <Card className="span-3" kicker="通知发送队列" title="Telegram 通知">
-            <div className="operation-hero compact"><Badge value={notification?.configured === true ? Number(notification.dead_letter) > 0 ? "ATTENTION" : "CONFIGURED" : notification?.configured === false ? "未配置" : "UNKNOWN"} /><strong>{String(notification?.pending ?? "—")} 待处理</strong><span>{String(notification?.delivered ?? "—")} 已交付 · {String(notification?.dead_letter ?? "—")} 投递失败</span></div>
-          </Card>
+          <NotificationOverview status={notification} />
           <Card className="span-12" kicker="投资判断输入" title="观察复核健康状况">
-            <div className="metric-pairs"><MetricTile label="待处理" value={String(observationReviews?.pending ?? "—")} detail={<>最早 {durationLabel(observationReviews?.oldest_unresolved_age_seconds)}</>} /><MetricTile label="已暂缓" value={String(observationReviews?.deferred ?? "—")} detail="Explicitly postponed" /><MetricTile label="已采纳" value={String(observationReviews?.adopted ?? "—")} detail="Confirmed Decisions" /><MetricTile label="无操作" value={String(observationReviews?.no_action ?? "—")} detail="Confirmed Decisions" /><MetricTile label="精确溯源" value={`${String(observationReviews?.terminal_with_exact_decision ?? "—")} / ${typeof observationReviews?.adopted === "number" && typeof observationReviews?.no_action === "number" ? observationReviews.adopted + observationReviews.no_action : "—"}`} detail={observationReviews?.truncated === true ? "有界读取" : observationReviews?.truncated === false ? "完成本地读取" : "覆盖范围未知"} /></div>
+            <div className="metric-pairs"><MetricTile label="待处理" value={String(observationReviews?.pending ?? "—")} detail={<>最早 {durationLabel(observationReviews?.oldest_unresolved_age_seconds)}</>} /><MetricTile label="已暂缓" value={String(observationReviews?.deferred ?? "—")} detail="已明确暂缓" /><MetricTile label="已采纳" value={String(observationReviews?.adopted ?? "—")} detail="已确认决策" /><MetricTile label="不行动" value={String(observationReviews?.no_action ?? "—")} detail="已确认决策" /><MetricTile label="精确溯源" value={`${String(observationReviews?.terminal_with_exact_decision ?? "—")} / ${typeof observationReviews?.adopted === "number" && typeof observationReviews?.no_action === "number" ? observationReviews.adopted + observationReviews.no_action : "—"}`} detail={observationReviews?.truncated === true ? "仅统计部分记录" : observationReviews?.truncated === false ? "完成本地读取" : "覆盖范围未知"} /></div>
           </Card>
           <Card className="span-4" kicker="数据库" title="本地数据">
             <div className="big-number">{formatBytes(maintenance?.database_bytes)}</div><p className="mono muted">{String(maintenance?.database_filename ?? "—")}</p>
@@ -254,10 +258,7 @@ export default function OperationsPage() {
           <Card className="span-12" kicker="同步回执" title="盘后同步历史">
             <div className="table-wrap"><Table><thead><tr><th>会话</th><th>已完成</th><th>账户</th><th>自选列表</th><th>快照</th><th>尝试次数</th><th>错误</th><th>状态</th></tr></thead><tbody>{syncReceipts.map((receipt) => <tr key={String(receipt.run_id)}><td><strong>{String(receipt.market_session_date)}</strong><small className="mono">{String(receipt.run_id)}</small></td><td>{formatDate(receipt.completed_at)}</td><td>{displayCode(String(receipt.portfolio_status))}</td><td>{displayCode(String(receipt.watchlist_status))}</td><td>{String(receipt.account_snapshot_count ?? 0)}</td><td>{String(receipt.attempt_count ?? 0)}</td><td className="mono">{listOf<string>(receipt, "error_codes").join(" · ") || "—"}</td><td><Badge value={String(receipt.status)} /></td></tr>)}</tbody></Table></div>
           </Card>
-          <Card className="span-12" kicker="待发箱交付" title="通知投递及死信队列">
-            <p className="card-note">仅显示标题、来源和交付元数据，以避免泄露消息内容或授权注释。</p>
-            <div className="table-wrap"><Table><thead><tr><th>通知</th><th>来源</th><th>已创建</th><th>最后一次尝试/已送达</th><th>尝试次数</th><th>错误</th><th>状态</th></tr></thead><tbody>{outboxEntries.map((entry) => <tr key={String(entry.notification_id)}><td><strong>{String(entry.title)}</strong><small className="mono">{String(entry.notification_id)}</small></td><td><strong>{displayCode(String(entry.source_type))}</strong><small className="mono">{String(entry.source_id)}</small></td><td>{formatDate(entry.created_at)}</td><td>{formatDate(entry.delivered_at ?? entry.last_attempt_at)}</td><td>{String(entry.attempt_count ?? 0)}</td><td className="mono">{String(entry.last_error_code ?? "—")}</td><td><Badge value={String(entry.status)} /></td></tr>)}</tbody></Table></div>
-          </Card>
+          <NotificationQueue entries={outboxEntries} status={notification} />
           <Card className="span-6" kicker="调度器" title="监控计划及下次到期时间" action={<Badge value={!Array.isArray(monitorDashboard?.items) || maintenance?.monitor_scheduler_loaded == null ? "UNKNOWN" : !maintenance.monitor_scheduler_loaded || monitorSchedules.some(({ item }) => item.schedule_health !== "OK") ? "ATTENTION" : "READY"} />}>
             <p className="card-note">此处显示各监控的调度状态和下次运行时间。安装 launchd 任务需要手动执行本机命令，打开本页不会更改系统配置。</p>
             <dl className="detail-list"><div><dt>启动配置文件</dt><dd><Badge value={maintenance?.monitor_scheduler_plist_present === true ? "INSTALLED" : maintenance?.monitor_scheduler_plist_present === false ? "MISSING" : "UNKNOWN"} /></dd></div><div><dt>launchd 已加载</dt><dd><Badge value={maintenance?.monitor_scheduler_loaded === true ? "LOADED" : maintenance?.monitor_scheduler_loaded === false ? "未加载" : "UNKNOWN"} /></dd></div><div><dt>最近退出</dt><dd>{String(maintenance?.monitor_scheduler_last_exit_code ?? "—")}</dd></div></dl>

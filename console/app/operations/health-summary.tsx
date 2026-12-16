@@ -47,7 +47,7 @@ export function HealthSummary({ data, inventory, loading, error, requested }: {
         detail: listOf<string>(identity, "schema_actual_heads").join(" · ") || "未取得迁移头" },
       { label: "备份库存", value: backup, detail: !loading && !error && backups ? "最近 " + formatDate(inventory?.latest_backup_at) : "可在下方按需读取，库存不证明可恢复" },
       { label: "监控调度", value: scheduler === true ? "已加载" : scheduler === false ? "未加载" : "加载状态未知",
-        detail: "上次退出码 " + (exit ?? "未知") + " · 盘后同步 " + (sync?.run_status ?? "未知") },
+        detail: "上次退出码 " + (exit ?? "未知") + " · 盘后同步 " + displayCode(sync?.run_status, "未知") },
       { label: "账户数据时效", value: ages.length ? "最旧快照 " + Math.floor(Math.max(...ages) / 60) + " 分钟前" : "无可核实快照",
         detail: "已核实时间 " + ages.length + " / " + (Array.isArray(quality?.account_snapshots) ? accounts.length : "未知") },
       { label: "异常与恢复", value: scanComplete ? issues.length + " 项数据问题" : "覆盖未知",

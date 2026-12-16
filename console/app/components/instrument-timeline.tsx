@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { displayDate } from "../lib/coerce";
 import { historicalTime } from "../lib/historical-trade-plan";
 import { itemKey, sources, type SavedResult, type SavedItem, type Kind } from "../lib/saved-workspace";
-import { Button, Disclosure, Empty, formatDate } from "./ui";
+import { Button, Disclosure, Empty } from "./ui";
 import styles from "../styles/workspace.module.css";
 
 export function InstrumentTimeline({ data, render }: {
@@ -31,14 +32,14 @@ export function InstrumentTimeline({ data, render }: {
       <p>以下为最近两条可见判断，可能来自不同研究档案。可分别核对原假设及后续证据，只有明确关联的版本才构成修订。</p>
       <div className={styles.comparison}>
         {decisions.slice(0, 2).map(({ row }, i) => <section key={itemKey(row)}>
-          <h4>{i ? "更早记录" : "最近记录"} · {formatDate(row.at)}</h4>
+          <h4>{i ? "更早记录" : "最近记录"} · {displayDate(row.at)}</h4>
           {render(row)}
         </section>)}
       </div>
     </Disclosure>}
     {!visible.length && <Empty>当前已加载资料中没有可按时间排列的记录。</Empty>}
     {visible.map(({ row }) => <article key={itemKey(row)} className={styles.line}>
-      <div className={styles.time}><time dateTime={row.at}>{formatDate(row.at)}</time><strong>{sources[row.kind]}</strong></div>
+      <div className={styles.time}><time dateTime={row.at}>{displayDate(row.at)}</time><strong>{sources[row.kind]}</strong></div>
       {render(row)}
     </article>)}
   </section>;

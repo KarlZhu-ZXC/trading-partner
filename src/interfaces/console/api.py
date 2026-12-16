@@ -1456,6 +1456,33 @@ def _operations_status(container: ApplicationContainer) -> dict[str, Any]:
         except Exception:
             return None
 
+    def outbox_entries() -> list[dict[str, Any]]:
+        entries = services.notifications.recent_entries(50)
+        if not entries:
+            return []
+        checked_at = container.context.clock.now()
+        return [
+            {
+                "notification_id": item.notification_id,
+                "source_type": item.source_type,
+                "source_id": item.source_id,
+                "channel": item.channel,
+                "title": item.title,
+                "status": item.status,
+                "attempt_count": item.attempt_count,
+                "next_attempt_at": item.next_attempt_at,
+                "created_at": item.created_at,
+                "last_attempt_at": item.last_attempt_at,
+                "delivered_at": item.delivered_at,
+                "last_error_code": item.last_error_code,
+                "expires_at": item.expires_at,
+                "checked_at": checked_at,
+                "effective_expires_at": services.notifications.delivery_deadline(item),
+                "delivery_state": services.notifications.delivery_state(item, checked_at),
+            }
+            for item in entries
+        ]
+
     return {
         "post_market_sync": read(
             lambda: services.post_market_sync.status().model_dump(mode="json")
@@ -1485,24 +1512,7 @@ def _operations_status(container: ApplicationContainer) -> dict[str, Any]:
             }
             for item in services.post_market_sync.recent_runs(20)
         ]),
-        "outbox_entries": read(lambda: [
-            {
-                "notification_id": item.notification_id,
-                "source_type": item.source_type,
-                "source_id": item.source_id,
-                "channel": item.channel,
-                "title": item.title,
-                "status": item.status,
-                "attempt_count": item.attempt_count,
-                "next_attempt_at": item.next_attempt_at,
-                "created_at": item.created_at,
-                "last_attempt_at": item.last_attempt_at,
-                "delivered_at": item.delivered_at,
-                "last_error_code": item.last_error_code,
-                "expires_at": item.expires_at,
-            }
-            for item in services.notifications.recent_entries(50)
-        ]),
+        "outbox_entries": read(outbox_entries),
     }
 
 

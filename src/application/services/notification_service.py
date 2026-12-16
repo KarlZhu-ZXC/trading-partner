@@ -225,6 +225,23 @@ class NotificationService:
             return None
         return entry
 
+    def delivery_deadline(self, entry: NotificationOutboxEntry) -> datetime:
+        """Use the dispatcher's actual lifetime, including legacy rows without explicit expiry."""
+        return entry.expires_at or entry.created_at + self._ttl
+
+    def delivery_state(self, entry: NotificationOutboxEntry, checked_at: datetime) -> str:
+        """Describe queue timing only. A due row does not imply an enabled sender."""
+        if entry.status is not NotificationStatus.PENDING:
+            return entry.status.value
+        deadline = self.delivery_deadline(entry)
+        if checked_at >= deadline:
+            return "AWAITING_EXPIRY"
+        if entry.next_attempt_at >= deadline:
+            return "EXPIRES_BEFORE_ATTEMPT"
+        if checked_at < entry.next_attempt_at:
+            return "RETRY_SCHEDULED" if entry.attempt_count else "SCHEDULED"
+        return "RETRY_DUE" if entry.attempt_count else "FIRST_ATTEMPT_DUE"
+
     async def flush_pending(self) -> NotificationFlushReceipt:
         now = self._clock.now()
         if not self._enabled or self._sender is None:
@@ -245,7 +262,7 @@ class NotificationService:
             # Earlier sends may take long enough for a queued alert to expire.
             now = self._clock.now()
             item = group[0]
-            expiry = item.expires_at or item.created_at + self._ttl
+            expiry = self.delivery_deadline(item)
             if now >= expiry:
                 for entry in group:
                     self._record_attempt(

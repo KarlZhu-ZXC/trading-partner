@@ -61,7 +61,7 @@ def test_pinned_review_receipts_are_versioned_and_never_read_summary_content(
 def test_audit_keeps_operational_exit_and_delivery_distinct(tmp_path, modules):
     from sqlalchemy import create_engine
 
-    from infrastructure.persistence.metadata import Base
+    from infrastructure.persistence.orm import Base
 
     readiness, _ = modules
     path = tmp_path / "synthetic.db"
@@ -83,3 +83,55 @@ def test_audit_keeps_operational_exit_and_delivery_distinct(tmp_path, modules):
     assert data["runs"][0]["status"] == "FAILED"
     assert data["window_totals"]["delivery"] == {}
     assert "private" not in str(data)
+
+
+def test_probe_checks_static_bytes_and_strict_identity(tmp_path, monkeypatch, modules):
+    import hashlib
+    import io
+    import json
+    from urllib.error import URLError
+
+    readiness, _ = modules
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "app.py").write_bytes(b"synthetic")
+    digest = hashlib.sha256(b"app.py\0" + hashlib.sha256(b"synthetic").digest()).hexdigest()
+    (tmp_path / "release.json").write_text(json.dumps({"build_id": "example", "head": "head"}))
+    directory = tmp_path / "console/.next/static/example"
+    directory.mkdir(parents=True)
+    (directory / "_buildManifest.js").write_bytes(b"expected")
+    state = dict(
+        next_build_id="example", schema_compatible=True, schema_actual_heads=["head"],
+        python_source_sha256_at_start=digest, python_source_sha256_on_disk=digest,
+    )
+
+    class Response(io.BytesIO):
+        status = 200
+        headers = {"X-Trading-Partner-Web-Build": "example"}
+
+    def identity():
+        return Response(json.dumps({"runtime_identity": state}).encode())
+
+    opener = Mock()
+    monkeypatch.setattr(readiness, "build_opener", lambda *_: opener)
+    opener.open.side_effect = [identity(), Response(b"expected")]
+    assert readiness.ready(tmp_path)
+    for wrong in (b"expected-extra", b"ex", b"<html>Fallback</html>"):
+        opener.open.side_effect = [identity(), Response(wrong)]
+        assert readiness.probe_failure(tmp_path) == "STATIC_MISMATCH"
+    state["schema_compatible"] = "false"
+    opener.open.side_effect = [identity(), URLError("private diagnostic")]
+    assert readiness.probe_failure(tmp_path) == "SCHEMA_MISMATCH"
+    assert readiness.probe_failure(tmp_path) == "TEMPORARY_UNAVAILABLE"
+
+
+def test_switch_only_rechecks_transient_probe_before_stopping_jobs(tmp_path, modules, monkeypatch):
+    _, switch = modules
+    probe = Mock(side_effect=["TEMPORARY_UNAVAILABLE", None, "BUILD_MISMATCH"])
+    monkeypatch.setattr(switch, "probe_failure", probe)
+    monkeypatch.setattr(switch.time, "sleep", lambda _: None)
+    switch.check_current(tmp_path)
+    assert probe.call_count == 2
+    with pytest.raises(ValueError, match="BUILD_MISMATCH"):
+        switch.check_current(tmp_path)
+    assert probe.call_count == 3

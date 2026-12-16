@@ -1,3 +1,5 @@
+import { historicalTime } from "./historical-trade-plan.ts";
+
 export type Kind = "instrument" | "note" | "decision" | "trade" | "lesson" | "subject" | "plan";
 export type SavedItem = {
   kind: Kind; ref: string; instrument_id: string | null; at: string; title: string; status: string;
@@ -34,12 +36,52 @@ export const statusLabel: Record<string, string> = {
 export function itemKey(row: SavedItem) {
   return JSON.stringify([row.kind, row.ref, row.version, row.provider, row.account_ref]);
 }
-export function verifiedWorkspace(data: SavedResult, ref: string | null) {
-  return data?.instrument_id === ref && Array.isArray(data.holdings) && Array.isArray(data.unavailable) &&
-    data.holdings.every(h => !ref || h.instrument_id === ref) && data.groups &&
-    Object.entries(data.groups).every(([kind, group]) => Object.hasOwn(sources, kind) && Array.isArray(group.items) &&
-      group.items.every(row => row.kind === kind && row.ref && (!ref || row.instrument_id === ref)));
+export type Continuation = { kind: Kind; group: Group; asOf: string };
+
+function atOrBefore(value: unknown, cutoff: bigint) {
+  const at = historicalTime(value);
+  return at !== null && at <= cutoff;
 }
+
+// A continuation represents exactly one source. Reject wrong accounts, duplicate
+// identities, new head records and partial pages before merging into the old read.
+export function verifiedWorkspace(data: SavedResult, ref: string | null, more?: Continuation): boolean {
+  const readAt = historicalTime(data?.as_of);
+  const cutoff = more ? historicalTime(more.asOf) : readAt;
+  if (readAt === null || cutoff === null || readAt < cutoff || data.instrument_id !== ref ||
+      !Array.isArray(data.holdings) || !Array.isArray(data.unavailable) ||
+      !data.groups || Array.isArray(data.groups) || typeof data.groups !== "object") return false;
+  if (more && (Object.keys(data.groups).length !== 1 || !data.groups[more.kind] ||
+      data.holdings.length || data.unavailable.length || !more.group.next)) return false;
+
+  const holdings = new Set<string>();
+  for (const h of data.holdings) {
+    if (!h?.snapshot_id || !h.instrument_id || (ref && h.instrument_id !== ref) ||
+        !h.provider || !h.account_ref || !Array.isArray(h.warnings) ||
+        !atOrBefore(h.as_of, cutoff) || !atOrBefore(h.fetched_at, cutoff)) return false;
+    const key = JSON.stringify([h.snapshot_id, h.instrument_id]);
+    if (holdings.has(key)) return false;
+    holdings.add(key);
+  }
+  for (const [kind, group] of Object.entries(data.groups)) {
+    if (kind === "holdings" || !Object.hasOwn(sources, kind) || !Array.isArray(group?.items) ||
+        group.offset !== (more?.group.items.length ?? 0) ||
+        (group.next !== null && (typeof group.next !== "string" || !/^[a-f0-9]{64}$/.test(group.next) ||
+          !group.items.length || group.next === more?.group.next))) return false;
+    const seen = new Set(more?.group.items.map(itemKey));
+    for (const row of group.items) {
+      if (!row || row.kind !== kind || typeof row.ref !== "string" || !row.ref ||
+          (ref && row.instrument_id !== ref) || !atOrBefore(row.at, cutoff) ||
+          (row.source_at != null && !atOrBefore(row.source_at, cutoff)) ||
+          (row.kind === "trade" && (!row.provider || !row.account_ref))) return false;
+      const key = itemKey(row);
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+  }
+  return true;
+}
+
 export function showInstrument(instrument: string) {
   window.dispatchEvent(new CustomEvent("tp:instrument", { detail: instrument }));
 }

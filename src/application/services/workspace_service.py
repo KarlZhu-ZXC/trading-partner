@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Any, get_args
@@ -13,16 +14,42 @@ from application.ports.secret_redactor import SecretRedactor
 from application.ports.workspace_search import WorkspaceKind, WorkspaceRecord, WorkspaceSearch
 from domain.common.errors import DataContractError
 from domain.common.values import parse_instrument_id
-from domain.portfolio.models import AccountSnapshot
+from domain.portfolio.models import AccountPosition, AccountSnapshot
 from domain.portfolio.position_preview import positions_complete, reported_positions_complete
 
 _PAGE = 8
 _NY = ZoneInfo("America/New_York")
 
 
-def _holding(snapshot: AccountSnapshot, ref: str, now: datetime) -> dict[str, Any]:
-    position = next((p for p in snapshot.positions if p.instrument_id == ref), None)
-    complete = positions_complete(snapshot) and reported_positions_complete(snapshot, ref)
+def _holdings(
+    snapshot: AccountSnapshot, term: str, instrument_id: str | None, now: datetime,
+) -> list[dict[str, Any]]:
+    # AccountSnapshot enforces one position per instrument. Index the book once per
+    # search, including broad market queries that match every position.
+    folded = term.casefold()
+
+    def matches(ref: str) -> bool:
+        return ref == instrument_id if instrument_id else folded in ref.casefold()
+
+    positions = {p.instrument_id: p for p in snapshot.positions if matches(p.instrument_id)}
+    if not positions and not instrument_id:
+        return []
+    orders = Counter(order.instrument_id for order in snapshot.open_orders)
+    complete = positions_complete(snapshot)
+    if instrument_id and instrument_id not in positions:
+        # An absent ETF may be booked as equity. Only authoritative coverage implies zero.
+        complete = complete and reported_positions_complete(snapshot, instrument_id)
+        return [_holding(snapshot, instrument_id, None, orders[instrument_id], complete, now)]
+    return [
+        _holding(snapshot, ref, position, orders[ref], complete, now)
+        for ref, position in positions.items()
+    ]
+
+
+def _holding(
+    snapshot: AccountSnapshot, ref: str, position: AccountPosition | None,
+    observed_orders: int, complete: bool, now: datetime,
+) -> dict[str, Any]:
     currency = position.currency if position else snapshot.base_currency
     nav = snapshot.native_net_assets
     value = position.reported_value_at(snapshot.account_as_of) if position else None
@@ -30,6 +57,7 @@ def _holding(snapshot: AccountSnapshot, ref: str, now: datetime) -> dict[str, An
     if value is not None and nav and nav > 0 and currency == snapshot.base_currency:
         weight = str(value.copy_abs() * 100 / nav)
     return {
+        "instrument_id": ref,
         "provider": snapshot.provider.value, "account_ref": snapshot.account_ref,
         "environment": snapshot.environment.value, "snapshot_id": snapshot.snapshot_id,
         "as_of": snapshot.account_as_of, "fetched_at": snapshot.fetched_at,
@@ -42,7 +70,7 @@ def _holding(snapshot: AccountSnapshot, ref: str, now: datetime) -> dict[str, An
         "value": str(value) if value is not None else None,
         "average_cost": str(position.average_cost)
         if position and position.average_cost is not None else None,
-        "observed_orders": sum(o.instrument_id == ref for o in snapshot.open_orders),
+        "observed_orders": observed_orders,
     }
 
 
@@ -89,13 +117,7 @@ class WorkspaceService:
                 for snapshot in snapshots:
                     if snapshot.account_as_of > now or snapshot.fetched_at > now:
                         continue
-                    targets = [instrument_id] if instrument_id else [
-                        p.instrument_id for p in snapshot.positions
-                        if term.casefold() in p.instrument_id.casefold()
-                    ]
-                    accounts.extend(
-                        dict(instrument_id=ref, **_holding(snapshot, ref, now)) for ref in targets
-                    )
+                    accounts.extend(_holdings(snapshot, term, instrument_id, now))
             except Exception:
                 warnings.append("holdings")
         for source in (kind,) if kind else sources:

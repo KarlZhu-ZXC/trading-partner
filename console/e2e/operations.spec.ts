@@ -48,7 +48,7 @@ test("Operations refreshes current Schwab health independently of the last succe
   requiresReauthorization = false;
   await page.getByRole("button", { name: "系统页操作" }).click();
   await page.getByRole("menuitem", { name: /刷新/ }).click();
-  await expect(page.getByText("上一次重新授权完成成功。")).toBeVisible();
+  await expect(page.getByText("上次重新授权已成功。")).toBeVisible();
   expect(writes).toEqual([]);
 });
 
@@ -85,4 +85,63 @@ test("Operations loads local status before an explicitly requested backup scan",
   await expect(page.getByText("SQLite 备份", { exact: true })).toBeVisible();
   await expect(page.getByText("7", { exact: true })).toBeVisible();
   expect(scans).toBe(1);
+});
+
+test("configured but disabled delivery stays distinct from pending, expired and failed rows", async ({ page }) => {
+  const writes: string[] = [];
+  let enabled = false;
+  const stamp = "2026-12-10T12:00:00Z";
+  await page.route("**/api/console/**", route => {
+    const request = route.request();
+    if (request.url().endsWith("/session")) return route.fulfill({ json: { token: "synthetic".repeat(6) } });
+    if (request.method() !== "GET") {
+      writes.push(request.postDataJSON().action);
+      return route.fulfill({ json: { action: "notification_flush", result: { disposition: "NO_PENDING" } } });
+    }
+    return route.fulfill({ json: request.url().includes("/api/operations") ? {
+      notifications: { enabled, configured: true, pending: 4, delivered: 1, dead_letter: 1, expired: 0 },
+      outbox_entries: ["FIRST_ATTEMPT_DUE", "RETRY_SCHEDULED", "AWAITING_EXPIRY", "DEAD_LETTER"].map((state, i) => ({
+        notification_id: "n" + i, source_id: "s" + i, title: "合成提醒 " + i, source_type: "MONITOR_EVENT",
+        checked_at: stamp, created_at: stamp, next_attempt_at: stamp, effective_expires_at: stamp,
+        status: i === 3 ? "DEAD_LETTER" : "PENDING", attempt_count: i, delivery_state: state,
+      })),
+    } : {} });
+  });
+  await page.goto("/operations");
+  const send = page.getByRole("button", { name: "发送待处理通知" });
+  await expect(send).toBeDisabled();
+  await expect(page.getByRole("button", { name: "发送测试消息" })).toBeDisabled();
+  await expect(page.getByText("发送已关闭", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "查看投递明细" }).click();
+  const queue = page.locator("#notification-queue");
+  await expect(queue.getByRole("heading", { name: "通知投递明细" })).toBeInViewport();
+  await expect.poll(() => queue.evaluate(node => {
+    const title = node.querySelector("h2, h3");
+    const header = document.querySelector(".global-header");
+    return !!title && !!header && title.getBoundingClientRect().top >= header.getBoundingClientRect().bottom;
+  })).toBe(true);
+  await queue.getByRole("button", { name: "显示编号" }).click();
+  await expect(queue.getByText("通知编号 n0", { exact: true })).toBeVisible();
+  const table = queue.getByRole("table", { name: "通知投递记录" });
+  expect(await table.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await expect(page.getByText(/本页仅包含其中 3 条/)).toBeVisible();
+  await expect(page.getByText("待首次投递", { exact: true })).toBeVisible();
+  await expect(page.getByText("等待重试", { exact: true })).toBeVisible();
+  await expect(page.getByText("已超时，待标记过期", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "投递失败 1" }).click();
+  await expect(page.getByText("合成提醒 0")).toHaveCount(0);
+  await expect(page.getByText("合成提醒 3")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 850 });
+  enabled = true;
+  await page.getByRole("button", { name: "系统页操作" }).click();
+  await page.getByRole("menuitem", { name: /刷新/ }).click();
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.getByRole("dialog")).toContainText("筛选以外");
+  await page.keyboard.press("Escape");
+  expect(writes).toEqual([]);
+  await send.click(); await page.getByRole("button", { name: "确认发送" }).click();
+  await expect(page.getByText("当前没有到达投递时间的通知。")).toBeVisible();
+  expect(writes).toEqual(["notification_flush"]);
 });

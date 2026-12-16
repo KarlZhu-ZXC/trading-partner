@@ -20,16 +20,16 @@ export function SavedTradePlan({ plan }: { plan: HistoricalPlan }) {
       { label: "已保存状态", value: displayCode(plan.status) },
       { label: "研究标的", value: plan.subject_id }, { label: "原始投资判断", value: plan.thesis_id },
       { label: "标的", value: plan.instrument_id }, { label: "币种", value: plan.currency },
-      { label: "目标持仓量", value: `${plan.target_position_percent}%` },
-      { label: "最大持仓量", value: `${plan.max_position_percent}%` },
+      { label: "目标仓位", value: `${plan.target_position_percent}%` },
+      { label: "仓位上限", value: `${plan.max_position_percent}%` },
       { label: "风险预算", value: `${plan.risk_budget_percent}%` },
       { label: "止损价", value: plan.stop_price === null ? "未记录" : `${plan.stop_price} ${plan.currency}` },
       { label: "保存的参考价格", value: `${plan.reference_price} ${plan.currency}` },
-      { label: "参考价格为", value: plan.reference_price_at },
-      { label: "已保存有效起始时间", value: plan.valid_from }, { label: "已保存，有效至", value: plan.valid_until ?? "未记录结束日期" },
+      { label: "参考价时点", value: plan.reference_price_at },
+      { label: "生效时间", value: plan.valid_from }, { label: "有效期至", value: plan.valid_until ?? "未记录结束日期" },
       { label: "确认人", value: displayCode(plan.confirmed_by) }, { label: "版本创建时间", value: plan.created_at },
     ]} />
-    <p>参考价格是所示时刻保存的交易计划输入值。此记录不建立服务商、调整依据、当前报价、股数或现金金额。</p>
+    <p>参考价取自该版计划，可能与当前报价不同。记录未注明行情来源或复权口径，不据此推算股数和资金需求。</p>
     <Disclosure title="原始计划笔记"><p>{plan.notes}</p></Disclosure>
     <section aria-label="历史交易计划条件"><h4>已保存的条件</h4>
       {plan.conditions.length === 0 ? <Empty>本版本中未记录任何条件。</Empty> : plan.conditions.map(condition => <Disclosure key={condition.condition_code} title={condition.description} description={`${planPhaseLabel(condition.phase)} · ${displayCode(condition.mode)} · ${displayCode(condition.severity)}`}>

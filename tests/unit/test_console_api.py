@@ -2975,3 +2975,47 @@ async def test_operations_keeps_healthy_sections_when_one_source_fails(monkeypat
     assert value["outbox_entries"] is None and value["sync_receipts"] == []
     assert secret not in str(value)
     container.operations.maintenance.status.assert_called_once_with(include_backups=False)
+
+
+def test_operations_reports_pending_deadline_without_delivering_or_exposing_payload():
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from application.services.notification_service import NotificationService
+    from domain.notifications.enums import (
+        NotificationChannel,
+        NotificationSourceType,
+        NotificationStatus,
+    )
+    from domain.notifications.models import NotificationOutboxEntry
+
+    now = datetime(2026, 11, 2, tzinfo=UTC)
+    entry = NotificationOutboxEntry(
+        notification_id="notification_00000000-0000-7000-8000-000000000012",
+        source_type=NotificationSourceType.MANUAL,
+        source_id="test-key", channel=NotificationChannel.TELEGRAM, title="Synthetic",
+        body="private example", status=NotificationStatus.PENDING, attempt_count=0,
+        created_at=now - timedelta(hours=3), next_attempt_at=now - timedelta(hours=2),
+        idempotency_key="test-key", confirmed_by="user", authorization_note="private reason",
+        expires_at=now + timedelta(hours=1),
+    )
+    container, repo, sender = Mock(), Mock(), Mock()
+    container.context.clock.now.return_value = now
+    repo.list_recent.return_value = (entry,)
+    repo.counts.return_value = {NotificationStatus.PENDING: 1}
+    repo.last_delivery_at.return_value = None
+    container.operations.notifications = NotificationService(
+        repo, sender, container.context.clock, enabled=False, configured=True,
+    )
+    result = console_api._operations_status(container)
+    assert result["notifications"]["enabled"] is False
+    assert result["notifications"]["configured"] is True
+    assert result["notifications"]["pending"] == 1
+    row, = result["outbox_entries"]
+    assert row["delivery_state"] == "FIRST_ATTEMPT_DUE"
+    assert row["effective_expires_at"] == entry.expires_at
+    assert row["checked_at"] == now and row["attempt_count"] == 0
+    assert "private" not in str(row)
+    assert "body" not in row and "authorization_note" not in row
+    sender.send.assert_not_called()
+    repo.record_attempt.assert_not_called()

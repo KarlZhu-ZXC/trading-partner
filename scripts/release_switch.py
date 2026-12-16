@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pinned_release as pinned
-from release_readiness import ready
+from release_readiness import probe_failure, ready
 
 
 def wait(check, timeout):
@@ -78,6 +78,16 @@ def transition(jobs, activate, restore, healthy):
         raise
 
 
+def check_current(root: Path) -> None:
+    """Tolerate one transient cold start before stopping either existing service."""
+    failure = probe_failure(root)
+    if failure == "TEMPORARY_UNAVAILABLE":
+        time.sleep(0.5)
+        failure = probe_failure(root)
+    if failure is not None:
+        raise ValueError(f"Current Console is not ready ({failure})")
+
+
 def switch(store, name, digest, expect):
     with (store / ".console-switch.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -94,8 +104,9 @@ def switch(store, name, digest, expect):
             pinned._check_schema(db, manifest["head"])
             pinned._check_runtime(store / item["name"], runtime, db)
         jobs = ConsoleJobs(store)
-        if not all(jobs.loaded(job) for job in jobs.jobs) or not ready(store / old["name"]):
-            raise ValueError("Current Console is not ready")
+        if not all(jobs.loaded(job) for job in jobs.jobs):
+            raise ValueError("Current Console jobs are not loaded")
+        check_current(store / old["name"])
 
         def activate():
             pinned.select_release(

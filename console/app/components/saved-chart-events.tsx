@@ -42,7 +42,8 @@ export function SavedChartEvents({ scene, cutoff, ready, locate }: {
         ...(kind && group ? { kind, offset: group.items.length, boundary: group.next } : {}),
       }, { signal: reader.signal });
       if (reader.signal.aborted) return;
-      if (!verifiedWorkspace(data, scene.instrument_id) || !withinCutoff(data.as_of, through)) throw new Error();
+      const more = kind && group && result ? { kind, group, asOf: result.as_of } : undefined;
+      if (!verifiedWorkspace(data, scene.instrument_id, more) || !withinCutoff(data.as_of, through)) throw new Error();
       if (kind && group && result) {
         const next = data.groups[kind];
         if (!next || next.offset !== group.items.length) throw new Error();

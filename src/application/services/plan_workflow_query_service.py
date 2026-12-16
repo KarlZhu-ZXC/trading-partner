@@ -1,11 +1,14 @@
 """Read-only dependency differences for confirmed investment intent."""
 
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
+from application.dto.decision_replay import DecisionReplayTradePlanDTO
 from application.ports.clock import Clock
 from application.ports.monitor_repository import MonitorRepository
 from application.services._research_support import UowFactory
+from application.services.decision_trade_plan import historical_plan_issue
 from application.services.plan_monitor_coverage import plan_monitor_coverage
 from domain.common.errors import DataContractError
 
@@ -31,6 +34,27 @@ class PlanWorkflowQueryService:
         self._uow = uow_factory
         self._monitors = monitors
         self._clock = clock
+
+    def saved_version(
+        self, *, subject_id: str, plan_id: str, version: int, instrument_id: str,
+        created_at: datetime, reference_price_at: datetime,
+    ) -> DecisionReplayTradePlanDTO:
+        """Resolve the exact saved search hit, never the current Plan or a live quote."""
+        with self._uow() as uow:
+            uow.subjects.get(subject_id)
+            plan = uow.trade_plans.get_version(plan_id, version)
+        if (
+            plan is None
+            or historical_plan_issue(
+                plan, plan_id=plan_id, version=version, subject_id=subject_id,
+                cutoff=self._clock.now(),
+            ) is not None
+            or plan.instrument_id != instrument_id
+            or plan.created_at != created_at
+            or plan.reference_price_at != reference_price_at
+        ):
+            raise DataContractError("Saved Trade Plan reference no longer matches")
+        return DecisionReplayTradePlanDTO.model_validate(plan, from_attributes=True)
 
     def version_reason(self, subject_id: str, plan_id: str, version: int) -> dict[str, Any]:
         with self._uow() as uow:

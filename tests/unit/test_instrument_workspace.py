@@ -165,3 +165,76 @@ def test_workspace_preserves_decision_and_plan_versions_and_keeps_search_text_pr
         )
     finally:
         engine.dispose()
+
+
+def test_workspace_market_search_preserves_etf_coverage_and_exact_absence():
+    from unittest.mock import Mock
+
+    book = snapshot(degraded=True, warning_codes=("ASSET_TYPE_ASSUMED_EQUITY",))
+    repo = Mock()
+    repo.latest_accounts.return_value = (book,)
+    search = Mock()
+    search.find.return_value = ()
+    service = WorkspaceService(
+        search, repo, SimpleNamespace(now=lambda: book.fetched_at), DefaultSecretRedactor(),
+    )
+    first, second = service.read(query=":us:")["holdings"]
+    assert first["instrument_id"] == "equity:US:BUD1" and first["quantity"] == "10"
+    assert second["instrument_id"] == "etf:US:BUD2" and second["quantity"] == "20"
+    assert second["complete"] and second["weight_pct"] == "10"
+    absent, = service.read(instrument_id="etf:US:BUD1")["holdings"]
+    assert absent["quantity"] is None and not absent["complete"]
+    empty, = service.read(instrument_id="equity:US:EMPTY")["holdings"]
+    assert empty["complete"] and empty["quantity"] == "0"
+
+
+@pytest.mark.asyncio
+async def test_saved_plan_read_never_substitutes_current_or_reveals_write_metadata():
+    from decimal import Decimal
+    from unittest.mock import MagicMock
+
+    from test_plan_workflow import plan_fixture
+
+    from application.services.plan_workflow_query_service import PlanWorkflowQueryService
+    from conftest import FixedClock
+
+    plan = replace(
+        plan_fixture(), version=1, notes="Historical memo password=synthetic-private",
+        reference_price=Decimal("100.00000000000001"),
+    )
+    uow = MagicMock()
+    uow.__enter__.return_value = uow
+    uow.trade_plans.get_version.return_value = plan
+    clock = FixedClock(plan.reference_price_at)
+    workflow = PlanWorkflowQueryService(lambda: uow, MagicMock(), clock)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.container = SimpleNamespace(
+        services=SimpleNamespace(plan_workflow=workflow),
+        context=SimpleNamespace(secret_redactor=DefaultSecretRedactor()),
+    )
+    scope = {
+        "plan_id": plan.plan_id, "subject_id": plan.subject_id, "version": 1,
+        "instrument_id": plan.instrument_id, "created_at": plan.created_at.isoformat(),
+        "reference_price_at": plan.reference_price_at.isoformat(),
+    }
+    route = "/api/workspace/plan/read"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(route, json=scope)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        data = response.json()["data"]
+        assert data["reference_price"] == "100.00000000000001"
+        assert data["version"] == 1 and "Historical memo" in data["notes"]
+        assert data["execution_effect"] is False
+        assert "synthetic-private" not in response.text and "idempotency_key" not in data
+        for mismatch in (
+            {"subject_id": "other"}, {"version": 2}, {"instrument_id": "equity:US:OTHER"},
+            {"created_at": (plan.created_at + timedelta(microseconds=1)).isoformat()},
+            {"reference_price_at": plan.created_at.isoformat()},
+        ):
+            failed = await client.post(route, json=scope | mismatch)
+            assert failed.status_code == 409 and "Historical memo" not in failed.text
+        clock.set(plan.reference_price_at - timedelta(microseconds=1))
+        assert (await client.post(route, json=scope)).status_code == 409
+    uow.trade_plans.get_current_by_subject.assert_not_called()
+    uow.commit.assert_not_called()

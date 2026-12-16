@@ -11,36 +11,62 @@ import time
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 
 
-def ready(root: Path) -> bool:
-    manifest = json.loads((root / "release.json").read_text())
-    build = manifest["build_id"]
-    digest = hashlib.sha256()
-    for path in sorted((root / "src").rglob("*.py")):
-        digest.update(path.relative_to(root / "src").as_posix().encode() + b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+def probe_failure(root: Path) -> str | None:
+    """Check one pinned release without exposing local paths or raw HTTP errors."""
+    try:
+        manifest = json.loads((root / "release.json").read_text())
+        build = manifest["build_id"]
+        head = manifest["head"]
+        if not re.fullmatch(r"[\w-]{1,128}", build) or not isinstance(head, str) or not head:
+            return "INVALID_RELEASE"
+        asset = f"static/{build}/_buildManifest.js"
+        expected = (root / "console/.next" / asset).read_bytes()
+        if not expected:
+            return "INVALID_RELEASE"
+        digest = hashlib.sha256()
+        for path in sorted((root / "src").rglob("*.py")):
+            digest.update(path.relative_to(root / "src").as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    except (OSError, KeyError, ValueError, TypeError):
+        return "INVALID_RELEASE"
+
     opener = build_opener(ProxyHandler({}))
     url = "http://127.0.0.1:3000"
     try:
         with opener.open(url + "/api/console/api/runtime-identity", timeout=3) as response:
+            if response.status != 200:
+                return "IDENTITY_UNAVAILABLE"
             state = json.load(response)["runtime_identity"]
-            if not (
-                response.headers.get("X-Trading-Partner-Web-Build") == build
-                and state["next_build_id"] == build
-                and state["schema_compatible"]
-                and state["schema_actual_heads"] == [manifest["head"]]
-                and state["python_source_sha256_at_start"] == digest.hexdigest()
-                and state["python_source_sha256_on_disk"] == digest.hexdigest()
-            ):
-                return False
-        with opener.open(url + f"/_next/static/{build}/_buildManifest.js", timeout=3) as static:
-            return static.status == 200 and bool(static.read(1))
-    except (URLError, OSError, KeyError, ValueError, TypeError):
-        return False
+            if (response.headers.get("X-Trading-Partner-Web-Build") != build
+                    or state["next_build_id"] != build):
+                return "BUILD_MISMATCH"
+            if state["schema_compatible"] is not True or state["schema_actual_heads"] != [head]:
+                return "SCHEMA_MISMATCH"
+            if (state["python_source_sha256_at_start"] != digest.hexdigest()
+                    or state["python_source_sha256_on_disk"] != digest.hexdigest()):
+                return "SOURCE_MISMATCH"
+        with opener.open(url + "/_next/" + asset, timeout=3) as static:
+            # A 200 from a fallback page or a truncated asset cannot prove readiness.
+            if static.status != 200 or static.read(len(expected) + 1) != expected:
+                return "STATIC_MISMATCH"
+    except HTTPError as error:
+        error.close()
+        return "TEMPORARY_UNAVAILABLE" if error.code in (502, 503, 504) else "HTTP_ERROR"
+    except (URLError, OSError, HTTPException):
+        return "TEMPORARY_UNAVAILABLE"
+    except (KeyError, ValueError, TypeError):
+        return "INVALID_IDENTITY"
+    return None
+
+
+def ready(root: Path) -> bool:
+    return probe_failure(root) is None
 
 
 def review_launches(runtime: Path, start: datetime, end: datetime, now: datetime) -> dict:
@@ -128,13 +154,14 @@ if __name__ == "__main__":
     selected = json.loads((args.store / "selection.json").read_text())
     root = args.store / selected["active"]["name"]
     before = time.monotonic()
-    is_ready = ready(root)
+    failure = probe_failure(root)
     now = datetime.now(UTC)
     print(
         json.dumps(
             {
                 "selected_now": root.name,
-                "ready": is_ready,
+                "ready": failure is None,
+                "probe_failure": failure,
                 "probe_ms": round((time.monotonic() - before) * 1000),
                 **audit(Path(selected["database"]), args.start, args.end, now),
                 "review_launches": review_launches(
