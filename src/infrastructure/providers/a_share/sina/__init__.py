@@ -29,7 +29,7 @@ from infrastructure.providers.a_share.sina.common import (
 from infrastructure.providers.a_share.sina.daily_flow import SinaDailyFlowMixin
 from infrastructure.providers.a_share.sina.financials import SinaFinancialsMixin
 from infrastructure.providers.a_share.sina.options import SinaOptionsMixin
-from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.adapter_guards import require_as_of, require_positive_timeout
 
 
 class SinaAShareAdapter(SinaDailyFlowMixin, SinaFinancialsMixin, SinaOptionsMixin):
@@ -47,15 +47,7 @@ class SinaAShareAdapter(SinaDailyFlowMixin, SinaFinancialsMixin, SinaOptionsMixi
         max_fresh_seconds: int = 15,
         max_delayed_seconds: int = 120,
     ) -> None:
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         self._transport = transport
         self._clock = clock if clock is not None else SystemClock()
         self._enabled = bool(enabled)

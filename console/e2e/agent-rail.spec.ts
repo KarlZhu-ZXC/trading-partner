@@ -381,6 +381,46 @@ test("an incomplete send stream reconnects by durable turn id without resending"
   expect(api.reconnectCalls()).toBe(1);
 });
 
+test("tool charts are previewed before completion and only valid PNG responses are linked", async ({ page }) => {
+  await mockConsoleApi(page);
+  const root = "/api/agent/artifacts/";
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XwXYAAAAASUVORK5CYII=", "base64");
+  const received: string[] = [];
+  let resume!: () => void;
+  const pending = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/api/console/api/agent/**", async route => {
+    const path = new URL(route.request().url()).pathname.replace("/api/console", "");
+    if (path.startsWith(root)) {
+      received.push(path);
+      return route.fulfill({ body: png, contentType: path.endsWith("/first.png") ? "image/png" : "image/png-other" });
+    }
+    if (path.endsWith("/messages/stream")) return route.fulfill({
+      contentType: "text/event-stream",
+      body: sse([
+        ["message_started", { conversation_id: CONVERSATION_ID, turn_id: TURN_ID }],
+        ["tool_finished", { receipt: { receipt_id: "a" }, artifact_url: root + "first.png" }],
+        ["tool_finished", { receipt: { receipt_id: "b" }, artifact_url: root + "second.png" }],
+        ["tool_finished", { receipt: { receipt_id: "c" }, artifact_url: root + "unknown.svg" }],
+        ["text_delta", { text: "partial" }],
+      ]),
+    });
+    if (path.endsWith(`/turns/${TURN_ID}/stream`)) await pending;
+    return route.fallback();
+  });
+  await page.goto("/?agent=open");
+  await expect(page.getByText("已就绪", { exact: true })).toBeVisible();
+  await page.getByLabel("给 Copilot 发消息").fill("Show charts");
+  await page.getByRole("button", { name: "发送消息" }).click();
+  try {
+    await expect(page.getByRole("img", { name: "生成图表" })).toBeVisible();
+    await expect(page.getByText("图表预览不可用")).toBeVisible();
+    expect(received.sort()).toEqual([root + "first.png", root + "second.png"]);
+  } finally {
+    resume();
+  }
+  await expect(page.getByText("Recovered durable answer", { exact: true })).toBeVisible();
+});
+
 test("retrying a response sends only its original prompt and image after the image is verified", async ({ page }) => {
   await mockConsoleApi(page);
   const originalId = "agent_message_original";

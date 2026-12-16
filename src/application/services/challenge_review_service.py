@@ -15,8 +15,7 @@ from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import (
-    envelope_failure,
-    envelope_success,
+    ResearchCall,
     require_confirm_reviewer,
 )
 from application.services.idempotency import canonical_payload_sha256
@@ -66,13 +65,11 @@ class ChallengeReviewService:
         self._redactor = secret_redactor
 
     def start(self, request: ChallengeReviewStartInput) -> ToolEnvelope[ChallengeReviewStartDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
+        call = ResearchCall(self._ids, self._clock, self._redactor)
         try:
             if request.trigger is ChallengeTrigger.DISCUSSION:
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ChallengeReviewStartDTO(
+                return call.success(
+                    ChallengeReviewStartDTO(
                         mode=ConfirmationMode.NORMAL,
                         persisted=False,
                         review=None,
@@ -87,10 +84,8 @@ class ChallengeReviewService:
                 review, existing_sha256 = existing
                 if existing_sha256 != payload_sha256:
                     raise IdempotencyConflict("Challenge Review start idempotency key was reused")
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ChallengeReviewStartDTO(
+                return call.success(
+                    ChallengeReviewStartDTO(
                         mode=ConfirmationMode.STRICT_REVIEW,
                         persisted=True,
                         review=ChallengeReviewDTO.from_domain(review),
@@ -135,38 +130,22 @@ class ChallengeReviewService:
                 idempotency_key=request.idempotency_key,
                 payload_sha256=payload_sha256,
             )
-            return envelope_success(
-                request_id=request_id,
-                clock=self._clock,
-                data=ChallengeReviewStartDTO(
+            return call.success(
+                ChallengeReviewStartDTO(
                     mode=ConfirmationMode.STRICT_REVIEW,
                     persisted=True,
                     review=ChallengeReviewDTO.from_domain(review),
                 ),
             )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def get(self, review_id: str) -> ToolEnvelope[ChallengeReviewDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
+        call = ResearchCall(self._ids, self._clock, self._redactor)
         try:
-            return envelope_success(
-                request_id=request_id,
-                clock=self._clock,
-                data=ChallengeReviewDTO.from_domain(self._repository.get(review_id)),
-            )
+            return call.success(ChallengeReviewDTO.from_domain(self._repository.get(review_id)))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def resolve(
         self,
@@ -174,7 +153,7 @@ class ChallengeReviewService:
         *,
         actor_context: ActorContext | None = None,
     ) -> ToolEnvelope[ChallengeReviewDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
+        call = ResearchCall(self._ids, self._clock, self._redactor)
         try:
             require_confirm_reviewer(
                 request.confirmed_by,
@@ -182,7 +161,7 @@ class ChallengeReviewService:
                 actor_context=actor_context
                 or ActorContext.caller_asserted(
                     request.confirmed_by,
-                    request_id=request_id,
+                    request_id=call.request_id,
                 ),
             )
             payload_sha256 = canonical_payload_sha256(
@@ -195,11 +174,7 @@ class ChallengeReviewService:
                     raise IdempotencyConflict(
                         "Challenge Review resolution idempotency key was reused"
                     )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ChallengeReviewDTO.from_domain(review),
-                )
+                return call.success(ChallengeReviewDTO.from_domain(review))
             review = self._repository.resolve(
                 request.review_id,
                 resolution=request.resolution,
@@ -210,18 +185,9 @@ class ChallengeReviewService:
                 idempotency_key=request.idempotency_key,
                 payload_sha256=payload_sha256,
             )
-            return envelope_success(
-                request_id=request_id,
-                clock=self._clock,
-                data=ChallengeReviewDTO.from_domain(review),
-            )
+            return call.success(ChallengeReviewDTO.from_domain(review))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def _findings(
         self, review_id: str, trigger: ChallengeTrigger, context: ResearchContextDTO

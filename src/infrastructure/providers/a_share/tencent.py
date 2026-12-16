@@ -59,6 +59,7 @@ from infrastructure.providers.a_share._parsing import (
     tencent_symbol,
     yi_to_cny,
 )
+from infrastructure.providers.common.adapter_guards import require_positive_timeout
 from infrastructure.system.clock import SystemClock
 
 _TENCENT_QUOTE_URL = "https://qt.gtimg.cn/q"
@@ -85,15 +86,7 @@ class TencentAShareAdapter:
         max_fresh_seconds: int = 15,
         max_delayed_seconds: int = 120,
     ) -> None:
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         if (
             not isinstance(max_fresh_seconds, int)
             or isinstance(max_fresh_seconds, bool)

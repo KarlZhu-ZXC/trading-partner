@@ -9,7 +9,7 @@ import { Badge, Button, Card, DescriptionList, Disclosure, Empty, ErrorNote, Fil
 import { useApi } from "../lib/api";
 import { asObject, textDash as text } from "../lib/coerce";
 import { historicalTime } from "../lib/historical-trade-plan";
-import type { SharedEvidenceLinksRead } from "./evidence-impact-panel";
+import type { SharedEvidenceLinksRead } from "../lib/evidence-links";
 import { SavedEvidenceLocation } from "./evidence-source-locations";
 import { ReplayQuestionSource, ReplaySource, replaySourceIdentity } from "./replay-source";
 
@@ -46,7 +46,7 @@ export function DecisionReplayPanel({ subjectId, linksRead, linkedDecisionId = "
       anchor.current?.scrollIntoView({ block: "start" });
     }
   }, [linkedDecisionId]);
-  const choices = rows(asObject(asObject(linksRead.data).data).decisions);
+  const choices = linksRead.snapshot?.decisions ?? [];
   const request = useApi<{ data: Dict }>(`/api/research/${encodeURIComponent(subjectId)}/decisions/${encodeURIComponent(requested)}/replay`, { enabled: Boolean(requested) });
   const result = request.data?.data;
   const choice = choices.find(decision => decision.decision_id === requested);
@@ -66,7 +66,7 @@ export function DecisionReplayPanel({ subjectId, linksRead, linkedDecisionId = "
       <Button disabled={!selected || request.loading && Boolean(requested)} onClick={() => { if (selected === requested) request.refresh(); else setRequested(selected); }}>{request.loading && requested ? "加载回放…" : "加载回放"}</Button>
     </FilterBar>
     {linksRead.error && <ErrorNote>无法刷新决策选项。 {linksRead.error}</ErrorNote>}
-    {asObject(asObject(asObject(linksRead.data).data).coverage).decisions === "PARTIAL" && <p role="status">仅列出可用的决策选项。</p>}
+    {linksRead.snapshot?.coverage.decisions === "PARTIAL" && <p role="status">仅列出可用的决策选项。</p>}
     {!linkedDecisionId && !linksRead.loading && !linksRead.error && choices.length === 0 && <Empty>该研究标的暂无经过复核的决策。</Empty>}
     {requested && request.error && <ErrorNote>{request.error}</ErrorNote>}
     {requested && result && !replay && !request.loading && <ErrorNote>回放响应未匹配所选的决策、研究标的或截止时间。</ErrorNote>}

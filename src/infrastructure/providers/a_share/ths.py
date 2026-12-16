@@ -65,7 +65,7 @@ from infrastructure.providers.a_share._parsing import (
     require_int,
     require_nonnegative_exact_int,
 )
-from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.adapter_guards import require_as_of, require_positive_timeout
 from infrastructure.system.clock import SystemClock
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -124,15 +124,7 @@ class ThsAShareAdapter:
         user_agent: str = "TradingPartner/1.0",
         current_window_seconds: int = _DEFAULT_CURRENT_WINDOW_SECONDS,
     ) -> None:
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         self._transport = transport
         self._clock = clock if clock is not None else SystemClock()
         self._enabled = bool(enabled)

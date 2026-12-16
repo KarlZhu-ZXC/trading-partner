@@ -338,6 +338,45 @@ function meetingNoticeKey(
   if (source) return `cninfo-meeting:${instrument}:${source[1]}`;
 }
 
+function agendaDraft(action: Exclude<AgendaAction, "CREATE">, item: Dict): AgendaItemForm {
+  const base = {
+    ...EMPTY_FORM,
+    agenda_item_id: text(item.agenda_item_id),
+    expected_version: String(toNumber(item.version) || 1),
+    subject_id: text(item.subject_id, ""),
+    instrument_id: text(item.instrument_id, ""),
+  };
+  if (action === "LINK_OUTCOME") {
+    return {
+      ...base,
+      kind: "",
+      event_id: text(item.linked_event_id, ""),
+      report_id: text(item.linked_report_id, ""),
+      evidence_id: text(item.linked_evidence_id, ""),
+      outcome_occurred_at: toInputDate(item.outcome_occurred_at),
+      outcome_note: text(item.outcome_note, ""),
+    };
+  }
+  const event = {
+    ...base,
+    kind: text(item.kind, "USER_DEFINED"),
+    title: text(item.title),
+    fiscal_period: text(item.fiscal_period, ""),
+    timezone: text(item.timezone, "UTC"),
+    date_certainty: text(item.date_certainty, "UNKNOWN"),
+    expected_question: text(item.expected_question, ""),
+    revision_note: text(item.revision_note, ""),
+  };
+  if (action === "CANCEL") return event;
+  return {
+    ...event,
+    window_start: toInputDate(item.window_start, text(item.timezone, "")),
+    window_end: toInputDate(item.window_end, text(item.timezone, "")),
+    source_reference: text(item.source_reference, ""),
+    upstream_event_key: text(item.upstream_event_key, ""),
+  };
+}
+
 function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
   const request: Dict = {
     operation: "agenda_item",
@@ -534,100 +573,9 @@ export default function CatalystAgendaPage() {
     });
   }, [grouped, timeFilter, kindFilter, scopeFilter, statusFilter, nowMs]);
 
-  function beginCreate() {
-    setAction("CREATE");
-    setForm(EMPTY_FORM);
-    setFormVisible(true);
-    setError(null);
-    setMessage(null);
-  }
-
-  function beginRevise(group: AgendaGroup) {
-    const item = group.latest;
-    setAction("REVISE");
-    setForm({
-      agenda_item_id: text(item.agenda_item_id),
-      expected_version: String(toNumber(item.version) || 1),
-      event_id: "",
-      report_id: "",
-      evidence_id: "",
-      outcome_occurred_at: "",
-      outcome_note: "",
-      subject_id: text(item.subject_id, ""),
-      instrument_id: text(item.instrument_id, ""),
-      kind: text(item.kind, "USER_DEFINED"),
-      title: text(item.title),
-      fiscal_period: text(item.fiscal_period, ""),
-      timezone: text(item.timezone, "UTC"),
-      date_certainty: text(item.date_certainty, "UNKNOWN"),
-      window_start: toInputDate(item.window_start, text(item.timezone, "")),
-      window_end: toInputDate(item.window_end, text(item.timezone, "")),
-      expected_question: text(item.expected_question, ""),
-      source_reference: text(item.source_reference, ""),
-      upstream_event_key: text(item.upstream_event_key, ""),
-      revision_note: text(item.revision_note, ""),
-      cancellation_reason: "",
-    });
-    setFormVisible(true);
-    setError(null);
-    setMessage(null);
-  }
-
-  function beginCancel(group: AgendaGroup) {
-    const item = group.latest;
-    setAction("CANCEL");
-    setForm({
-      agenda_item_id: text(item.agenda_item_id),
-      expected_version: String(toNumber(item.version) || 1),
-      event_id: "",
-      report_id: "",
-      evidence_id: "",
-      outcome_occurred_at: "",
-      outcome_note: "",
-      subject_id: text(item.subject_id, ""),
-      instrument_id: text(item.instrument_id, ""),
-      kind: text(item.kind, "USER_DEFINED"),
-      title: text(item.title),
-      fiscal_period: text(item.fiscal_period, ""),
-      timezone: text(item.timezone, "UTC"),
-      date_certainty: text(item.date_certainty, "UNKNOWN"),
-      window_start: "",
-      window_end: "",
-      expected_question: text(item.expected_question, ""),
-      source_reference: "",
-      revision_note: text(item.revision_note, ""),
-      cancellation_reason: "",
-    });
-    setFormVisible(true);
-    setError(null);
-    setMessage(null);
-  }
-
-  function beginLinkOutcome(group: AgendaGroup) {
-    const item = group.latest;
-    setAction("LINK_OUTCOME");
-    setForm({
-      agenda_item_id: text(item.agenda_item_id),
-      expected_version: String(toNumber(item.version) || 1),
-      event_id: text(item.linked_event_id, ""),
-      report_id: text(item.linked_report_id, ""),
-      evidence_id: text(item.linked_evidence_id, ""),
-      outcome_occurred_at: toInputDate(item.outcome_occurred_at),
-      outcome_note: text(item.outcome_note, ""),
-      subject_id: text(item.subject_id, ""),
-      instrument_id: text(item.instrument_id, ""),
-      kind: "",
-      title: "",
-      fiscal_period: "",
-      timezone: "UTC",
-      date_certainty: "UNKNOWN",
-      window_start: "",
-      window_end: "",
-      expected_question: "",
-      source_reference: "",
-      revision_note: "",
-      cancellation_reason: "",
-    });
+  function openForm(...[next, group]: ["CREATE"] | [Exclude<AgendaAction, "CREATE">, AgendaGroup]) {
+    setAction(next);
+    setForm(next === "CREATE" ? EMPTY_FORM : agendaDraft(next, group.latest));
     setFormVisible(true);
     setError(null);
     setMessage(null);
@@ -861,9 +809,9 @@ export default function CatalystAgendaPage() {
 
   return (
     <ConsoleShell active="agenda" pageActions={<PageActionMenu ariaLabel="事件日历页操作" items={[
-      { id: "create", primary: true, label: "创建日历事项", description: "打开一个新附录只增的催化事件项目", icon: <CalendarPlus aria-hidden="true" />, onSelect: () => { void beginCreate(); } },
-      { id: "preview", label: summaryBusy === "preview" ? "预览中…" : "预览日度摘要", description: "生成只读移动版摘要", icon: <Eye aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void previewSummary(); } },
-      { id: "send", label: summaryBusy === "send" ? "排队摘要…" : "队列每日摘要", description: "创建持久通知请求", icon: <Send aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void sendSummary(); } },
+      { id: "create", primary: true, label: "创建日历事项", description: "记录待跟踪的财报、分红或其他重要事件", icon: <CalendarPlus aria-hidden="true" />, onSelect: () => openForm("CREATE") },
+      { id: "preview", label: summaryBusy === "preview" ? "预览中…" : "预览日度摘要", description: "预览手机端的每日摘要", icon: <Eye aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void previewSummary(); } },
+      { id: "send", label: summaryBusy === "send" ? "正在加入队列…" : "发送每日摘要", description: "将每日摘要加入通知队列", icon: <Send aria-hidden="true" />, disabled: summaryBusy !== null, onSelect: () => { void sendSummary(); } },
       { id: "refresh", label: agendaApi.loading ? "刷新中…" : "刷新", description: "重新加载已保存的事件日历数据", icon: <RefreshCw aria-hidden="true" className={agendaApi.loading ? "spin" : undefined} />, disabled: agendaApi.loading, onSelect: agendaApi.refresh },
     ]} />}>
       {linkedAgendaScope ? <div className="card-note" role="status">显示关联的研究议程范围。 <Button size="sm" onClick={() => {
@@ -1341,14 +1289,14 @@ export default function CatalystAgendaPage() {
                     <ActionGroup className="agenda-item-actions" align="end">
                       {statusIsUpcoming ? (
                         <>
-                          <ActionButton onClick={() => { beginRevise(group); }}>修订</ActionButton>
-                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>链接结果</ActionButton>
-                          <ActionButton tone="warning" onClick={() => { beginCancel(group); }}>取消</ActionButton>
+                          <ActionButton onClick={() => openForm("REVISE", group)}>修订</ActionButton>
+                          <ActionButton onClick={() => openForm("LINK_OUTCOME", group)}>链接结果</ActionButton>
+                          <ActionButton tone="warning" onClick={() => openForm("CANCEL", group)}>取消</ActionButton>
                         </>
                       ) : null}
                       {statusIsOccurred ? (
                         <>
-                          <ActionButton onClick={() => { beginLinkOutcome(group); }}>修订结果</ActionButton>
+                          <ActionButton onClick={() => openForm("LINK_OUTCOME", group)}>修订结果</ActionButton>
                           <ActionButton onClick={() => { openImpact(latest); }}>复核结果影响</ActionButton>
                         </>
                       ) : null}

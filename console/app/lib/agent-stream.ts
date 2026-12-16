@@ -10,6 +10,7 @@ import {
   type CopilotResearch,
 } from "./agent-api";
 import { asRecord, textStrict as text } from "./coerce";
+import { safeArtifactLinks, safeWebLinks } from "./presentation-links";
 
 type Dict = Record<string, unknown>;
 
@@ -27,8 +28,6 @@ export type AgentStreamSnapshot = {
   receipts: AgentReceipt[];
   sourceUrls: string[];
   artifactUrls: string[];
-  chartLinks: string[];
-  researchSubjectIds: string[];
   pendingSummary: string | null;
   pendingAction: { action: AgentPendingAction; token: string } | null;
   error: string | null;
@@ -43,32 +42,10 @@ export const EMPTY_AGENT_STREAM: AgentStreamSnapshot = {
   receipts: [],
   sourceUrls: [],
   artifactUrls: [],
-  chartLinks: [],
-  researchSubjectIds: [],
   pendingSummary: null,
   pendingAction: null,
   error: null,
   failureNotice: null,
-};
-
-export type AgentStreamLinkMode = "none" | "permissive" | "safe";
-
-export type AgentStreamReducerOptions = {
-  toolSourceLinks?: AgentStreamLinkMode;
-  completedSourceLinks?: AgentStreamLinkMode;
-  artifactLinks?: AgentStreamLinkMode;
-  includeChartLinks?: boolean;
-  includeResearchSubjectIds?: boolean;
-  pendingActionFallback?: string;
-};
-
-const DEFAULT_REDUCER_OPTIONS: Required<AgentStreamReducerOptions> = {
-  toolSourceLinks: "none",
-  completedSourceLinks: "safe",
-  artifactLinks: "none",
-  includeChartLinks: false,
-  includeResearchSubjectIds: false,
-  pendingActionFallback: "此操作需要明确的决策。",
 };
 
 export function mergeAgentReceipts(items: AgentReceipt[]): AgentReceipt[] {
@@ -89,81 +66,15 @@ function firstText(source: Dict, keys: string[]): string {
   return "";
 }
 
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-}
-
-function collectLinks(value: unknown): string[] {
-  if (typeof value === "string") {
-    return /^(?:https?:\/\/|\/api\/|\/artifacts\/)/i.test(value) ? [value] : [];
-  }
-  if (Array.isArray(value)) return value.flatMap(collectLinks);
-  if (value === null || typeof value !== "object") return [];
-  const source = value as Dict;
-  return [
-    ...collectLinks(source.url),
-    ...collectLinks(source.href),
-    ...collectLinks(source.artifact_url),
-    ...collectLinks(source.display_url),
-  ];
-}
-
-function safeLinks(value: unknown, localOnly = false): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.filter((item): item is string => {
-    if (typeof item !== "string" || item.length > 2_048) return false;
-    if (localOnly) return item.startsWith("/api/agent/artifacts/");
-    try {
-      const parsed = new URL(item);
-      return (parsed.protocol === "https:" || parsed.protocol === "http:")
-        && Boolean(parsed.hostname)
-        && !parsed.username
-        && !parsed.password;
-    } catch {
-      return false;
-    }
-  }))).slice(0, 20);
-}
-
-export function extractResearchSubjectIds(value: unknown): string[] {
-  const source = asRecord(value);
-  return Array.from(new Set([
-    ...stringList(source.research_subject_ids),
-    ...stringList(source.subject_ids),
-    ...[
-      source.research_subject_id,
-      source.subject_id,
-      source.case_id,
-    ].filter((item): item is string => typeof item === "string" && item.trim().length > 0),
-  ]));
-}
-
-function linksFor(value: unknown, mode: AgentStreamLinkMode, localOnly = false): string[] {
-  if (mode === "none") return [];
-  return mode === "permissive" ? collectLinks(value) : safeLinks(value, localOnly);
-}
-
-function eventPayload(event: AgentStreamEvent): Dict {
-  return asRecord(event.payload);
-}
-
-/**
- * Apply one SSE event without coupling either UI shell to transport parsing.
- * Link extraction is intentionally configurable because Chat historically
- * displayed broader artifact/source links than the compact Rail.
- */
 export function reduceAgentStream(
   snapshot: AgentStreamSnapshot,
   event: AgentStreamEvent,
-  options: AgentStreamReducerOptions = {},
 ): AgentStreamSnapshot {
-  const config = { ...DEFAULT_REDUCER_OPTIONS, ...options };
   if (event.jsonError) {
     return { ...snapshot, error: "Copilot 流返回了无效的事件数据包。" };
   }
 
-  const payload = eventPayload(event);
+  const payload = asRecord(event.payload);
   switch (event.event) {
     case "message_started":
       return {
@@ -182,29 +93,11 @@ export function reduceAgentStream(
     case "tool_finished": {
       const receipt = parseReceipt(payload.receipt ?? payload);
       if (!receipt) return snapshot;
-      const sourceUrls = [
-        ...linksFor(payload.source_urls, config.toolSourceLinks),
-        ...linksFor(payload, config.toolSourceLinks === "permissive" ? "permissive" : "none"),
-      ];
-      const artifactUrls = linksFor(
-        payload.artifact_url,
-        config.artifactLinks,
-        config.artifactLinks === "safe",
-      );
-      const chartLinks = config.includeChartLinks
-        ? linksFor(payload.chart_artifact, "permissive")
-        : [];
-      const subjectIds = config.includeResearchSubjectIds
-        ? [...extractResearchSubjectIds(payload), ...extractResearchSubjectIds(receipt)]
-        : [];
       return {
         ...snapshot,
         phase: "tool",
         receipts: mergeAgentReceipts([...snapshot.receipts, receipt]),
-        sourceUrls: Array.from(new Set([...snapshot.sourceUrls, ...sourceUrls])),
-        artifactUrls: Array.from(new Set([...snapshot.artifactUrls, ...artifactUrls])).slice(0, 20),
-        chartLinks: Array.from(new Set([...snapshot.chartLinks, ...chartLinks])),
-        researchSubjectIds: Array.from(new Set([...snapshot.researchSubjectIds, ...subjectIds])),
+        artifactUrls: safeArtifactLinks(payload.artifact_url, snapshot.artifactUrls),
       };
     }
     case "text_delta": {
@@ -222,7 +115,7 @@ export function reduceAgentStream(
         phase: "tool",
         pendingSummary: action?.presented_summary
           || firstText(payload, ["presented_summary", "summary", "message"])
-          || config.pendingActionFallback,
+          || "此操作需要明确的决策。",
         pendingAction: action && token ? { action, token } : null,
       };
     }
@@ -230,24 +123,12 @@ export function reduceAgentStream(
       const finalText = firstText(payload, ["text", "content", "answer"])
         || (typeof event.payload === "string" ? event.payload : "");
       const sourceValue = payload.web_source_urls ?? payload.source_urls;
-      const sourceUrls = linksFor(sourceValue, config.completedSourceLinks);
-      const artifactUrls = linksFor(payload.artifact_urls, config.artifactLinks, config.artifactLinks === "safe");
-      const chartLinks = config.includeChartLinks
-        ? linksFor(payload.chart_artifact, "permissive")
-        : [];
-      const subjectIds = config.includeResearchSubjectIds ? extractResearchSubjectIds(payload) : [];
       return {
         ...snapshot,
         phase: "complete",
         draft: finalText || snapshot.draft,
-        sourceUrls: config.completedSourceLinks === "safe" && sourceUrls.length === 0
-          ? snapshot.sourceUrls
-          : Array.from(new Set([...snapshot.sourceUrls, ...sourceUrls])),
-        artifactUrls: config.artifactLinks === "safe" && artifactUrls.length === 0
-          ? snapshot.artifactUrls
-          : Array.from(new Set([...snapshot.artifactUrls, ...artifactUrls])).slice(0, 20),
-        chartLinks: Array.from(new Set([...snapshot.chartLinks, ...chartLinks])),
-        researchSubjectIds: Array.from(new Set([...snapshot.researchSubjectIds, ...subjectIds])),
+        sourceUrls: safeWebLinks(sourceValue, snapshot.sourceUrls),
+        artifactUrls: safeArtifactLinks(payload.artifact_urls, snapshot.artifactUrls),
         failureNotice: null,
       };
     }

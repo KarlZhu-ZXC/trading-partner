@@ -13,6 +13,10 @@ from typing import Final
 from application.ports.http_transport import HttpRequest, HttpTransport
 from domain.common.enums import VendorId
 from domain.common.errors import DataContractError, NoMarketData
+from infrastructure.providers.common.adapter_guards import (
+    require_positive_timeout,
+    require_transport,
+)
 from infrastructure.providers.common.response_values import (
     content_type_matches,
     loads_json_decimal,
@@ -42,25 +46,13 @@ class SECIdentityResolver:
         user_agent: str,
         timeout_seconds: float = 15.0,
     ) -> None:
-        if transport is None:
-            raise DataContractError(
-                "transport is required",
-                details={"field": "transport", "rule": "required"},
-            )
+        require_transport(transport)
         if not isinstance(user_agent, str) or not user_agent.strip():
             raise DataContractError(
                 "user_agent is required",
                 details={"field": "user_agent", "rule": "required"},
             )
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         self._transport = transport
         self._user_agent = user_agent.strip()
         self._timeout_seconds = float(timeout_seconds)

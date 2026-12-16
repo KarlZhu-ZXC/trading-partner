@@ -20,7 +20,11 @@ from domain.common.enums import (
 from domain.common.errors import DataContractError, ProviderNotConfigured
 from domain.instruments.models import Instrument
 from domain.market.session import infer_session_basic
-from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.adapter_guards import (
+    require_as_of,
+    require_positive_timeout,
+    require_transport,
+)
 from infrastructure.providers.us.sec_common import raise_for_sec_http_status
 from infrastructure.providers.us.sec_identity import SECIdentityResolver
 from infrastructure.system.clock import SystemClock
@@ -38,20 +42,8 @@ class SECAdapter:
         sec_user_agent: str | None = None,
         timeout_seconds: float = 15.0,
     ) -> None:
-        if transport is None:
-            raise DataContractError(
-                "transport is required",
-                details={"field": "transport", "rule": "required"},
-            )
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_transport(transport)
+        require_positive_timeout(timeout_seconds)
         self._transport = transport
         self._clock = clock if clock is not None else SystemClock()
         self._enabled = bool(enabled)

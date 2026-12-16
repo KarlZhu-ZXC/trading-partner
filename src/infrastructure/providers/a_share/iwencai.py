@@ -40,7 +40,7 @@ from infrastructure.providers.a_share._parsing import (
     require_nonnegative_exact_int,
     sanitize_public_url,
 )
-from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.adapter_guards import require_as_of, require_positive_timeout
 from infrastructure.system.clock import SystemClock
 
 _DEFAULT_BASE = "https://openapi.iwencai.com"
@@ -63,15 +63,7 @@ class IwencaiAShareAdapter:
         user_agent: str = "TradingPartner/1.0",
         current_window_seconds: int = 300,
     ) -> None:
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         if not isinstance(base_url, str) or not base_url.strip():
             raise DataContractError(
                 "base_url must be a non-blank string",

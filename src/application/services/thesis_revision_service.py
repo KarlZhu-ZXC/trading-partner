@@ -28,12 +28,11 @@ from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import (
     CODEX_ACTOR,
     CONFIRM_REVIEWERS,
+    ResearchService,
     UowFactory,
     actor_audit_fields,
     build_research_state,
     candidate_to_dto,
-    envelope_failure,
-    envelope_success,
     propose_candidate,
     require_confirm_reviewer,
 )
@@ -60,11 +59,10 @@ from domain.common.errors import (
     StrictReviewRequired,
     UnauthorizedReviewer,
 )
-from domain.common.ids import EntityIdPrefix
 from domain.research.models import CandidateThesisRevision, InvalidationCondition, OpenQuestion
 
 
-class ThesisRevisionService:
+class ThesisRevisionService(ResearchService):
     def __init__(
         self,
         uow_factory: UowFactory,
@@ -72,10 +70,7 @@ class ThesisRevisionService:
         id_generator: IdGenerator,
         secret_redactor: SecretRedactor,
     ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
+        super().__init__(uow_factory, clock, id_generator, secret_redactor)
         self._appliers = ThesisRevisionAppliers(id_generator)
 
     # ---------------------------------------------------------- scope guards
@@ -396,7 +391,7 @@ class ThesisRevisionService:
         proposed_by_rationale: str,
         idempotency_key: str,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             if payload.kind != "thesis_revision":
                 raise InputValidationError("payload.kind must be thesis_revision")
@@ -438,23 +433,15 @@ class ThesisRevisionService:
                             "subject_id": subject_id,
                             "proposed_by": proposed_by,
                         },
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(candidate),
+                return call.success(
+                    candidate_to_dto(candidate),
                     warnings=(warn,) if warn is not None else (),
-                    degraded=warn is not None,
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def propose_assumption(
         self,
@@ -468,7 +455,7 @@ class ThesisRevisionService:
         proposed_by_rationale: str,
         idempotency_key: str,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             body = payload
             if body.thesis_id != thesis_id or body.revision_no != revision_no:
@@ -511,23 +498,15 @@ class ThesisRevisionService:
                             "kind": candidate.kind.value,
                             "subject_id": subject_id,
                         },
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(candidate),
+                return call.success(
+                    candidate_to_dto(candidate),
                     warnings=(warn,) if warn is not None else (),
-                    degraded=warn is not None,
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def propose_invalidation(
         self,
@@ -541,7 +520,7 @@ class ThesisRevisionService:
         proposed_by_rationale: str,
         idempotency_key: str,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             body = payload
             if body.thesis_id != thesis_id or body.revision_no != revision_no:
@@ -608,23 +587,15 @@ class ThesisRevisionService:
                             "kind": candidate.kind.value,
                             "subject_id": subject_id,
                         },
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(candidate),
+                return call.success(
+                    candidate_to_dto(candidate),
                     warnings=(warn,) if warn is not None else (),
-                    degraded=warn is not None,
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def propose_state_update(
         self,
@@ -647,7 +618,7 @@ class ThesisRevisionService:
         idempotency_key: str,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
         """research_state_update semantics: always PROPOSED, never formal write."""
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             kind = kind_from_payload(payload)
             if kind == CandidateKind.SUBJECT_STATUS_CHANGE:
@@ -694,12 +665,9 @@ class ThesisRevisionService:
                         idempotency_key=idempotency_key,
                     )
                     if prior is not None:
-                        return envelope_success(
-                            request_id=request_id,
-                            clock=self._clock,
-                            data=candidate_to_dto(prior),
+                        return call.success(
+                            candidate_to_dto(prior),
                             warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                            degraded=True,
                         )
                 if (
                     isinstance(payload, SubjectUpdateCandidatePayload)
@@ -849,23 +817,15 @@ class ThesisRevisionService:
                             "subject_id": subject_id,
                             "proposed_by": proposed_by,
                         },
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(candidate),
+                return call.success(
+                    candidate_to_dto(candidate),
                     warnings=(warn,) if warn is not None else (),
-                    degraded=warn is not None,
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     # --------------------------------------------------------------- lifecycle
 
@@ -877,7 +837,7 @@ class ThesisRevisionService:
         review_note: str | None = None,
         actor_context: ActorContext | None = None,
     ) -> ToolEnvelope[ConfirmedStateUpdateDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             context = require_confirm_reviewer(
                 reviewed_by,
@@ -945,7 +905,7 @@ class ThesisRevisionService:
                 uow.audit.append(
                     "phase1b.candidate.confirmed",
                     audit_payload,
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
 
                 research_state = None
@@ -959,18 +919,9 @@ class ThesisRevisionService:
                     affected_entity_type=affected_type,
                     affected_entity_id=affected_id,
                 )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=data,
-                )
+                return call.success(data)
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def reject_candidate(
         self,
@@ -980,7 +931,7 @@ class ThesisRevisionService:
         rejection_reason: str,
         actor_context: ActorContext | None = None,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             context = require_confirm_reviewer(
                 reviewed_by,
@@ -1016,21 +967,12 @@ class ThesisRevisionService:
                 uow.audit.append(
                     "phase1b.candidate.rejected",
                     audit_payload,
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(rejected),
-                )
+                return call.success(candidate_to_dto(rejected))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def withdraw_candidate(
         self,
@@ -1040,7 +982,7 @@ class ThesisRevisionService:
         review_note: str,
         actor_context: ActorContext | None = None,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             note = review_note.strip()
             if not note:
@@ -1105,21 +1047,12 @@ class ThesisRevisionService:
                 uow.audit.append(
                     "phase1b.candidate.withdrawn",
                     audit_payload,
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(withdrawn),
-                )
+                return call.success(candidate_to_dto(withdrawn))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def expire_due(
         self, *, now: object | None = None, limit: int = 200
@@ -1127,7 +1060,7 @@ class ThesisRevisionService:
         """Mark PROPOSED candidates past expires_at as EXPIRED (Phase 3 scheduler hook)."""
         from datetime import datetime
 
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             when = now if isinstance(now, datetime) else self._clock.now()
             with self._uow_factory() as uow:
@@ -1136,26 +1069,17 @@ class ThesisRevisionService:
                     uow.audit.append(
                         "phase1b.candidate.expired_batch",
                         {"candidate_ids": list(expired_ids), "count": len(expired_ids)},
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=expired_ids,
-                )
+                return call.success(expired_ids)
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def get_revision_history(self, thesis_id: str) -> ToolEnvelope[ThesisHistoryDTO]:
         from application.dto.research import ThesisDTO, ThesisRevisionDTO
 
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             with self._uow_factory() as uow:
                 thesis = uow.theses.get(thesis_id)
@@ -1166,15 +1090,6 @@ class ThesisRevisionService:
                     revisions=ThesisRevisionDTO.from_domain_list(revisions),
                     supersedes_edges=edges,
                 )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=data,
-                )
+                return call.success(data)
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

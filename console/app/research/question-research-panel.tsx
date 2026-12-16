@@ -1,6 +1,7 @@
 "use client";
 
 import { displayCode } from "../lib/display-code";
+import type { EvidenceSource, SharedEvidenceLinksRead } from "../lib/evidence-links";
 import { parseSourceRef, sourceKey, type SourceReadRef } from "../lib/research-source-reader";
 
 import { useEffect, useMemo, useState } from "react";
@@ -30,36 +31,6 @@ import { asObject, textDash as text } from "../lib/coerce";
 import { applyResearchQuestionTemplate, forecastReminder, getResearchQuestionTemplate, hasProbabilityTerms, probabilityAnswer, RESEARCH_QUESTION_TEMPLATES } from "../lib/research-question-templates";
 
 type Dict = Record<string, unknown>;
-
-type EvidenceSource = {
-  source: SourceReadRef;
-  title: string;
-  fact_at: string | null;
-  recorded_at: string | null;
-  origin: string;
-  warning_codes: string[];
-};
-
-type Decision = { decision_id: string; decided_at: string; title: string };
-
-type EvidenceLinks = {
-  sources: EvidenceSource[];
-  targets?: Array<{ thesis_revision_id: string; assumption_id: string; statement: string }>;
-  sources_has_more: boolean;
-  decisions: Decision[];
-  as_of: string;
-  coverage: { sources: string };
-  question_history: QuestionHistory[];
-};
-
-type QuestionHistory = {
-  candidate_id: string;
-  question_id: string;
-  reviewed_at: string | null;
-  reviewed_by: string | null;
-  action: string;
-  payload: Dict;
-};
 
 type Question = {
   question_id: string;
@@ -110,7 +81,7 @@ type Props = {
   onRefresh: () => void;
   busy: boolean;
   reference?: QuestionReference | null;
-  linksRead?: import("./evidence-impact-panel").SharedEvidenceLinksRead;
+  linksRead: SharedEvidenceLinksRead;
 };
 
 function attemptKey(prefix: string, subjectId: string): string {
@@ -136,44 +107,8 @@ function questionFrom(value: Dict, subjectId: string): Question {
   };
 }
 
-function normalizeSnapshot(value: unknown): EvidenceLinks {
-  const data = asObject(asObject(value).data);
-  return {
-    as_of: text(data.as_of, ""),
-    sources: Array.isArray(data.sources) ? data.sources.map((item) => {
-      const sourceItem = asObject(item);
-      return {
-        source: parseSourceRef(sourceItem.source) ?? { kind: "EVIDENCE", source_id: "" },
-        title: text(sourceItem.title, "无标题来源"),
-        fact_at: typeof sourceItem.fact_at === "string" ? sourceItem.fact_at : null,
-        recorded_at: typeof sourceItem.recorded_at === "string" ? sourceItem.recorded_at : null,
-        origin: text(sourceItem.origin, "未知来源"),
-        warning_codes: Array.isArray(sourceItem.warning_codes) ? sourceItem.warning_codes.filter((code): code is string => typeof code === "string") : [],
-      };
-    }).filter((item) => item.source.source_id) : [],
-    sources_has_more: data.sources_has_more === true,
-    targets: Array.isArray(data.targets) ? data.targets as EvidenceLinks["targets"] : [],
-    decisions: Array.isArray(data.decisions) ? data.decisions.map((item) => {
-      const decision = asObject(item);
-      return { decision_id: text(decision.decision_id, ""), decided_at: text(decision.decided_at, ""), title: text(decision.title, "无标题 决策") };
-    }).filter((item) => item.decision_id) : [],
-    coverage: { sources: text(asObject(data.coverage).sources, "UNKNOWN") },
-    question_history: Array.isArray(data.question_history) ? data.question_history.map((item) => {
-      const history = asObject(item);
-      return {
-        candidate_id: text(history.candidate_id, ""),
-        question_id: text(history.question_id, ""),
-        reviewed_at: typeof history.reviewed_at === "string" ? history.reviewed_at : null,
-        reviewed_by: typeof history.reviewed_by === "string" ? history.reviewed_by : null,
-        action: text(history.action, "UPDATE"),
-        payload: asObject(history.payload),
-      };
-    }).filter((item) => item.candidate_id && item.question_id) : [],
-  };
-}
-
 function historicalSource(ref: SourceReadRef): EvidenceSource {
-  return { source: ref, title: "历史来源与此问题相关联", fact_at: null, recorded_at: null, origin: "历史不可变参考", warning_codes: ["SOURCE_UNAVAILABLE"] };
+  return { source: ref, title: "该问题的历史来源", fact_at: null, recorded_at: null, origin: "历史引用", warning_codes: ["SOURCE_UNAVAILABLE"] };
 }
 
 function toDateInput(value: string | null): string {
@@ -264,10 +199,7 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
     } catch (error) { setPreparationMessage(error instanceof Error ? error.message : "问题无法生成。"); }
     finally { setPreparing(false); }
   }
-  const [snapshot, setSnapshot] = useState<EvidenceLinks | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
   const [draft, setDraft] = useState<QuestionDraft | null>(null);
   const [retroSeed, setRetroSeed] = useState<{ runId: string; findingKey: string; title: string; detail: string } | null>(null);
   useEffect(() => {
@@ -289,41 +221,21 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
   const [writeSuccess, setWriteSuccess] = useState<string | null>(null);
 
   useEffect(() => {
-    if (linksRead) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    void getJson(`/api/research/${encodeURIComponent(subjectId)}/evidence-links`, controller.signal)
-      .then((response) => { if (!controller.signal.aborted) setSnapshot(normalizeSnapshot(response)); })
-      .catch((cause) => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "无法读取研究来源链接。"); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [linksRead, subjectId, reload]);
-
-  useEffect(() => {
     setDraft(null);
     setWriteError(null);
     setWriteSuccess(null);
   }, [subjectId]);
 
+  const { snapshot: currentSnapshot, loading: readLoading } = linksRead;
+  const readError = linksRead.error ?? error;
   const sourceOptions = useMemo(() => {
-    const sharedSnapshot = linksRead?.data == null ? null : normalizeSnapshot(linksRead.data);
-    const currentSnapshot = linksRead ? sharedSnapshot : snapshot;
-    const values = [...(currentSnapshot?.sources ?? [])];
-    const seen = new Set(values.map((item) => sourceKey(item.source)));
+    const sources = new Map(currentSnapshot?.sourceByKey);
     for (const question of questions) for (const ref of question.source_refs) {
       const key = sourceKey(ref);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      values.push(historicalSource(ref));
+      if (!sources.has(key)) sources.set(key, historicalSource(ref));
     }
-    return values;
-  }, [linksRead, questions, snapshot]);
-
-  const sharedSnapshot = linksRead?.data == null ? null : normalizeSnapshot(linksRead.data);
-  const currentSnapshot = linksRead ? sharedSnapshot : snapshot;
-  const readLoading = linksRead?.loading ?? loading;
-  const readError = linksRead?.error ?? error;
+    return [...sources.values()];
+  }, [currentSnapshot, questions]);
 
   function startCreate() {
     setWriteError(null);
@@ -464,7 +376,7 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
       setDraft(null);
       setWriteSuccess("已生成候选提案。请在“待确认候选”中复核。");
       onRefresh();
-      if (linksRead) linksRead.refresh(); else setReload((value) => value + 1);
+      linksRead.refresh();
     } catch (cause) {
       setWriteError(cause instanceof Error ? cause.message : "研究问题提案失败。");
     }
@@ -476,9 +388,9 @@ export function QuestionResearchPanel({ subjectId, questions: questionValues, on
     {reference && reference.version !== null && reference.version !== referenced?.version &&
       <HistoricalQuestion key={JSON.stringify([subjectId, reference.questionId, reference.version])}
         subjectId={subjectId} questionId={reference.questionId} version={reference.version} />}
-    <ActionGroup className="research-form-actions"><ActionButton onClick={startCreate} disabled={Boolean(draft)}>添加研究问题</ActionButton><Button type="button" disabled={readLoading} onClick={() => { if (linksRead) linksRead.refresh(); else setReload((value) => value + 1); }}>{readLoading ? "刷新中…" : "刷新来源"}</Button></ActionGroup>
+    <ActionGroup className="research-form-actions"><ActionButton onClick={startCreate} disabled={Boolean(draft)}>添加研究问题</ActionButton><Button type="button" disabled={readLoading} onClick={linksRead.refresh}>{readLoading ? "刷新中…" : "刷新来源"}</Button></ActionGroup>
     <DescriptionList columns={3} items={[{ label: "打开", value: openCount }, { label: "已回答", value: questions.filter((question) => question.status === "ANSWERED").length }, { label: "源时间戳", value: formatDate(currentSnapshot?.as_of) }]} />
-    {readLoading && <p role="status">正在加载持久化源和决策选项…</p>}
+    {readLoading && <p role="status">正在加载来源和决策记录…</p>}
     {readError && <ErrorNote role="alert">暂时无法读取来源和决策选项。数据恢复后可继续编写问题。 {readError}</ErrorNote>}
     {currentSnapshot?.coverage.sources === "UNAVAILABLE" && <ErrorNote role="alert">来源覆盖不可用。依赖来源的问题提案已禁用，直到恢复为止。</ErrorNote>}
     {writeSuccess && <div className="inline-success" role="status">{writeSuccess}</div>}

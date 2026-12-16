@@ -3,7 +3,7 @@
 import { displayCode } from "../lib/display-code";
 import { ASSOCIATION_REVIEW_EVENT, associationResultUrl, type AssociationIdentity } from "../lib/association-suggestions";
 import { Tag } from "../components/ui/controls";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Search } from "lucide-react";
 import { ActionGroup, ActionButton, Badge, Card, ConfirmationDialog, DescriptionList, Disclosure, ErrorNote, Empty, HorizontalTabs, PageActionMenu, TextInputDialog, displayJson, formatDate, shortId, Button, Input, LinkButton, Select, SelectableRow } from "../components/ui";
 import { envelopeData, listOf, postApi, useApi } from "../lib/api";
@@ -17,6 +17,7 @@ import { ResearchContinuity } from "./research-continuity";
 import { ResearchChanges } from "./research-changes";
 import { ObservationResearchSource } from "./observation-research-source";
 import { asObject as asDict, textDash as text } from "../lib/coerce";
+import { normalizeEvidenceLinks, type SharedEvidenceLinksRead } from "../lib/evidence-links";
 import { EvidenceImpactPanel } from "./evidence-impact-panel";
 import { useResearchDraftGuard } from "../lib/research-draft-guard";
 import { QuestionResearchPanel, type QuestionReference } from "./question-research-panel";
@@ -171,10 +172,15 @@ export function ResearchSubjectDetail({
   );
   const linksScopeMatches = evidenceLinksRequest.data != null
     && asDict(evidenceLinksRequest.data.data).subject_id === researchSubject.subject_id;
-  const evidenceLinksRead = {
-    ...evidenceLinksRequest,
-    data: linksScopeMatches ? evidenceLinksRequest.data : null,
-    error: evidenceLinksRequest.error ?? (evidenceLinksRequest.data && !linksScopeMatches && !evidenceLinksRequest.loading ? "源选择与所选研究标的不匹配。" : null),
+  const scopedEvidence = linksScopeMatches ? evidenceLinksRequest.data : null;
+  const evidenceLinksRead: SharedEvidenceLinksRead = {
+    snapshot: useMemo(
+      () => scopedEvidence ? normalizeEvidenceLinks(asDict(scopedEvidence.data), text(researchSubject.subject_id)) : null,
+      [scopedEvidence, researchSubject.subject_id],
+    ),
+    loading: evidenceLinksRequest.loading,
+    refresh: evidenceLinksRequest.refresh,
+    error: evidenceLinksRequest.error ?? (evidenceLinksRequest.data && !linksScopeMatches && !evidenceLinksRequest.loading ? "返回的证据与所选研究标的不匹配。" : null),
   };
   const [reviewLink, setReviewLink] = useState<{
     question?: QuestionReference; decisionId?: string; revisionId?: string;
@@ -696,7 +702,7 @@ export function ResearchSubjectDetail({
           </ActionGroup>
         </>}
       </Card>}
-      {pendingCandidates.length > 0 && <Card id="research-section-review" className="research-candidates-card" kicker="等待本人审阅" title="待审阅的提议" description="先核对提议的全部内容，再决定确认、拒绝或撤回当前版本。" action={<Badge value={`${pendingCandidates.length} 项待确认`} />}>{pendingCandidates.map((candidate) => <PendingCandidate key={text(candidate.candidate_id)} candidate={candidate} context={{ ...asDict(evidenceLinksRead.data?.data), questions: openQuestions }} subjectStatus={String(researchSubject.status).toLowerCase()} instrumentId={primaryInstrumentId} busy={busy} checkingOutcome={proposal.isPending(candidate.idempotency_key)} onDecision={decideCandidate} />)}</Card>}
+      {pendingCandidates.length > 0 && <Card id="research-section-review" className="research-candidates-card" kicker="等待本人审阅" title="待审阅的提议" description="先核对提议的全部内容，再决定确认、拒绝或撤回当前版本。" action={<Badge value={`${pendingCandidates.length} 项待确认`} />}>{pendingCandidates.map((candidate) => <PendingCandidate key={text(candidate.candidate_id)} candidate={candidate} context={{ ...asDict(scopedEvidence?.data), questions: openQuestions }} subjectStatus={String(researchSubject.status).toLowerCase()} instrumentId={primaryInstrumentId} busy={busy} checkingOutcome={proposal.isPending(candidate.idempotency_key)} onDecision={decideCandidate} />)}</Card>}
       <section id="research-panel-overview" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-overview" hidden={activeModule !== "overview"}>
       <Card id="research-section-overview" className="research-subject-detail" kicker={optionLabel(text(researchSubject.subject_type, "研究档案").toLowerCase())} title={text(researchSubject.title, "无名研究标的")} action={<ActionGroup align="end"><Button type="button" disabled={busy} onClick={() => { if (subjectEditor) { subjectChanges.cancel(); return; } setSubjectDraft(subjectDraftFrom(researchSubject)); setDetailError(null); setSubjectEditor(true); }}>{subjectEditor ? "收起编辑器" : "编辑档案"}</Button>{String(researchSubject.status).toLowerCase() === "draft" && <Button variant="primary" disabled={busy} onClick={() => { void activateSubject(); }}>开始跟踪</Button>}<PageActionMenu ariaLabel="研究标的基本操作" items={String(researchSubject.status).toLowerCase() === "archived" ? [{ id: "restore", label: "恢复为草稿", disabled: busy, onSelect: () => { void restoreSubject(); } }] : [{ id: "archive", label: "归档", disabled: busy, onSelect: archiveSubject }]} /></ActionGroup>}>
         <Badge value={text(researchSubject.status, "UNKNOWN").toUpperCase()} display={optionLabel(text(researchSubject.status, "未知").toLowerCase())} />

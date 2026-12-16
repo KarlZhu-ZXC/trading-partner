@@ -32,9 +32,8 @@ from application.services._research_memory_write_support import (
     validate_journal_supersedes,
 )
 from application.services._research_support import (
+    ResearchService,
     UowFactory,
-    envelope_failure,
-    envelope_success,
     normalize_idempotency_key,
     require_confirm_reviewer,
 )
@@ -46,7 +45,7 @@ from domain.common.time import require_aware_datetime
 from domain.research.models import JournalEntry
 
 
-class JournalService:
+class JournalService(ResearchService):
     def __init__(
         self,
         uow_factory: UowFactory,
@@ -55,11 +54,8 @@ class JournalService:
         secret_redactor: SecretRedactor,
         external_notes: ExternalNoteRepository | None = None,
     ) -> None:
-        self._uow_factory = uow_factory
+        super().__init__(uow_factory, clock, id_generator, secret_redactor)
         self._external_notes = external_notes
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
 
     def playbook_versions(
         self, *, offset: int = 0, cutoff: datetime | None = None,
@@ -334,7 +330,7 @@ class JournalService:
         allow_retro_action: bool = False,
         allow_activity_reason: bool = False,
     ) -> ToolEnvelope[JournalEntryDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             require_confirm_reviewer(confirmed_by, action="journal_append")
             confirmer = confirmed_by.strip()
@@ -455,12 +451,9 @@ class JournalService:
                             },
                         )
                     # Same key + same payload: return existing; no re-index/audit.
-                    return envelope_success(
-                        request_id=request_id,
-                        clock=self._clock,
-                        data=JournalEntryDTO.from_domain(existing),
+                    return call.success(
+                        JournalEntryDTO.from_domain(existing),
                         warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                        degraded=True,
                     )
 
                 if subject_id_n is not None:
@@ -524,21 +517,12 @@ class JournalService:
                         linked_entity_ids=tuple(linked),
                         idempotency_key=key,
                     ),
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=JournalEntryDTO.from_domain(entry),
-                )
+                return call.success(JournalEntryDTO.from_domain(entry))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def search(
         self,
@@ -551,7 +535,7 @@ class JournalService:
         limit: int,
         offset: int,
     ) -> ToolEnvelope[JournalSearchPageDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             # Caller must supply a real filter; forced JOURNAL entity type is not one.
             text_filter = text is not None and bool(text.strip())
@@ -595,10 +579,8 @@ class JournalService:
                     JournalEntryDTO.from_domain(uow.journal.get(hit.entity_id))
                     for hit in page.items
                 )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=JournalSearchPageDTO(
+                return call.success(
+                    JournalSearchPageDTO(
                         items=items,
                         total=page.total,
                         limit=page.limit,
@@ -607,9 +589,4 @@ class JournalService:
                     ),
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

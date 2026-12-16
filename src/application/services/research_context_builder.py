@@ -24,13 +24,12 @@ from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import (
+    ResearchCall,
     UowFactory,
     build_research_state,
-    envelope_failure,
 )
 from domain.common.enums import EvidenceStance, Freshness
 from domain.common.errors import InputValidationError
-from domain.common.ids import EntityIdPrefix
 from domain.research.models import ResearchSubject
 
 _LIVE_TOOLS = (
@@ -62,7 +61,7 @@ class ResearchContextBuilder:
         self._redactor = secret_redactor
 
     def build(self, request: ResearchContextBuildInput) -> ToolEnvelope[ResearchContextDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
+        call = ResearchCall(self._ids, self._clock, self._redactor)
         now = self._clock.now()
         try:
             if request.since is not None and request.since > now:
@@ -163,7 +162,7 @@ class ResearchContextBuilder:
                 for code in dict.fromkeys(warning_codes)
             )
             return ToolEnvelope.success(
-                request_id=request_id,
+                request_id=call.request_id,
                 market=None,
                 as_of=now,
                 fetched_at=now,
@@ -174,12 +173,7 @@ class ResearchContextBuilder:
                 warnings=warnings,
             )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     @staticmethod
     def _select_subject(

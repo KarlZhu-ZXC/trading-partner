@@ -1,5 +1,6 @@
 "use client";
 
+import { safeHttpUrl } from "../lib/presentation-links";
 import { displayCode } from "../lib/display-code";
 import { sourceKey, type SourceReadRef } from "../lib/research-source-reader";
 
@@ -15,13 +16,13 @@ import {
   TextLink,
   formatDate,
 } from "../components/ui";
-import type {
-  EvidenceImpact,
-  EvidenceLinks,
-  EvidenceSource,
-  EvidenceTarget,
-  SharedEvidenceLinksRead,
-} from "./evidence-impact-panel";
+import {
+  exactTargetKey,
+  type EvidenceImpact,
+  type EvidenceLinks,
+  type EvidenceSource,
+  type EvidenceTarget,
+} from "../lib/evidence-links";
 import styles from "../styles/evidence-comparison.module.css";
 import { EvidenceSourceReader } from "./evidence-source-reader";
 
@@ -35,13 +36,8 @@ const LANE_LABELS: Record<Lane, string> = {
 
 type Props = {
   subjectId: string;
-  snapshot: EvidenceLinks | null;
-  linksRead?: SharedEvidenceLinksRead;
+  snapshot: EvidenceLinks;
 };
-
-function exactTargetKey(target: Pick<EvidenceTarget, "thesis_revision_id" | "assumption_id">): string {
-  return `${target.thesis_revision_id}:${target.assumption_id}`;
-}
 
 function sourceReference(ref: SourceReadRef): string {
   const parts = [`${displayCode(ref.kind)} · ${ref.source_id}`];
@@ -52,37 +48,18 @@ function sourceReference(ref: SourceReadRef): string {
   return parts.join(" · ");
 }
 
-function safeHttpUrl(value: string | null | undefined): string | null {
-  if (!value?.trim()) return null;
-  try {
-    const parsed = new URL(value.trim());
-    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password || !parsed.hostname) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
-
-function sourceForImpact(snapshot: EvidenceLinks, impact: EvidenceImpact): EvidenceSource {
-  const source = snapshot.sources.find((item) => sourceKey(item.source) === sourceKey(impact.source));
-  if (source) return source;
+function missingSource(impact: EvidenceImpact): EvidenceSource {
   return {
     source: impact.source,
-    title: impact.source_available === false ? "来源不可用" : "源元数据不可用",
+    title: impact.source_available === false ? "来源不可用" : "来源信息暂缺",
     source_name: null,
     source_url: null,
     source_url_invalid: false,
     fact_at: null,
     recorded_at: null,
-    origin: "历史不可变参考",
+    origin: "历史引用",
     warning_codes: ["SOURCE_METADATA_UNAVAILABLE"],
   };
-}
-
-function sourceIsUnavailable(snapshot: EvidenceLinks, impact: EvidenceImpact): boolean {
-  if (impact.source_available === false) return true;
-  if (impact.source_available === true) return false;
-  return !snapshot.sources.some((item) => sourceKey(item.source) === sourceKey(impact.source));
 }
 
 function sourceHref(subjectId: string, source: EvidenceSource): { href: string; external: boolean } | null {
@@ -94,10 +71,6 @@ function sourceHref(subjectId: string, source: EvidenceSource): { href: string; 
   }
   const url = safeHttpUrl(source.source_url);
   return url ? { href: url, external: true } : null;
-}
-
-function targetForImpact(snapshot: EvidenceLinks, impact: EvidenceImpact): EvidenceTarget | null {
-  return snapshot.targets.find((target) => exactTargetKey(target) === exactTargetKey(impact)) ?? null;
 }
 
 function targetLabel(target: EvidenceTarget | null, impact?: Pick<EvidenceImpact, "thesis_revision_id" | "assumption_id">): string {
@@ -124,29 +97,28 @@ function SourceDetails({ subjectId, source, impact, asOf }: { subjectId: string;
       { label: "事实时间", value: formatDate(source.fact_at) },
       { label: "记录时间", value: formatDate(source.recorded_at) },
       { label: "原始来源编号", value: sourceReference(source.source) },
-      { label: "影响 ID / 版本", value: `${impact.impact_id} · v${impact.version}` },
-      { label: "投资判断修订", value: impact.thesis_revision_id },
+      { label: "关联编号与版本", value: `${impact.impact_id} · v${impact.version}` },
+      { label: "投资判断版本", value: impact.thesis_revision_id },
       { label: "假设", value: impact.assumption_id },
     ]} />
-    {source.source_url_invalid && <p className={styles.unavailable}>返回了源 URL 但无法安全打开，确切的 URL 未被渲染。</p>}
-    <p>来源 ID 与存储内容完全一致。不会从来源类型或来源推断外部 URL。</p>
+    {source.source_url_invalid && <p className={styles.unavailable}>来源链接无法安全打开，已隐藏。</p>}
     <p>警告码</p>
     {source.warning_codes.length > 0 ? <ul>{source.warning_codes.map((warning) => <li key={warning}>{warning}</li>)}</ul> : <p>无记录。</p>}
     <EvidenceSourceReader subjectId={subjectId} source={source.source} asOf={asOf} />
   </Disclosure>;
 }
 
-function ImpactCard({ subjectId, snapshot, impact }: { subjectId: string; snapshot: EvidenceLinks; impact: EvidenceImpact }) {
-  const target = targetForImpact(snapshot, impact);
-  const source = sourceForImpact(snapshot, impact);
-  const sourceUnavailable = sourceIsUnavailable(snapshot, impact);
-  const knownStance = impact.stance === "supports" || impact.stance === "contradicts" || impact.stance === "uncertain";
+function ImpactCard({ subjectId, index, impact }: { subjectId: string; index: EvidenceLinks; impact: EvidenceImpact }) {
+  const target = index.targetByKey.get(exactTargetKey(impact)) ?? null;
+  const matched = index.sourceByKey.get(sourceKey(impact.source));
+  const source = matched ?? missingSource(impact);
+  const sourceUnavailable = !(impact.source_available ?? Boolean(matched));
   return <article className={styles.item}>
     <div className={styles.itemHeader}>
       <strong>{targetLabel(target, impact)}</strong>
-      {!knownStance && <Badge value="证据立场未知" />}
+      {!laneFor(impact) && <Badge value="证据立场未知" />}
     </div>
-    {target ? <p className={styles.statement}>{target.statement}</p> : <p className={styles.statement}>历史投资判断的目标标签不可用，指定的修订和假设 ID 已保留如下。</p>}
+    {target ? <p className={styles.statement}>{target.statement}</p> : <p className={styles.statement}>暂时无法读取这条历史判断，仍可按版本和假设编号查找。</p>}
     <div className={`${styles.source}${sourceUnavailable ? ` ${styles.unavailable}` : ""}`}>
       <strong>{sourceDisplayName(source)}</strong>
       <small>{displayCode(source.source.kind)}</small>
@@ -154,38 +126,25 @@ function ImpactCard({ subjectId, snapshot, impact }: { subjectId: string; snapsh
     </div>
     <p className={styles.rationale}>{impact.rationale || "未记录任何理由。"}</p>
     <p className={styles.meta}>已确认 {formatDate(impact.confirmed_at)} · 复核人 {displayCode(impact.confirmed_by, "未知")}</p>
-    <SourceDetails subjectId={subjectId} source={source} impact={impact} asOf={snapshot.as_of} />
+    <SourceDetails subjectId={subjectId} source={source} impact={impact} asOf={index.as_of} />
   </article>;
 }
 
-export function EvidenceComparison({ subjectId, snapshot, linksRead }: Props) {
+export function EvidenceComparison({ subjectId, snapshot }: Props) {
   const [targetFilter, setTargetFilter] = useState("");
-  const targetOptions = useMemo(() => {
-    if (!snapshot) return [];
-    const values = [...snapshot.targets];
-    const seen = new Set(values.map(exactTargetKey));
-    for (const impact of snapshot.impacts.filter((item) => item.state === "ACTIVE")) {
+  const labels = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const [key, target] of snapshot.targetByKey) options.set(key, targetLabel(target));
+    for (const impact of snapshot.activeImpacts) {
       const key = exactTargetKey(impact);
-      if (seen.has(key)) continue;
-      values.push({
-        thesis_id: impact.thesis_id,
-        thesis_revision_id: impact.thesis_revision_id,
-        revision_no: 0,
-        thesis_title: "历史投资判断目标",
-        assumption_id: impact.assumption_id,
-        statement: "目标标签不可用",
-        is_current: false,
-      });
-      seen.add(key);
+      if (!options.has(key)) options.set(key, targetLabel(null, impact));
     }
-    return values;
+    return options;
   }, [snapshot]);
 
-  if (linksRead?.error && !snapshot) return <section className={styles.root} aria-label="证据对比"><ErrorNote role="alert">证据对比功能在共享数据源范围恢复前不可用。 {linksRead.error}</ErrorNote></section>;
-  if (linksRead?.loading && !snapshot) return <section className={styles.root} aria-label="证据对比"><p className={styles.scope} role="status">加载证据对比…</p></section>;
-  if (!snapshot) return null;
-
-  const activeImpacts = snapshot.impacts.filter((impact) => impact.state === "ACTIVE").filter((impact) => !targetFilter || exactTargetKey(impact) === targetFilter);
+  const activeImpacts = targetFilter
+    ? snapshot.activeImpacts.filter((impact) => exactTargetKey(impact) === targetFilter)
+    : snapshot.activeImpacts;
   const lanes: Record<Lane, EvidenceImpact[]> = { supports: [], contradicts: [], uncertain: [] };
   const unavailableStance: EvidenceImpact[] = [];
   for (const impact of activeImpacts) {
@@ -197,11 +156,10 @@ export function EvidenceComparison({ subjectId, snapshot, linksRead }: Props) {
 
   return <section className={styles.root} aria-label="证据对比">
     <div className={styles.heading}><p className="card-kicker">比较工作台</p><h3>证据对比</h3></div>
-    <p className={styles.scope}>对比已复核的支持位、反证及未解决的解读。展开一个来源以检查其来源和精确引用。</p>
-    <div className={styles.controls}><FormField label="按判断版本和假设筛选"><Select aria-label="按判断版本和假设筛选" value={targetFilter} onChange={(event) => setTargetFilter(event.target.value)}><option value="">全部判断版本和假设</option>{targetOptions.map((target) => <option key={exactTargetKey(target)} value={exactTargetKey(target)}>{targetLabel(target)}</option>)}</Select></FormField></div>
-    {linksRead?.error && <p className={styles.warning} role="status">共享证据读取报告刷新错误，保留最后一次加载的对比数据。 {linksRead.error}</p>}
-    {sourceCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">源元数据不可用。已保存的关联关系和精确源 ID 仍可见，原始源详情可能不完整。</ErrorNote> : sourceCoverage === "PARTIAL" ? <p className={styles.warning} role="status">来源覆盖不完整。来源元数据缺失的关联仍以不可用的历史参考形式显示。</p> : null}
-    {impactCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">此读取的证据关联不可用。未推断出空状态。</ErrorNote> : impactCoverage === "PARTIAL" ? <p className={styles.warning} role="status">证据关联的覆盖范围不完整，此比较可能遗漏超出读取范围的链接。</p> : null}
-    {impactCoverage === "UNAVAILABLE" ? null : activeImpacts.length === 0 ? <Empty>{targetFilter ? "当前筛选条件下没有有效的证据关联。" : "该研究标的暂无已确认且仍有效的证据关联。"}</Empty> : <><div className={styles.lanes}>{(Object.keys(LANE_LABELS) as Lane[]).map((lane) => <section className={styles.lane} key={lane} aria-label={`${LANE_LABELS[lane]}证据`}><div className={styles.laneHeader}><h4>{LANE_LABELS[lane]}</h4><Badge value={`${lanes[lane].length} 条关联`} /></div>{lanes[lane].length === 0 ? <p className={styles.empty}>该类暂无有效关联。</p> : <div className={styles.items}>{lanes[lane].map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} snapshot={snapshot} impact={impact} />)}</div>}</section>)}</div>{unavailableStance.length > 0 && <section className={styles.lane} aria-label="无立场证据"><div className={styles.laneHeader}><h4>立场不可用</h4><Badge value={`${unavailableStance.length} 未分类`} /></div><p className={styles.warning}>这些活跃的关联关系保留其精确存储值，并且不计入三个复核立场的统计中。</p><div className={styles.items}>{unavailableStance.map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} snapshot={snapshot} impact={impact} />)}</div></section>}</>}
+    <p className={styles.scope}>对照支持或反驳投资假设的证据，查看哪些信息仍难以判断。展开来源详情可核对原文。</p>
+    <div className={styles.controls}><FormField label="按判断版本和假设筛选"><Select aria-label="按判断版本和假设筛选" value={targetFilter} onChange={(event) => setTargetFilter(event.target.value)}><option value="">全部判断版本和假设</option>{Array.from(labels, ([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField></div>
+    {sourceCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">来源信息暂缺。已保留关联和来源编号。</ErrorNote> : sourceCoverage === "PARTIAL" ? <p className={styles.warning} role="status">部分来源信息暂缺，已保留历史引用。</p> : null}
+    {impactCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">暂时无法读取证据关联，无法判断是否有记录。</ErrorNote> : impactCoverage === "PARTIAL" ? <p className={styles.warning} role="status">仅加载了部分关联，以下对比可能不完整。</p> : null}
+    {impactCoverage === "UNAVAILABLE" ? null : activeImpacts.length === 0 ? <Empty>{targetFilter ? "当前筛选条件下没有有效的证据关联。" : "该研究标的暂无已确认且仍有效的证据关联。"}</Empty> : <><div className={styles.lanes}>{(Object.keys(LANE_LABELS) as Lane[]).map((lane) => <section className={styles.lane} key={lane} aria-label={`${LANE_LABELS[lane]}证据`}><div className={styles.laneHeader}><h4>{LANE_LABELS[lane]}</h4><Badge value={`${lanes[lane].length} 条关联`} /></div>{lanes[lane].length === 0 ? <p className={styles.empty}>该类暂无有效关联。</p> : <div className={styles.items}>{lanes[lane].map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} index={snapshot} impact={impact} />)}</div>}</section>)}</div>{unavailableStance.length > 0 && <section className={styles.lane} aria-label="无立场证据"><div className={styles.laneHeader}><h4>立场不可用</h4><Badge value={`${unavailableStance.length} 未分类`} /></div><p className={styles.warning}>以下关联仍然有效，因立场不明，未计入上述三类。</p><div className={styles.items}>{unavailableStance.map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} index={snapshot} impact={impact} />)}</div></section>}</>}
   </section>;
 }

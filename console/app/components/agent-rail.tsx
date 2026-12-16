@@ -279,13 +279,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
     reconnectTurn,
     abortStream,
     abortReconnect,
-  } = useAgentConversation({
-    reducer: {
-      completedSourceLinks: "safe",
-      artifactLinks: "safe",
-      pendingActionFallback: "此操作需要明确的决策。",
-    },
-  });
+  } = useAgentConversation();
 
   useEffect(() => {
     setDismissedFailureKeys(readDismissedFailureKeys());

@@ -69,6 +69,7 @@ from infrastructure.providers.a_share.eastmoney.fundamentals import (
 )
 from infrastructure.providers.a_share.eastmoney.quote_bars import EastmoneyQuoteBarsMixin
 from infrastructure.providers.a_share.eastmoney.sentiment import EastmoneySentimentMixin
+from infrastructure.providers.common.adapter_guards import require_positive_timeout
 
 
 class EastmoneyAShareAdapter(
@@ -109,15 +110,7 @@ class EastmoneyAShareAdapter(
                     "calendar must implement AShareTradingCalendar",
                     details={"field": "calendar", "rule": "protocol", "missing": attr},
                 )
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         if (
             not isinstance(current_window_seconds, int)
             or isinstance(current_window_seconds, bool)

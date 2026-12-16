@@ -52,7 +52,7 @@ from domain.market.session import infer_session_basic
 from domain.us_market.enums import USBarInterval
 from domain.us_market.models import USBarSeries, USQuote
 from infrastructure.calendars.us_market_session_calendar import XnysMarketSessionCalendar
-from infrastructure.providers.common.adapter_guards import require_as_of
+from infrastructure.providers.common.adapter_guards import require_as_of, require_positive_timeout
 from infrastructure.providers.common.response_values import (
     as_decimal as _as_decimal,
 )
@@ -216,15 +216,7 @@ class YahooFinanceAdapter:
         max_delayed_seconds: int = 900,
         us_session_calendar: MarketSessionCalendar | None = None,
     ) -> None:
-        if (
-            not isinstance(timeout_seconds, (int, float))
-            or isinstance(timeout_seconds, bool)
-            or timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(timeout_seconds)
         if (
             not isinstance(current_window_seconds, int)
             or isinstance(current_window_seconds, bool)

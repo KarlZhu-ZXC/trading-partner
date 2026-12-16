@@ -18,37 +18,19 @@ from application.dto.research_library import (
     ResearchLibrarySummaryDTO,
 )
 from application.dto.tool_envelope import ToolEnvelope
-from application.ports.clock import Clock
-from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
-from application.ports.secret_redactor import SecretRedactor
 from application.ports.thesis_repository import ThesisBrowseSummary
 from application.services._research_support import (
-    UowFactory,
+    ResearchService,
     build_research_state,
-    envelope_failure,
-    envelope_success,
 )
 from application.services.thesis_revision_definitions import read_thesis_revision_definitions
 from domain.common.enums import CandidateKind, CandidateStatus
 from domain.common.errors import DataContractError, ThesisNotFound, ThesisRevisionNotFound
-from domain.common.ids import EntityIdPrefix
 from domain.research.models import CandidateThesisRevision
 
 
-class ResearchStateQueryService:
-    def __init__(
-        self,
-        uow_factory: UowFactory,
-        clock: Clock,
-        id_generator: IdGenerator,
-        secret_redactor: SecretRedactor,
-    ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
-
+class ResearchStateQueryService(ResearchService):
     def read_thesis_revision(self, subject_id: str, revision_id: str) -> ThesisRevisionDTO:
         with self._uow_factory() as uow:
             return self._read_thesis_revision(uow, subject_id, revision_id)
@@ -146,7 +128,7 @@ class ResearchStateQueryService:
                     "primary_instrument_id": payload.primary_instrument_id}
 
     def browse_library(self) -> ToolEnvelope[ResearchLibraryDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             entries = []
             with self._uow_factory() as uow:
@@ -187,14 +169,9 @@ class ResearchStateQueryService:
                     if len(subjects) < 200:
                         break
                     offset += len(subjects)
-            return envelope_success(
-                request_id=request_id, clock=self._clock,
-                data=ResearchLibraryDTO(subjects=tuple(entries)),
-            )
+            return call.success(ResearchLibraryDTO(subjects=tuple(entries)))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id, clock=self._clock, redactor=self._redactor, exc=exc,
-            )
+            return call.failure(exc)
 
     def get_state(
         self,
@@ -203,7 +180,7 @@ class ResearchStateQueryService:
         include_archived_theses: bool = False,
         include_watchlist: bool = True,
     ) -> ToolEnvelope[ResearchStateDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             with self._uow_factory() as uow:
                 data = build_research_state(
@@ -212,15 +189,6 @@ class ResearchStateQueryService:
                     include_archived_theses=include_archived_theses,
                     include_watchlist=include_watchlist,
                 )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=data,
-                )
+                return call.success(data)
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

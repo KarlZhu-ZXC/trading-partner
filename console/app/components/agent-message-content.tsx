@@ -1,5 +1,6 @@
 "use client";
 
+import { safeHttpUrl } from "../lib/presentation-links";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Table, TextLink } from "./ui/controls";
@@ -9,19 +10,6 @@ type AgentMessageContentProps = {
 };
 
 const INLINE_TOKEN = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<]+|\b(?:case|monitor|trade_plan|thesis|event|report)_[A-Za-z0-9_-]+\b)/g;
-
-function safeExternalUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return (url.protocol === "https:" || url.protocol === "http:")
-      && !url.username
-      && !url.password
-      ? url.toString()
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 function entityHref(entityId: string): string | null {
   if (entityId.startsWith("case_")) return `/research#subject-${encodeURIComponent(entityId)}`;
@@ -46,14 +34,14 @@ function inlineContent(value: string, keyPrefix: string): ReactNode[] {
       parts.push(<code key={key}>{token.slice(1, -1)}</code>);
     } else if (token.startsWith("[")) {
       const linkMatch = token.match(/^\[([^\]]+)\]\((.+)\)$/);
-      const href = linkMatch ? safeExternalUrl(linkMatch[2]) : null;
+      const href = linkMatch ? safeHttpUrl(linkMatch[2]) : null;
       parts.push(href
         ? <TextLink href={href} key={key} rel="noopener noreferrer" target="_blank">{linkMatch?.[1]}</TextLink>
         : token);
     } else if (token.startsWith("http://") || token.startsWith("https://")) {
       const punctuation = token.match(/[.,;:!?]+$/)?.[0] ?? "";
       const rawUrl = punctuation ? token.slice(0, -punctuation.length) : token;
-      const href = safeExternalUrl(rawUrl);
+      const href = safeHttpUrl(rawUrl);
       parts.push(href
         ? <TextLink href={href} key={key} rel="noopener noreferrer" target="_blank">{rawUrl}</TextLink>
         : rawUrl);

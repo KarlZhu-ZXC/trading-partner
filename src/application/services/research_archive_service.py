@@ -10,9 +10,6 @@ from datetime import datetime
 
 from application.dto.research_memory import ResearchEventDTO, ResearchReportDTO
 from application.dto.tool_envelope import DUPLICATE_CONTENT, ToolEnvelope
-from application.ports.clock import Clock
-from application.ports.id_generator import IdGenerator
-from application.ports.secret_redactor import SecretRedactor
 from application.services._research_memory_write_support import (
     audit_summary,
     redact_optional_text,
@@ -27,9 +24,7 @@ from application.services._research_memory_write_support import (
     validate_report_references,
 )
 from application.services._research_support import (
-    UowFactory,
-    envelope_failure,
-    envelope_success,
+    ResearchService,
 )
 from domain.common.enums import (
     ResearchEventType,
@@ -46,19 +41,7 @@ from domain.research.models import (
 )
 
 
-class ResearchArchiveService:
-    def __init__(
-        self,
-        uow_factory: UowFactory,
-        clock: Clock,
-        id_generator: IdGenerator,
-        secret_redactor: SecretRedactor,
-    ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
-
+class ResearchArchiveService(ResearchService):
     def archive_report(
         self,
         *,
@@ -76,7 +59,7 @@ class ResearchArchiveService:
         model_name: str | None,
         prompt_version: str | None,
     ) -> ToolEnvelope[ResearchReportDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             subject_id_n = subject_id.strip()
             if not subject_id_n:
@@ -129,12 +112,9 @@ class ResearchArchiveService:
                 existing = uow.reports.get_by_content_sha256(content_hash)
                 if existing is not None:
                     # Immutable duplicate: no Research Subject cache / Search rewrite.
-                    return envelope_success(
-                        request_id=request_id,
-                        clock=self._clock,
-                        data=ResearchReportDTO.from_domain(existing),
+                    return call.success(
+                        ResearchReportDTO.from_domain(existing),
                         warnings=(DUPLICATE_CONTENT,),
-                        degraded=True,
                     )
 
                 created_at = self._clock.now()
@@ -186,21 +166,12 @@ class ResearchArchiveService:
                         content_sha256=content_hash,
                         linked_entity_ids=evidence + revisions,
                     ),
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchReportDTO.from_domain(report),
-                )
+                return call.success(ResearchReportDTO.from_domain(report))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def record_event(
         self,
@@ -219,7 +190,7 @@ class ResearchArchiveService:
         source_name: str,
         recorded_by: str,
     ) -> ToolEnvelope[ResearchEventDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             subject_id_n = subject_id.strip()
             if not subject_id_n:
@@ -303,18 +274,9 @@ class ResearchArchiveService:
                         content_sha256=None,
                         linked_entity_ids=evidence + reports,
                     ),
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchEventDTO.from_domain(event),
-                )
+                return call.success(ResearchEventDTO.from_domain(event))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

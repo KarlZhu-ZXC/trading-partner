@@ -11,9 +11,6 @@ from datetime import datetime
 from application.dto.research_memory import DecisionRecordDTO
 from application.dto.review_materials import ReviewMaterials, review_materials_key
 from application.dto.tool_envelope import DUPLICATE_IDEMPOTENCY_KEY, ToolEnvelope
-from application.ports.clock import Clock
-from application.ports.id_generator import IdGenerator
-from application.ports.secret_redactor import SecretRedactor
 from application.services._research_memory_write_support import (
     audit_summary,
     compute_decision_idempotency_payload_sha256,
@@ -25,9 +22,7 @@ from application.services._research_memory_write_support import (
     validate_decision_references,
 )
 from application.services._research_support import (
-    UowFactory,
-    envelope_failure,
-    envelope_success,
+    ResearchService,
     normalize_idempotency_key,
     require_confirm_reviewer,
 )
@@ -46,19 +41,7 @@ from domain.common.time import require_aware_datetime
 from domain.research.models import DecisionRecord, JournalEntry
 
 
-class DecisionRecordService:
-    def __init__(
-        self,
-        uow_factory: UowFactory,
-        clock: Clock,
-        id_generator: IdGenerator,
-        secret_redactor: SecretRedactor,
-    ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
-
+class DecisionRecordService(ResearchService):
     def recorded_request(self, key: str) -> DecisionRecordDTO | None:
         with self._uow_factory() as uow:
             value = uow.decisions.get_by_idempotency_key(key)
@@ -147,7 +130,7 @@ class DecisionRecordService:
         external_note_revision_id: str | None = None,
         review_materials: ReviewMaterials | None = None,
     ) -> ToolEnvelope[DecisionRecordDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             require_confirm_reviewer(decided_by, action="decision_record_append")
             decider = decided_by.strip()
@@ -350,12 +333,9 @@ class DecisionRecordService:
                             },
                         )
                     # Same key + same payload: return existing; no re-index/cache.
-                    return envelope_success(
-                        request_id=request_id,
-                        clock=self._clock,
-                        data=DecisionRecordDTO.from_domain(existing),
+                    return call.success(
+                        DecisionRecordDTO.from_domain(existing),
                         warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                        degraded=True,
                     )
 
                 recorded_at = self._clock.now()
@@ -516,18 +496,9 @@ class DecisionRecordService:
                         linked_entity_ids=tuple(linked),
                         idempotency_key=key,
                     ),
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=DecisionRecordDTO.from_domain(decision),
-                )
+                return call.success(DecisionRecordDTO.from_domain(decision))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

@@ -7,7 +7,7 @@ import { getJson, sendJsonMethod } from "../lib/api";
 import { ASSOCIATION_REVIEW_EVENT, associationIdentityFromSearch, associationResultUrl, offerAssociationDraft, parseAssociationResult, parsePreparedAssociation, sameAssociationSource, type AssociationContext, type AssociationDraft, type AssociationIdentity, type AssociationResult, type AssociationSource, type AssociationSuggestion, type PreparedAssociation } from "../lib/association-suggestions";
 import { historicalTime } from "../lib/historical-trade-plan";
 import { sourceLocatorKey, type SourceLocationSelection } from "../lib/research-source-locations";
-import type { EvidenceTarget } from "./evidence-impact-panel";
+import type { EvidenceTarget } from "../lib/evidence-links";
 
 export function PrepareAssociationSuggestions({ subjectId, source, location, targets, disabled, draftFingerprint, onPrepared }: {
   subjectId: string; source: AssociationSource; location: SourceLocationSelection; targets: EvidenceTarget[]; disabled: boolean; draftFingerprint: string;

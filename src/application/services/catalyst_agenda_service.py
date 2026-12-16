@@ -34,8 +34,7 @@ from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import (
-    envelope_failure,
-    envelope_success,
+    ResearchCall,
     normalize_idempotency_key,
     require_confirm_reviewer,
 )
@@ -90,7 +89,7 @@ class CatalystAgendaService:
         request: AgendaMutationInput,
         actor_context: ActorContext | None = None,
     ) -> ToolEnvelope[AgendaItemDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
+        call = ResearchCall(self._ids, self._clock, self._redactor)
         try:
             require_confirm_reviewer(
                 request.confirmed_by,
@@ -110,12 +109,9 @@ class CatalystAgendaService:
             if existing is not None:
                 if existing.request_fingerprint != fingerprint:
                     raise IdempotencyConflict("Catalyst Agenda idempotency key was reused")
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=self._item_dto(existing, as_of=self._clock.now()),
+                return call.success(
+                    self._item_dto(existing, as_of=self._clock.now()),
                     warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                    degraded=True,
                 )
             now = self._clock.now()
             outcome_snapshot: AgendaOutcomeSnapshot | None = None
@@ -238,25 +234,18 @@ class CatalystAgendaService:
                         schema_version=CATALYST_AGENDA_SCHEMA_VERSION,
                     )
                 self._repository.append_version(value, expected_version=current.version)
-            return envelope_success(
-                request_id=request_id,
-                clock=self._clock,
-                data=self._item_dto(
+            return call.success(
+                self._item_dto(
                     value,
                     as_of=now,
                     outcome_snapshot=outcome_snapshot,
                 ),
             )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def query(self, request: AgendaQueryInput, *, offset: int = 0) -> ToolEnvelope[AgendaQueryDTO]:
-        request_id = self._ids.new(EntityIdPrefix.REQ)
+        call = ResearchCall(self._ids, self._clock, self._redactor)
         try:
             if type(offset) is not int or offset < 0:
                 raise InputValidationError("Agenda query offset must be non-negative")
@@ -393,10 +382,8 @@ class CatalystAgendaService:
             warnings = tuple(
                 WarningInfo(code=code, message=self._warning_message(code)) for code in limitations
             )
-            return envelope_success(
-                request_id=request_id,
-                clock=self._clock,
-                data=AgendaQueryDTO(
+            return call.success(
+                AgendaQueryDTO(
                     items=page,
                     coverage=coverage,
                     summary=summary,
@@ -407,15 +394,9 @@ class CatalystAgendaService:
                     limitation_codes=tuple(limitations),
                 ),
                 warnings=warnings,
-                degraded=bool(warnings),
             )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def _upsert_version(
         self,

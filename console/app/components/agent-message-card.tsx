@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { associationResultIdentity, hasAssociationReceipt, reviewAssociationSuggestions } from "../lib/association-suggestions";
 import { useEffect, useMemo, useState } from "react";
+import { safeArtifactLinks, safeWebLinks } from "../lib/presentation-links";
 import { authenticatedFetch } from "../lib/api";
 import type { AgentImageAttachment, AgentMessage, AgentReceipt } from "../lib/agent-api";
 import { parseCopilotResearch } from "../lib/agent-api";
@@ -32,64 +33,45 @@ type AgentMessageCardProps = {
   onRetry: (message: AgentMessage) => void;
 };
 
-function safeWebLinks(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.filter((item): item is string => {
-    if (typeof item !== "string" || item.length > 2_048) return false;
-    try {
-      const parsed = new URL(item);
-      return (parsed.protocol === "https:" || parsed.protocol === "http:")
-        && Boolean(parsed.hostname)
-        && !parsed.username
-        && !parsed.password;
-    } catch {
-      return false;
-    }
-  }))).slice(0, 20);
-}
-
-function safeArtifactLinks(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.filter((item): item is string =>
-    typeof item === "string"
-      && item.length <= 512
-      && /^\/api\/agent\/artifacts\/[A-Za-z0-9][A-Za-z0-9._-]*\.png$/.test(item),
-  ))).slice(0, 20);
-}
-
 function sourceHostname(url: string): string {
   try {
     return new URL(url).hostname;
   } catch {
-    return "source";
+    return "来源";
   }
 }
 
-function AgentArtifactPreview({ url }: { url: string }) {
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+function useImagePreview(url: string, mediaType: AgentImageAttachment["media_type"]) {
+  const [preview, setPreview] = useState<{ url: string; mediaType: string; objectUrl: string | null } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    let currentObjectUrl: string | null = null;
-    setObjectUrl(null);
-    setFailed(false);
-    void authenticatedFetch(url, { signal: controller.signal })
+    const { signal } = controller;
+    let objectUrl: string | null = null;
+    void authenticatedFetch(url, { signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const blob = await response.blob();
-        if (!blob.type.startsWith("image/png")) throw new Error("不支持的附件类型");
-        currentObjectUrl = URL.createObjectURL(blob);
-        setObjectUrl(currentObjectUrl);
+        if (signal.aborted) return;
+        if (blob.type.split(";")[0].trim() !== mediaType) throw new Error("图片格式不符");
+        objectUrl = URL.createObjectURL(blob);
+        setPreview({ url, mediaType, objectUrl });
       })
-      .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
+      .catch(() => {
+        if (!signal.aborted) setPreview({ url, mediaType, objectUrl: null });
       });
     return () => {
       controller.abort();
-      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [url]);
+  }, [url, mediaType]);
+
+  const current = preview?.url === url && preview.mediaType === mediaType ? preview : null;
+  return { objectUrl: current?.objectUrl, failed: current?.objectUrl === null };
+}
+
+function AgentArtifactPreview({ url }: { url: string }) {
+  const { objectUrl, failed } = useImagePreview(url, "image/png");
 
   return (
     <TextLink
@@ -114,7 +96,7 @@ function AgentArtifactPreview({ url }: { url: string }) {
   );
 }
 
-export function AgentArtifactGallery({ urls }: { urls: string[] }) {
+export function AgentArtifactGallery({ urls }: { urls: unknown }) {
   const safeUrls = safeArtifactLinks(urls);
   if (safeUrls.length === 0) return null;
   return (
@@ -125,30 +107,7 @@ export function AgentArtifactGallery({ urls }: { urls: string[] }) {
 }
 
 function AgentImagePreview({ attachment }: { attachment: AgentImageAttachment }) {
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let currentObjectUrl: string | null = null;
-    setObjectUrl(null);
-    setFailed(false);
-    void authenticatedFetch(attachment.url, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const blob = await response.blob();
-        if (blob.type !== attachment.media_type) throw new Error("意外的图像类型");
-        currentObjectUrl = URL.createObjectURL(blob);
-        setObjectUrl(currentObjectUrl);
-      })
-      .catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) setFailed(true);
-      });
-    return () => {
-      controller.abort();
-      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-    };
-  }, [attachment.media_type, attachment.url]);
+  const { objectUrl, failed } = useImagePreview(attachment.url, attachment.media_type);
 
   return (
     <figure className={`agent-message-image${failed ? " failed" : ""}`}>
@@ -216,10 +175,6 @@ export function AgentMessageCard({
     () => safeWebLinks(modelReceipt.web_source_urls),
     [modelReceipt.web_source_urls],
   );
-  const artifactUrls = useMemo(
-    () => safeArtifactLinks(modelReceipt.artifact_urls),
-    [modelReceipt.artifact_urls],
-  );
 
   return (
     <article className={`agent-rail-message ${isUser ? "user" : "assistant"}`}>
@@ -274,7 +229,7 @@ export function AgentMessageCard({
       )}
       {research && (!isUser || recoveredStatus) && <CopilotResearchProgress conversationId={message.conversation_id} messageId={message.message_id} research={research} recoveredStatus={isUser ? recoveredStatus : undefined} receipts={receipts} usage={isUser ? undefined : asRecord(modelReceipt.usage)} />}
       {evidenceRefs.length > 0 && <div aria-label="回答证据">{evidenceRefs.map(({ ref, receipt }) => receipt ? <TextLink key={ref} href={`#copilot-receipt-${receipt.receipt_id}`} onClick={(event) => { event.preventDefault(); const target = document.getElementById(`copilot-receipt-${receipt.receipt_id}`); const disclosure = target?.closest("details"); if (disclosure) disclosure.open = true; window.requestAnimationFrame(() => target?.scrollIntoView({ block: "nearest", behavior: "auto" })); }}>{ref}</TextLink> : <span key={ref}>{ref} · 回执不可用</span>)}</div>}
-      <AgentArtifactGallery urls={artifactUrls} />
+      <AgentArtifactGallery urls={modelReceipt.artifact_urls} />
       {!!sourceUrls.length && (
         <div className="agent-rail-source-block" aria-label="网络来源">
           <span>网页上下文 · {sourceUrls.length}</span>

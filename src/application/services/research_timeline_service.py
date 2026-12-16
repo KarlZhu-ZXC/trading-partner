@@ -14,18 +14,10 @@ from application.dto.research_memory import (
     ResearchTimelineItemDTO,
 )
 from application.dto.tool_envelope import ToolEnvelope
-from application.ports.clock import Clock
-from application.ports.id_generator import IdGenerator
 from application.ports.research_unit_of_work import ResearchUnitOfWork
-from application.ports.secret_redactor import SecretRedactor
-from application.services._research_support import (
-    UowFactory,
-    envelope_failure,
-    envelope_success,
-)
+from application.services._research_support import ResearchService
 from domain.common.enums import CandidateStatus, ResearchTimelineEntityType
 from domain.common.errors import InputValidationError
-from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
 from domain.research.memory_models import evidence_occurred_at, stable_instrument_union
 from domain.research.models import (
@@ -98,19 +90,7 @@ def _sort_timeline_items(
     return items
 
 
-class ResearchTimelineService:
-    def __init__(
-        self,
-        uow_factory: UowFactory,
-        clock: Clock,
-        id_generator: IdGenerator,
-        secret_redactor: SecretRedactor,
-    ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
-
+class ResearchTimelineService(ResearchService):
     def get_timeline(
         self,
         *,
@@ -121,7 +101,7 @@ class ResearchTimelineService:
         as_of: datetime | None = None,
         limit: int = 100,
     ) -> ToolEnvelope[ResearchTimelineDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             subject_id_n = subject_id.strip()
             if not subject_id_n:
@@ -183,10 +163,8 @@ class ResearchTimelineService:
                 ordered = _sort_timeline_items(items)
                 total = len(ordered)
                 page = tuple(ordered[:limit])
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchTimelineDTO(
+                return call.success(
+                    ResearchTimelineDTO(
                         subject_id=subject_id_n,
                         as_of=cutoff,
                         items=page,
@@ -194,12 +172,7 @@ class ResearchTimelineService:
                     ),
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def _collect_items(
         self,

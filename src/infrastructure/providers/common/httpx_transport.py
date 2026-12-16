@@ -35,6 +35,7 @@ from domain.common.errors import (
     ProviderUnavailableError,
     TradingPartnerError,
 )
+from infrastructure.providers.common.adapter_guards import require_positive_timeout
 
 # The joint Regency FY2025 10-K is 21.8 MB under both filer CIKs.
 _LARGE_SEC_ARCHIVE_PATHS: Final = frozenset(
@@ -722,15 +723,7 @@ class HttpxTransport:
                 "body must be bytes or None",
                 details={"field": "body", "rule": "type"},
             )
-        if (
-            not isinstance(request.timeout_seconds, (int, float))
-            or isinstance(request.timeout_seconds, bool)
-            or request.timeout_seconds <= 0
-        ):
-            raise DataContractError(
-                "timeout_seconds must be a positive number",
-                details={"field": "timeout_seconds", "rule": "positive"},
-            )
+        require_positive_timeout(request.timeout_seconds)
 
     def _validate_url(self, url: str) -> tuple[str, str]:
         # Reject encoded separators and backslashes before parse ambiguity.

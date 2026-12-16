@@ -10,13 +10,8 @@ from application.dto.research import (
     payloads_equal_json,
 )
 from application.dto.tool_envelope import DUPLICATE_IDEMPOTENCY_KEY, ToolEnvelope
-from application.ports.clock import Clock
-from application.ports.id_generator import IdGenerator
-from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import (
-    UowFactory,
-    envelope_failure,
-    envelope_success,
+    ResearchService,
     normalize_idempotency_key,
     propose_candidate,
     require_confirm_reviewer,
@@ -40,19 +35,7 @@ from domain.common.ids import EntityIdPrefix
 from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
 
 
-class ResearchSubjectService:
-    def __init__(
-        self,
-        uow_factory: UowFactory,
-        clock: Clock,
-        id_generator: IdGenerator,
-        secret_redactor: SecretRedactor,
-    ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
-
+class ResearchSubjectService(ResearchService):
     def create_subject(
         self,
         *,
@@ -65,7 +48,7 @@ class ResearchSubjectService:
         confirmed_by: str,
         idempotency_key: str,
     ) -> ToolEnvelope[ResearchSubjectDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             require_confirm_reviewer(confirmed_by, action="create_subject")
             metadata = validate_subject_metadata(title=title, summary=summary)
@@ -105,12 +88,9 @@ class ResearchSubjectService:
                             details={"candidate_id": existing.candidate_id},
                         )
                     subject = uow.subjects.get(existing.subject_id)
-                    return envelope_success(
-                        request_id=request_id,
-                        clock=self._clock,
-                        data=ResearchSubjectDTO.from_domain(subject),
+                    return call.success(
+                        ResearchSubjectDTO.from_domain(subject),
                         warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                        degraded=True,
                     )
 
                 now = self._clock.now()
@@ -168,39 +148,21 @@ class ResearchSubjectService:
                         "confirmed_by": confirmed_by.strip(),
                         "candidate_id": candidate.candidate_id,
                     },
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchSubjectDTO.from_domain(subject),
-                )
+                return call.success(ResearchSubjectDTO.from_domain(subject))
         except Exception as exc:  # noqa: BLE001 — map to ToolEnvelope
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def get_subject(self, subject_id: str) -> ToolEnvelope[ResearchSubjectDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             with self._uow_factory() as uow:
                 subject = uow.subjects.get(subject_id)
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchSubjectDTO.from_domain(subject),
-                )
+                return call.success(ResearchSubjectDTO.from_domain(subject))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def list_subjects(
         self,
@@ -213,7 +175,7 @@ class ResearchSubjectService:
         limit: int = 50,
         offset: int = 0,
     ) -> ToolEnvelope[ResearchSubjectListDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             with self._uow_factory() as uow:
                 items = uow.subjects.list(
@@ -229,18 +191,9 @@ class ResearchSubjectService:
                     items=ResearchSubjectDTO.from_domain_list(items),
                     total=len(items),
                 )
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=data,
-                )
+                return call.success(data)
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def archive_subject(
         self,
@@ -250,7 +203,7 @@ class ResearchSubjectService:
         reviewed_by: str,
         idempotency_key: str,
     ) -> ToolEnvelope[ResearchSubjectDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             require_confirm_reviewer(reviewed_by, action="archive_subject")
             reason = archived_reason.strip()
@@ -283,12 +236,9 @@ class ResearchSubjectService:
                             },
                         )
                     subject = uow.subjects.get(subject_id)
-                    return envelope_success(
-                        request_id=request_id,
-                        clock=self._clock,
-                        data=ResearchSubjectDTO.from_domain(subject),
+                    return call.success(
+                        ResearchSubjectDTO.from_domain(subject),
                         warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                        degraded=True,
                     )
 
                 subject = uow.subjects.get(subject_id)
@@ -347,21 +297,12 @@ class ResearchSubjectService:
                         "candidate_id": candidate.candidate_id,
                         "archived_reason": reason,
                     },
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchSubjectDTO.from_domain(archived),
-                )
+                return call.success(ResearchSubjectDTO.from_domain(archived))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def update_subject_metadata(
         self,
@@ -375,7 +316,7 @@ class ResearchSubjectService:
         idempotency_key: str,
     ) -> ToolEnvelope[ResearchSubjectDTO]:
         """Confirmed metadata update (user/external_agent only) with audit candidate."""
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             require_confirm_reviewer(reviewed_by, action="update_subject_metadata")
             if (
@@ -431,12 +372,9 @@ class ResearchSubjectService:
                                 "existing_candidate_id": existing.candidate_id,
                             },
                         )
-                    return envelope_success(
-                        request_id=request_id,
-                        clock=self._clock,
-                        data=ResearchSubjectDTO.from_domain(subject),
+                    return call.success(
+                        ResearchSubjectDTO.from_domain(subject),
                         warnings=(DUPLICATE_IDEMPOTENCY_KEY,),
-                        degraded=True,
                     )
 
                 now = self._clock.now()
@@ -494,18 +432,9 @@ class ResearchSubjectService:
                         "reviewed_by": reviewed_by.strip(),
                         "candidate_id": candidate.candidate_id,
                     },
-                    request_id=request_id,
+                    request_id=call.request_id,
                 )
                 uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=ResearchSubjectDTO.from_domain(updated),
-                )
+                return call.success(ResearchSubjectDTO.from_domain(updated))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

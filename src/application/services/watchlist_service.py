@@ -11,14 +11,9 @@ from application.dto.research import (
     WatchlistListDTO,
 )
 from application.dto.tool_envelope import ToolEnvelope
-from application.ports.clock import Clock
-from application.ports.id_generator import IdGenerator
-from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import (
-    UowFactory,
+    ResearchService,
     candidate_to_dto,
-    envelope_failure,
-    envelope_success,
     propose_candidate,
 )
 from domain.common.enums import (
@@ -29,23 +24,10 @@ from domain.common.enums import (
     WatchlistItemStatus,
 )
 from domain.common.errors import InputValidationError
-from domain.common.ids import EntityIdPrefix
 
 
-class WatchlistService:
+class WatchlistService(ResearchService):
     """Watchlist formal rows land only after candidate confirm (PROPOSED on write APIs)."""
-
-    def __init__(
-        self,
-        uow_factory: UowFactory,
-        clock: Clock,
-        id_generator: IdGenerator,
-        secret_redactor: SecretRedactor,
-    ) -> None:
-        self._uow_factory = uow_factory
-        self._clock = clock
-        self._id_generator = id_generator
-        self._redactor = secret_redactor
 
     def add_item(
         self,
@@ -63,7 +45,7 @@ class WatchlistService:
         confirmation_mode: ConfirmationMode = ConfirmationMode.NORMAL,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
         """Propose a watchlist create candidate (PROPOSED only)."""
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             payload = WatchlistCandidatePayload(
                 kind="watchlist_item",
@@ -103,23 +85,15 @@ class WatchlistService:
                             "subject_id": subject_id,
                             "proposed_by": created_by,
                         },
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(candidate),
+                return call.success(
+                    candidate_to_dto(candidate),
                     warnings=(warn,) if warn is not None else (),
-                    degraded=warn is not None,
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def list_items(
         self,
@@ -130,7 +104,7 @@ class WatchlistService:
         limit: int = 50,
         offset: int = 0,
     ) -> ToolEnvelope[WatchlistListDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             with self._uow_factory() as uow:
                 items = uow.watchlist.list(
@@ -141,36 +115,18 @@ class WatchlistService:
                     offset=offset,
                 )
                 data = WatchlistListDTO(items=WatchlistItemDTO.from_domain_list(items))
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=data,
-                )
+                return call.success(data)
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def get_item(self, item_id: str) -> ToolEnvelope[WatchlistItemDTO]:
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             with self._uow_factory() as uow:
                 item = uow.watchlist.get(item_id)
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=WatchlistItemDTO.from_domain(item),
-                )
+                return call.success(WatchlistItemDTO.from_domain(item))
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)
 
     def update_status(
         self,
@@ -186,7 +142,7 @@ class WatchlistService:
         expires_at: datetime | None = None,
     ) -> ToolEnvelope[CandidateRevisionDTO]:
         """Propose a watchlist status update candidate (PROPOSED only)."""
-        request_id = self._id_generator.new(EntityIdPrefix.REQ)
+        call = self._new_call()
         try:
             if new_status == WatchlistItemStatus.PROMOTED_TO_SUBJECT and not promoted_to_subject_id:
                 raise InputValidationError(
@@ -237,20 +193,12 @@ class WatchlistService:
                             if hasattr(new_status, "value")
                             else str(new_status),
                         },
-                        request_id=request_id,
+                        request_id=call.request_id,
                     )
                     uow.commit()
-                return envelope_success(
-                    request_id=request_id,
-                    clock=self._clock,
-                    data=candidate_to_dto(candidate),
+                return call.success(
+                    candidate_to_dto(candidate),
                     warnings=(warn,) if warn is not None else (),
-                    degraded=warn is not None,
                 )
         except Exception as exc:  # noqa: BLE001
-            return envelope_failure(
-                request_id=request_id,
-                clock=self._clock,
-                redactor=self._redactor,
-                exc=exc,
-            )
+            return call.failure(exc)

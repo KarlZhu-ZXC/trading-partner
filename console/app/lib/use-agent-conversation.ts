@@ -13,18 +13,11 @@ import {
 import {
   EMPTY_AGENT_STREAM,
   reduceAgentStream,
-  type AgentStreamReducerOptions,
   type AgentStreamSnapshot,
 } from "./agent-stream";
 import { reconnectAgentStreamWithBackoff } from "./agent-reconnect.mjs";
 
 type StreamMode = "send" | "retry" | "reconnect";
-
-type StreamSettledCallback = (
-  conversationId: string,
-  mode: StreamMode,
-  completed: boolean,
-) => void | Promise<void>;
 
 type StreamErrorCallback = (message: string) => void;
 
@@ -39,16 +32,10 @@ export type SendAgentMessageOptions = {
   research?: CopilotResearchConfig;
 };
 
-export type AgentConversationHookOptions = {
-  reducer?: AgentStreamReducerOptions;
-  onSettled?: StreamSettledCallback;
-};
-
 export type AgentConversationController = {
   streams: Record<string, AgentStreamSnapshot>;
   isStreaming: (conversationId: string) => boolean;
   updateStream: (conversationId: string, patch: Partial<AgentStreamSnapshot>) => void;
-  handleStreamEvent: (conversationId: string, event: AgentStreamEvent) => void;
   sendMessage: (options: SendAgentMessageOptions, onError?: StreamErrorCallback) => Promise<boolean>;
   retryTurn: (
     conversationId: string,
@@ -77,17 +64,13 @@ function isAbortError(error: unknown): boolean {
  * messages, receipts, and confirmation decisions remain in the Rail view;
  * `/chat` is only a compatibility redirect and has no conversation controller.
  */
-export function useAgentConversation(
-  options: AgentConversationHookOptions = {},
-): AgentConversationController {
+export function useAgentConversation(): AgentConversationController {
   const [streams, setStreams] = useState<Record<string, AgentStreamSnapshot>>({});
   const [, setActiveVersion] = useState(0);
   const activeStreamsRef = useRef(new Set<string>());
   const controllers = useRef(new Map<string, AbortController>());
   const reconnectControllers = useRef(new Map<string, AbortController>());
   const durableTurnIds = useRef(new Map<string, string>());
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
 
   const markActive = useCallback((conversationId: string, active: boolean) => {
     if (active) activeStreamsRef.current.add(conversationId);
@@ -116,7 +99,6 @@ export function useAgentConversation(
       [conversationId]: reduceAgentStream(
         current[conversationId] ?? EMPTY_AGENT_STREAM,
         event,
-        optionsRef.current.reducer,
       ),
     }));
   }, []);
@@ -209,9 +191,9 @@ export function useAgentConversation(
       }
       if (!completed && !isAbortError(finalError) && !controller.signal.aborted) {
         const fallback = mode === "reconnect"
-          ? "无法重新连接到此交易"
+          ? "无法恢复本轮对话"
           : mode === "retry"
-            ? "无法重试此回合"
+            ? "无法重试本轮对话"
             : "Copilot 流无法启动。";
         const message = errorText(finalError, fallback);
         if (mode === "send" || mode === "reconnect") {
@@ -230,9 +212,6 @@ export function useAgentConversation(
             [conversationId]: { ...existing, draft: "", phase: "complete" },
           };
         });
-      }
-      if (!controller.signal.aborted && (completed || mode === "reconnect")) {
-        await optionsRef.current.onSettled?.(conversationId, mode, completed);
       }
     }
     return completed && !controller.signal.aborted;
@@ -301,7 +280,6 @@ export function useAgentConversation(
     streams,
     isStreaming: useCallback((conversationId: string) => activeStreamsRef.current.has(conversationId), []),
     updateStream,
-    handleStreamEvent,
     sendMessage,
     retryTurn,
     reconnectTurn,

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Button, Disclosure, ErrorNote, formatDate } from "../components/ui";
 import { getJson } from "../lib/api";
 import { validQuestionContext, type QuestionResearchContext } from "../lib/question-research";
-import type { EvidenceSource } from "./evidence-impact-panel";
+import type { EvidenceSource } from "../lib/evidence-links";
 
 export type ResearchSourceHandoff = {
   context: QuestionResearchContext; context_status: string;

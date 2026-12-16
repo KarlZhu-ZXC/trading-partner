@@ -132,7 +132,6 @@ def envelope_success[T](
     clock: Clock,
     data: T,
     warnings: tuple[WarningInfo, ...] = (),
-    degraded: bool = False,
 ) -> ToolEnvelope[T]:
     now = clock.now()
     return ToolEnvelope.success(
@@ -143,33 +142,52 @@ def envelope_success[T](
         freshness=Freshness.FRESH,
         sources=(),
         data=data,
-        degraded=degraded or bool(warnings),
+        degraded=bool(warnings),
         warnings=warnings,
     )
 
 
-def envelope_failure[T](
-    *,
-    request_id: str,
-    clock: Clock,
-    redactor: SecretRedactor,
-    exc: BaseException,
-) -> ToolEnvelope[T]:
-    now = clock.now()
-    if isinstance(exc, TradingPartnerError):
-        err = to_error_info(exc, redactor)
-    else:
-        err = to_error_info_from_exception(exc, redactor)
-    return ToolEnvelope.failure(
-        request_id=request_id,
-        market=None,
-        as_of=now,
-        fetched_at=now,
-        freshness=Freshness.UNKNOWN,
-        sources=(),
-        errors=(err,),
-        degraded=True,
-    )
+class ResearchCall:
+    """One request identity shared by the audit row and either outcome."""
+
+    __slots__ = ("request_id", "_clock", "_redactor")
+
+    def __init__(self, ids: IdGenerator, clock: Clock, redactor: SecretRedactor) -> None:
+        self.request_id = ids.new(EntityIdPrefix.REQ)
+        self._clock = clock
+        self._redactor = redactor
+
+    def success[T](self, data: T, *, warnings: tuple[WarningInfo, ...] = ()) -> ToolEnvelope[T]:
+        return envelope_success(
+            request_id=self.request_id, clock=self._clock, data=data, warnings=warnings,
+        )
+
+    def failure[T](self, exc: BaseException) -> ToolEnvelope[T]:
+        now = self._clock.now()
+        if isinstance(exc, TradingPartnerError):
+            err = to_error_info(exc, self._redactor)
+        else:
+            err = to_error_info_from_exception(exc, self._redactor)
+        return ToolEnvelope.failure(
+            request_id=self.request_id, market=None, as_of=now, fetched_at=now,
+            freshness=Freshness.UNKNOWN, sources=(), errors=(err,), degraded=True,
+        )
+
+
+class ResearchService:
+    """Common ports only. Each operation owns its unit of work and commit boundary."""
+
+    def __init__(
+        self, uow_factory: UowFactory, clock: Clock,
+        id_generator: IdGenerator, secret_redactor: SecretRedactor,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+        self._id_generator = id_generator
+        self._redactor = secret_redactor
+
+    def _new_call(self) -> ResearchCall:
+        return ResearchCall(self._id_generator, self._clock, self._redactor)
 
 
 def build_research_state(
