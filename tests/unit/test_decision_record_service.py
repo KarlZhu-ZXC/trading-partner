@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import ast
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, event, select, text
-from sqlalchemy.engine import Engine
+from research_memory_fixtures import A_SHARE_INSTRUMENT as A_SHARE
+from research_memory_fixtures import EARLIER, NOW
+from research_memory_fixtures import US_INSTRUMENT as US
+from research_service_fixtures import (
+    create_subject,
+    research_services,
+)
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from application.dto.research_memory import ResearchSearchQuery
@@ -23,7 +29,7 @@ from application.services._research_memory_write_support import (
 from application.services.decision_record_service import DecisionRecordService
 from application.services.evidence_service import EvidenceService
 from application.services.research_archive_service import ResearchArchiveService
-from conftest import FixedClock, SequentialIdGenerator
+from conftest import SequentialIdGenerator
 from domain.common.enums import (
     ConfidenceBand,
     ConfirmationMode,
@@ -35,15 +41,12 @@ from domain.common.enums import (
     ReliabilityLevel,
     ResearchReportType,
     ResearchSearchEntityType,
-    ResearchSubjectStatus,
-    ResearchSubjectType,
     ThesisRole,
     ThesisStatus,
 )
 from domain.common.ids import EntityIdPrefix
 from domain.research.models import (
     RESEARCH_SCHEMA_VERSION,
-    ResearchSubject,
     Thesis,
     ThesisRevision,
 )
@@ -51,11 +54,7 @@ from infrastructure.persistence.orm import DecisionRecordRow, SystemAuditLogRow
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
 
-NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
-EARLIER = NOW - timedelta(hours=2)
 FUTURE = NOW + timedelta(hours=4)
-A_SHARE = "equity:A_SHARE:600519.SH"
-US = "equity:US:NVDA"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DECISION_SERVICE_PATH = (
@@ -63,57 +62,11 @@ DECISION_SERVICE_PATH = (
 )
 
 
-def _enable_fk(engine: Engine) -> None:
-    @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_conn: object, _record: object) -> None:
-        cursor = dbapi_conn.cursor()  # type: ignore[attr-defined]
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-
 @pytest.fixture
 def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
-    eng = create_engine(migrated_sqlite_url)
-    _enable_fk(eng)
-    clock = FixedClock(NOW)
-    ids = SequentialIdGenerator()
-    redactor = DefaultSecretRedactor()
-
-    def factory() -> SqlAlchemyResearchUnitOfWork:
-        return SqlAlchemyResearchUnitOfWork(eng, clock, ids, redactor)
-
-    decision = DecisionRecordService(factory, clock, ids, redactor)
-    evidence = EvidenceService(factory, clock, ids, redactor)
-    archive = ResearchArchiveService(factory, clock, ids, redactor)
-    yield decision, evidence, archive, factory, clock, ids, eng
-    eng.dispose()
-
-
-def _create_subject(factory, ids, clock) -> str:  # type: ignore[no-untyped-def]
-    subject = ResearchSubject(
-        subject_id=ids.new(EntityIdPrefix.SUBJECT),
-        subject_type=ResearchSubjectType.COMPANY,
-        title="Case",
-        summary="Summary",
-        status=ResearchSubjectStatus.ACTIVE,
-        primary_instrument_id=US,
-        topic_tags=("ai",),
-        created_at=clock.now(),
-        updated_at=clock.now(),
-        created_by="user",
-        archived_at=None,
-        archived_reason=None,
-        linked_subject_ids=(),
-        evidence_ids=(),
-        report_ids=(),
-        event_ids=(),
-        decision_ids=(),
-        schema_version=RESEARCH_SCHEMA_VERSION,
+    yield from research_services(
+        migrated_sqlite_url, DecisionRecordService, EvidenceService, ResearchArchiveService
     )
-    with factory() as uow:
-        uow.subjects.add(subject)
-        uow.commit()
-    return subject.subject_id
 
 
 def _link_evidence(evidence: EvidenceService, *, subject_id: str, title: str = "ev") -> str:
@@ -219,7 +172,7 @@ def _base_append(**overrides: Any) -> dict[str, Any]:
 
 def test_append_happy_path_cache_and_execution_effect_false(harness) -> None:  # type: ignore[no-untyped-def]
     decision, evidence, _archive, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     eid = _link_evidence(evidence, subject_id=subject_id)
     env = decision.append(
         **_base_append(
@@ -251,7 +204,7 @@ def test_append_happy_path_cache_and_execution_effect_false(harness) -> None:  #
 
 def test_decided_by_gate_rejects_codex(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = decision.append(**_base_append(subject_id=subject_id, decided_by="codex"))
     assert env.ok is False
     assert any(e.code == "UNAUTHORIZED_REVIEWER" for e in env.errors)
@@ -259,7 +212,7 @@ def test_decided_by_gate_rejects_codex(harness) -> None:  # type: ignore[no-unty
 
 def test_strict_review_required_for_trading_intent(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     bad = decision.append(
         **_base_append(
             subject_id=subject_id,
@@ -291,7 +244,7 @@ def test_strict_review_required_for_trading_intent(harness) -> None:  # type: ig
 
 def test_normal_only_types_reject_strict(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = decision.append(
         **_base_append(
             subject_id=subject_id,
@@ -305,7 +258,7 @@ def test_normal_only_types_reject_strict(harness) -> None:  # type: ignore[no-un
 
 def test_same_key_same_payload_after_clock_no_reindex_or_cache(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     first = decision.append(**_base_append(subject_id=subject_id, rationale="stable"))
     assert first.ok and first.data is not None
     did = first.data.decision_id
@@ -356,7 +309,7 @@ def test_same_key_same_payload_after_clock_no_reindex_or_cache(harness) -> None:
 
 def test_same_key_different_payload_conflicts(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     first = decision.append(**_base_append(subject_id=subject_id, rationale="one"))
     assert first.ok
     conflict = decision.append(**_base_append(subject_id=subject_id, rationale="two"))
@@ -367,7 +320,7 @@ def test_same_key_different_payload_conflicts(harness) -> None:  # type: ignore[
 def test_same_key_tuple_order_only_is_duplicate_not_conflict(harness) -> None:  # type: ignore[no-untyped-def]
     """Set id tuples differ only in order → same hash; domain keeps first-seen."""
     decision, evidence, archive, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     eid1 = _link_evidence(evidence, subject_id=subject_id, title="ev-a")
     eid2 = _link_evidence(evidence, subject_id=subject_id, title="ev-b")
     rid1 = _add_revision(factory, ids, subject_id=subject_id)
@@ -485,7 +438,7 @@ def test_same_key_tuple_order_only_is_duplicate_not_conflict(harness) -> None:  
 
 def test_hash_coherence_with_redaction_and_normalized_tuples(harness) -> None:  # type: ignore[no-untyped-def]
     decision, evidence, archive, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     eid = _link_evidence(evidence, subject_id=subject_id, title="hash-ev")
     rid = _add_revision(factory, ids, subject_id=subject_id)
     rep = archive.archive_report(
@@ -552,8 +505,8 @@ def test_hash_coherence_with_redaction_and_normalized_tuples(harness) -> None:  
 
 def test_cross_case_and_future_refs_rejected(harness) -> None:  # type: ignore[no-untyped-def]
     decision, evidence, _ar, factory, clock, ids, _eng = harness
-    case_a = _create_subject(factory, ids, clock)
-    case_b = _create_subject(factory, ids, clock)
+    case_a = create_subject(factory, ids, clock)
+    case_b = create_subject(factory, ids, clock)
     eid_b = _link_evidence(evidence, subject_id=case_b, title="b-ev")
     cross = decision.append(
         **_base_append(
@@ -579,7 +532,7 @@ def test_cross_case_and_future_refs_rejected(harness) -> None:  # type: ignore[n
 
 def test_decided_at_after_recorded_at_rejected(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = decision.append(
         **_base_append(
             subject_id=subject_id,
@@ -593,7 +546,7 @@ def test_decided_at_after_recorded_at_rejected(harness) -> None:  # type: ignore
 
 def test_search_and_audit_failure_rollback(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     real_factory = factory
 
     class BoomSearchUow:
@@ -706,7 +659,7 @@ def test_no_trading_or_order_imports() -> None:
 
 def test_a_share_primary_instrument(harness) -> None:  # type: ignore[no-untyped-def]
     decision, _ev, _ar, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = decision.append(
         **_base_append(
             subject_id=subject_id,

@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from portfolio_budget_fixtures import ONE, TWO, service_fixture, snapshot
-from sqlalchemy import create_engine, event, select, text
-from sqlalchemy.engine import Engine
+from research_memory_fixtures import A_SHARE_INSTRUMENT as A_SHARE
+from research_memory_fixtures import EARLIER, NOW
+from research_memory_fixtures import US_INSTRUMENT as US
+from research_service_fixtures import (
+    create_subject,
+    research_services,
+)
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from application.dto.portfolio_budget import PortfolioThemeExposureInput
@@ -24,7 +30,7 @@ from application.services._research_memory_write_support import (
 from application.services.evidence_service import EvidenceService
 from application.services.journal_service import JournalService
 from application.services.theme_membership_service import ThemeMembershipService
-from conftest import FixedClock, SequentialIdGenerator
+from conftest import SequentialIdGenerator
 from domain.common.enums import (
     EvidenceOrigin,
     EvidenceQuality,
@@ -32,74 +38,20 @@ from domain.common.enums import (
     JournalEntryType,
     ReliabilityLevel,
     ResearchSearchEntityType,
-    ResearchSubjectStatus,
     ResearchSubjectType,
 )
 from domain.common.errors import IdempotencyConflict
-from domain.common.ids import EntityIdPrefix
-from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
 from infrastructure.persistence.instrument_unit_of_work import SqlAlchemyInstrumentUnitOfWork
 from infrastructure.persistence.orm import JournalEntryRow, SystemAuditLogRow
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
 
-NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
-EARLIER = NOW - timedelta(hours=2)
 FUTURE = NOW + timedelta(hours=3)
-A_SHARE = "equity:A_SHARE:600519.SH"
-US = "equity:US:NVDA"
-
-
-def _enable_fk(engine: Engine) -> None:
-    @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_conn: object, _record: object) -> None:
-        cursor = dbapi_conn.cursor()  # type: ignore[attr-defined]
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
 
 
 @pytest.fixture
 def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
-    eng = create_engine(migrated_sqlite_url)
-    _enable_fk(eng)
-    clock = FixedClock(NOW)
-    ids = SequentialIdGenerator()
-    redactor = DefaultSecretRedactor()
-
-    def factory() -> SqlAlchemyResearchUnitOfWork:
-        return SqlAlchemyResearchUnitOfWork(eng, clock, ids, redactor)
-
-    journal = JournalService(factory, clock, ids, redactor)
-    evidence = EvidenceService(factory, clock, ids, redactor)
-    yield journal, evidence, factory, clock, ids, eng
-    eng.dispose()
-
-
-def _create_subject(factory, ids, clock, subject_type=ResearchSubjectType.COMPANY) -> str:  # type: ignore[no-untyped-def]
-    subject = ResearchSubject(
-        subject_id=ids.new(EntityIdPrefix.SUBJECT),
-        subject_type=subject_type,
-        title="Case",
-        summary="Summary",
-        status=ResearchSubjectStatus.ACTIVE,
-        primary_instrument_id=US,
-        topic_tags=("ai",),
-        created_at=clock.now(),
-        updated_at=clock.now(),
-        created_by="user",
-        archived_at=None,
-        archived_reason=None,
-        linked_subject_ids=(),
-        evidence_ids=(),
-        report_ids=(),
-        event_ids=(),
-        decision_ids=(),
-        schema_version=RESEARCH_SCHEMA_VERSION,
-    )
-    with factory() as uow:
-        uow.subjects.add(subject)
-        uow.commit()
-    return subject.subject_id
+    yield from research_services(migrated_sqlite_url, JournalService, EvidenceService)
 
 
 def _base_append(**overrides: Any) -> dict[str, Any]:
@@ -123,7 +75,7 @@ def _base_append(**overrides: Any) -> dict[str, Any]:
 
 def test_theme_membership_versions_pin_exact_choices_and_recover_save_receipt(harness):
     journal, _, factory, clock, ids, engine = harness
-    theme = _create_subject(factory, ids, clock, ResearchSubjectType.THEME)
+    theme = create_subject(factory, ids, clock, ResearchSubjectType.THEME)
     with SqlAlchemyInstrumentUnitOfWork(engine, clock) as uow:
         for item in (ONE, TWO):
             uow.instruments.upsert_instrument(item)
@@ -173,7 +125,7 @@ def test_theme_membership_versions_pin_exact_choices_and_recover_save_receipt(ha
 
 def test_append_happy_path_redaction_and_topic_dedupe(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = journal.append(**_base_append(subject_id=subject_id, body_markdown="plain body"))
     assert env.ok and env.data is not None
     assert env.data.topic_tags == ("ai", "gpu")
@@ -194,7 +146,7 @@ def test_append_happy_path_redaction_and_topic_dedupe(harness) -> None:  # type:
 
 def test_confirmed_by_gate_rejects_codex(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = journal.append(**_base_append(subject_id=subject_id, confirmed_by="codex"))
     assert env.ok is False
     assert any(e.code == "UNAUTHORIZED_REVIEWER" for e in env.errors)
@@ -202,7 +154,7 @@ def test_confirmed_by_gate_rejects_codex(harness) -> None:  # type: ignore[no-un
 
 def test_same_key_same_payload_after_clock_advance(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     first = journal.append(**_base_append(subject_id=subject_id, body_markdown="stable"))
     assert first.ok and first.data is not None
     jid = first.data.journal_id
@@ -225,7 +177,7 @@ def test_same_key_same_payload_after_clock_advance(harness) -> None:  # type: ig
 
 def test_same_key_different_payload_conflicts(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     first = journal.append(**_base_append(subject_id=subject_id, body_markdown="one"))
     assert first.ok
     conflict = journal.append(**_base_append(subject_id=subject_id, body_markdown="two"))
@@ -235,7 +187,7 @@ def test_same_key_different_payload_conflicts(harness) -> None:  # type: ignore[
 
 def test_normalized_tuple_and_redaction_hash_coherence(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     # First write redacts password-like free text if redactor maps it;
     # tuple order/dedupe must match stored payload for idempotency recompute.
     env = journal.append(
@@ -275,7 +227,7 @@ def test_normalized_tuple_and_redaction_hash_coherence(harness) -> None:  # type
 
 def test_global_journal_only_relates_to_global_journal(harness) -> None:  # type: ignore[no-untyped-def]
     journal, evidence, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     case_j = journal.append(
         **_base_append(
             subject_id=subject_id,
@@ -338,8 +290,8 @@ def test_global_journal_only_relates_to_global_journal(harness) -> None:  # type
 
 def test_cross_case_and_future_related_refs_rejected(harness) -> None:  # type: ignore[no-untyped-def]
     journal, evidence, factory, clock, ids, _eng = harness
-    case_a = _create_subject(factory, ids, clock)
-    case_b = _create_subject(factory, ids, clock)
+    case_a = create_subject(factory, ids, clock)
+    case_b = create_subject(factory, ids, clock)
     ev_b = evidence.record_evidence(
         evidence_type=EvidenceType.MARKET_SNAPSHOT,
         origin=EvidenceOrigin.EXTERNAL_FACT,
@@ -421,7 +373,7 @@ def test_cross_case_and_future_related_refs_rejected(harness) -> None:  # type: 
 
 def test_supersedes_same_case_and_time_rules(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     old = journal.append(
         **_base_append(
             subject_id=subject_id,
@@ -441,7 +393,7 @@ def test_supersedes_same_case_and_time_rules(harness) -> None:  # type: ignore[n
     )
     assert good.ok is True
 
-    other = _create_subject(factory, ids, clock)
+    other = create_subject(factory, ids, clock)
     cross = journal.append(
         **_base_append(
             subject_id=other,
@@ -455,7 +407,7 @@ def test_supersedes_same_case_and_time_rules(harness) -> None:  # type: ignore[n
 
 def test_search_projection_failure_full_rollback(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     real_factory = factory
 
     class BoomUow:
@@ -501,7 +453,7 @@ def test_search_projection_failure_full_rollback(harness) -> None:  # type: igno
 
 def test_audit_failure_full_rollback(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     real_factory = factory
 
     class BoomUow:
@@ -591,7 +543,7 @@ def test_search_rejects_when_all_effective_filters_absent(harness) -> None:  # t
 def test_same_key_tuple_order_only_is_duplicate_not_conflict(harness) -> None:  # type: ignore[no-untyped-def]
     """instrument_ids/topic_tags order differs only in hash; domain keeps first write."""
     journal, _ev, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
 
     first = journal.append(
         **_base_append(
@@ -659,7 +611,7 @@ def test_same_key_tuple_order_only_is_duplicate_not_conflict(harness) -> None:  
 
 def test_search_type_text_as_of_pagination(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
 
     clock.set(NOW - timedelta(hours=2))
     j1 = journal.append(
@@ -775,7 +727,7 @@ def test_search_type_text_as_of_pagination(harness) -> None:  # type: ignore[no-
 
 def test_us_and_a_share_instruments_preserved(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = journal.append(
         **_base_append(
             subject_id=subject_id,

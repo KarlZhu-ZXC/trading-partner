@@ -1,5 +1,6 @@
 """Explain accepted Retro follow-ups without inferring closure from question status."""
 
+from collections import defaultdict
 from datetime import datetime
 from typing import Any
 
@@ -40,7 +41,7 @@ def followup_progress(
             "rows": [],
             "warning_codes": ["REVIEW_HISTORY_UNAVAILABLE"],
         }
-    findings = {trade_retro_finding_key(f): f for f in run.findings}
+    findings = {trade_retro_finding_key(f): f for f in run.findings} if selected else {}
     for key in sorted(selected):
         finding = findings.get(key)
         choice = choices.get(key)
@@ -129,33 +130,29 @@ def followup_progress(
                 row["due"] = None
         rows.append(row)
     try:
-        later = repository.list_runs(limit=51)
+        later = repository.list_runs(limit=51) if rows else ()
         if len(later) > 50:
             warnings.append("LATER_RUNS_TRUNCATED")
+        similar: dict[tuple[str, str | None, str | None], list[str]] = defaultdict(list)
+        for other in later[:50]:
+            if other.period_start >= run.period_end and other.generated_at <= now:
+                for signature in {(f.code, f.instrument_id, f.plan_id) for f in other.findings}:
+                    similar[signature].append(other.run_id)
         for row in rows:
             finding = findings.get(row["finding_key"])
-            if finding is None:
-                continue
-            row["later_similar_runs"] = [
-                r.run_id
-                for r in later[:50]
-                if r.period_start >= run.period_end
-                and r.generated_at <= now
-                and any(
-                    (f.code, f.instrument_id, f.plan_id)
-                    == (finding.code, finding.instrument_id, finding.plan_id)
-                    for f in r.findings
-                )
-            ]
+            if finding is not None:
+                signature = (finding.code, finding.instrument_id, finding.plan_id)
+                row["later_similar_runs"] = similar[signature]
     except Exception:  # noqa: BLE001 - absent later evidence never means fixed
         warnings.append("LATER_RUNS_UNAVAILABLE")
     unknown = sum(r["due"] is None for r in rows)
+    due = sum(r["due"] is True for r in rows)
     return {
         "coverage": "COMPLETE" if complete and not unknown else "PARTIAL",
         "selected_count": len(rows) if complete else None,
         "known_selected_count": len(rows),
-        "due_count": sum(r["due"] is True for r in rows) if complete and not unknown else None,
-        "known_due_count": sum(r["due"] is True for r in rows),
+        "due_count": due if complete and not unknown else None,
+        "known_due_count": due,
         "resolved_due_count": sum(r["due"] is True and r["closed"] for r in rows)
         if complete and not unknown
         else None,

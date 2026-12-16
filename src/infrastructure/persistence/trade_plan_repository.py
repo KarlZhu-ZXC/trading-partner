@@ -165,6 +165,22 @@ class SqlAlchemyTradePlanRepository:
     def list_versions(self, plan_id: str) -> tuple[TradePlan, ...]:
         return self._load_versions(TradePlanVersionRow.plan_id == plan_id)
 
+    def count_versions_in_period(
+        self, plan_ids: tuple[str, ...], *, start: datetime, end: datetime, as_of: datetime
+    ) -> int:
+        if not plan_ids:
+            return 0
+        # Only timestamps are needed. SQLite's coarse time filter includes both boundaries.
+        row = TradePlanVersionRow
+        stmt = select(row.created_at).where(
+            row.plan_id.in_(plan_ids),
+            func.julianday(row.created_at).between(
+                func.julianday(dt_to_db(start)), func.julianday(dt_to_db(min(end, as_of)))
+            ),
+        )
+        times = (dt_from_db(at, field_name="created_at") for at in self._session.scalars(stmt))
+        return sum(start <= at < end and at <= as_of for at in times)
+
     def get_by_idempotency_key(self, key: str) -> TradePlan | None:
         row = self._session.scalar(
             select(TradePlanVersionRow).where(TradePlanVersionRow.idempotency_key == key)

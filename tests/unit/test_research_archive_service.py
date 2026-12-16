@@ -3,21 +3,27 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, event, select, text
-from sqlalchemy.engine import Engine
+from research_memory_fixtures import EARLIER, NOW
+from research_memory_fixtures import US_INSTRUMENT as US
+from research_service_fixtures import (
+    create_subject,
+    research_services,
+)
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from application.dto.research_memory import ResearchSearchQuery
 from application.dto.tool_envelope import DUPLICATE_CONTENT
 from application.services.evidence_service import EvidenceService
 from application.services.research_archive_service import ResearchArchiveService
-from conftest import FixedClock, SequentialIdGenerator
+from conftest import SequentialIdGenerator
 from domain.common.enums import (
     ConfidenceBand,
     ConfirmationMode,
@@ -28,15 +34,12 @@ from domain.common.enums import (
     ReliabilityLevel,
     ResearchEventType,
     ResearchReportType,
-    ResearchSubjectStatus,
-    ResearchSubjectType,
     ThesisRole,
     ThesisStatus,
 )
 from domain.common.ids import EntityIdPrefix
 from domain.research.models import (
     RESEARCH_SCHEMA_VERSION,
-    ResearchSubject,
     Thesis,
     ThesisRevision,
 )
@@ -48,64 +51,15 @@ from infrastructure.persistence.orm import (
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
 
-NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
-EARLIER = NOW - timedelta(hours=2)
 FUTURE = NOW + timedelta(hours=5)
-A_SHARE = "equity:A_SHARE:600519.SH"
-US = "equity:US:NVDA"
 
 
-def _enable_fk(engine: Engine) -> None:
-    @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_conn: object, _record: object) -> None:
-        cursor = dbapi_conn.cursor()  # type: ignore[attr-defined]
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+_create_subject = partial(create_subject, title="NVDA case", summary="GPU demand")
 
 
 @pytest.fixture
 def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
-    eng = create_engine(migrated_sqlite_url)
-    _enable_fk(eng)
-    clock = FixedClock(NOW)
-    ids = SequentialIdGenerator()
-    redactor = DefaultSecretRedactor()
-
-    def factory() -> SqlAlchemyResearchUnitOfWork:
-        return SqlAlchemyResearchUnitOfWork(eng, clock, ids, redactor)
-
-    # 0003 migration already seeds A_SHARE/US instruments.
-    evidence_svc = EvidenceService(factory, clock, ids, redactor)
-    archive_svc = ResearchArchiveService(factory, clock, ids, redactor)
-    yield evidence_svc, archive_svc, factory, clock, ids, eng
-    eng.dispose()
-
-
-def _create_subject(factory, ids, clock) -> str:  # type: ignore[no-untyped-def]
-    subject = ResearchSubject(
-        subject_id=ids.new(EntityIdPrefix.SUBJECT),
-        subject_type=ResearchSubjectType.COMPANY,
-        title="NVDA case",
-        summary="GPU demand",
-        status=ResearchSubjectStatus.ACTIVE,
-        primary_instrument_id=US,
-        topic_tags=("ai",),
-        created_at=clock.now(),
-        updated_at=clock.now(),
-        created_by="user",
-        archived_at=None,
-        archived_reason=None,
-        linked_subject_ids=(),
-        evidence_ids=(),
-        report_ids=(),
-        event_ids=(),
-        decision_ids=(),
-        schema_version=RESEARCH_SCHEMA_VERSION,
-    )
-    with factory() as uow:
-        uow.subjects.add(subject)
-        uow.commit()
-    return subject.subject_id
+    yield from research_services(migrated_sqlite_url, EvidenceService, ResearchArchiveService)
 
 
 def _record_linked_evidence(
@@ -522,32 +476,9 @@ def test_projection_failure_rolls_back_report(harness) -> None:  # type: ignore[
 def test_report_case_cache_updated_at_matches_created_at(harness) -> None:  # type: ignore[no-untyped-def]
     evidence_svc, archive_svc, factory, clock, ids, _eng = harness
     old = NOW - timedelta(days=5)
-    subject_id = ids.new(EntityIdPrefix.SUBJECT)
-    with factory() as uow:
-        uow.subjects.add(
-            ResearchSubject(
-                subject_id=subject_id,
-                subject_type=ResearchSubjectType.COMPANY,
-                title="old-case",
-                summary="s",
-                status=ResearchSubjectStatus.ACTIVE,
-                primary_instrument_id=US,
-                topic_tags=("ai",),
-                created_at=old,
-                updated_at=old,
-                created_by="user",
-                archived_at=None,
-                archived_reason=None,
-                linked_subject_ids=(),
-                evidence_ids=(),
-                report_ids=(),
-                event_ids=(),
-                decision_ids=(),
-                schema_version=RESEARCH_SCHEMA_VERSION,
-            )
-        )
-        uow.commit()
-
+    subject_id = create_subject(
+        factory, ids, clock, title="old-case", summary="s", created_at=old, updated_at=old,
+    )
     clock.set(NOW)
     eid = _record_linked_evidence(evidence_svc, subject_id=subject_id, title="cache-rep-ev")
     env = archive_svc.archive_report(

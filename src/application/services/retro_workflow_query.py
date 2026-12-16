@@ -1,6 +1,6 @@
 """Bounded read-time Retro coverage, kept separate from the immutable audit."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from typing import Any
 
@@ -10,8 +10,11 @@ from application.ports.trade_retro_repository import TradeRetroRepository
 from application.services._research_support import UowFactory
 from application.services.retro_followup_progress import followup_progress
 from domain.common.errors import TradeRetroRunNotFound
-from domain.portfolio.enums import AccountTransactionKind, AccountTransactionSide
+from domain.portfolio.enums import AccountTransactionKind, ActivityAnnotationStatus
+from domain.research.models import OpenQuestion
+from domain.retro.audit import first_intents, has_intent, plans_by_instrument
 from domain.retro.models import trade_retro_finding_key
+from domain.trade_plan.enums import TradePlanStatus
 
 
 def retro_workflow(
@@ -33,7 +36,6 @@ def retro_workflow(
         and snapshot.period_start <= run.period_start
         and snapshot.period_end >= run.period_end
     )
-    entries = snapshot.entries if valid_snapshot and snapshot is not None else ()
     metrics: dict[str, Any] = {
         "recorded_trade_references": len(run.transaction_ids),
         "resolved_trade_count": None,
@@ -65,66 +67,68 @@ def retro_workflow(
                 if r.provider_transaction_id in ids and r.kind is AccountTransactionKind.TRADE
             )
             metrics["resolved_trade_count"] = len(trades)
-            matches = missing = ambiguous = decisions = 0
-            for trade in trades:
-                plans = [p for p in entries if p.instrument_id == trade.instrument_id]
-                if not plans:
-                    missing += 1
-                elif len(plans) > 1:
-                    ambiguous += 1
-                elif plans[0].status == "ACTIVE":
-                    matches += 1
-                    expected = (
-                        {"initiate_intent", "add_intent"}
-                        if trade.side is AccountTransactionSide.BUY
-                        else {"reduce_intent", "exit_intent"}
-                    )
-                    decisions += any(
-                        kind.lower() in expected
-                        and snapshot is not None
-                        and datetime.fromisoformat(at) <= snapshot.captured_at
-                        and datetime.fromisoformat(at) <= trade.occurred_at
-                        and instrument in (None, trade.instrument_id)
-                        for _, kind, at, instrument in plans[0].decision_records
-                    )
-            if valid_snapshot:
+            if valid_snapshot and snapshot is not None:
+                plans = plans_by_instrument(snapshot.entries)
+                cohort = Counter(t.instrument_id for t in trades)
+                active = {
+                    instrument: first_intents(entries[0], snapshot.captured_at)
+                    for instrument, entries in plans.items()
+                    if instrument in cohort
+                    and len(entries) == 1
+                    and entries[0].status == TradePlanStatus.ACTIVE.value
+                }
                 metrics.update(
-                    unique_active_snapshot_match_count=matches,
-                    compatible_preperiod_decision_count=decisions,
-                    unmatched_snapshot_trade_count=missing,
-                    ambiguous_snapshot_trade_count=ambiguous,
+                    unique_active_snapshot_match_count=sum(cohort[key] for key in active),
+                    compatible_preperiod_decision_count=sum(
+                        has_intent(t, active[t.instrument_id])
+                        for t in trades
+                        if t.instrument_id is not None and t.instrument_id in active
+                    ),
+                    unmatched_snapshot_trade_count=sum(
+                        n for k, n in cohort.items() if k not in plans
+                    ),
+                    ambiguous_snapshot_trade_count=sum(
+                        cohort[k] for k, entries in plans.items() if len(entries) > 1
+                    ),
                 )
             if annotations is not None:
-                unlinked = 0
-                for trade in trades:
-                    annotation = annotations.get_latest(
-                        provider=trade.provider,
-                        account_ref=trade.account_ref,
-                        provider_transaction_id=trade.provider_transaction_id,
-                    )
-                    unlinked += (
-                        annotation is None
-                        or annotation.status.value != "LINKED_DECISION_PLAN"
-                        or not (annotation.decision_id or annotation.trade_plan_id)
-                    )
-                metrics["currently_unlinked_trade_count"] = unlinked
+                keys = tuple(trade.transaction_key for trade in trades)
+                linked = {
+                    item.transaction_key
+                    for item in annotations.list_for_activities(keys)
+                    if item.status is ActivityAnnotationStatus.LINKED_DECISION_PLAN
+                    and (item.decision_id or item.trade_plan_id)
+                }
+                metrics["currently_unlinked_trade_count"] = sum(key not in linked for key in keys)
     except Exception:  # noqa: BLE001 - partial facts cannot imply zero activity
         warnings.append("TRADE_OR_ATTRIBUTION_READ_UNAVAILABLE")
     subjects_out = []
     try:
         with uow_factory() as uow:
             subjects = uow.subjects.list(include_archived=True, limit=501)
-            new_plans = 0
-            if len(subjects) > 500:
+            truncated = len(subjects) > 500
+            if truncated:
                 warnings.append("SUBJECT_COHORT_TRUNCATED")
-            for subject in subjects[:500]:
-                plan = uow.trade_plans.get_current_by_subject(subject.subject_id)
-                versions = uow.trade_plans.list_versions(plan.plan_id) if plan else ()
-                new_plans += sum(
-                    run.period_start <= p.created_at < run.period_end and p.created_at <= now
-                    for p in versions
-                )
-                questions = uow.questions.list_by_subject(subject.subject_id)
+            subjects = subjects[:500]
+            plans_now = uow.trade_plans.get_current_by_subjects(
+                tuple(s.subject_id for s in subjects)
+            )
+            # The period count covers all subjects, but question choices only belong to
+            # findings matching the primary instrument or the exact current plan.
+            instruments = {f.instrument_id for f in run.findings if f.instrument_id}
+            plan_ids = {f.plan_id for f in run.findings if f.plan_id}
+            relevant = [
+                s
+                for s in subjects
+                if s.primary_instrument_id in instruments
+                or (s.subject_id in plans_now and plans_now[s.subject_id].plan_id in plan_ids)
+            ]
+            grouped: dict[str, list[OpenQuestion]] = defaultdict(list)
+            for question in uow.questions.list_by_subjects(tuple(s.subject_id for s in relevant)):
+                grouped[question.subject_id].append(question)
+            for subject in relevant:
+                plan = plans_now.get(subject.subject_id)
+                questions = grouped[subject.subject_id]
                 subjects_out.append(
                     {
                         "subject_id": subject.subject_id,
@@ -144,8 +148,15 @@ def retro_workflow(
                         "questions_complete": len(questions) <= 100,
                     }
                 )
-            if len(subjects) <= 500:
-                metrics["new_plan_versions_during_period"] = new_plans
+            if not truncated:
+                metrics["new_plan_versions_during_period"] = (
+                    uow.trade_plans.count_versions_in_period(
+                        tuple(p.plan_id for p in plans_now.values()),
+                        start=run.period_start,
+                        end=run.period_end,
+                        as_of=now,
+                    )
+                )
     except Exception:  # noqa: BLE001 - independent source failures remain explicit
         warnings.append("RESEARCH_COHORT_UNAVAILABLE")
     if not valid_snapshot:

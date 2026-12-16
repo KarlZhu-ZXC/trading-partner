@@ -25,6 +25,10 @@ class DecisionRecordRepository(Protocol):
 
     def get_by_idempotency_key(self, idempotency_key: str) -> DecisionRecord | None: ...
 
+    def list_by_subjects(
+        self, subject_ids: tuple[str, ...], *, as_of: datetime | None = None
+    ) -> tuple[DecisionRecord, ...]: ...
+
     def list_by_subject(
         self, subject_id: str, *, as_of: datetime | None = None
     ) -> tuple[DecisionRecord, ...]: ...

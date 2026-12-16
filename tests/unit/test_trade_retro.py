@@ -410,8 +410,10 @@ class _ResearchUow:
                 (subject,) if kwargs.get("status") is ResearchSubjectStatus.ACTIVE else ()
             )
         )
-        self.trade_plans = SimpleNamespace(get_current_by_subject=lambda _subject_id: plan)
-        self.decisions = SimpleNamespace(list_by_subject=lambda *_args, **_kwargs: ())
+        self.trade_plans = SimpleNamespace(
+            get_current_by_subjects=lambda keys: {subject.subject_id: plan}
+        )
+        self.decisions = SimpleNamespace(list_by_subjects=lambda *_args, **_kwargs: ())
 
     def __enter__(self) -> _ResearchUow:
         return self
@@ -530,6 +532,10 @@ async def test_trade_retro_uses_pretrade_snapshot_and_preserves_obsidian_text(
     )
     assert not prepare_conflict.ok
     assert prepare_conflict.errors[0].code == "IDEMPOTENCY_CONFLICT"
+    # The local clock reads earlier, but the second snapshot was recorded after the cutoff.
+    clock.set((start + timedelta(microseconds=1)).astimezone(timezone(timedelta(hours=-4))))
+    late = service.prepare(start=start, end=end, idempotency_key="prepare-late")
+    assert late.ok and late.data and late.data.snapshot_id != prepared.data.snapshot_id
     clock.set(end + timedelta(hours=1))
     retro = await service.run(
         start=start,
@@ -563,47 +569,28 @@ async def test_trade_retro_uses_pretrade_snapshot_and_preserves_obsidian_text(
     finding_key = retro.data.findings[0].finding_key
 
     clock.set(end + timedelta(hours=2))
-    first_review = service.review(
-        TradeRetroReviewInput(
-            run_id=retro.data.run_id,
-            expected_version=0,
-            status="DISPUTED",
-            note_markdown="这笔成交有口头计划，但没有在系统中留下事前记录。",
-            action_items=("下次成交前先确认 Decision Record。",),
-            finding_reviews=(
-                TradeRetroFindingReviewInput(
-                    finding_key=finding_key,
-                    status="DISPUTED",
-                    note="Finding 正确指出系统证据缺口，但不代表交易没有理由。",
-                ),
-            ),
-            confirmed_by="user",
-            authorization_note="User reviewed the retro in the local Console.",
-            idempotency_key="review-1",
-        )
+
+    def review(version, status, note, action, finding_note):
+        return service.review(TradeRetroReviewInput(
+            run_id=retro.data.run_id, expected_version=version, status=status,
+            note_markdown=note, action_items=(action,),
+            finding_reviews=(TradeRetroFindingReviewInput(
+                finding_key=finding_key, status=status, note=finding_note,
+            ),),
+            confirmed_by="user", authorization_note="Reviewed in the local Console.",
+            idempotency_key=f"review-{version + 1}",
+        ))
+
+    first_review = review(
+        0, "DISPUTED", "这笔成交有口头计划，但没有在系统中留下事前记录。",
+        "下次成交前先确认 Decision Record。",
+        "Finding 正确指出系统证据缺口，但不代表交易没有理由。",
     )
     assert first_review.ok and first_review.data is not None
-    assert first_review.data.version == 1
-    assert first_review.data.status == "DISPUTED"
-
-    second_review = service.review(
-        TradeRetroReviewInput(
-            run_id=retro.data.run_id,
-            expected_version=1,
-            status="RESOLVED",
-            note_markdown="已建立下一次交易前的记录动作。",
-            action_items=("成交前确认 Trade Plan 与 Decision Record。",),
-            finding_reviews=(
-                TradeRetroFindingReviewInput(
-                    finding_key=finding_key,
-                    status="RESOLVED",
-                    note="流程修正已记录。",
-                ),
-            ),
-            confirmed_by="user",
-            authorization_note="User saved the follow-up review in the local Console.",
-            idempotency_key="review-2",
-        )
+    assert first_review.data.version == 1 and first_review.data.status == "DISPUTED"
+    second_review = review(
+        1, "RESOLVED", "已建立下一次交易前的记录动作。",
+        "成交前确认 Trade Plan 与 Decision Record。", "流程修正已记录。",
     )
     assert second_review.ok and second_review.data is not None
     assert second_review.data.version == 2

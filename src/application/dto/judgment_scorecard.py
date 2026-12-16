@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from domain.scorecard.models import (
     JudgmentScorecardRun,
     ScorecardDimension,
-    ScorecardSourceRef,
 )
 
 
@@ -29,10 +28,6 @@ class ScorecardSourceRefDTO(_DTO):
     entity_id: str
     version: int | None
 
-    @classmethod
-    def from_domain(cls, value: ScorecardSourceRef) -> ScorecardSourceRefDTO:
-        return cls.model_validate(value)
-
 
 class ScorecardDimensionDTO(_DTO):
     code: str
@@ -46,18 +41,7 @@ class ScorecardDimensionDTO(_DTO):
 
     @classmethod
     def from_domain(cls, value: ScorecardDimension) -> ScorecardDimensionDTO:
-        return cls(
-            code=value.code,
-            status=value.status.value,
-            result_code=value.result_code,
-            title=value.title,
-            summary=value.summary,
-            facts=value.facts,
-            source_refs=tuple(
-                ScorecardSourceRefDTO.from_domain(item) for item in value.source_refs
-            ),
-            limitation_codes=value.limitation_codes,
-        )
+        return cls.model_validate(value)
 
 
 class JudgmentScorecardRunDTO(_DTO):
@@ -80,24 +64,7 @@ class JudgmentScorecardRunDTO(_DTO):
 
     @classmethod
     def from_domain(cls, value: JudgmentScorecardRun) -> JudgmentScorecardRunDTO:
-        return cls(
-            scorecard_id=value.scorecard_id,
-            subject_id=value.subject_id,
-            subject_title=value.subject_title,
-            thesis_id=value.thesis_id,
-            thesis_title=value.thesis_title,
-            thesis_revision_id=value.thesis_revision_id,
-            thesis_revision_no=value.thesis_revision_no,
-            generated_at=value.generated_at,
-            status=value.status.value,
-            dimensions=tuple(ScorecardDimensionDTO.from_domain(item) for item in value.dimensions),
-            warning_codes=value.warning_codes,
-            input_fingerprint=value.input_fingerprint,
-            idempotency_key=value.idempotency_key,
-            algorithm_version=value.algorithm_version,
-            schema_version=value.schema_version,
-            execution_effect=value.execution_effect,
-        )
+        return cls.model_validate(value)
 
 
 class JudgmentScorecardHistoryDTO(_DTO):

@@ -3,30 +3,34 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, event, select, text
+from research_memory_fixtures import A_SHARE_INSTRUMENT as A_SHARE
+from research_memory_fixtures import EARLIER, NOW
+from research_memory_fixtures import US_INSTRUMENT as US
+from research_service_fixtures import (
+    create_subject,
+    make_subject,
+    research_services,
+)
+from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from application.dto.tool_envelope import DUPLICATE_CONTENT
 from application.services.evidence_service import EvidenceService
-from conftest import FixedClock, SequentialIdGenerator
+from conftest import SequentialIdGenerator
 from domain.common.enums import (
     EvidenceOrigin,
     EvidenceQuality,
     EvidenceStance,
     EvidenceType,
     ReliabilityLevel,
-    ResearchSubjectStatus,
-    ResearchSubjectType,
 )
-from domain.common.ids import EntityIdPrefix
-from domain.research.models import RESEARCH_SCHEMA_VERSION, ResearchSubject
 from infrastructure.persistence.orm import (
     ResearchEvidenceRow,
     SystemAuditLogRow,
@@ -34,68 +38,10 @@ from infrastructure.persistence.orm import (
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
 
-NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
-EARLIER = NOW - timedelta(hours=2)
-A_SHARE = "equity:A_SHARE:600519.SH"
-US = "equity:US:NVDA"
-
-
-def _enable_fk(engine: Engine) -> None:
-    @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_conn: object, _record: object) -> None:
-        cursor = dbapi_conn.cursor()  # type: ignore[attr-defined]
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-
-def _make_case(ids: SequentialIdGenerator, clock: FixedClock, **overrides: Any) -> ResearchSubject:
-    base: dict[str, Any] = {
-        "subject_id": ids.new(EntityIdPrefix.SUBJECT),
-        "subject_type": ResearchSubjectType.COMPANY,
-        "title": "Case",
-        "summary": "Summary",
-        "status": ResearchSubjectStatus.ACTIVE,
-        "primary_instrument_id": US,
-        "topic_tags": ("ai",),
-        "created_at": clock.now(),
-        "updated_at": clock.now(),
-        "created_by": "user",
-        "archived_at": None,
-        "archived_reason": None,
-        "linked_subject_ids": (),
-        "evidence_ids": (),
-        "report_ids": (),
-        "event_ids": (),
-        "decision_ids": (),
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return ResearchSubject(**base)
-
 
 @pytest.fixture
 def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
-    eng = create_engine(migrated_sqlite_url)
-    _enable_fk(eng)
-    clock = FixedClock(NOW)
-    ids = SequentialIdGenerator()
-    redactor = DefaultSecretRedactor()
-
-    def factory() -> SqlAlchemyResearchUnitOfWork:
-        return SqlAlchemyResearchUnitOfWork(eng, clock, ids, redactor)
-
-    # 0003 migration already seeds A_SHARE/US instruments.
-    service = EvidenceService(factory, clock, ids, redactor)
-    yield service, factory, clock, ids, eng
-    eng.dispose()
-
-
-def _create_subject(factory, ids, clock) -> str:  # type: ignore[no-untyped-def]
-    subject = _make_case(ids, clock)
-    with factory() as uow:
-        uow.subjects.add(subject)
-        uow.commit()
-    return subject.subject_id
+    yield from research_services(migrated_sqlite_url, EvidenceService)
 
 
 def _base_record_kwargs(**overrides: Any) -> dict[str, Any]:
@@ -129,7 +75,7 @@ def _base_record_kwargs(**overrides: Any) -> dict[str, Any]:
 
 def test_record_evidence_happy_path_and_topic_dedupe(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = service.record_evidence(**_base_record_kwargs(subject_ids=(subject_id,)))
     assert env.ok is True
     assert env.data is not None
@@ -151,8 +97,8 @@ def test_record_evidence_happy_path_and_topic_dedupe(harness) -> None:  # type: 
 
 def test_duplicate_content_adds_new_case_links(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, eng = harness
-    case_a = _create_subject(factory, ids, clock)
-    case_b = _create_subject(factory, ids, clock)
+    case_a = create_subject(factory, ids, clock)
+    case_b = create_subject(factory, ids, clock)
     first = service.record_evidence(**_base_record_kwargs(subject_ids=(case_a,)))
     assert first.ok and first.data is not None
     eid = first.data.evidence_id
@@ -177,7 +123,7 @@ def test_duplicate_content_adds_new_case_links(harness) -> None:  # type: ignore
 
 def test_link_duplicate_returns_warning(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     rec = service.record_evidence(**_base_record_kwargs(subject_ids=()))
     assert rec.ok and rec.data
     eid = rec.data.evidence_id
@@ -197,7 +143,7 @@ def test_link_duplicate_returns_warning(harness) -> None:  # type: ignore[no-unt
 
 def test_assess_requires_user_or_external_confirmation(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     rec = service.record_evidence(**_base_record_kwargs(subject_ids=(subject_id,)))
     assert rec.ok and rec.data
     bad = service.assess_evidence(
@@ -233,7 +179,7 @@ def test_assess_requires_user_or_external_confirmation(harness) -> None:  # type
 
 def test_url_scheme_userinfo_fragment_query_secret(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    _create_subject(factory, ids, clock)
+    create_subject(factory, ids, clock)
 
     ftp = service.record_evidence(**_base_record_kwargs(source_url="ftp://example.com/a"))
     assert ftp.ok is False
@@ -320,7 +266,7 @@ def test_us_and_a_share_evidence_types_preserved(harness) -> None:  # type: igno
 
 def test_audit_summary_excludes_body_url_rationale(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     env = service.record_evidence(
         **_base_record_kwargs(
             subject_ids=(subject_id,),
@@ -369,7 +315,7 @@ def test_audit_summary_excludes_body_url_rationale(harness) -> None:  # type: ig
 
 def test_projection_failure_full_rollback(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
 
     real_factory = factory
 
@@ -421,7 +367,7 @@ def test_projection_failure_full_rollback(harness) -> None:  # type: ignore[no-u
 def test_case_cache_updated_at_matches_link_write_timestamp(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
     old = NOW - timedelta(days=3)
-    subject = _make_case(ids, clock, created_at=old, updated_at=old)
+    subject = make_subject(ids, clock, created_at=old, updated_at=old)
     with factory() as uow:
         uow.subjects.add(subject)
         uow.commit()
@@ -479,7 +425,7 @@ def _delete_search_projection(eng: Engine, entity_id: str) -> None:
 
 def test_link_rebuilds_deleted_search_projection(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     rec = service.record_evidence(**_base_record_kwargs(subject_ids=(), title="heal-projection"))
     assert rec.ok and rec.data
     eid = rec.data.evidence_id
@@ -510,8 +456,8 @@ def test_link_rebuilds_deleted_search_projection(harness) -> None:  # type: igno
 
 def test_duplicate_evidence_new_link_rebuilds_projection(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, eng = harness
-    case_a = _create_subject(factory, ids, clock)
-    case_b = _create_subject(factory, ids, clock)
+    case_a = create_subject(factory, ids, clock)
+    case_b = create_subject(factory, ids, clock)
     first = service.record_evidence(**_base_record_kwargs(subject_ids=(case_a,), title="dup-heal"))
     assert first.ok and first.data
     eid = first.data.evidence_id
@@ -585,7 +531,7 @@ def test_audit_writer_failure_rolls_back_evidence_path(harness) -> None:  # type
     any earlier audit row all roll back when a later audit append fails.
     """
     service, factory, clock, ids, eng = harness
-    subject_id = _create_subject(factory, ids, clock)
+    subject_id = create_subject(factory, ids, clock)
     real_factory = factory
 
     class _SelectiveBoomAudit:
@@ -658,8 +604,8 @@ def test_duplicate_evidence_link_audit_failure_rolls_back_new_link(
     Case cache mutation, Search projection mutation, and audit are rolled back.
     """
     service, factory, clock, ids, eng = harness
-    case_a = _create_subject(factory, ids, clock)
-    case_b = _create_subject(factory, ids, clock)
+    case_a = create_subject(factory, ids, clock)
+    case_b = create_subject(factory, ids, clock)
     first = service.record_evidence(
         **_base_record_kwargs(subject_ids=(case_a,), title="dup-audit-fail")
     )

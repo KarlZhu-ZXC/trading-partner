@@ -147,9 +147,16 @@ class SqlAlchemyOpenQuestionRepository:
         self._session = session
 
     def list_by_subject(self, subject_id: str) -> tuple[OpenQuestion, ...]:
+        return self.list_by_subjects((subject_id,))
+
+    def list_by_subjects(
+        self, subject_ids: tuple[str, ...]
+    ) -> tuple[OpenQuestion, ...]:
+        if not subject_ids:
+            return ()
         stmt = (
             select(OpenQuestionRow)
-            .where(OpenQuestionRow.subject_id == subject_id)
+            .where(OpenQuestionRow.subject_id.in_(subject_ids))
             .order_by(
                 func.julianday(OpenQuestionRow.asked_at).asc(),
                 OpenQuestionRow.question_id.asc(),

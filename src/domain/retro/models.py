@@ -107,6 +107,10 @@ class TradeRetroPlanSnapshot:
         if self.schema_version != TRADE_RETRO_SCHEMA_VERSION:
             raise DataContractError("Trade Retro plan snapshot schema version is invalid")
 
+    @property
+    def subject_ids(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(entry.subject_id for entry in self.entries))
+
 
 @dataclass(frozen=True, slots=True)
 class TradeRetroFinding:

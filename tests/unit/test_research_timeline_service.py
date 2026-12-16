@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from research_memory_fixtures import A_SHARE_INSTRUMENT as A_SHARE
+from research_memory_fixtures import EARLIER, NOW
+from research_memory_fixtures import US_INSTRUMENT as US
+from research_service_fixtures import (
+    make_evidence,
+    make_subject,
+    research_services,
+)
 
 from application.services.research_timeline_service import ResearchTimelineService
 from conftest import FixedClock, SequentialIdGenerator
@@ -20,16 +25,10 @@ from domain.common.enums import (
     ConfidenceBand,
     ConfirmationMode,
     DecisionType,
-    EvidenceOrigin,
-    EvidenceQuality,
-    EvidenceType,
     InvestmentRating,
     JournalEntryType,
-    ReliabilityLevel,
     ResearchEventType,
     ResearchReportType,
-    ResearchSubjectStatus,
-    ResearchSubjectType,
     ResearchTimelineEntityType,
     ThesisRole,
     ThesisStatus,
@@ -39,15 +38,12 @@ from domain.research.models import (
     RESEARCH_SCHEMA_VERSION,
     CandidateThesisRevision,
     DecisionRecord,
-    Evidence,
     JournalEntry,
     ResearchEvent,
     ResearchReport,
-    ResearchSubject,
     SubjectEvidenceLink,
     Thesis,
     ThesisRevision,
-    compute_evidence_content_sha256,
     compute_report_content_sha256,
 )
 from infrastructure.persistence.repositories.research_report import (
@@ -56,130 +52,15 @@ from infrastructure.persistence.repositories.research_report import (
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
 
-NOW = datetime(2026, 7, 16, 12, 0, 0, tzinfo=UTC)
-EARLIER = NOW - timedelta(hours=2)
 LATER = NOW + timedelta(hours=2)
 MUCH_LATER = NOW + timedelta(days=1)
-A_SHARE = "equity:A_SHARE:600519.SH"
-US = "equity:US:NVDA"
 HASH_A = "a" * 64
 HASH_B = "b" * 64
 
 
-def _enable_fk(engine: Engine) -> None:
-    @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_conn: object, _record: object) -> None:
-        cursor = dbapi_conn.cursor()  # type: ignore[attr-defined]
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-
-def _make_case(ids: SequentialIdGenerator, clock: FixedClock, **overrides: Any) -> ResearchSubject:
-    base: dict[str, Any] = {
-        "subject_id": ids.new(EntityIdPrefix.SUBJECT),
-        "subject_type": ResearchSubjectType.COMPANY,
-        "title": "Case",
-        "summary": "Summary",
-        "status": ResearchSubjectStatus.ACTIVE,
-        "primary_instrument_id": US,
-        "topic_tags": ("ai",),
-        "created_at": clock.now(),
-        "updated_at": clock.now(),
-        "created_by": "user",
-        "archived_at": None,
-        "archived_reason": None,
-        "linked_subject_ids": (),
-        "evidence_ids": (),
-        "report_ids": (),
-        "event_ids": (),
-        "decision_ids": (),
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    return ResearchSubject(**base)
-
-
-def _evidence_hash(**overrides: Any) -> str:
-    base: dict[str, Any] = {
-        "evidence_type": EvidenceType.MARKET_SNAPSHOT,
-        "origin": EvidenceOrigin.EXTERNAL_FACT,
-        "title": "title",
-        "summary": "summary",
-        "content_text": None,
-        "structured_data_json": None,
-        "source_name": "mock",
-        "source_vendor": "mock",
-        "source_record_id": None,
-        "published_at": EARLIER,
-        "effective_from": None,
-        "effective_to": None,
-        "instrument_ids": (US,),
-    }
-    base.update(overrides)
-    return compute_evidence_content_sha256(**base)
-
-
-def _make_evidence(ids: SequentialIdGenerator, **overrides: Any) -> Evidence:
-    base: dict[str, Any] = {
-        "evidence_id": ids.new(EntityIdPrefix.EVIDENCE),
-        "evidence_type": EvidenceType.MARKET_SNAPSHOT,
-        "origin": EvidenceOrigin.EXTERNAL_FACT,
-        "title": "Evidence title",
-        "summary": "Evidence summary",
-        "content_text": "body",
-        "structured_data_json": None,
-        "source_name": "mock_us",
-        "source_vendor": "mock_us",
-        "source_record_id": None,
-        "source_url": None,
-        "published_at": EARLIER,
-        "observed_at": NOW,
-        "effective_from": None,
-        "effective_to": None,
-        "instrument_ids": (US,),
-        "topic_tags": ("us",),
-        "quality": EvidenceQuality.PRIMARY,
-        "reliability": ReliabilityLevel.HIGH,
-        "confidence": Decimal("0.9"),
-        "content_sha256": "",
-        "supersedes_evidence_id": None,
-        "recorded_by": "provider:mock_us",
-        "schema_version": RESEARCH_SCHEMA_VERSION,
-    }
-    base.update(overrides)
-    if not base["content_sha256"]:
-        base["content_sha256"] = _evidence_hash(
-            evidence_type=base["evidence_type"],
-            origin=base["origin"],
-            title=base["title"],
-            summary=base["summary"],
-            content_text=base["content_text"],
-            structured_data_json=base["structured_data_json"],
-            source_name=base["source_name"],
-            source_vendor=base["source_vendor"],
-            source_record_id=base["source_record_id"],
-            published_at=base["published_at"],
-            effective_from=base["effective_from"],
-            effective_to=base["effective_to"],
-            instrument_ids=base["instrument_ids"],
-        )
-    return Evidence(**base)
-
-
 @pytest.fixture
 def harness(migrated_sqlite_url: str):  # type: ignore[no-untyped-def]
-    eng = create_engine(migrated_sqlite_url)
-    _enable_fk(eng)
-    clock = FixedClock(NOW)
-    ids = SequentialIdGenerator()
-    redactor = DefaultSecretRedactor()
-
-    def factory() -> SqlAlchemyResearchUnitOfWork:
-        return SqlAlchemyResearchUnitOfWork(eng, clock, ids, redactor)
-
-    service = ResearchTimelineService(factory, clock, ids, redactor)
-    yield service, factory, clock, ids, eng
-    eng.dispose()
+    yield from research_services(migrated_sqlite_url, ResearchTimelineService)
 
 
 def _seed_full_timeline(
@@ -187,9 +68,9 @@ def _seed_full_timeline(
     ids: SequentialIdGenerator,
     clock: FixedClock,
 ) -> dict[str, Any]:
-    subject = _make_case(ids, clock, primary_instrument_id=US)
-    evidence = _make_evidence(
-        ids,
+    subject = make_subject(ids, clock, primary_instrument_id=US)
+    evidence = make_evidence(
+        ids, content_text="body",
         title="Ev title",
         summary="Ev summary",
         published_at=EARLIER,
@@ -545,7 +426,7 @@ def test_timeline_entity_type_filter(harness) -> None:  # type: ignore[no-untype
 
 def test_timeline_rejects_invalid_limit_and_window(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    subject = _make_case(ids, clock)
+    subject = make_subject(ids, clock)
     with factory() as uow:
         uow.subjects.add(subject)
         uow.commit()
@@ -562,7 +443,7 @@ def test_timeline_rejects_invalid_limit_and_window(harness) -> None:  # type: ig
 
 def test_timeline_paginates_journal_to_exhaustion(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    subject = _make_case(ids, clock)
+    subject = make_subject(ids, clock)
     with factory() as uow:
         uow.subjects.add(subject)
         # > one page (page size 100) worth of journals.
@@ -607,7 +488,7 @@ def test_timeline_paginates_candidates_to_exhaustion_with_tied_proposed_at(
 ) -> None:  # type: ignore[no-untyped-def]
     """>50 resolved candidates sharing proposed_at: exact total, unique IDs across pages."""
     service, factory, clock, ids, _eng = harness
-    subject = _make_case(ids, clock)
+    subject = make_subject(ids, clock)
     n = 55  # exceeds _CANDIDATE_PAGE_SIZE (50)
     shared_proposed_at = EARLIER
     candidate_ids: list[str] = []
@@ -673,9 +554,9 @@ def test_timeline_missing_cited_evidence_returns_failure(harness, monkeypatch): 
 
 def test_timeline_defensive_redaction(harness) -> None:  # type: ignore[no-untyped-def]
     service, factory, clock, ids, _eng = harness
-    subject = _make_case(ids, clock)
-    evidence = _make_evidence(
-        ids,
+    subject = make_subject(ids, clock)
+    evidence = make_evidence(
+        ids, content_text="body",
         title="api_key=test-secret-value",
         summary="token=abc123xyz",
         source_name="Bearer abcd.efgh",

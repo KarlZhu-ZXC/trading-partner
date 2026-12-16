@@ -650,26 +650,7 @@ class ResearchSubjectDTO(_BaseResearchDTO):
 
     @classmethod
     def from_domain(cls, subject: ResearchSubject) -> ResearchSubjectDTO:
-        return cls(
-            subject_id=subject.subject_id,
-            subject_type=subject.subject_type,
-            title=subject.title,
-            summary=subject.summary,
-            status=subject.status,
-            primary_instrument_id=subject.primary_instrument_id,
-            topic_tags=subject.topic_tags,
-            created_at=subject.created_at,
-            updated_at=subject.updated_at,
-            created_by=subject.created_by,
-            archived_at=subject.archived_at,
-            archived_reason=subject.archived_reason,
-            linked_subject_ids=subject.linked_subject_ids,
-            evidence_ids=subject.evidence_ids,
-            report_ids=subject.report_ids,
-            event_ids=subject.event_ids,
-            decision_ids=subject.decision_ids,
-            schema_version=subject.schema_version,
-        )
+        return cls.model_validate(subject, from_attributes=True)
 
     @classmethod
     def from_domain_list(cls, items: tuple[ResearchSubject, ...]) -> tuple[ResearchSubjectDTO, ...]:
@@ -704,20 +685,7 @@ class ThesisDTO(_BaseResearchDTO):
 
     @classmethod
     def from_domain(cls, thesis: Thesis) -> ThesisDTO:
-        return cls(
-            thesis_id=thesis.thesis_id,
-            subject_id=thesis.subject_id,
-            title=thesis.title,
-            role=thesis.role,
-            status=thesis.status,
-            current_revision_no=thesis.current_revision_no,
-            latest_revision_id=thesis.latest_revision_id,
-            parent_thesis_id=thesis.parent_thesis_id,
-            rival_thesis_ids=thesis.rival_thesis_ids,
-            created_at=thesis.created_at,
-            updated_at=thesis.updated_at,
-            archived_at=thesis.archived_at,
-        )
+        return cls.model_validate(thesis, from_attributes=True)
 
     @classmethod
     def from_domain_list(cls, items: tuple[Thesis, ...]) -> tuple[ThesisDTO, ...]:
@@ -752,26 +720,7 @@ class ThesisRevisionDTO(_BaseResearchDTO):
 
     @classmethod
     def from_domain(cls, revision: ThesisRevision) -> ThesisRevisionDTO:
-        return cls(
-            revision_id=revision.revision_id,
-            thesis_id=revision.thesis_id,
-            subject_id=revision.subject_id,
-            revision_no=revision.revision_no,
-            supersedes_revision_no=revision.supersedes_revision_no,
-            statement=revision.statement,
-            rationale=revision.rationale,
-            confidence_band=revision.confidence_band,
-            rating=revision.rating,
-            confirmation_mode=revision.confirmation_mode,
-            proposed_by=revision.proposed_by,
-            confirmed_by=revision.confirmed_by,
-            proposed_at=revision.proposed_at,
-            confirmed_at=revision.confirmed_at,
-            observation_window_start=revision.observation_window_start,
-            observation_window_end=revision.observation_window_end,
-            invalidation_check_note=revision.invalidation_check_note,
-            schema_version=revision.schema_version,
-        )
+        return cls.model_validate(revision, from_attributes=True)
 
     @classmethod
     def from_domain_list(cls, items: tuple[ThesisRevision, ...]) -> tuple[ThesisRevisionDTO, ...]:
@@ -803,22 +752,7 @@ class AssumptionDTO(_BaseResearchDTO):
 
     @classmethod
     def from_domain(cls, assumption: Assumption) -> AssumptionDTO:
-        return cls(
-            assumption_id=assumption.assumption_id,
-            thesis_id=assumption.thesis_id,
-            subject_id=assumption.subject_id,
-            revision_no=assumption.revision_no,
-            statement=assumption.statement,
-            basis=assumption.basis,
-            falsifiability=assumption.falsifiability,
-            status=assumption.status,
-            proposed_at=assumption.proposed_at,
-            confirmed_at=assumption.confirmed_at,
-            proposed_by=assumption.proposed_by,
-            confirmed_by=assumption.confirmed_by,
-            retired_at=assumption.retired_at,
-            retired_reason=assumption.retired_reason,
-        )
+        return cls.model_validate(assumption, from_attributes=True)
 
     @classmethod
     def from_domain_list(cls, items: tuple[Assumption, ...]) -> tuple[AssumptionDTO, ...]:
@@ -851,23 +785,7 @@ class InvalidationConditionDTO(_BaseResearchDTO):
 
     @classmethod
     def from_domain(cls, inv: InvalidationCondition) -> InvalidationConditionDTO:
-        return cls(
-            invalidation_id=inv.invalidation_id,
-            thesis_id=inv.thesis_id,
-            subject_id=inv.subject_id,
-            revision_no=inv.revision_no,
-            description=inv.description,
-            observable=inv.observable,
-            severity=inv.severity,
-            status=inv.status,
-            proposed_at=inv.proposed_at,
-            confirmed_at=inv.confirmed_at,
-            last_checked_at=inv.last_checked_at,
-            triggered_at=inv.triggered_at,
-            triggered_reason=inv.triggered_reason,
-            proposed_by=inv.proposed_by,
-            confirmed_by=inv.confirmed_by,
-        )
+        return cls.model_validate(inv, from_attributes=True)
 
     @classmethod
     def from_domain_list(
@@ -954,24 +872,7 @@ class WatchlistItemDTO(_BaseResearchDTO):
 
     @classmethod
     def from_domain(cls, item: WatchlistItem) -> WatchlistItemDTO:
-        return cls(
-            item_id=item.item_id,
-            market=item.market,
-            symbol=item.symbol,
-            display_name=item.display_name,
-            thesis_hint=item.thesis_hint,
-            triggers=item.triggers,
-            subject_id=item.subject_id,
-            status=item.status,
-            created_at=item.created_at,
-            updated_at=item.updated_at,
-            expires_at=item.expires_at,
-            promoted_to_subject_id=item.promoted_to_subject_id,
-            triggered_at=item.triggered_at,
-            triggered_reason=item.triggered_reason,
-            instrument_id=item.instrument_id,
-            selection_reason=item.selection_reason,
-        )
+        return cls.model_validate(item, from_attributes=True)
 
     @classmethod
     def from_domain_list(cls, items: tuple[WatchlistItem, ...]) -> tuple[WatchlistItemDTO, ...]:

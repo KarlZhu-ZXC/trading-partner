@@ -18,6 +18,10 @@ class TradePlanRepository(Protocol):
 
     def list_versions(self, plan_id: str) -> tuple[TradePlan, ...]: ...
 
+    def count_versions_in_period(
+        self, plan_ids: tuple[str, ...], *, start: datetime, end: datetime, as_of: datetime
+    ) -> int: ...
+
     def version_notes(
         self, subject_id: str, plan_id: str, *, after_version: int, limit: int,
         as_of: datetime | None = None,

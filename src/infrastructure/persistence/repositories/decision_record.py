@@ -219,8 +219,15 @@ class SqlAlchemyDecisionRecordRepository:
     def list_by_subject(
         self, subject_id: str, *, as_of: datetime | None = None
     ) -> tuple[DecisionRecord, ...]:
+        return self.list_by_subjects((subject_id,), as_of=as_of)
+
+    def list_by_subjects(
+        self, subject_ids: tuple[str, ...], *, as_of: datetime | None = None
+    ) -> tuple[DecisionRecord, ...]:
+        if not subject_ids:
+            return ()
         row = DecisionRecordRow
-        stmt = select(row).where(row.subject_id == subject_id).order_by(row.decision_id)
+        stmt = select(row).where(row.subject_id.in_(subject_ids)).order_by(row.decision_id)
         if as_of is not None:
             stmt = stmt.where(func.julianday(row.recorded_at) <= func.julianday(dt_to_db(as_of)))
         decisions = (

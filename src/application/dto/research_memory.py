@@ -286,32 +286,7 @@ class EvidenceDTO(_BaseResearchMemoryDTO):
 
     @classmethod
     def from_domain(cls, evidence: Evidence) -> EvidenceDTO:
-        return cls(
-            evidence_id=evidence.evidence_id,
-            evidence_type=evidence.evidence_type,
-            origin=evidence.origin,
-            title=evidence.title,
-            summary=evidence.summary,
-            content_text=evidence.content_text,
-            structured_data_json=evidence.structured_data_json,
-            source_name=evidence.source_name,
-            source_vendor=evidence.source_vendor,
-            source_record_id=evidence.source_record_id,
-            source_url=evidence.source_url,
-            published_at=evidence.published_at,
-            observed_at=evidence.observed_at,
-            effective_from=evidence.effective_from,
-            effective_to=evidence.effective_to,
-            instrument_ids=evidence.instrument_ids,
-            topic_tags=evidence.topic_tags,
-            quality=evidence.quality,
-            reliability=evidence.reliability,
-            confidence=evidence.confidence,
-            content_sha256=evidence.content_sha256,
-            supersedes_evidence_id=evidence.supersedes_evidence_id,
-            recorded_by=evidence.recorded_by,
-            schema_version=evidence.schema_version,
-        )
+        return cls.model_validate(evidence, from_attributes=True)
 
 
 class SubjectEvidenceLinkDTO(_BaseResearchMemoryDTO):
@@ -349,14 +324,7 @@ class SubjectEvidenceLinkDTO(_BaseResearchMemoryDTO):
 
     @classmethod
     def from_domain(cls, link: SubjectEvidenceLink) -> SubjectEvidenceLinkDTO:
-        return cls(
-            link_id=link.link_id,
-            subject_id=link.subject_id,
-            evidence_id=link.evidence_id,
-            linked_at=link.linked_at,
-            linked_by=link.linked_by,
-            schema_version=link.schema_version,
-        )
+        return cls.model_validate(link, from_attributes=True)
 
 
 class EvidenceAssessmentDTO(_BaseResearchMemoryDTO):
@@ -417,20 +385,7 @@ class EvidenceAssessmentDTO(_BaseResearchMemoryDTO):
 
     @classmethod
     def from_domain(cls, assessment: EvidenceAssessment) -> EvidenceAssessmentDTO:
-        return cls(
-            assessment_id=assessment.assessment_id,
-            evidence_id=assessment.evidence_id,
-            subject_id=assessment.subject_id,
-            thesis_id=assessment.thesis_id,
-            thesis_revision_id=assessment.thesis_revision_id,
-            stance=assessment.stance,
-            materiality=assessment.materiality,
-            rationale=assessment.rationale,
-            assessed_at=assessment.assessed_at,
-            assessed_by=assessment.assessed_by,
-            confirmed_by=assessment.confirmed_by,
-            schema_version=assessment.schema_version,
-        )
+        return cls.model_validate(assessment, from_attributes=True)
 
 
 class ResearchReportDTO(_BaseResearchMemoryDTO):
@@ -500,25 +455,7 @@ class ResearchReportDTO(_BaseResearchMemoryDTO):
 
     @classmethod
     def from_domain(cls, report: ResearchReport) -> ResearchReportDTO:
-        return cls(
-            report_id=report.report_id,
-            subject_id=report.subject_id,
-            report_type=report.report_type,
-            title=report.title,
-            summary=report.summary,
-            content_markdown=report.content_markdown,
-            as_of=report.as_of,
-            created_at=report.created_at,
-            created_by=report.created_by,
-            research_run_id=report.research_run_id,
-            evidence_ids=report.evidence_ids,
-            thesis_revision_ids=report.thesis_revision_ids,
-            supersedes_report_id=report.supersedes_report_id,
-            content_sha256=report.content_sha256,
-            model_name=report.model_name,
-            prompt_version=report.prompt_version,
-            schema_version=report.schema_version,
-        )
+        return cls.model_validate(report, from_attributes=True)
 
 
 class ResearchEventDTO(_BaseResearchMemoryDTO):
@@ -580,23 +517,7 @@ class ResearchEventDTO(_BaseResearchMemoryDTO):
 
     @classmethod
     def from_domain(cls, event: ResearchEvent) -> ResearchEventDTO:
-        return cls(
-            event_id=event.event_id,
-            subject_id=event.subject_id,
-            event_type=event.event_type,
-            title=event.title,
-            summary=event.summary,
-            occurred_at=event.occurred_at,
-            recorded_at=event.recorded_at,
-            published_at=event.published_at,
-            instrument_ids=event.instrument_ids,
-            evidence_ids=event.evidence_ids,
-            report_ids=event.report_ids,
-            related_entity_type=event.related_entity_type,
-            related_entity_id=event.related_entity_id,
-            source_name=event.source_name,
-            schema_version=event.schema_version,
-        )
+        return cls.model_validate(event, from_attributes=True)
 
 
 class DecisionRecordDTO(_BaseResearchMemoryDTO):
@@ -792,22 +713,7 @@ class JournalEntryDTO(_BaseResearchMemoryDTO):
 
     @classmethod
     def from_domain(cls, entry: JournalEntry) -> JournalEntryDTO:
-        return cls(
-            journal_id=entry.journal_id,
-            subject_id=entry.subject_id,
-            entry_type=entry.entry_type,
-            title=entry.title,
-            body_markdown=entry.body_markdown,
-            created_at=entry.created_at,
-            authored_by=entry.authored_by,
-            confirmed_by=entry.confirmed_by,
-            instrument_ids=entry.instrument_ids,
-            topic_tags=entry.topic_tags,
-            related_entity_type=entry.related_entity_type,
-            related_entity_id=entry.related_entity_id,
-            supersedes_journal_id=entry.supersedes_journal_id,
-            schema_version=entry.schema_version,
-        )
+        return cls.model_validate(entry, from_attributes=True)
 
 
 # ---------------------------------------------------------------------------

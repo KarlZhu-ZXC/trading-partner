@@ -10,6 +10,10 @@ from domain.research.models import OpenQuestion
 
 
 class OpenQuestionRepository(Protocol):
+    def list_by_subjects(
+        self, subject_ids: tuple[str, ...]
+    ) -> tuple[OpenQuestion, ...]: ...
+
     def list_by_subject(self, subject_id: str) -> tuple[OpenQuestion, ...]: ...
 
     def get(self, question_id: str) -> OpenQuestion: ...

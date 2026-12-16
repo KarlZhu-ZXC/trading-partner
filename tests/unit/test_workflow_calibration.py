@@ -93,35 +93,34 @@ def uow_fixture():
     )
     uow.subjects.get.return_value = subject
     uow.subjects.list.return_value = (subject,)
-    uow.questions.list_by_subject.return_value = ()
-    uow.trade_plans.get_current_by_subject.return_value = NS(plan_id="plan")
-    uow.trade_plans.list_versions.return_value = (NS(created_at=NOW - timedelta(days=2)),)
+    uow.questions.list_by_subjects.return_value = ()
+    uow.trade_plans.get_current_by_subjects.return_value = {subject.subject_id: NS(plan_id="plan")}
+    uow.trade_plans.count_versions_in_period.return_value = 1
     return uow
+
+
+def workflow_fixture(run):
+    repo, transactions, annotations = MagicMock(), MagicMock(), MagicMock()
+    repo.get_run.return_value = run
+    transactions.list.return_value = (NS(
+        provider_transaction_id="trade", transaction_key=("synthetic", "test", "trade"),
+        kind=AccountTransactionKind.TRADE, side=AccountTransactionSide.BUY,
+        instrument_id="equity:US:TEST", occurred_at=run.period_start + timedelta(days=1),
+    ),)
+    annotations.list_for_activities.return_value = ()
+    return repo, transactions, annotations, uow_fixture()
 
 
 def test_new_plan_never_backfills_missing_snapshot_and_ambiguous_trade_ids_are_unknown():
     run = run_fixture()
-    repo, transactions, annotations = MagicMock(), MagicMock(), MagicMock()
-    repo.get_run.return_value = run
-    trade = NS(
-        provider_transaction_id="trade",
-        provider="synthetic",
-        account_ref="test",
-        kind=AccountTransactionKind.TRADE,
-        side=AccountTransactionSide.BUY,
-        instrument_id="equity:US:TEST",
-        occurred_at=NOW - timedelta(days=3),
-    )
-    transactions.list.return_value = (trade,)
-    annotations.get_latest.return_value = None
-    uow = uow_fixture()
+    repo, transactions, annotations, uow = workflow_fixture(run)
     data = retro_workflow(run.run_id, repo, transactions, lambda: uow, annotations, NOW)
     assert data["metrics"]["new_plan_versions_during_period"] == 1
     assert data["metrics"]["unique_active_snapshot_match_count"] is None
     assert data["metrics"]["currently_unlinked_trade_count"] == 1
     assert data["metrics"]["resolved_trade_count"] == 1
     assert "NO_ELIGIBLE_PREPERIOD_SNAPSHOT" in data["warning_codes"]
-    transactions.list.return_value = (trade, trade)
+    transactions.list.return_value *= 2
     ambiguous = retro_workflow(run.run_id, repo, transactions, lambda: uow, annotations, NOW)
     assert ambiguous["metrics"]["resolved_trade_count"] is None
     assert "TRADE_COHORT_UNRESOLVED" in ambiguous["warning_codes"]
@@ -218,8 +217,7 @@ def test_preperiod_decisions_and_retrospective_links_have_separate_time_bases():
     from domain.portfolio.enums import ActivityAnnotationStatus
 
     run = replace(run_fixture(), plan_snapshot_id=f"retro_plan_{SUFFIX}")
-    repo, transactions, annotations = MagicMock(), MagicMock(), MagicMock()
-    repo.get_run.return_value = run
+    repo, transactions, annotations, uow = workflow_fixture(run)
     entry = NS(
         instrument_id="equity:US:TEST",
         status="ACTIVE",
@@ -240,27 +238,16 @@ def test_preperiod_decisions_and_retrospective_links_have_separate_time_bases():
         entries=(entry,),
     )
     repo.get_plan_snapshot.return_value = snapshot
-    transactions.list.return_value = (
-        NS(
-            provider_transaction_id="trade",
-            provider="synthetic",
-            account_ref="test",
-            kind=AccountTransactionKind.TRADE,
-            side=AccountTransactionSide.BUY,
-            instrument_id="equity:US:TEST",
-            occurred_at=run.period_start + timedelta(days=1),
-        ),
-    )
-    annotations.get_latest.return_value = NS(
-        status=ActivityAnnotationStatus.LINKED_DECISION_PLAN,
-        decision_id="later-link",
-        trade_plan_id=None,
-    )
-    uow = uow_fixture()
+    key = transactions.list.return_value[0].transaction_key
+    annotations.list_for_activities.return_value = (NS(
+        transaction_key=key, status=ActivityAnnotationStatus.LINKED_DECISION_PLAN,
+        decision_id="later-link", trade_plan_id=None,
+    ),)
     data = retro_workflow(run.run_id, repo, transactions, lambda: uow, annotations, NOW)
     assert data["metrics"]["unique_active_snapshot_match_count"] == 1
     assert data["metrics"]["compatible_preperiod_decision_count"] == 0
     assert data["metrics"]["currently_unlinked_trade_count"] == 0
+    annotations.list_for_activities.assert_called_once_with((key,))
     snapshot.entries = (entry, entry)
     data = retro_workflow(run.run_id, repo, transactions, lambda: uow, annotations, NOW)
     assert data["metrics"]["ambiguous_snapshot_trade_count"] == 1

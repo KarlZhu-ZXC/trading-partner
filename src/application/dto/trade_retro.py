@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from domain.retro.enums import TradeRetroFindingReviewStatus, TradeRetroReviewStatus
 from domain.retro.models import (
     TradeRetroExportReceipt,
     TradeRetroFinding,
     TradeRetroFindingReview,
-    TradeRetroPlanEntry,
     TradeRetroPlanSnapshot,
     TradeRetroReviewRevision,
     TradeRetroRun,
@@ -199,6 +199,32 @@ class TradeRetroReviewInput(_DTO):
             raise ValueError("finding_reviews must have unique finding_key values")
         return self
 
+    def to_domain(self, *, review_id: str, created_at: datetime) -> TradeRetroReviewRevision:
+        """Identical normalization for a new review and a replay of its original request."""
+        return TradeRetroReviewRevision(
+            review_id=review_id,
+            run_id=self.run_id,
+            version=self.expected_version + 1,
+            status=TradeRetroReviewStatus(self.status),
+            note_markdown=self.note_markdown,
+            action_items=self.action_items,
+            finding_reviews=tuple(
+                TradeRetroFindingReview(
+                    finding_key=item.finding_key,
+                    status=TradeRetroFindingReviewStatus(item.status),
+                    note=item.note,
+                    followup=item.followup,
+                    question_id=item.question_id,
+                    question_version=item.question_version,
+                )
+                for item in self.finding_reviews
+            ),
+            reviewed_by=self.confirmed_by,
+            authorization_note=self.authorization_note,
+            created_at=created_at,
+            idempotency_key=self.idempotency_key,
+        )
+
 
 class TradeRetroHistoryInput(_DTO):
     run_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -218,10 +244,6 @@ class TradeRetroPlanEntryDTO(_DTO):
     condition_codes: tuple[str, ...]
     decision_records: tuple[tuple[str, str, str, str | None], ...]
 
-    @classmethod
-    def from_domain(cls, value: TradeRetroPlanEntry) -> TradeRetroPlanEntryDTO:
-        return cls.model_validate(value)
-
 
 class TradeRetroPlanSnapshotDTO(_DTO):
     snapshot_id: str
@@ -233,14 +255,7 @@ class TradeRetroPlanSnapshotDTO(_DTO):
 
     @classmethod
     def from_domain(cls, value: TradeRetroPlanSnapshot) -> TradeRetroPlanSnapshotDTO:
-        return cls(
-            snapshot_id=value.snapshot_id,
-            period_start=value.period_start,
-            period_end=value.period_end,
-            captured_at=value.captured_at,
-            entries=tuple(TradeRetroPlanEntryDTO.from_domain(item) for item in value.entries),
-            schema_version=value.schema_version,
-        )
+        return cls.model_validate(value)
 
 
 class TradeRetroFindingDTO(_DTO):
@@ -275,17 +290,6 @@ class TradeRetroFindingReviewDTO(_DTO):
     question_id: str | None = None
     question_version: int | None = None
 
-    @classmethod
-    def from_domain(cls, value: TradeRetroFindingReview) -> TradeRetroFindingReviewDTO:
-        return cls(
-            finding_key=value.finding_key,
-            status=value.status.value,
-            note=value.note,
-            followup=value.followup,
-            question_id=value.question_id,
-            question_version=value.question_version,
-        )
-
 
 class TradeRetroReviewRevisionDTO(_DTO):
     review_id: str
@@ -302,34 +306,12 @@ class TradeRetroReviewRevisionDTO(_DTO):
     execution_effect: bool
 
     @classmethod
-    def from_domain(cls, value: TradeRetroReviewRevision) -> TradeRetroReviewRevisionDTO:
-        return cls(
-            review_id=value.review_id,
-            run_id=value.run_id,
-            version=value.version,
-            status=value.status.value,
-            note_markdown=value.note_markdown,
-            action_items=value.action_items,
-            finding_reviews=tuple(
-                TradeRetroFindingReviewDTO.from_domain(item) for item in value.finding_reviews
-            ),
-            reviewed_by=value.reviewed_by,
-            authorization_note=value.authorization_note,
-            created_at=value.created_at,
-            schema_version=value.schema_version,
-            execution_effect=value.execution_effect,
-        )
+    def from_domain(cls, value: TradeRetroReviewRevision) -> Self:
+        return cls.model_validate(value)
 
 
 class TradeRetroReviewReceiptDTO(TradeRetroReviewRevisionDTO):
     idempotency_key: str
-
-    @classmethod
-    def from_domain(cls, value: TradeRetroReviewRevision) -> TradeRetroReviewReceiptDTO:
-        return cls(
-            **TradeRetroReviewRevisionDTO.from_domain(value).model_dump(),
-            idempotency_key=value.idempotency_key,
-        )
 
 
 class TradeRetroRunDTO(_DTO):
@@ -360,6 +342,7 @@ class TradeRetroRunDTO(_DTO):
         reviews: tuple[TradeRetroReviewRevision, ...] = (),
         subject_ids: tuple[str, ...] = (),
     ) -> TradeRetroRunDTO:
+        history = tuple(TradeRetroReviewRevisionDTO.from_domain(item) for item in reviews)
         return cls(
             run_id=value.run_id,
             period_start=value.period_start,
@@ -377,10 +360,8 @@ class TradeRetroRunDTO(_DTO):
             algorithm_version=value.algorithm_version,
             schema_version=value.schema_version,
             execution_effect=value.execution_effect,
-            latest_review=(
-                TradeRetroReviewRevisionDTO.from_domain(reviews[0]) if reviews else None
-            ),
-            review_history=tuple(TradeRetroReviewRevisionDTO.from_domain(item) for item in reviews),
+            latest_review=history[0] if history else None,
+            review_history=history,
         )
 
 

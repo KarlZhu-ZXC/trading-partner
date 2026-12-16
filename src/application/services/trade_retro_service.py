@@ -44,11 +44,9 @@ from application.services.journal_service import JournalService
 from application.services.retro_action_records import action_deadline, action_follow_up, action_tag
 from application.services.retro_workflow_query import retro_workflow
 from domain.common.enums import (
-    DecisionType,
     Freshness,
     JournalEntryType,
     ResearchSubjectStatus,
-    VendorId,
 )
 from domain.common.errors import (
     DataContractError,
@@ -59,19 +57,14 @@ from domain.common.errors import (
 )
 from domain.common.ids import EntityIdPrefix
 from domain.common.time import require_aware_datetime
-from domain.common.values import parse_instrument_id
-from domain.market.session import market_local_date
 from domain.portfolio.enums import (
     AccountActivityCoverageStatus,
     AccountTransactionKind,
-    AccountTransactionSide,
 )
 from domain.portfolio.models import AccountTransaction
-from domain.research.models import JournalEntry
+from domain.research.models import DecisionRecord, JournalEntry
+from domain.retro.audit import audit_trades
 from domain.retro.enums import (
-    TradeRetroFindingReviewStatus,
-    TradeRetroReviewStatus,
-    TradeRetroSeverity,
     TradeRetroStatus,
 )
 from domain.retro.models import (
@@ -79,17 +72,13 @@ from domain.retro.models import (
     TRADE_RETRO_LEGACY_MARKDOWN_IMPORT_VERSION,
     TradeRetroExportReceipt,
     TradeRetroFinding,
-    TradeRetroFindingReview,
     TradeRetroPlanEntry,
     TradeRetroPlanSnapshot,
     TradeRetroReviewRevision,
     TradeRetroRun,
     trade_retro_finding_key,
 )
-from domain.trade_plan.enums import TradePlanStatus
 
-_BUY_DECISIONS = {DecisionType.INITIATE_INTENT.value, DecisionType.ADD_INTENT.value}
-_SELL_DECISIONS = {DecisionType.REDUCE_INTENT.value, DecisionType.EXIT_INTENT.value}
 _ACTION_STATUSES = ("APPLIED", "REVISED", "RESOLVED", "UNRECORDED", "UNAVAILABLE")
 _ACTION_TOTALS = ("total", "known_due_count", "known_open_due_count", "unknown_due_date_count")
 _ACTION_PERIOD_LIMIT = 50
@@ -177,14 +166,18 @@ class TradeRetroService:
                         limit=200,
                         offset=offset,
                     )
+                    if not subjects:
+                        break
+                    plans = uow.trade_plans.get_current_by_subjects(
+                        tuple(subject.subject_id for subject in subjects)
+                    )
+                    decisions: dict[str, list[DecisionRecord]] = defaultdict(list)
+                    for decision in uow.decisions.list_by_subjects(tuple(plans), as_of=captured_at):
+                        decisions[decision.subject_id].append(decision)
                     for subject in subjects:
-                        plan = uow.trade_plans.get_current_by_subject(subject.subject_id)
+                        plan = plans.get(subject.subject_id)
                         if plan is None:
                             continue
-                        decisions = uow.decisions.list_by_subject(
-                            subject.subject_id,
-                            as_of=captured_at,
-                        )
                         entries.append(
                             TradeRetroPlanEntry(
                                 subject_id=subject.subject_id,
@@ -208,7 +201,7 @@ class TradeRetroService:
                                         item.decided_at.isoformat(),
                                         item.primary_instrument_id,
                                     )
-                                    for item in decisions
+                                    for item in decisions[subject.subject_id]
                                 ),
                             )
                         )
@@ -268,7 +261,7 @@ class TradeRetroService:
                 period_start=start,
                 period_end=end,
             )
-            findings = self._findings(trades, snapshot, coverage_complete=coverage)
+            findings = audit_trades(trades, snapshot, coverage_complete=coverage)
             warning_codes = list(coverage_codes)
             if snapshot is None:
                 warning_codes.append("NO_PRETRADE_PLAN_SNAPSHOT")
@@ -431,21 +424,14 @@ class TradeRetroService:
             if type(offset) is not int or offset < 0:
                 raise DataContractError("Trade Retro history offset must be non-negative")
             if request.run_id is None:
-                runs = (
-                    self._repository.list_runs(request.limit)
-                    if offset == 0
-                    else self._repository.list_runs(request.limit, offset)
-                )
+                runs = self._repository.list_runs(request.limit, offset)
             else:
                 run = self._repository.get_run(request.run_id)
                 runs = () if run is None else (run,)
             snapshots = self._repository.get_plan_snapshots(
-                tuple(
-                    dict.fromkeys(
-                        item.plan_snapshot_id for item in runs if item.plan_snapshot_id is not None
-                    )
-                )
+                tuple(item.plan_snapshot_id for item in runs if item.plan_snapshot_id is not None)
             )
+            scopes = {key: snapshot.subject_ids for key, snapshot in snapshots.items()}
             reviews = self._repository.list_reviews_for_runs(
                 tuple(item.run_id for item in runs), as_of=as_of,
             )
@@ -454,14 +440,9 @@ class TradeRetroService:
                 as_of,
                 TradeRetroHistoryDTO(
                     runs=tuple(
-                        self._run_dto(
+                        TradeRetroRunDTO.from_domain(
                             item,
-                            snapshot=(
-                                snapshots.get(item.plan_snapshot_id)
-                                if item.plan_snapshot_id is not None
-                                else None
-                            ),
-                            snapshot_loaded=True,
+                            subject_ids=scopes.get(item.plan_snapshot_id or "", ()),
                             reviews=reviews.get(item.run_id, ()),
                         )
                         for item in runs
@@ -719,7 +700,13 @@ class TradeRetroService:
         try:
             existing = self._repository.get_review_by_idempotency_key(request.idempotency_key)
             if existing is not None:
-                if not self._same_review_request(existing, request):
+                try:
+                    replay = request.to_domain(
+                        review_id=existing.review_id, created_at=existing.created_at
+                    )
+                except DataContractError:
+                    replay = None
+                if replay != existing:
                     raise IdempotencyConflict("Trade Retro review idempotency key was reused")
                 return self._success(
                     request_id,
@@ -744,11 +731,11 @@ class TradeRetroService:
                         "current_version": current_version,
                     },
                 )
-            available_keys = {trade_retro_finding_key(item) for item in run.findings}
+            findings = {trade_retro_finding_key(item): item for item in run.findings}
             unknown_keys = sorted(
                 item.finding_key
                 for item in request.finding_reviews
-                if item.finding_key not in available_keys
+                if item.finding_key not in findings
             )
             if unknown_keys:
                 raise TradeRetroRunNotFound(
@@ -756,46 +743,27 @@ class TradeRetroService:
                     details={"run_id": request.run_id, "finding_keys": unknown_keys},
                     code="TRADE_RETRO_FINDING_NOT_FOUND",
                 )
-            with self._research_uow_factory() as uow:
-                for item in request.finding_reviews:
-                    if item.followup != "QUESTION":
-                        continue
-                    assert item.question_id is not None
-                    question = uow.questions.get(item.question_id)
-                    if question.version != item.question_version or question.asked_at > as_of:
-                        raise DataContractError("Follow-up question changed; reload the review")
-                    subject = uow.subjects.get(question.subject_id)
-                    finding = next(
-                        f for f in run.findings if trade_retro_finding_key(f) == item.finding_key
-                    )
-                    plan = uow.trade_plans.get_current_by_subject(subject.subject_id)
-                    if not (
-                        finding.instrument_id is not None
-                        and subject.primary_instrument_id == finding.instrument_id
-                    ) and not (finding.plan_id and plan and plan.plan_id == finding.plan_id):
-                        raise DataContractError("Follow-up question is outside the finding scope")
-            value = TradeRetroReviewRevision(
-                review_id=self._ids.new(EntityIdPrefix.RETRO_REVIEW),
-                run_id=request.run_id,
-                version=current_version + 1,
-                status=TradeRetroReviewStatus(request.status),
-                note_markdown=request.note_markdown,
-                action_items=request.action_items,
-                finding_reviews=tuple(
-                    TradeRetroFindingReview(
-                        finding_key=item.finding_key,
-                        status=TradeRetroFindingReviewStatus(item.status),
-                        note=item.note,
-                        followup=item.followup,
-                        question_id=item.question_id,
-                        question_version=item.question_version,
-                    )
-                    for item in request.finding_reviews
-                ),
-                reviewed_by=request.confirmed_by,
-                authorization_note=request.authorization_note,
-                created_at=as_of,
-                idempotency_key=request.idempotency_key,
+            links = [item for item in request.finding_reviews if item.followup == "QUESTION"]
+            if links:
+                with self._research_uow_factory() as uow:
+                    for item in links:
+                        assert item.question_id is not None
+                        question = uow.questions.get(item.question_id)
+                        if question.version != item.question_version or question.asked_at > as_of:
+                            raise DataContractError("Follow-up question changed; reload the review")
+                        subject = uow.subjects.get(question.subject_id)
+                        finding = findings[item.finding_key]
+                        if finding.instrument_id and (
+                            subject.primary_instrument_id == finding.instrument_id
+                        ):
+                            continue
+                        plan = uow.trade_plans.get_current_by_subject(subject.subject_id)
+                        if not finding.plan_id or not plan or plan.plan_id != finding.plan_id:
+                            raise DataContractError(
+                                "Follow-up question is outside the finding scope"
+                            )
+            value = request.to_domain(
+                review_id=self._ids.new(EntityIdPrefix.RETRO_REVIEW), created_at=as_of
             )
             self._repository.append_review(value)
             return self._success(
@@ -908,239 +876,15 @@ class TradeRetroService:
             and existing.summary_markdown == summary_markdown
         )
 
-    def _findings(
-        self,
-        trades: tuple[AccountTransaction, ...],
-        snapshot: TradeRetroPlanSnapshot | None,
-        *,
-        coverage_complete: bool,
-    ) -> tuple[TradeRetroFinding, ...]:
-        findings: list[TradeRetroFinding] = []
-        by_instrument: dict[str, list[AccountTransaction]] = defaultdict(list)
-        for item in trades:
-            assert item.instrument_id is not None
-            by_instrument[item.instrument_id].append(item)
-        plans: dict[str, list[TradeRetroPlanEntry]] = defaultdict(list)
-        if snapshot is not None:
-            for plan_entry in snapshot.entries:
-                plans[plan_entry.instrument_id].append(plan_entry)
-        if not coverage_complete:
-            findings.append(
-                TradeRetroFinding(
-                    code="COVERAGE_INCOMPLETE",
-                    severity=TradeRetroSeverity.HIGH,
-                    title="成交覆盖尚未证明完整",
-                    detail="本轮只能审计已持久化成交，不能把未发现的交易解释为没有交易。",
-                    instrument_id=None,
-                    transaction_ids=tuple(item.provider_transaction_id for item in trades),
-                )
-            )
-        for instrument_id, items in sorted(by_instrument.items()):
-            ordered = sorted(
-                items,
-                key=lambda item: (item.occurred_at, item.provider_transaction_id),
-            )
-            transaction_ids = tuple(item.provider_transaction_id for item in ordered)
-            matched_plans = plans.get(instrument_id, [])
-            plan = matched_plans[0] if len(matched_plans) == 1 else None
-            if not matched_plans:
-                findings.append(
-                    TradeRetroFinding(
-                        code="NO_PRETRADE_PLAN",
-                        severity=TradeRetroSeverity.HIGH,
-                        title="成交前没有可证明的 Trade Plan 快照",
-                        detail="事后创建或修改的计划不能用来证明这笔交易遵守了事前纪律。",
-                        instrument_id=instrument_id,
-                        transaction_ids=transaction_ids,
-                    )
-                )
-            elif len(matched_plans) > 1:
-                findings.append(
-                    TradeRetroFinding(
-                        code="AMBIGUOUS_PRETRADE_PLAN",
-                        severity=TradeRetroSeverity.HIGH,
-                        title="同一成交标的存在多个事前 Trade Plan",
-                        detail=(
-                            "系统不会任意选择其中一个计划证明交易纪律；请人工确认"
-                            "成交对应的研究标的和计划。"
-                        ),
-                        instrument_id=instrument_id,
-                        transaction_ids=transaction_ids,
-                    )
-                )
-            else:
-                assert plan is not None
-                if plan.status != TradePlanStatus.ACTIVE.value:
-                    findings.append(
-                        TradeRetroFinding(
-                            code="PLAN_NOT_ACTIVE",
-                            severity=TradeRetroSeverity.HIGH,
-                            title="成交时对应 Trade Plan 并非 ACTIVE",
-                            detail=(
-                                f"事前快照中的计划状态为 {plan.status}；该状态不能证明"
-                                "本周期成交经过有效交易计划授权。"
-                            ),
-                            instrument_id=instrument_id,
-                            transaction_ids=transaction_ids,
-                            plan_id=plan.plan_id,
-                        )
-                    )
-                if plan.stop_price is None and not any(
-                    "INVALID" in code.upper() or "STOP" in code.upper()
-                    for code in plan.condition_codes
-                ):
-                    findings.append(
-                        TradeRetroFinding(
-                            code="MISSING_INVALIDATION",
-                            severity=TradeRetroSeverity.MEDIUM,
-                            title="事前计划缺少失效条件",
-                            detail="Trade Plan 没有 stop_price，也没有可识别的失效/止损条件。",
-                            instrument_id=instrument_id,
-                            transaction_ids=transaction_ids,
-                            plan_id=plan.plan_id,
-                        )
-                    )
-                mismatches = tuple(
-                    item.provider_transaction_id
-                    for item in ordered
-                    if not self._has_compatible_decision(item, plan)
-                )
-                if mismatches:
-                    findings.append(
-                        TradeRetroFinding(
-                            code="ACTION_RECORD_MISMATCH",
-                            severity=TradeRetroSeverity.HIGH,
-                            title="成交缺少匹配的事前 Decision Record",
-                            detail="对应方向的严格交易意图未在成交时间前被确认记录。",
-                            instrument_id=instrument_id,
-                            transaction_ids=mismatches,
-                            plan_id=plan.plan_id,
-                        )
-                    )
-            sides = {item.side for item in ordered}
-            if {
-                AccountTransactionSide.BUY,
-                AccountTransactionSide.SELL,
-            }.issubset(sides):
-                findings.append(
-                    TradeRetroFinding(
-                        code="ROUND_TRIP",
-                        severity=TradeRetroSeverity.INFO,
-                        title="周期内发生双向交易",
-                        detail="同一标的在复盘周期内同时出现买入和卖出，需要核对是否为计划内调仓。",
-                        instrument_id=instrument_id,
-                        transaction_ids=transaction_ids,
-                        plan_id=plan.plan_id if plan else None,
-                    )
-                )
-            _, market, _ = parse_instrument_id(instrument_id)
-            first_sale: dict[tuple[VendorId, str, str, date], datetime] = {}
-            reentries: list[str] = []
-            for item in ordered:
-                local_day = market_local_date(market, item.occurred_at)
-                if local_day is None:
-                    continue
-                key = (item.provider, item.account_ref, item.currency, local_day)
-                if item.side is AccountTransactionSide.SELL:
-                    first_sale.setdefault(key, item.occurred_at)
-                elif (
-                    item.side is AccountTransactionSide.BUY
-                    and (sold_at := first_sale.get(key)) is not None
-                    and sold_at < item.occurred_at
-                ):
-                    reentries.append(item.provider_transaction_id)
-            if reentries:
-                findings.append(
-                    TradeRetroFinding(
-                        code="SAME_DAY_REENTRY",
-                        severity=TradeRetroSeverity.MEDIUM,
-                        title="卖出后同日重新买入",
-                        detail=(
-                            "同一券商、账户及币种，在市场当地日历日先卖后买。"
-                            "请复核原因及当时计划。"
-                        ),
-                        instrument_id=instrument_id,
-                        transaction_ids=tuple(reentries),
-                        plan_id=plan.plan_id if plan else None,
-                    )
-                )
-        return tuple(findings)
-
-    def _run_dto(
-        self,
-        run: TradeRetroRun,
-        *,
-        snapshot: TradeRetroPlanSnapshot | None = None,
-        snapshot_loaded: bool = False,
-        reviews: tuple[TradeRetroReviewRevision, ...] | None = None,
-    ) -> TradeRetroRunDTO:
-        if not snapshot_loaded and run.plan_snapshot_id is not None:
-            snapshot = self._repository.get_plan_snapshot(run.plan_snapshot_id)
-        subject_ids = (
-            tuple(dict.fromkeys(item.subject_id for item in snapshot.entries))
-            if snapshot is not None
-            else ()
+    def _run_dto(self, run: TradeRetroRun) -> TradeRetroRunDTO:
+        snapshot = (
+            self._repository.get_plan_snapshot(run.plan_snapshot_id)
+            if run.plan_snapshot_id else None
         )
         return TradeRetroRunDTO.from_domain(
             run,
-            reviews=(reviews if reviews is not None else self._repository.list_reviews(run.run_id)),
-            subject_ids=subject_ids,
-        )
-
-    @staticmethod
-    def _same_review_request(
-        existing: TradeRetroReviewRevision,
-        request: TradeRetroReviewInput,
-    ) -> bool:
-        return (
-            existing.run_id == request.run_id
-            and existing.version == request.expected_version + 1
-            and existing.status.value == request.status
-            and existing.note_markdown == request.note_markdown.strip()
-            and existing.action_items == request.action_items
-            and tuple(
-                (
-                    item.finding_key,
-                    item.status.value,
-                    item.note,
-                    item.followup,
-                    item.question_id,
-                    item.question_version,
-                )
-                for item in existing.finding_reviews
-            )
-            == tuple(
-                (
-                    item.finding_key,
-                    item.status,
-                    item.note.strip() if item.note and item.note.strip() else None,
-                    item.followup,
-                    item.question_id,
-                    item.question_version,
-                )
-                for item in request.finding_reviews
-            )
-            and existing.reviewed_by == request.confirmed_by
-            and existing.authorization_note == request.authorization_note.strip()
-        )
-
-    @staticmethod
-    def _has_compatible_decision(
-        transaction: AccountTransaction,
-        plan: TradeRetroPlanEntry,
-    ) -> bool:
-        expected = (
-            _BUY_DECISIONS if transaction.side is AccountTransactionSide.BUY else _SELL_DECISIONS
-        )
-        return any(
-            decision_type in expected
-            and datetime.fromisoformat(decided_at) <= transaction.occurred_at
-            and (
-                primary_instrument_id is None or primary_instrument_id == transaction.instrument_id
-            )
-            for _decision_id, decision_type, decided_at, primary_instrument_id in (
-                plan.decision_records
-            )
+            reviews=self._repository.list_reviews(run.run_id),
+            subject_ids=snapshot.subject_ids if snapshot else (),
         )
 
     @staticmethod

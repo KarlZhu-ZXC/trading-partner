@@ -212,18 +212,24 @@ class SqlAlchemyTradeRetroRepository:
     def latest_plan_snapshot_for_period(
         self, *, period_start: datetime, period_end: datetime
     ) -> TradeRetroPlanSnapshot | None:
+        # ISO strings with different offsets do not sort by instant. Resolve exact periods
+        # and the microsecond cutoff before loading the winning snapshot's entries.
+        row = TradeRetroPlanSnapshotRow
+        start = func.julianday(period_start.isoformat())
+        stmt = select(row.snapshot_id, row.period_start, row.period_end, row.captured_at).where(
+            func.julianday(row.period_start) == start,
+            func.julianday(row.period_end) == func.julianday(period_end.isoformat()),
+            func.julianday(row.captured_at) <= start,
+        )
         with Session(self._engine) as session:
-            row = session.scalar(
-                select(TradeRetroPlanSnapshotRow)
-                .where(
-                    TradeRetroPlanSnapshotRow.period_start == period_start.isoformat(),
-                    TradeRetroPlanSnapshotRow.period_end == period_end.isoformat(),
-                    TradeRetroPlanSnapshotRow.captured_at <= period_start.isoformat(),
-                )
-                .order_by(TradeRetroPlanSnapshotRow.captured_at.desc())
-                .limit(1)
-            )
-            return _snapshot(row) if row is not None else None
+            latest = max((
+                (captured, key)
+                for key, left, right, at in session.execute(stmt)
+                if datetime.fromisoformat(left) == period_start
+                and datetime.fromisoformat(right) == period_end
+                and (captured := datetime.fromisoformat(at)) <= period_start
+            ), default=None)
+            return _snapshot(session.get_one(row, latest[1])) if latest else None
 
     def append_run(self, value: TradeRetroRun) -> TradeRetroRun:
         existing = self.get_run_by_idempotency_key(value.idempotency_key)
