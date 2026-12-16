@@ -408,7 +408,7 @@ export default function CatalystAgendaPage() {
         setLinkedAgendaScope(""); setAgendaOffset(0);
         const url = new URL(window.location.href);
         url.searchParams.delete("subject_id"); url.searchParams.delete("agenda_item_id");
-        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
       }}>显示所有日历事项</Button></div> : null}
           {impactSelection && <CatalystImpactReview key={`${impactSelection.agendaItemId}:${impactSelection.version}`} binding={impactSelection} onClose={closeImpact} />}
       <DataBoundary loading={agendaApi.loading} error={agendaApi.error}>

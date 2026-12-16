@@ -168,8 +168,11 @@ class PolymarketPredictionAdapter:
                 market = self._market(row, event_slug=slug, now=now, include_closed=include_closed)
                 if market is None or market.market_id in markets:
                     continue
-                if target:
-                    market = replace(market, url=f"{market.url}/{target}")
+                contract = row.get("slug")
+                if (market.url and isinstance(contract, str) and contract != slug
+                        and re.fullmatch(r"[a-zA-Z0-9_-]+", contract)
+                        and len(market.url) + 1 + len(contract) <= 256):
+                    market = replace(market, url=f"{market.url}/{contract}")
                 if history_market_id:
                     closed = market.closed_at or (market.resolution_at if market.closed else None)
                     end = min(as_of, history_end or as_of, closed or as_of)

@@ -64,7 +64,7 @@ export type EntityBrowserProps<T> = {
 function replaceHash(hash: string): void {
   const url = new URL(window.location.href);
   url.hash = hash.replace(/^#/, "");
-  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 /**

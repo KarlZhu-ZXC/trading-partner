@@ -262,6 +262,7 @@ class MonitorEvaluateInput(_DTO):
 
 
 class MonitorEventListInput(_DTO):
+    offset: int | None = Field(default=None, ge=0)
     monitor_id: str | None = None
     limit: int = Field(default=100, ge=1, le=500)
 
@@ -271,6 +272,7 @@ class MonitorDashboardInput(_DTO):
 
 
 class MonitorRunListInput(_DTO):
+    offset: int | None = Field(default=None, ge=0)
     run_id: str | None = None
     monitor_id: str | None = None
     limit: int = Field(default=20, ge=1, le=100)
@@ -477,6 +479,7 @@ class MonitorEventDTO(_DTO):
 
 
 class MonitorEventListDTO(_DTO):
+    total: int | None = None
     events: tuple[MonitorEventDTO, ...]
     execution_effect: Literal[False] = False
 
@@ -540,6 +543,7 @@ class MonitorRunDTO(_DTO):
 
 
 class MonitorRunListDTO(_DTO):
+    total: int | None = None
     runs: tuple[MonitorRunDTO, ...]
     execution_effect: Literal[False] = False
 

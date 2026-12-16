@@ -8,6 +8,9 @@ from domain.portfolio.activity_language import action_language
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("我本来打算加仓，最后还是没买", "ADD:NEGATED"),
+        ("我计划加仓，挂单后撤了", "ADD:ORDER_ONLY"),
+        ("今天准备加仓，结果没下单", "ADD:NEGATED"),
         ("我昨天加仓了。更正，实际没成交。", "ADD:ORDER_ONLY"),
         ("我昨天加仓了。更正，股票代码写错。", "ADD:SELF_REPORTED"),
         ("我已经加仓了，但只是在模拟盘。", "ADD:OBSERVATION"),

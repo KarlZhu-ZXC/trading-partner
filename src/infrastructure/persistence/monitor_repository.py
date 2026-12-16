@@ -1107,36 +1107,59 @@ class SqlAlchemyMonitorRepository:
             ))
             return _run(row, observations, scoped_monitor_id=scoped_monitor_id)
 
+    @staticmethod
+    def _run_scope(monitor_id: str) -> ColumnElement[bool]:
+        selected_ids = func.json_each(MonitorRunRow.selected_monitor_ids).table_valued("value")
+        selected = (
+            select(1)
+            .select_from(selected_ids)
+            .where(selected_ids.c.value == monitor_id)
+            .correlate(MonitorRunRow)
+            .exists()
+        )
+        observed = (
+            select(1)
+            .select_from(MonitorRunObservationRow)
+            .where(
+                MonitorRunObservationRow.run_id == MonitorRunRow.run_id,
+                MonitorRunObservationRow.monitor_id == monitor_id,
+            )
+            .correlate(MonitorRunRow)
+            .exists()
+        )
+        return or_(selected, observed)
+
+    def history_count(self, monitor_id: str, *, events: bool) -> int:
+        condition = (
+            MonitorEventRow.monitor_id == monitor_id if events else self._run_scope(monitor_id)
+        )
+        with Session(self._engine) as session:
+            return int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(MonitorEventRow if events else MonitorRunRow)
+                    .where(condition)
+                )
+                or 0
+            )
+
     def list_runs(
-        self, monitor_id: str | None, limit: int | None, *, applied_only: bool = False,
+        self,
+        monitor_id: str | None,
+        limit: int | None,
+        *,
+        applied_only: bool = False,
+        offset: int = 0,
     ) -> tuple[MonitorRun, ...]:
         statement = select(MonitorRunRow)
         if applied_only:
             statement = statement.where(_applied_run())
         if monitor_id is not None:
-            selected_ids = func.json_each(MonitorRunRow.selected_monitor_ids).table_valued("value")
-            selected = (
-                select(1)
-                .select_from(selected_ids)
-                .where(selected_ids.c.value == monitor_id)
-                .correlate(MonitorRunRow)
-                .exists()
-            )
-            observed = (
-                select(1)
-                .select_from(MonitorRunObservationRow)
-                .where(
-                    MonitorRunObservationRow.run_id == MonitorRunRow.run_id,
-                    MonitorRunObservationRow.monitor_id == monitor_id,
-                )
-                .correlate(MonitorRunRow)
-                .exists()
-            )
-            statement = statement.where(or_(selected, observed))
+            statement = statement.where(self._run_scope(monitor_id))
         with Session(self._engine) as session:
             statement = statement.order_by(
                 _instant(session, MonitorRunRow.completed_at).desc(), MonitorRunRow.run_id.desc(),
-            ).limit(limit)
+            ).offset(offset).limit(limit)
             rows = tuple(session.scalars(statement))
             by_run: dict[str, list[MonitorRunObservation]] = {}
             for offset in range(0, len(rows), 500):
@@ -1203,7 +1226,9 @@ class SqlAlchemyMonitorRepository:
             row = session.get(MonitorEventRow, event_id)
             return _event(row) if row is not None else None
 
-    def list_events(self, monitor_id: str | None, limit: int | None) -> tuple[MonitorEvent, ...]:
+    def list_events(
+        self, monitor_id: str | None, limit: int | None, *, offset: int = 0,
+    ) -> tuple[MonitorEvent, ...]:
         statement = select(MonitorEventRow)
         if monitor_id is not None:
             statement = statement.where(MonitorEventRow.monitor_id == monitor_id)
@@ -1211,7 +1236,7 @@ class SqlAlchemyMonitorRepository:
             statement = statement.order_by(
                 _instant(session, MonitorEventRow.created_at).desc(),
                 MonitorEventRow.event_id.desc(),
-            ).limit(limit)
+            ).offset(offset).limit(limit)
             return tuple(_event(row) for row in session.scalars(statement))
 
     def append_resolution(self, resolution: MonitorEventResolution) -> MonitorEventResolution:

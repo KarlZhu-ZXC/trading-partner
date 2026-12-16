@@ -169,13 +169,18 @@ def test_confirmed_by_gate_rejects_codex(harness) -> None:  # type: ignore[no-un
 def test_same_key_same_payload_after_clock_advance(harness) -> None:  # type: ignore[no-untyped-def]
     journal, _ev, factory, clock, ids, eng = harness
     subject_id = create_subject(factory, ids, clock)
-    first = journal.append(**_base_append(subject_id=subject_id, body_markdown="stable"))
+    first = journal.append(
+        **_base_append(subject_id=subject_id, authored_by="user", body_markdown="stable")
+    )
     assert first.ok and first.data is not None
     jid = first.data.journal_id
     created = first.data.created_at
+    assert journal.recorded_request("journal-1") == first.data
 
     clock.advance(3600)
-    second = journal.append(**_base_append(subject_id=subject_id, body_markdown="stable"))
+    second = journal.append(
+        **_base_append(subject_id=subject_id, authored_by="user", body_markdown="stable")
+    )
     assert second.ok is True
     assert second.degraded is True
     assert DUPLICATE_IDEMPOTENCY_KEY in second.warnings

@@ -7,8 +7,8 @@ import { ActionButton, Badge, Card, DescriptionList, ErrorNote, LinkButton } fro
 
 const STORAGE_KEY = "tp.observation-refresh";
 const CHANGE_EVENT = "tp-observation-refresh";
-type Run = { status: string; attempt: number; result_code: string | null; error_code: string | null };
-type Refresh = { request_id: string; run: Run; stages: Record<string, Run | null> };
+type Run = { started_at?: string; completed_at?: string; status: string; attempt: number; result_code: string | null; error_code: string | null };
+type Refresh = { progress?: { total: number; remaining: number }; request_id: string; run: Run; stages: Record<string, Run | null> };
 type Response = { data: Refresh };
 
 export async function startObservationRefresh(requestId = crypto.randomUUID()): Promise<void> {
@@ -44,7 +44,14 @@ export function ObservationRefreshStatus() {
         if (disposed) return;
         setValue(response.data);
         setError(null);
-        if (response.data.run.status === "RUNNING") timer = setTimeout(poll, 2000);
+        if (response.data.run.status === "RUNNING") {
+          const capture = response.data.stages.capture;
+          if (capture?.status === "SUCCEEDED" && sessionStorage.getItem(STORAGE_KEY + ".readable") !== requestId) {
+            sessionStorage.setItem(STORAGE_KEY + ".readable", requestId);
+            window.dispatchEvent(new Event("tp-observation-data-changed"));
+          }
+          timer = setTimeout(poll, 2000);
+        }
         else {
           const completion = `${requestId}/${response.data.run.attempt}/${response.data.run.status}/${response.data.run.result_code}`;
           if (window.sessionStorage.getItem(`${STORAGE_KEY}.notified`) !== completion) {
@@ -73,7 +80,10 @@ export function ObservationRefreshStatus() {
   return <Card title="观察刷新" kicker="运行进度" action={<LinkButton href="/operations">打开系统页</LinkButton>}>
     <p role="status"><Badge value={degraded ? "DEGRADED" : value?.run.status ?? "LOADING"} />{value ? ` · 尝试 ${value.run.attempt}` : ""}</p>
     <p>捕获并保存 → 解读 → 复核。成功草稿在中断后仍会被保留。</p>
-    {value ? <DescriptionList columns={3} items={Object.entries(value.stages).map(([stage, run]) => ({ label: stage === "REVIEW" ? "复核" : displayCode(stage), value: displayCode(run?.status, "未开始"), detail: run?.error_code ?? (run?.result_code === "OBSERVATION_STAGE_DEGRADED" ? "部分功能受限" : undefined) }))} /> : null}
+    {value?.progress && <p role="status">本批待解读 {value.progress.remaining} / {value.progress.total} 篇（最近 200 篇内，每批最多处理 100 篇）</p>}
+    {value ? <DescriptionList columns={3} items={Object.entries(value.stages).map(([stage, run]) => ({ label: stage === "REVIEW" ? "复核" : displayCode(stage), value: displayCode(run?.status, "未开始"), detail: run?.error_code ? displayCode(run.error_code) :
+      run?.result_code === "OBSERVATION_STAGE_DEGRADED" ? "部分功能受限" :
+      run?.started_at && run.completed_at ? ((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000).toFixed(1) + " 秒" : undefined }))} /> : null}
     {retryable ? <ActionButton busy={busy} onClick={() => void resume()}>继续失败阶段</ActionButton> : null}
     {degraded ? <p>部分数据或草稿需要关注。请求刷新前，请先查看笔记收件箱。</p> : null}
     <ErrorNote>{error}</ErrorNote>

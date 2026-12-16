@@ -95,7 +95,7 @@ export default function ResearchPage() {
     url.searchParams.delete("create");
     url.searchParams.delete("instrument_id");
     url.searchParams.delete("title");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
   useEffect(() => {
@@ -124,7 +124,7 @@ export default function ResearchPage() {
     for (const key of ["decision_id", "revision_id", "question_id", "question_version",
       "plan_id", "compare_plan_version", "changes_baseline", "change_id", "changes_offset"]) url.searchParams.delete(key);
     url.hash = `subject-${subjectId}`;
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     setSelectedSubjectId(subjectId);
     setStatus("ALL");
     setAutoOpenSeedSubjectId(subjectId);
@@ -150,7 +150,7 @@ export default function ResearchPage() {
     if (noteThesisResumeId && observationRevisionId) clearNoteThesisDraft(noteThesisResumeId, observationRevisionId);
     url.searchParams.delete("draft");
     url.searchParams.delete("draft_subject");
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(window.history.state, "", url);
     setNoteThesisResumeId(null);
     setNoteThesisRequested(false);
     setAutoOpenSeedSubjectId(null);
@@ -224,7 +224,7 @@ export default function ResearchPage() {
     setSelectedSubjectId(subjectId);
     if (url.searchParams.has("subject_id")) url.searchParams.set("subject_id", subjectId);
     url.hash = `subject-${subjectId}`;
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   }
 
   function clearSubjectFilters() {
@@ -262,7 +262,7 @@ export default function ResearchPage() {
     const url = new URL(window.location.href);
     url.hash = `subject-${createdId}`;
     for (const key of ["create", "draft", "instrument_id", "title"]) url.searchParams.delete(key);
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     if ((observationSeed?.ready || observationSeed?.source.coverage === "FULL")
       && observationSeed.source.instrument_id === instrument) {
       openNoteThesisFor(createdId);

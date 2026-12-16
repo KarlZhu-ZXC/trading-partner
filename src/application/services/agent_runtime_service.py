@@ -53,7 +53,11 @@ from application.services.agent_evidence_guard import (
     evidence_manifest_json,
     guard_agent_response,
 )
-from application.services.agent_failure_notice import agent_failure_notice
+from application.services.agent_failure_notice import (
+    agent_failure_notice,
+    failure_code,
+    failure_metadata,
+)
 from application.services.agent_model_execution import AgentModelExecution
 from application.services.agent_model_routing import AgentModelRouting
 from application.services.agent_pending_action_service import (
@@ -102,7 +106,6 @@ from domain.common.errors import (
     ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
-    TradingPartnerError,
 )
 from domain.common.ids import EntityIdPrefix
 
@@ -345,41 +348,6 @@ class AgentRuntimeService:
                 await asyncio.sleep(0)
         return updated
 
-    @staticmethod
-    def _safe_error_code(error: BaseException) -> str:
-        """Reduce any failure to a bounded machine code; never store text."""
-
-        code = error.code if isinstance(error, TradingPartnerError) else "AGENT_RUNTIME_FAILED"
-        if not isinstance(code, str) or re.fullmatch(r"[A-Z0-9][A-Z0-9_.:-]{0,127}", code) is None:
-            return "AGENT_RUNTIME_FAILED"
-        return code
-
-    @staticmethod
-    def _safe_error_metadata(
-        error: BaseException,
-    ) -> tuple[int | None, bool | None, int | None]:
-        """Extract only closed numeric/boolean diagnostics from a typed error."""
-
-        if not isinstance(error, TradingPartnerError):
-            return None, None, None
-        raw_status = error.details.get("status_code")
-        http_status = (
-            raw_status
-            if isinstance(raw_status, int)
-            and not isinstance(raw_status, bool)
-            and 100 <= raw_status <= 599
-            else None
-        )
-        raw_attempts = error.details.get("attempts")
-        attempts = (
-            raw_attempts
-            if isinstance(raw_attempts, int)
-            and not isinstance(raw_attempts, bool)
-            and 1 <= raw_attempts <= 100
-            else None
-        )
-        return http_status, bool(error.retryable), attempts
-
     def _transition_turn(
         self,
         turn: AgentTurn,
@@ -549,8 +517,8 @@ class AgentRuntimeService:
                     owned_turn=owned_turn,
                 )
             except Exception as error:
-                error_code = self._safe_error_code(error)
-                http_status, retryable, attempts = self._safe_error_metadata(error)
+                error_code = failure_code(error)
+                http_status, retryable, attempts = failure_metadata(error)
                 turn = None
                 if owned_turn:
                     getter = getattr(self._repository, "get_turn", None)
@@ -895,7 +863,7 @@ class AgentRuntimeService:
                         ]
                         if alternative_ids:
                             fallback_from = model_id
-                            fallback_code = self._safe_error_code(error)
+                            fallback_code = failure_code(error)
                             model_id = alternative_ids[0]
                             model_provider = self._models[model_id]
                             route_reason = "auto_fallback"

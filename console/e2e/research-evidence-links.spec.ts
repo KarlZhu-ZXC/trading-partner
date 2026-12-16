@@ -436,3 +436,33 @@ test("question version conflict preserves the answer draft", async ({ page }) =>
   await expect(panel.getByRole("alert")).toContainText("VERSION_CONFLICT");
   await expect(panel.getByLabel("答案摘要")).toHaveValue("Keep this draft after a version conflict.");
 });
+
+test("lost journal save reads the original receipt before any repeat write", async ({page}) => {
+  await mockResearch(page);
+  let writes = 0, key = "";
+  await page.route("**/api/console/api/tools/invoke", route => {
+    const body = route.request().postDataJSON();
+    if (body.tool_name === "research_get") return route.fulfill({json: {result: {ok: true, data: {items: []}}}});
+    if (body.tool_name !== "research_memory_append") return route.fallback();
+    writes++;
+    key = body.arguments.request.idempotency_key;
+    return route.abort();
+  });
+  await page.route("**/api/console/api/investment-process/receipts/read", route => {
+    expect(route.request().postDataJSON().request_id).toBe(key);
+    return route.fulfill({json: {request_id: key, status: "RECORDED",
+      receipt: {subject_id: SUBJECT_ID, entry_type: "observation", journal_id: "journal_test"}}});
+  });
+  await page.goto("/research?subject_id=" + SUBJECT_ID + "&section=history");
+  const panel = page.locator("#research-panel-history");
+  await panel.getByRole("button", {name:"展开", exact:true}).first().click();
+  await panel.getByRole("button", {name:"添加日志条目"}).click();
+  await panel.getByLabel("标题").first().fill("Synthetic observation");
+  await panel.getByLabel(/正文/).first().fill("Synthetic body");
+  const save = panel.getByRole("button", {name:"保存", exact:true});
+  await save.click();
+  await expect(panel.getByText(/暂未核实保存结果/)).toBeVisible();
+  await save.click();
+  await expect(save).toBeHidden();
+  expect(writes).toBe(1);
+});

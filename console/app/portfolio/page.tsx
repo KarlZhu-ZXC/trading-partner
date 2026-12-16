@@ -685,7 +685,7 @@ export default function PortfolioPage() {
     update(); window.addEventListener("hashchange", update); return () => window.removeEventListener("hashchange", update);
   }, []);
   function selectTab(next: Tab) {
-    setTab(next); window.history.replaceState(null, "", `#${next}`);
+    setTab(next); window.history.replaceState(window.history.state, "", `#${next}`);
   }
   function changePositionSort(tableId: string, column: PositionSortKey) {
     setPositionSorts((current) => { const previous = current[tableId] ?? DEFAULT_POSITION_SORT; return { ...current, [tableId]: { key: column, direction: previous.key === column && previous.direction === "asc" ? "desc" : "asc" } }; });

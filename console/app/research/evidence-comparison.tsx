@@ -1,5 +1,7 @@
 "use client";
 
+import { withinCutoff } from "../lib/decision-archive";
+
 import { safeHttpUrl } from "../lib/presentation-links";
 import { displayCode } from "../lib/display-code";
 import { sourceKey, type SourceReadRef } from "../lib/research-source-reader";
@@ -157,8 +159,13 @@ export function EvidenceComparison({ subjectId, snapshot }: Props) {
     const source = snapshot.sourceByKey.get(sourceKey(impact.source));
     return !source || impact.source_available === false || !source.fact_at ||
       source.warning_codes.some(code => /STALE|SUPERSEDED|REVISED|EXPIRED/.test(code)) ||
-      (source.recorded_at && impact.confirmed_at && Date.parse(source.recorded_at) > Date.parse(impact.confirmed_at));
+      (source.recorded_at && impact.confirmed_at && !withinCutoff(source.recorded_at, impact.confirmed_at));
   });
+  const reviewed = new Set(review);
+  for (const lane of Object.values(lanes)) {
+    lane.sort((a, b) => Number(conflicts.has(exactTargetKey(b))) - Number(conflicts.has(exactTargetKey(a)))
+      || Number(reviewed.has(b)) - Number(reviewed.has(a)));
+  }
   const sourceCoverage = snapshot.coverage.sources;
   const impactCoverage = snapshot.coverage.impacts;
 
@@ -170,6 +177,6 @@ export function EvidenceComparison({ subjectId, snapshot }: Props) {
     <div className={styles.controls}><FormField label="按判断版本和假设筛选"><Select aria-label="按判断版本和假设筛选" value={targetFilter} onChange={(event) => setTargetFilter(event.target.value)}><option value="">全部判断版本和假设</option>{Array.from(labels, ([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField></div>
     {sourceCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">来源信息暂缺。已保留关联和来源编号。</ErrorNote> : sourceCoverage === "PARTIAL" ? <p className={styles.warning} role="status">部分来源信息暂缺，已保留历史引用。</p> : null}
     {impactCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">暂时无法读取证据关联，无法判断是否有记录。</ErrorNote> : impactCoverage === "PARTIAL" ? <p className={styles.warning} role="status">仅加载了部分关联，以下对比可能不完整。</p> : null}
-    {impactCoverage === "UNAVAILABLE" ? null : activeImpacts.length === 0 ? <Empty>{targetFilter ? "当前筛选条件下没有有效的证据关联。" : "该研究标的暂无已确认且仍有效的证据关联。"}</Empty> : <><div className={styles.lanes}>{(Object.keys(LANE_LABELS) as Lane[]).map((lane) => <section className={styles.lane} key={lane} aria-label={`${LANE_LABELS[lane]}证据`}><div className={styles.laneHeader}><h4>{LANE_LABELS[lane]}</h4><Badge value={`${lanes[lane].length} 条关联`} /></div>{lanes[lane].length === 0 ? <p className={styles.empty}>该类暂无有效关联。</p> : <div className={styles.items}>{lanes[lane].map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} index={snapshot} impact={impact} />)}</div>}</section>)}</div>{unavailableStance.length > 0 && <section className={styles.lane} aria-label="无立场证据"><div className={styles.laneHeader}><h4>立场不可用</h4><Badge value={`${unavailableStance.length} 未分类`} /></div><p className={styles.warning}>以下关联仍然有效，因立场不明，未计入上述三类。</p><div className={styles.items}>{unavailableStance.map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} index={snapshot} impact={impact} />)}</div></section>}</>}
+    {impactCoverage === "UNAVAILABLE" ? null : activeImpacts.length === 0 ? <Empty>{targetFilter ? "当前筛选条件下没有有效的证据关联。" : "该研究标的暂无已确认且仍有效的证据关联。"}</Empty> : <><div className={styles.lanes}>{(["contradicts", "uncertain", "supports"] as Lane[]).map((lane) => <section className={styles.lane} key={lane} aria-label={`${LANE_LABELS[lane]}证据`}><div className={styles.laneHeader}><h4>{LANE_LABELS[lane]}</h4><Badge value={`${lanes[lane].length} 条关联`} /></div>{lanes[lane].length === 0 ? <p className={styles.empty}>该类暂无有效关联。</p> : <div className={styles.items}>{lanes[lane].map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} index={snapshot} impact={impact} />)}</div>}</section>)}</div>{unavailableStance.length > 0 && <section className={styles.lane} aria-label="无立场证据"><div className={styles.laneHeader}><h4>立场不可用</h4><Badge value={`${unavailableStance.length} 未分类`} /></div><p className={styles.warning}>以下关联仍然有效，因立场不明，未计入上述三类。</p><div className={styles.items}>{unavailableStance.map((impact) => <ImpactCard key={`${impact.impact_id}:${impact.version}`} subjectId={subjectId} index={snapshot} impact={impact} />)}</div></section>}</>}
   </section>;
 }

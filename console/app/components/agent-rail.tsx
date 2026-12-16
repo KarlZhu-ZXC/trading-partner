@@ -139,8 +139,9 @@ function statusLabel(status: AgentStatus | null, loading: boolean): string {
 }
 
 export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: AgentRailProps) {
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [panel, setPanel] = useState<"history" | "preferences" | null>(null);
+  const historyOpen = panel === "history";
+  const preferencesOpen = panel === "preferences";
   const [preferences, setPreferences] = useState<AgentPreferences | null>(null);
   const [preferenceDraft, setPreferenceDraft] = useState<AgentPreferences | null>(null);
   const [preferencesLoading, setPreferencesLoading] = useState(false);
@@ -722,7 +723,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       const value = await updateAgentPreferences(preferenceDraft);
       setPreferences(value);
       setPreferenceDraft(value);
-      setPreferencesOpen(false);
+      setPanel(current => current === "preferences" ? null : current);
     } catch (error) {
       setActionError(errorText(error, "无法保存 Copilot 偏好设置"));
       await loadPreferences();
@@ -880,7 +881,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       if (composer.trim() || composerImages.length || questionPrepared || associationPrepared || selectedStreaming || durableTurnActive || actionBusy || editingMessageId || durablePendingAction) { value.respond("occupied"); return; }
       if (value.kind === "process" && !value.prompt.startsWith(PROCESS_PROMPT_PREFIX)) { value.respond("unavailable"); return; }
       reviewedDraftKind.current = value.kind ?? "technical";
-      setComposer(value.prompt); setHistoryOpen(false); setPreferencesOpen(false);
+      setComposer(value.prompt); setPanel(null);
       onCollapsedChange(false); value.respond("accepted");
     };
     window.addEventListener(TECHNICAL_DRAFT_EVENT, receiveTechnical);
@@ -891,7 +892,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
       if (!status?.enabled || !status.configured || statusLoading || conversationsLoading || conversationsError || messagesLoading || messagesError || (selectedId && (!pendingActions[selectedId] || !turns[selectedId]))) { value.respond("unavailable"); return; }
       if (composer.trim() || composerImages.length || questionPrepared || associationPrepared || selectedStreaming || durableTurnActive || actionBusy || editingMessageId || durablePendingAction) { value.respond("occupied"); return; }
       setAssociationPrepared(value.prepared); setComposer(value.prepared.prompt); setAssociationConsent(false); setContributorConsent(false); reviewedDraftKind.current = null;
-      setResearchConfig(current => ({ ...current, research_mode: "research" })); setHistoryOpen(false); setPreferencesOpen(false);
+      setResearchConfig(current => ({ ...current, research_mode: "research" })); setPanel(null);
       onCollapsedChange(false); value.respond("accepted");
     };
     window.addEventListener(ASSOCIATION_DRAFT_EVENT, receiveAssociation);
@@ -1090,7 +1091,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
         (item) => item.conversation_id !== conversation.conversation_id,
       )]);
       setSelectedId(conversation.conversation_id);
-      setHistoryOpen(false);
+      setPanel(current => current === "history" ? null : current);
     } catch (error) {
       setActionError(errorText(error, "无法创建会话"));
     } finally {
@@ -1350,7 +1351,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                   aria-expanded={preferencesOpen}
                   className={`agent-rail-icon-button${preferencesOpen ? " active" : ""}`}
                   disabled={preferencesLoading}
-                  onClick={() => { setPreferencesOpen((current) => !current); setHistoryOpen(false); }}
+                  onClick={() => { setPanel(preferencesOpen ? null : "preferences"); }}
                   title="展示偏好"
                   type="button"
                 >
@@ -1402,7 +1403,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
               <Button
                 aria-expanded={historyOpen}
                 className={`agent-rail-toolbar-button${historyOpen ? " active" : ""}`}
-                onClick={() => setHistoryOpen((current) => !current)}
+                onClick={() => setPanel(historyOpen ? null : "history")}
                 type="button"
               >
                 <History aria-hidden="true" size={14} />
@@ -1483,7 +1484,7 @@ export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: Age
                       className={`agent-rail-history-row${conversation.conversation_id === selectedId ? " active" : ""}`}
                       key={conversation.conversation_id}
                       disabled={actionBusy === "resend"}
-                      onClick={() => { setSelectedId(conversation.conversation_id); setHistoryOpen(false); }}
+                      onClick={() => { setSelectedId(conversation.conversation_id); setPanel(current => current === "history" ? null : current); }}
                       type="button"
                     >
                       <span>{initialTitle(conversation)}</span>

@@ -97,3 +97,23 @@ test("changing the selected Monitor discards a pending historical read", async (
   await expect(page.getByText("Synthetic historical Plan notes", { exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
 });
+
+test("monitor history requests only the selected monitor, including the next page", async ({page}) => {
+  const {writes} = await setup(page);
+  const paths: string[] = [];
+  await page.route("**/api/console/api/monitors/*/history?*", route => {
+    const url = new URL(route.request().url());
+    paths.push(url.pathname);
+    const offset = Number(url.searchParams.get("offset"));
+    return route.fulfill({json: {total: 21, events: [{
+      event_id: String(offset), monitor_id: monitor.monitor_id, rule_code: "Rule " + offset,
+      event_type: "TRIGGERED", created_at: at, severity: "MEDIUM",
+    }]}});
+  });
+  await page.getByRole("tab", {name: "事件", exact:true}).click();
+  await expect(page.getByText("Rule 0", {exact:true})).toBeVisible();
+  await page.getByRole("button", {name:"后 20 条", exact:true}).click();
+  await expect(page.getByText("Rule 20", {exact:true})).toBeVisible();
+  expect(paths).toEqual(Array(2).fill("/api/console/api/monitors/" + monitor.monitor_id + "/history"));
+  expect(writes).toEqual([]);
+});

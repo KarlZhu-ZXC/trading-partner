@@ -44,6 +44,7 @@ def _judgment_change(
         "note_changed": prior.external_note_revision_id != item.external_note_revision_id,
         "rationale_changed": item.rationale != prior.rationale,
         "from_recorded_at": prior.recorded_at.isoformat(),
+        "from_decided_at": prior.decided_at.isoformat(),
     }
 
 
@@ -53,8 +54,13 @@ def compare_note_intent(actions: list[dict[str, Any]], judgments: list[dict[str,
     for entry in judgments:
         known = max(datetime.fromisoformat(entry[k]) for k in ("recorded_at", "decided_at"))
         index.setdefault(entry["instrument_id"], []).append((known, entry))
-    for timeline in index.values():
+    ambiguous_from: dict[str, datetime] = {}
+    for instrument_id, timeline in index.items():
         timeline.sort(key=lambda pair: pair[0])
+        for at, item in timeline[1:]:
+            if item["subject_id"] != timeline[0][1]["subject_id"]:
+                ambiguous_from[instrument_id] = at
+                break
     for action in actions:
         note = action.get("prior_note")
         rows = index.get(action["instrument_id"])
@@ -64,10 +70,13 @@ def compare_note_intent(actions: list[dict[str, Any]], judgments: list[dict[str,
         if len(terms) != 1 or terms[0] not in {"ADD", "REDUCE"}:
             continue
         visible = datetime.fromisoformat(note["visible_at"])
+        if ambiguous_from.get(action["instrument_id"], visible) < visible:
+            continue
         pos = bisect_right(rows, visible, key=lambda pair: pair[0])
         if not pos or rows[pos - 1][0] >= visible:
             continue
         entry = rows[pos - 1][1]
+        # An instrument alone does not identify a research subject.
         if pos > 1 and rows[pos - 2][0] == rows[pos - 1][0]:
             continue
         if (
@@ -285,6 +294,11 @@ class ActivityContext:
                 dates, index = history[first.instrument_id]
                 stop = bisect_right(dates, first.occurred_at)
                 note = None
+                if stop > 1 and dates[stop - 1] == dates[stop - 2] and (
+                    index[stop - 1].note_id != index[stop - 2].note_id
+                ):
+                    warnings.append("ACTIVITY_NOTE_TIME_TIE")
+                    continue
                 if stop:
                     revision = index[stop - 1]
                     if revision.note_revision_id not in cues:

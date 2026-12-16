@@ -24,6 +24,7 @@ type Forecast = {
 type Report = {
   subject_id: string; as_of: string; coverage: string;
   question_count: number; forecast_count: number; omitted_forecast_count?: number;
+  eligible_horizons?: {week: number; month: number; longer: number};
   brier_score?: string | null; eligible_count: number; excluded_count: number;
   pending_count?: number;
   bins: Bin[]; forecasts: Forecast[];
@@ -95,7 +96,10 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
       {report.coverage !== "COMPLETE" && <p role="status">{report.omitted_forecast_count
         ? `仅显示最近 ${report.forecast_count} 条预测，已省略更早的 ${report.omitted_forecast_count} 条。`
         : "仅包含最近500个问题。"}</p>}
-      {report.brier_score != null && <p>布里尔分数 {report.brier_score} · 仅含 {report.eligible_count} 个可判定样本。预测与结果的均方误差越小，样本内越准确。</p>}
+      {report.eligible_horizons && report.eligible_count > 0 && <p>可判定样本按预测期限分组 ·
+        7 天内 {report.eligible_horizons.week} · 超过 7 至 30 天 {report.eligible_horizons.month} ·
+        超过 30 天 {report.eligible_horizons.longer}</p>}
+      {report.brier_score != null && <p>布里尔分数 {report.brier_score} · 仅含 {report.eligible_count} 个可判定样本。预测与结果的均方误差越小，样本内越准确。每次均填 50% 的参照分为 0.2500。样本期限或构成不同请分开看。</p>}
       {report.eligible_count === 0 && <Empty>已到期的预测中，暂无可纳入统计的复核结果。</Empty>}
       <Table><thead><tr><th scope="col">先验概率</th><th scope="col">样本数</th><th scope="col">发生次数</th><th scope="col">先验均值</th><th scope="col">实际发生率</th><th scope="col">预测偏差</th></tr></thead>
         <tbody>{report.bins.map(bin => <tr key={bin.lower_percent}>

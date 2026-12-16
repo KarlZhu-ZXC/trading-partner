@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -172,10 +173,11 @@ def _coordinator(
 @pytest.mark.asyncio
 async def test_snapshot_routes_us_to_us_coordinator() -> None:
     coord, us = _coordinator()
-    env = await coord.get_market_snapshot(
-        MarketGetSnapshotInput(instrument_id=_US_EQ.instrument_id, as_of=AS_OF)
+    request = MarketGetSnapshotInput(instrument_id=_US_EQ.instrument_id, as_of=AS_OF)
+    first, second = await asyncio.gather(
+        coord.get_market_snapshot(request), coord.get_market_snapshot(request),
     )
-    assert env.ok is True
+    assert first.ok and first.data == second.data and first.request_id != second.request_id
     us.get_market_snapshot.assert_awaited_once()
 
 

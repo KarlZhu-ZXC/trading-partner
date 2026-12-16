@@ -30,6 +30,7 @@ class ObservationRefreshService:
         self.notes = notes
         self.reviews = reviews
         self.jobs = jobs
+        self._progress: dict[str, dict[str, int]] = {}
 
     async def status(self, key: str) -> dict[str, object]:
         await self.jobs.recover_expired()
@@ -51,7 +52,10 @@ class ObservationRefreshService:
         stages = {
             stage: public(await self.jobs.get_by_key(f"{_JOB}.{stage}", key)) for stage in _STAGES
         }
-        return {"request_id": key, "run": public(run), "stages": stages}
+        receipt: dict[str, object] = {"request_id": key, "run": public(run), "stages": stages}
+        if key in self._progress:
+            receipt["progress"] = dict(self._progress[key])
+        return receipt
 
     async def run(self, key: str, *, on_claim: Callable[[OperationalJobRun], None]) -> None:
         async def operation() -> OperationalJobOutcome[None]:
@@ -60,7 +64,7 @@ class ObservationRefreshService:
                 result = await self.jobs.execute(
                     job_name=f"{_JOB}.{stage}",
                     idempotency_key=key,
-                    operation=partial(self._stage, stage),
+                    operation=partial(self._stage, stage, key),
                 )
                 if result.run.status is OperationalJobStatus.RUNNING:
                     return OperationalJobOutcome(
@@ -95,7 +99,13 @@ class ObservationRefreshService:
             on_claim=on_claim,
         )
 
-    async def _stage(self, stage: str) -> OperationalJobOutcome[None]:
+    async def _stage(self, stage: str, key: str = "") -> OperationalJobOutcome[None]:
+        try:
+            return await self._process_stage(stage, key)
+        finally:
+            self._progress.pop(key, None)
+
+    async def _process_stage(self, stage: str, key: str) -> OperationalJobOutcome[None]:
         degraded = False
         if stage == "capture":
             # Provider scans have their own bounded request policy. Do not cancel a
@@ -122,16 +132,19 @@ class ObservationRefreshService:
             degraded = len(items) > 200
             items = items[:200]
             requests = 0
+            if stage == "interpret":
+                items = tuple(
+                    item
+                    for item in items
+                    if item.revision.coverage is NoteCoverage.FULL
+                    and (item.interpretation is None or item.interpretation.status != "SUCCEEDED")
+                )
+                self._progress[key] = {"remaining": len(items), "total": len(items)}
             async with asyncio.timeout(600):
                 for item in items:
                     if item.revision.coverage is not NoteCoverage.FULL:
                         continue
                     if stage == "interpret":
-                        if (
-                            item.interpretation is not None
-                            and item.interpretation.status == "SUCCEEDED"
-                        ):
-                            continue
                         if requests >= 100:
                             degraded = True
                             break
@@ -141,6 +154,7 @@ class ObservationRefreshService:
                             retry_failed=True,
                             deep_review=False,
                         )
+                        self._progress[key]["remaining"] -= 1
                         degraded |= value.status != "SUCCEEDED"
                     elif (
                         item.interpretation is not None

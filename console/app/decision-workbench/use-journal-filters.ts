@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { dateInputValue } from "./journal-filters";
-import type { ActivityClassification, CycleStatusFilter, JournalTab, PeriodFilter } from "./journal-types";
+import type { ActivityClassification, CycleSortMode, CycleStatusFilter, JournalTab, PeriodFilter } from "./journal-types";
 
 function defaults() {
   return {
     periodFilter: "ALL" as PeriodFilter, customPeriodStart: `${new Date().getFullYear()}-01-01`,
     customPeriodEnd: dateInputValue(), accountFilters: [] as string[], instrumentFilters: [] as string[],
     subjectFilters: [] as string[], classificationFilters: [] as ActivityClassification[],
+    cyclePage: { id: "", offset: 0 }, cycleSortMode: "LATEST_DESC" as CycleSortMode,
     qualityFilter: "ALL", cycleStatusFilters: [] as CycleStatusFilter[], moreFilters: false,
   };
 }
@@ -27,9 +28,15 @@ export function useJournalFilters(journalTab: JournalTab) {
   const [actions] = useState(() => {
     function update<K extends keyof Filters>(key: K) {
       return (value: Filters[K]) => set(previous =>
-        Object.is(previous[key], value) ? previous : { ...previous, [key]: value });
+        Object.is(previous[key], value) ? previous : {
+          ...previous, [key]: value,
+          ...(key === "moreFilters" ? {} : { cyclePage: { id: "", offset: 0 } }),
+        });
     }
     return {
+      setCycleSortMode: update("cycleSortMode"),
+      setCycleOffset: (offset: number) => set(prev => ({...prev, cyclePage: {...prev.cyclePage, offset}})),
+      setSelectedCycleId: (id: string) => set(prev => ({...prev, cyclePage: {...prev.cyclePage, id}})),
       setPeriodFilter: update("periodFilter"),
       setCustomPeriodStart: update("customPeriodStart"),
       setCustomPeriodEnd: update("customPeriodEnd"),

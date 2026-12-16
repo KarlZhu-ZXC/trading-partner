@@ -55,8 +55,13 @@ _PAST = re.compile(
     r"^(?:我|本人)?(?:实际上|实际|事实上)?(?:我|本人)?(?:昨天|昨日|昨晚|上周|刚刚|已经|实际已|(?:今天|今日)(?:已|刚))"
 )
 _CORRECTION = r"^(?:后来|最终|最后|随后|结果|其实|实际上|但)?"
-_CANCELLED = re.compile(_CORRECTION + r"(?:取消|放弃|作罢|(?:没(?:有)?|未能?)执行)")
-_NO_FILL = re.compile(_CORRECTION + r"(?:一股[也都])?(?:没(?:有)?|未能?)([买卖])(?:到|掉|成|了)?$")
+_CANCELLED = re.compile(
+    _CORRECTION + r"(?:还是|决定)?(?:忍住了?|不动了?|(?:没(?:有)?|未能?)(?:下单|操作|出手))$"
+    r"|" + _CORRECTION + r"(?:取消|放弃|作罢|(?:没(?:有)?|未能?)执行)"
+)
+_NO_FILL = re.compile(
+    _CORRECTION + r"(?:还是)?(?:一股[也都])?(?:没(?:有)?|未能?)([买卖])(?:到|掉|成|了)?$"
+)
 _ORDER_UPDATE = re.compile(
     _CORRECTION + r"(?:挂单|委托|订单)?(?:尚|还|仍|并|最终)?"
     r"(?:没(?:有)?成交|未成交|撤单|已撤单|已撤销|待成交|被拒|拒单|撤掉.{0,8}(?:单|委托))"
@@ -116,6 +121,10 @@ def _followup(clause: str, term: str, mode: str) -> str:
     ):
         return "OBSERVATION"
     if mode in {"INTENT", "SELF_REPORTED", "UNCERTAIN"}:
+        if re.fullmatch(
+            r"(?:实际|最后|其实|最终)?(?:只|只是|仅)?(?:挂了?单|委托)(?:后撤了?|已撤销)?", clause
+        ):
+            return "ORDER_ONLY"
         if _ORDER_UPDATE.search(clause) or _ZERO_FILL.search(clause):
             return "ORDER_ONLY"
         if (miss := _NO_FILL.fullmatch(clause)) and (
@@ -124,7 +133,7 @@ def _followup(clause: str, term: str, mode: str) -> str:
             return "NEGATED"
     if mode == "ORDER_ONLY" and _FILLED_UPDATE.fullmatch(clause) and not _ZERO_FILL.search(clause):
         return "SELF_REPORTED"
-    if mode == "INTENT" and _CANCELLED.search(clause):
+    if mode in {"INTENT", "UNCERTAIN"} and _CANCELLED.search(clause):
         return "NEGATED"
     return mode
 

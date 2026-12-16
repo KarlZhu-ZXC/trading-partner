@@ -21,11 +21,18 @@ class RefreshRequest(ConsoleRequestModel):
 
 def _service(request: Request) -> ObservationRefreshService:
     container = cast(ApplicationContainer, request.app.state.container)
-    return ObservationRefreshService(
-        container.services.external_notes,
-        container.services.external_note_review_drafts,
-        container.operations.jobs,
-    )
+    # Submit and poll need to see the same in-flight progress. Durable receipts
+    # remain authoritative after a process restart.
+    state = request.app.state
+    service: ObservationRefreshService | None = getattr(state, "refresh_service", None)
+    if service is None or service.notes is not container.services.external_notes:
+        service = ObservationRefreshService(
+            container.services.external_notes,
+            container.services.external_note_review_drafts,
+            container.operations.jobs,
+        )
+        state.refresh_service = service
+    return service
 
 
 @router.get("/api/observation-refresh/{request_id}")

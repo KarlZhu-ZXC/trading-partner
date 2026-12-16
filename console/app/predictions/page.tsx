@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { InvestmentProcessEntry } from "../components/investment-process-entry";
+import { useEffect, useState } from "react";
 import { ConsoleShell } from "../components/console-shell";
 import { ActionGroup, Button, Card, ErrorNote, FormField, Input, LinkButton, Select, formatDate } from "../components/ui";
+import { historicalTime } from "../lib/historical-trade-plan";
 import { postApi, useApi } from "../lib/api";
 import { safeHttpUrl } from "../lib/presentation-links";
 import styles from "./markets.module.css";
@@ -40,7 +42,44 @@ async function readMarkets(query: Query): Promise<Result> {
   return reply.data;
 }
 
-function ResearchLink({market, asOf}: { market: Market; asOf: string }) {
+type LocalRow = { external_note_revision_id?: string; entity_id: string; entity_type: string; title: string; visible_at: string; occurred_at: string };
+
+function LocalHistory({ subject, first, last }: { subject: string; first: string; last: string }) {
+  const [rows, setRows] = useState<LocalRow[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  async function compare() {
+    setLoading(true);
+    try {
+      const { result } = await postApi<{result: {ok: boolean; data: {items: LocalRow[]; total: number}}}>("/api/tools/invoke", {
+        tool_name: "research_get", arguments: {request: {operation: "timeline", case_id: subject,
+          entity_types: ["journal", "decision"], occurred_from: first, occurred_to: last, as_of: last, limit: 100}},
+        preserve_full_result: true,
+      });
+      const end = historicalTime(last);
+      if (!result.ok || !result.data || end === null) throw new Error();
+      const items = result.data.items.filter(item => [item.occurred_at, item.visible_at].every(date => {
+        const time = historicalTime(date);
+        return time !== null && time <= end;
+      }));
+      setRows(items);
+      setMessage(result.data.total > 100 ? "仅展示最近 100 条中的可见记录。" : items.length ? "" : "截至该时点没有可见的关联日志或判断。");
+    } catch { setMessage("暂时无法核对研究历史。"); }
+    finally { setLoading(false); }
+  }
+  return <div>
+    <Button size="sm" busy={loading} onClick={() => void compare()}>对照此前的日志与判断</Button>
+    {message && <p role="status">{message}</p>}
+    {rows?.map(item => <div key={item.entity_id}>
+      <p>{formatDate(item.visible_at)} · {item.entity_type === "decision" ? "正式判断" : "研究日志"} · {item.title}</p>
+      {item.external_note_revision_id && <InvestmentProcessEntry
+        anchor={{kind: "note", note_revision_id: item.external_note_revision_id}}
+        viewLabel="核对原笔记与后续记录" />}
+    </div>)}
+  </div>;
+}
+
+function ResearchLink({market, asOf, point, first}: { market: Market; asOf: string; point?: Point; first?: Point }) {
   const [open,setOpen] = useState(false);
   const [error,setError] = useState(false);
   const choices = useApi<{subjects: {subject: {subject_id: string; title: string; status: string}}[]}>("/api/research?scope=library", {enabled:open});
@@ -48,7 +87,6 @@ function ResearchLink({market, asOf}: { market: Market; asOf: string }) {
   function draft() {
     try {
       const key = crypto.randomUUID();
-      const point = market.history.at(-1);
       const details = point ? [label(market.outcomes[0][0]), percent.format(+point[1]), point[0]].join(" · ") : "仅引用公开事件";
       sessionStorage.setItem("prediction:"+key, JSON.stringify({subject:id, question:market.question,
         body:[market.question, "Polymarket · 合约 "+market.market_id, market.url, details, "查询于 "+asOf, "市场预期仅供参考，需对照公告。"].join("\n")}));
@@ -62,6 +100,7 @@ function ResearchLink({market, asOf}: { market: Market; asOf: string }) {
       {choices.data?.subjects?.filter(x=>x.subject?.status?.toLowerCase()!=="archived").map(({subject})=>
         <option key={subject.subject_id} value={subject.subject_id}>{subject.title}</option>)}
     </Select>
+    {id && point && first && <LocalHistory key={id + point[0]} subject={id} first={first[0]} last={point[0]} />}
     <Button size="sm" disabled={!id || choices.loading || !!choices.error} onClick={draft}>到研究日志确认</Button>
     {(choices.error || error) && <ErrorNote>档案或草稿暂不可用，请重试。</ErrorNote>}
   </>;
@@ -69,6 +108,8 @@ function ResearchLink({market, asOf}: { market: Market; asOf: string }) {
 
 function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf: string }) {
   const [end, setEnd] = useState("");
+  const [focus, setFocus] = useState<Point | null>(null);
+  const [historyReadAt, setHistoryReadAt] = useState(asOf);
   const [history, setHistory] = useState<Point[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -79,10 +120,12 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
   const source = link?.startsWith("https://polymarket.com/event/") ? link : null;
   const expired = market.resolution_at && Date.parse(market.resolution_at) <= Date.parse(asOf);
   const status = market.closed ? "已关闭" : expired ? "已到期，待确认" : "进行中";
-  const blind = Boolean(market.closed || expired || end) && !reveal;
+  const selected = focus ?? history?.at(-1);
+  const historical = Boolean(market.closed || expired || end || (focus && focus !== history?.at(-1)));
+  const blind = historical && !reveal;
   const firstOutcome = label(market.outcomes[0][0]);
   async function load() {
-    setExpanded(true); setBusy(true); setHistory(null); setFailed(false);
+    setExpanded(true); setBusy(true); setHistory(null); setFocus(null); setFailed(false);
     try {
       const data = await readMarkets({
         ...query, topic: source ?? query.topic, history_market_id: market.market_id,
@@ -90,7 +133,7 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
       });
       const match = data.markets.find(item => item.market_id === market.market_id);
       if (!match || match.outcomes[0][0] !== market.outcomes[0][0]) throw new Error("市场已变更");
-      setHistory(match.history);
+      setHistoryReadAt(data.as_of); setHistory(match.history);
     } catch { setFailed(true); } finally { setBusy(false); }
   }
   const spread = market.best_bid != null && market.best_ask != null ?
@@ -110,25 +153,26 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
       </div>}
     </div>
     {!blind && <div className={styles.meta}>
-      流动性 {market.liquidity != null ? volume.format(+market.liquidity)+" 美元" : "未知"} · 买卖价差 {spread == null ? "未知" : spread+" 个百分点"} · 更新于 {market.updated_at ? formatDate(market.updated_at) : "未知"}
+      {market.liquidity == null || spread == null || !market.updated_at ? "报价信息不完整 · " : spread >= 5 ? "价差较宽（≥5 个百分点） · " : ""}流动性 {market.liquidity != null ? volume.format(+market.liquidity)+" 美元" : "未知"} · 买卖价差 {spread == null ? "未知" : spread+" 个百分点"} · 更新于 {market.updated_at ? formatDate(market.updated_at) : "未知"}
       {market.updated_at && Date.parse(asOf) - Date.parse(market.updated_at) > 7200000 && " · 距查询时间已超过两小时"}
     </div>}
     <div className={styles.footer}>
-      <span>{blind ? "回看仅使用截止前的市场价格" : market.closed || expired ? "上方为结束后的报价，走势已剔除结算点" :
+      <span>{blind ? "已隐藏当前报价，研究引用以选中时点为准" : market.closed || expired ? "上方为结束后的报价，走势已剔除结算点" :
         market.weekly_change == null ? "暂无一周变化数据" : "「" + firstOutcome + "」近一周 " + change(Number(market.weekly_change))}</span>
       <ActionGroup>
-        {(market.closed || expired || end) && <Button size="sm" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>{reveal ? "隐藏当前信息" : "揭示当前信息"}</Button>}
-        <ResearchLink market={{...market,history:history ?? []}} asOf={asOf} />
-        {!blind && canMonitor && <LinkButton size="sm" href={"/monitors?prediction="+market.market_id+"&question="+encodeURIComponent(market.question)}>设置概率提醒</LinkButton>}
+        {historical && <Button size="sm" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>{reveal ? "隐藏当前信息" : "揭示当前信息"}</Button>}
+        <ResearchLink market={market} first={history?.[0]} point={selected} asOf={selected ? historyReadAt : asOf} />
+        {!blind && canMonitor && <LinkButton size="sm" href={"/monitors?prediction="+market.market_id+"&question="+encodeURIComponent(market.question)+(market.resolution_at ? "&expires="+encodeURIComponent(market.resolution_at) : "")}>设置概率提醒</LinkButton>}
         {source && <LinkButton size="sm" href={source} external target="_blank" rel="noreferrer">原市场</LinkButton>}
         <Button size="sm" busy={busy} busyLabel="读取走势…" aria-expanded={expanded} onClick={() => expanded ? setExpanded(false) : void load()}>{expanded ? "收起走势" : "查看七日走势"}</Button>
       </ActionGroup>
     </div>
     {expanded && <>
       {failed && <ErrorNote>走势读取失败，请稍后重试或查看原市场。</ErrorNote>}
-      {history && <PriceHistory points={history} outcome={firstOutcome} />}
+      {history && <PriceHistory points={history} outcome={firstOutcome} focus={focus}
+        onFocus={point => { setFocus(point); setReveal(false); }} />}
       <div className={styles.range}>
-        <FormField label="回看截止时间（本地时间）"><Input type="datetime-local" value={end} disabled={busy} onChange={event => { setEnd(event.target.value); setReveal(false); setHistory(null); setFailed(false); setInvalidEnd(Date.parse(event.target.value) > Date.now()); }} /></FormField>
+        <FormField label="回看截止时间（本地时间）"><Input type="datetime-local" value={end} disabled={busy} onChange={event => { setEnd(event.target.value); setReveal(false); setHistory(null); setFocus(null); setFailed(false); setInvalidEnd(Date.parse(event.target.value) > Date.now()); }} /></FormField>
         <Button size="sm" disabled={invalidEnd} busy={busy} onClick={() => void load()}>{end ? "回看此前七天" : "按默认时间查询"}</Button>
       </div>
       {invalidEnd && <ErrorNote>截止时间不能晚于当前时间。</ErrorNote>}
@@ -138,6 +182,10 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
 
 export default function PredictionsPage() {
   const [topic, setTopic] = useState("");
+  useEffect(() => {
+    const market = new URLSearchParams(window.location.search).get("market");
+    if (market && /^[0-9]{1,30}$/.test(market)) setTopic("market:" + market);
+  }, []);
   const [scope, setScope] = useState("all");
   const [result, setResult] = useState<{ query: Query; data: Result } | null>(null);
   const [busy, setBusy] = useState(false);

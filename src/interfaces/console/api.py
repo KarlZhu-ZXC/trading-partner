@@ -22,7 +22,11 @@ from application.dto.behavior import BehaviorSummaryQueryInput
 from application.dto.catalyst_agenda_sync import (
     CatalystAgendaSyncInput,
 )
-from application.dto.monitoring import MonitorArchiveInput
+from application.dto.monitoring import (
+    MonitorArchiveInput,
+    MonitorEventListInput,
+    MonitorRunListInput,
+)
 from application.services.trade_retro_schedule import trade_retro_weekly_windows
 from bootstrap import ApplicationContainer, build_default_application
 from domain.common.enums import VendorId
@@ -418,18 +422,25 @@ async def run_action(request: Request, payload: ConsoleActionRequest) -> dict[st
 @app.get("/api/monitors")
 async def monitors(
     request: Request,
+    scope: Literal["all", "dashboard"] = "all",
     run_limit: int = Query(default=20, ge=1, le=100),
     event_limit: int = Query(default=50, ge=1, le=500),
 ) -> dict[str, Any]:
+    dashboard = _canonical_subject_transport(
+        await _invoke_capability(
+            request, "monitor_read", {"request": {"operation": "dashboard", "status": None}},
+            preserve_full_result=True,
+        )
+    )
+    if scope == "dashboard":
+        try:
+            delivery = await run_sync_read(_container(request).operations.notifications.status)
+            status = delivery.model_dump(mode="json")
+        except Exception:
+            status = {"enabled": None}
+        return {"dashboard": dashboard, "delivery": status}
     return {
-        "dashboard": _canonical_subject_transport(
-            await _invoke_capability(
-                request,
-                "monitor_read",
-                {"request": {"operation": "dashboard", "status": None}},
-                preserve_full_result=True,
-            )
-        ),
+        "dashboard": dashboard,
         "runs": _canonical_subject_transport(
             await _invoke_capability(
                 request,
@@ -447,6 +458,29 @@ async def monitors(
             )
         ),
     }
+
+
+@app.get("/api/monitors/{monitor_id}/history")
+async def monitor_history(
+    request: Request,
+    monitor_id: str,
+    view: Literal["runs", "events"],
+    offset: int = Query(0, ge=0, le=10_000_000),
+) -> dict[str, Any]:
+    service = _container(request).services.monitoring
+    if view == "runs":
+        runs = await run_sync_read(
+            service.list_runs, MonitorRunListInput(monitor_id=monitor_id, limit=20, offset=offset)
+        )
+    else:
+        events = await run_sync_read(
+            service.list_events,
+            MonitorEventListInput(monitor_id=monitor_id, limit=20, offset=offset),
+        )
+    result = runs if view == "runs" else events
+    if not result.ok or result.data is None:
+        raise HTTPException(503, "暂时无法读取监控历史，请重试。")
+    return cast(dict[str, Any], _canonical_subject_transport(result.data.model_dump(mode="json")))
 
 
 @app.post("/api/monitors/{monitor_id}/archive")

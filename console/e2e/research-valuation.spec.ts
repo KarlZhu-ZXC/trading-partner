@@ -273,17 +273,17 @@ test("calibration keeps not-due NO_ACTION and missing baseline separate from fai
   const api = await mock(page); await page.goto(`/research#subject-${A}`);
   await page.getByRole("tab", { name: "校准", exact: true }).click();
   const panel = page.locator("#research-panel-calibration");
-  await expect(panel.getByText("NOT_DUE", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Wait for evidence · no_action", { exact: true })).toBeVisible();
+  await expect(panel.getByText("尚未到期", { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Wait for evidence · 不行动/)).toBeVisible();
   await expect(panel.getByRole("link", { name: "打开评分卡" })).toHaveAttribute("href", `/scorecards?subject_id=${A}`);
   for (const title of ["事实预测与结果", "计划条件观察", "执行纪律", "可归因交易结果"]) await panel.locator("summary").filter({ hasText: title }).click();
   await expect(panel.getByText("未知", { exact: true })).toHaveCount(4);
-  await expect(panel.getByText("ATTRIBUTION_NOT_AVAILABLE", { exact: true })).toBeVisible();
+  await expect(panel.getByText("缺少可核实的归因数据", { exact: true })).toBeVisible();
   await expect(panel.getByText(/^(FAILED|PASS|WIN|LOSS)$/)).toHaveCount(0);
   await page.getByRole("option", { name: /Second Synthetic Subject/ }).click();
   await page.getByRole("tab", { name: "校准", exact: true }).click();
-  await expect(panel.getByText(/尚未有用户复核的决策。请在完成判断复核（包括“无操作”）后返回/)).toBeVisible();
-  await expect(panel.getByText("NOT_DUE", { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(/还没有经本人确认的判断/)).toBeVisible();
+  await expect(panel.getByText("尚未到期", { exact: true })).toHaveCount(0);
   expect(api.posts).toHaveLength(0);
 });
 

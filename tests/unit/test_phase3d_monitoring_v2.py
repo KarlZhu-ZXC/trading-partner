@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Literal
@@ -364,6 +364,14 @@ async def test_probability_monitor_uses_yes_in_percent_and_never_settlement():
     rule = _rule("PM_73", TradePlanFactType.SENTIMENT, "polymarket:73")
     assert await resolver.resolve(rule, NOW) == MonitorFact(Decimal(60), NOW)
     assert api.get_prediction_market_context.call_args.args[0].topic == "market:73"
+    change = _rule("PM_MOVE", TradePlanFactType.SENTIMENT, "polymarket:73:delta:1")
+    row.history = (
+        (NOW - timedelta(hours=1), Decimal("0.5"), 3600),
+        (NOW, Decimal("0.4"), 3600),
+    )
+    assert (await resolver.resolve(change, NOW)).value == Decimal("10")
+    row.history = row.history[1:]
+    assert (await resolver.resolve(change, NOW)).value is None
     row.closed = True
     assert (await resolver.resolve(rule, NOW)).value is None
 

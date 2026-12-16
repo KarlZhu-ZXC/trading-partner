@@ -262,12 +262,17 @@ class MonitorRule:
             if self.fact_type is TradePlanFactType.SENTIMENT and (
                 self.metric_key or ""
             ).startswith("polymarket:"):
-                if not re.fullmatch(r"polymarket:[0-9]{1,30}", self.metric_key or ""):
+                metric = re.fullmatch(
+                    r"polymarket:[0-9]{1,30}(?::delta:(1|6|24))?", self.metric_key or ""
+                )
+                if not metric:
                     raise DataContractError("Invalid prediction market ID")
-                if self.numeric_threshold is None or not 0 <= self.numeric_threshold <= 100:
-                    raise DataContractError("Probability threshold must be between 0 and 100")
-                if self.recovery_threshold is not None and not 0 <= self.recovery_threshold <= 100:
-                    raise DataContractError("Probability recovery must be between 0 and 100")
+                floor = -100 if metric[1] else 0
+                if self.numeric_threshold is None or not floor <= self.numeric_threshold <= 100:
+                    raise DataContractError("Invalid probability threshold")
+                if (self.recovery_threshold is not None
+                        and not floor <= self.recovery_threshold <= 100):
+                    raise DataContractError("Invalid probability recovery")
                 requires_instrument = False
             if requires_instrument and self.instrument_id is None:
                 raise DataContractError("fact rule requires instrument_id")

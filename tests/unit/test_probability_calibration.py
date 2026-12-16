@@ -69,6 +69,7 @@ def test_reviewed_outcomes_retain_exact_denominators_and_original_window():
 
     actual, reads, _ = service((question(), negative, question("certain", "100")), source)
     report = actual.probability_calibration("subject1")
+    assert sum(report["eligible_horizons"].values()) == 3
     assert report["brier_score"] == "0.4267"
     assert report["eligible_count"] == 3 and report["excluded_count"] == 0
     assert report["bins"][1]["observed_frequency_percent"] == "100.00"

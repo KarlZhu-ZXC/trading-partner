@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -222,6 +224,7 @@ class ExternalNoteSyncService:
         started = self._clock.now()
         warning_codes: list[str] = []
         error_codes: list[str] = []
+        started_scan = time.monotonic()
         selected = self._selected_providers(source_code)
         scan_task = asyncio.gather(
             *(asyncio.to_thread(item.scan) for item in selected),
@@ -234,6 +237,7 @@ class ExternalNoteSyncService:
             # until scans stop, including during Console shutdown.
             await scan_task
             raise
+        scanned = time.monotonic()
         successful_scans: list[ExternalNoteScanResult] = []
         for provider, scan_value in zip(selected, scans, strict=True):
             if isinstance(scan_value, BaseException):
@@ -292,7 +296,11 @@ class ExternalNoteSyncService:
             latest = self._repository.latest_revision(identity.note_id)
             content_hash = _content_hash(snapshot)
             source_revision_key = _source_revision_key(snapshot, content_hash)
-            replay = self._repository.revision_by_source_key(identity.note_id, source_revision_key)
+            replay = latest
+            if latest is not None and latest.source_revision_key != source_revision_key:
+                replay = self._repository.revision_by_source_key(
+                    identity.note_id, source_revision_key
+                )
             if latest is not None and (
                 (replay is not None and replay.version < latest.version)
                 or _snapshot_time(snapshot) < _revision_time(latest)
@@ -316,14 +324,14 @@ class ExternalNoteSyncService:
                 continue
             if latest is not None and _same_visible_content(latest, snapshot, content_hash):
                 unchanged_count += 1
+                if not analyze or self._interpretation is None:
+                    continue
                 effective_latest = self._effective_revision(latest)
                 existing_interpretation = self._repository.interpretation_for_revision(
                     effective_latest.note_revision_id
                 )
                 if (
-                    analyze
-                    and self._interpretation is not None
-                    and effective_latest.coverage is NoteCoverage.FULL
+                    effective_latest.coverage is NoteCoverage.FULL
                     and (
                         existing_interpretation is None
                         or existing_interpretation.status == "FAILED"
@@ -350,8 +358,8 @@ class ExternalNoteSyncService:
             )
             previous = (
                 self._repository.interpretation_for_revision(latest.note_revision_id)
-                if latest is not None
-                else None
+                if latest is not None and analyze and self._interpretation is not None
+                and revision.coverage is NoteCoverage.FULL else None
             )
             self._repository.append_revision(revision)
             revisions_created += 1
@@ -368,6 +376,7 @@ class ExternalNoteSyncService:
         for result in successful_scans:
             if result.commit_progress is not None and (warning := result.commit_progress()):
                 warning_codes.append(warning)
+        saved = time.monotonic()
         interpretations_created = 0
         if analyze and self._interpretation is not None and pending:
             interpretation_service = self._interpretation
@@ -382,16 +391,16 @@ class ExternalNoteSyncService:
                     return result
 
             interpretations = await asyncio.gather(*(analyze_one(item) for item in pending))
-            for interpretation_value in interpretations:
+            for (revision_value, _), interpretation_value in zip(
+                pending, interpretations, strict=True
+            ):
+                if revision_value.note_revision_id != interpretation_value.note_revision_id:
+                    warning_codes.append("MOOMOO_NOTE_INTERPRETATION_UNAVAILABLE")
+                    continue
                 interpretations_created += 1
                 if interpretation_value.status == "FAILED":
                     warning_codes.append("MOOMOO_NOTE_INTERPRETATION_UNAVAILABLE")
                 else:
-                    revision_value = next(
-                        item[0]
-                        for item in pending
-                        if item[0].note_revision_id == interpretation_value.note_revision_id
-                    )
                     materialized = self._materialize_review_if_eligible(
                         revision_value,
                         interpretation_value,
@@ -400,6 +409,10 @@ class ExternalNoteSyncService:
                         await self._run_deep_review(revision_value.note_revision_id)
         elif pending:
             warning_codes.append("MOOMOO_NOTE_INTERPRETATION_PENDING")
+        logging.getLogger(__name__).info(
+            "Note sync: scan %.3fs, persist %.3fs, interpret and review %.3fs",
+            scanned - started_scan, saved - scanned, time.monotonic() - saved,
+        )
         full_count = sum(item.coverage is NoteCoverage.FULL for item in scan.snapshots)
         summary_only_count = len(scan.snapshots) - full_count
         if summary_only_count:

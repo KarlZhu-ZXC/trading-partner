@@ -45,12 +45,16 @@ class MonitorDispatchService:
             if item.cadence in _SCHEDULED_CADENCES
             and (item.valid_until is None or now <= item.valid_until)
         )
+        latest = {
+            item.monitor_id: self._repository.latest_run_for_monitor(item.monitor_id)
+            for item in candidates
+        }
         due = tuple(
             item
             for item in candidates
             if self._schedule.status(
                 item,
-                self._repository.latest_run_for_monitor(item.monitor_id),
+                latest[item.monitor_id],
                 now,
             ).due
         )
@@ -67,13 +71,15 @@ class MonitorDispatchService:
             )
             runs.append(MonitorRunDTO.from_domain(run))
 
+        for monitor in due:
+            latest[monitor.monitor_id] = self._repository.latest_run_for_monitor(monitor.monitor_id)
         next_due_values = tuple(
             status.next_due_at
             for item in candidates
             if (
                 status := self._schedule.status(
                     item,
-                    self._repository.latest_run_for_monitor(item.monitor_id),
+                    latest[item.monitor_id],
                     now,
                 )
             ).next_due_at

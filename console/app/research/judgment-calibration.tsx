@@ -2,6 +2,8 @@
 
 import { displayCode } from "../lib/display-code";
 import { scorecardLabel, scorecardSummary } from "../lib/scorecard-display";
+import { InvestmentProcessEntry } from "../components/investment-process-entry";
+import { DecisionReasons } from "../components/decision-reasons";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, DescriptionList, Disclosure, Empty, ErrorNote, LinkButton, formatDate } from "../components/ui";
 import { getJson } from "../lib/api";
@@ -47,13 +49,16 @@ export function JudgmentCalibration({ subjectId, decisionId }: { subjectId: stri
     {loading && <p role="status">正在读取已保存的校准记录…</p>}
     {error && <ErrorNote>校准记录不可用。重试恢复覆盖范围，这并不意味着没有结果。</ErrorNote>}
     {current && <>
-      {!current.baseline ? <Empty>尚未有用户复核的决策。请在完成判断复核（包括“无操作”）后返回。</Empty> : <DescriptionList columns={2} items={[
-        { label: "已复核决策", value: `${current.baseline.title} · ${current.baseline.decision_type}`, detail: current.baseline.decision_id },
+      {!current.baseline ? <Empty>还没有经本人确认的判断。确认判断（包括暂不行动）后即可在这里复盘。</Empty> : <DescriptionList columns={2} items={[
+        { label: "已复核决策", value: `${current.baseline.title} · ${displayCode(current.baseline.decision_type)}`, detail: current.baseline.decision_id },
         { label: "复盘时间范围", value: <Badge value={current.review_status} />, detail: current.baseline.review_due_at ? formatDate(current.baseline.review_due_at) : "未设置复核日期" },
         { label: "对应的投资判断版本", value: current.baseline.thesis_revision_ids.join(" · ") || "未引用任何投资判断修订" },
         { label: "对应的交易计划版本", value: current.baseline.trade_plan_id ? `${current.baseline.trade_plan_id} v${current.baseline.trade_plan_version}` : "未引用交易计划" },
       ]} />}
       {current.baseline?.decision_type.toLowerCase() === "no_action" && <>
+        <InvestmentProcessEntry anchor={{kind:"decision",subject_id:subjectId,decision_id:current.baseline.decision_id}}
+          viewLabel="对照后续操作与复盘" />
+        <DecisionReasons subject={subjectId} current={current.baseline} />
         <p>暂不行动 · {current.review_status === "DUE" ? "已到复核日，请检查原等待条件是否改变。" :
           current.review_status === "NOT_DUE" ? "尚未到复核日，保留当时依据。" : "未安排复核日期。"} 没有成交也可以核对原判断。</p>
         <LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=evidence&decision_id=${encodeURIComponent(current.baseline.decision_id)}`}>回到当时的证据</LinkButton>

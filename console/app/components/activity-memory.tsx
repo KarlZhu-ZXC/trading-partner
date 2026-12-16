@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { describe, SavedSentence, type Details } from "./activity-feedback";
 import type { Action } from "./activity-review";
+import { DecisionReasons } from "./decision-reasons";
 import { InvestmentProcessEntry } from "./investment-process-entry";
 import { Button, FormField, QuickLink, Select } from "./ui";
 import styles from "../styles/activity-review.module.css";
@@ -14,7 +15,7 @@ export type Candidate = { instrument_id: string; currency: string; action: strin
 export type Judgment = { instrument_id: string; subject_id: string; decision_id: string; kind: string;
   review_due_at?: string | null; playbook_version?: string | null;
   prior_id?: string; recorded_at: string; decided_at: string; thesis_count?: number;
-  change?: {from_kind: string; from_recorded_at: string; from_plan_version?: number; to_plan_version?: number;
+  change?: {from_kind: string; from_recorded_at: string; from_decided_at?: string; from_plan_version?: number; to_plan_version?: number;
     plan_changed: boolean; thesis_changed: boolean; evidence_added: number; evidence_removed: number;
     note_changed: boolean; rationale_changed: boolean} };
 const labels: Record<string, string> = { OPEN: "开仓", REENTER: "再入场", ADD: "加仓", REDUCE: "减仓", CLOSE: "清仓", BUY: "买入", SELL: "卖出" };
@@ -35,6 +36,9 @@ function JudgmentRevision({ entry }: { entry: Judgment }) {
   return <>
     <p>上一版 {judgmentsZh[c.from_kind] ?? c.from_kind} · {c.from_recorded_at}</p>
     {changes.length > 0 && <p>{changes.join(" · ")}</p>}
+    <DecisionReasons subject={entry.subject_id} current={entry} prior={{
+      decision_id: entry.prior_id, recorded_at: c.from_recorded_at, decided_at: c.from_decided_at,
+    }} />
     <InvestmentProcessEntry anchor={{ kind: "decision", subject_id: entry.subject_id, decision_id: entry.prior_id }} viewLabel="核对上一版判断" />
   </>;
 }
@@ -42,7 +46,7 @@ function JudgmentRevision({ entry }: { entry: Judgment }) {
 export type TimelineAction = Pick<Action, "provider" | "account_ref" | "instrument_id" | "action" | "quantity" |
   "currency" | "review_key" | "occurred_at" | "feedback_history" | "outcome"> & {
   linked_decisions?: string[];
-  reason?: { label: string } | null;
+  reason?: { label: string; adherence?: string | null } | null;
   comparison?: { before: { quantity: string | null }; after: { quantity: string | null } };
 };
 export function ActivityTimeline({ actions, judgments, candidates, days, jump }: {
@@ -81,6 +85,7 @@ export function ActivityTimeline({ actions, judgments, candidates, days, jump }:
       <strong>正式判断 · {judgmentsZh[d.kind] ?? d.kind}{d.prior_id && " · 修订"}</strong><p>决定于 {d.decided_at}</p>
       {d.kind === "no_action" && <p>复核日期 · {d.review_due_at ? new Date(d.review_due_at).toLocaleDateString("zh-CN") : "未设置"} · 请核对当时的等待条件及后续变化。</p>}
       {d.playbook_version && <p>经验手册版本 {d.playbook_version} · 本期在该标的被 {methods.get(d.playbook_version)} 份判断引用。引用次数不代表执行成效。</p>}
+      {d.playbook_version && !executions.has(d.decision_id) && <p>本期未见明确关联的成交，执行情况未知。</p>}
       {(executions.get(d.decision_id) ?? []).map(action => {
         const first = historicalTime(action.occurred_at);
         const saved = historicalTime(d.recorded_at);
@@ -90,6 +95,8 @@ export function ActivityTimeline({ actions, judgments, candidates, days, jump }:
           {first !== null && saved !== null && decided !== null
             ? saved > first || decided > first ? " · 首笔成交后才有完整判断记录" : " · 首笔成交时已有判断记录"
             : " · 时间待核实"}
+          {action.reason?.adherence && <> · 执行自评 {action.reason.adherence === "FOLLOWED" ? "遵守计划" : action.reason.adherence === "DEVIATED" ? "偏离计划" : "无计划"}</>}
+          {action.outcome != null && <> · 已核实周期净额 {action.outcome} {action.currency}（整段周期）</>}
           {action.review_key && <Button size="sm" onClick={() => jump(action.review_key!)}>核对关联操作</Button>}
         </p>;
       })}

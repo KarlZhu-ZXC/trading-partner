@@ -5,7 +5,28 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from domain.common.errors import TradingPartnerError
+
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
+
+
+def failure_code(error: BaseException) -> str:
+    code = error.code if isinstance(error, TradingPartnerError) else None
+    if isinstance(code, str) and re.fullmatch(r"[A-Z0-9][A-Z0-9_.:-]{0,127}", code):
+        return code
+    return "AGENT_RUNTIME_FAILED"
+
+
+def failure_metadata(error: BaseException) -> tuple[int | None, bool | None, int | None]:
+    if not isinstance(error, TradingPartnerError):
+        return None, None, None
+    status = error.details.get("status_code")
+    attempts = error.details.get("attempts")
+    return (
+        status if type(status) is int and 100 <= status <= 599 else None,
+        bool(error.retryable),
+        attempts if type(attempts) is int and 1 <= attempts <= 100 else None,
+    )
 
 
 def _safe_text(value: str | None) -> str | None:

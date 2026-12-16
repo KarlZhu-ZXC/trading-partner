@@ -266,21 +266,37 @@ class MonitorService:
 
     def list_runs(self, request: MonitorRunListInput) -> MonitorRunListDTO:
         values: tuple[MonitorRun, ...]
+        total = None
         if request.run_id is not None:
             value = self._repository.get_run(request.run_id)
             values = () if value is None else (value,)
+        elif request.offset is not None and request.monitor_id:
+            values = self._repository.list_runs(
+                request.monitor_id, request.limit, offset=request.offset
+            )
+            total = self._repository.history_count(request.monitor_id, events=False)
         else:
             values = self._repository.list_runs(request.monitor_id, request.limit)
-        return MonitorRunListDTO(runs=tuple(MonitorRunDTO.from_domain(item) for item in values))
+        return MonitorRunListDTO(
+            total=total,
+            runs=tuple(MonitorRunDTO.from_domain(item) for item in values),
+        )
 
     def list_events(self, request: MonitorEventListInput) -> MonitorEventListDTO:
-        events = self._repository.list_events(request.monitor_id, request.limit)
+        total = None
+        if request.offset is not None and request.monitor_id:
+            events = self._repository.list_events(
+                request.monitor_id, request.limit, offset=request.offset
+            )
+            total = self._repository.history_count(request.monitor_id, events=True)
+        else:
+            events = self._repository.list_events(request.monitor_id, request.limit)
         resolutions = self._repository.latest_resolutions(tuple(item.event_id for item in events))
         return MonitorEventListDTO(
+            total=total,
             events=tuple(
-                MonitorEventDTO.from_domain(item, resolutions.get(item.event_id))
-                for item in events
-            )
+                MonitorEventDTO.from_domain(item, resolutions.get(item.event_id)) for item in events
+            ),
         )
 
     def resolve_event(self, request: MonitorEventResolveInput) -> MonitorEventResolution:

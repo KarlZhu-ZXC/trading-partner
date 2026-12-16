@@ -516,6 +516,12 @@ async def test_monitor_history_uses_real_instants_for_limits_recovery_and_resolu
     service = MonitorService(repo, MagicMock(), fixed_clock, id_generator)
     for scope in (None, monitor.monitor_id):
         assert [r.run_id for r in repo.list_runs(scope, 1)] == [second.run_id]
+    assert repo.history_count(monitor.monitor_id, events=False) == 2
+    assert repo.list_runs(monitor.monitor_id, 1, offset=1)[0].run_id == first.run_id
+    page = service.list_events(
+        MonitorEventListInput(monitor_id=monitor.monitor_id, limit=1, offset=1)
+    )
+    assert page.total == 2 and len(page.events) == 1
     version_run = repo.latest_run_for_monitor_version(monitor.monitor_id, 1)
     assert version_run and version_run.run_id == second.run_id
     assert service.dashboard(MonitorDashboardInput()).items[0].last_run_at == next_at

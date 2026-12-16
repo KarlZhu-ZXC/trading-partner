@@ -82,7 +82,10 @@ async def read_lesson_suggestions(request: Request, body: DecisionLessonScope) -
 class JournalReceiptRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(
-        pattern=r"^(console-journal-decision-|console-execution-review:)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        pattern=(
+            r"^(console-journal-(decision|entry)-|console-execution-review:)"
+            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        )
     )
     include_observation_review: bool = False
 
@@ -91,7 +94,12 @@ class JournalReceiptRead(BaseModel):
 async def read_journal_receipt(request: Request, body: JournalReceiptRead) -> JSONResponse:
     services = cast(ApplicationContainer, request.app.state.container).services
     review_data = None
-    if body.request_id.startswith("console-journal-decision-"):
+    if body.request_id.startswith("console-journal-entry-"):
+        entry = await run_sync_read(services.journal.recorded_request, body.request_id)
+        value = entry.model_dump(
+            mode="json", include={"journal_id", "subject_id", "entry_type", "created_at"}
+        ) if entry else None
+    elif body.request_id.startswith("console-journal-decision-"):
         decision = await run_sync_read(services.decisions.recorded_request, body.request_id)
         value = (
             decision.model_dump(

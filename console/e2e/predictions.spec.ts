@@ -31,6 +31,9 @@ test("public event search is explicit and history stays with the selected outcom
   await expect(page.getByRole("img", { name: "否的市场隐含概率走势" })).toBeVisible();
   expect(reads[1]).toMatchObject({ history_market_id: "17", topic: market.url });
   await expect(page.getByText(/最大变动.*20 个百分点/)).toBeVisible();
+  await page.getByLabel("逐点回看").press("Home");
+  await expect(page.getByText(/最大变动/)).toHaveCount(0);
+  await expect(page.getByText("1 小时 · 缺少同刻报价", { exact: true })).toBeVisible();
   await page.locator('input[type="datetime-local"]').fill("2026-06-27T09:00");
   await page.getByRole("button", { name: "回看此前七天" }).click();
   await expect.poll(() => reads[2]?.history_end).toMatch(/Z$/);
@@ -51,7 +54,9 @@ test("a contract opens an unsaved probability rule without requiring a stock", a
   const threshold = page.getByLabel("触发阈值", { exact: false }).first();
   await expect(threshold).toHaveValue("");
   await threshold.fill("65");
-  await expect(threshold).toHaveValue("65");
+  await page.getByLabel("监控指标").selectOption("6");
+  await expect(threshold).toHaveValue("");
+  await expect(page.locator('input[value="polymarket:73:delta:6"]')).toBeVisible();
   await expect(page.getByPlaceholder("此事实类型通常不需要指定标的")).not.toHaveAttribute("required");
   expect(writes).toEqual([]);
 });

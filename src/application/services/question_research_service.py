@@ -41,6 +41,7 @@ class QuestionResearchService:
         now = self._clock.now()
         rows = []
         samples = []
+        horizons = {"week": 0, "month": 0, "longer": 0}
         with self._uow() as uow:
             if uow.subjects.get(subject_id) is None:
                 raise DataContractError("Research Subject not found")
@@ -75,6 +76,12 @@ class QuestionResearchService:
                                   else "EVENT_TIME_EVIDENCE_REQUIRED")
                 if reason is None:
                     samples.append((forecast.probability_percent, outcome == "OCCURRED"))
+                    span = forecast.deadline - question.asked_at
+                    bucket = (
+                        "week" if span <= timedelta(days=7)
+                        else "month" if span <= timedelta(days=30) else "longer"
+                    )
+                    horizons[bucket] += 1
                 pending = (
                     (reason in {"NOT_DUE", "ANSWER_NOT_VISIBLE"}
                         and question.status is OpenQuestionStatus.ANSWERED)
@@ -116,6 +123,7 @@ class QuestionResearchService:
             "question_count": len(questions),
             "forecast_count": len(rows),
             "omitted_forecast_count": len(forecasts) - len(rows),
+            "eligible_horizons": horizons,
             "brier_score": str(brier.quantize(Decimal("0.0001"))) if brier is not None else None,
             "eligible_count": len(samples),
             "excluded_count": len(rows) - len(samples),

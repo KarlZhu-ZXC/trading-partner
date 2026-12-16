@@ -81,6 +81,7 @@ const cueLabels: Record<string, string> = {
   ORDER_ONLY: "委托相关，未确认成交", INTENT: "计划或考虑", SELF_REPORTED: "本人自述操作", UNCERTAIN: "语境不明",
 };
 const limitations: Record<string, string> = {
+  ACTIVITY_NOTE_TIME_TIE: "多篇笔记同时可见，未推断当时依据。",
   CYCLES_UNAVAILABLE: "持仓周期暂时无法核实，保留已存的成交记录。",
   JUDGMENTS_UNAVAILABLE: "部分正式判断暂不可读取。",
   CASH_WINDOW_UNVERIFIED: "现金流水未完整覆盖，资金去向仅供核对。",

@@ -11,7 +11,7 @@ Never imports infrastructure or MCP layers.
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from application.dto.error_mapper import to_error_info, to_error_info_from_exception
@@ -29,6 +29,7 @@ from application.dto.us_market import (
 )
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
+from application.ports.market_session_calendar import MarketSessionCalendar
 from application.ports.secret_redactor import SecretRedactor
 from application.services._router_envelope_support import FRESHNESS_ORDER, provider_sources
 from application.services.commodity_spot_service import CommoditySpotService
@@ -94,6 +95,7 @@ class MarketToolCoordinator:
         data_service: USMarketDataService,
         commodity_spot_service: CommoditySpotService | None = None,
         wti_daily_bars: WtiDailyBars | None = None,
+        us_calendar: MarketSessionCalendar | None = None,
     ) -> None:
         self._instrument_access = instrument_access
         self._clock = clock
@@ -103,8 +105,38 @@ class MarketToolCoordinator:
         self._data_service = data_service
         self._commodity_spot = commodity_spot_service
         self._wti_daily_bars = wti_daily_bars
+        self._us_calendar = us_calendar
+        self._reads: dict[tuple[object, ...], asyncio.Task[ToolEnvelope[Any]]] = {}
+
+    async def _shared_read(
+        self, request: MarketGetBarsInput | MarketGetSnapshotInput,
+    ) -> ToolEnvelope[Any]:
+        # Equal immutable inputs include interval, adjustment, offer side and as_of.
+        key = (asyncio.get_running_loop(), type(request), request)
+        task = self._reads.get(key)
+        if task is not None and not task.done():
+            result = await asyncio.shield(task)
+            return result.model_copy(
+                update={"request_id": self._id_generator.new(EntityIdPrefix.REQ)}
+            )
+        task = asyncio.create_task(
+            self._bars(request) if isinstance(request, MarketGetBarsInput) else self._quote(request)
+        )
+        self._reads[key] = task
+
+        def done(finished: asyncio.Task[ToolEnvelope[Any]]) -> None:
+            if self._reads.get(key) is finished:
+                self._reads.pop(key)
+            if not finished.cancelled():
+                finished.exception()
+
+        task.add_done_callback(done)
+        return await asyncio.shield(task)
 
     async def get_market_snapshot(self, request: MarketGetSnapshotInput) -> ToolEnvelope[Any]:
+        return await self._shared_read(request)
+
+    async def _quote(self, request: MarketGetSnapshotInput) -> ToolEnvelope[Any]:
         request_id, effective_as_of = self._begin(request.as_of)
         try:
             instrument = await self._instrument_access.get(
@@ -188,6 +220,9 @@ class MarketToolCoordinator:
         )
 
     async def get_market_bars(self, request: MarketGetBarsInput) -> ToolEnvelope[Any]:
+        return await self._shared_read(request)
+
+    async def _bars(self, request: MarketGetBarsInput) -> ToolEnvelope[Any]:
         request_id, effective_as_of = self._begin(request.as_of)
         try:
             if request.instrument_id == WTI_MAIN_INSTRUMENT_ID and self._wti_daily_bars is not None:
@@ -211,8 +246,38 @@ class MarketToolCoordinator:
                     adjustment=adjustment,
                     offer_side=_parse_offer_side(request.offer_side),
                 )
-            return await self._us.get_market_bars(
+            result = await self._us.get_market_bars(
                 request.model_copy(update={"as_of": effective_as_of})
+            )
+            if result.ok:
+                return result
+            # Preserve the source failure. Only a verified exchange calendar can
+            # establish that the requested date range contains no session.
+            codes = {error.code for error in result.errors}
+            reason = "SOURCE_FAILURE"
+            if "DATA_CONTRACT_ERROR" in codes:
+                reason = "DATA_CONTRACT"
+            elif "NO_MARKET_DATA" in codes:
+                reason = "COVERAGE_UNAVAILABLE"
+                if (
+                    self._us_calendar
+                    and instrument.market is Market.US
+                    and instrument.asset_type in {AssetType.EQUITY, AssetType.ETF}
+                ):
+                    try:
+                        end = datetime.combine(request.end, datetime.max.time(), tzinfo=UTC)
+                        session = self._us_calendar.session_on_or_before(end)
+                        if session and session.session_date < request.start:
+                            reason = "NO_SESSION"
+                    except Exception:
+                        pass  # Calendar bounds or optional dependency unavailable.
+            return result.model_copy(
+                update={
+                    "errors": tuple(
+                        e.model_copy(update={"details": {**e.details, "bars_reason": reason}})
+                        for e in result.errors
+                    )
+                }
             )
         except Exception as exc:  # noqa: BLE001 — envelope boundary
             return self._exception_failure(request_id, effective_as_of, exc)

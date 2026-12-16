@@ -305,7 +305,7 @@ export function buildConsoleNotices({
         key: `run-${runId}-${target.monitorId}`,
         severity: isAutomaticRun(run) ? "WAITING" : status === "FAILED" ? "ERROR" : "ATTENTION",
         title: `${info.symbol} · ${info.name}`,
-        detail: `${formatRunTime(run.completed_at ?? run.started_at)} 次运行 ${status === "FAILED" ? "failed" : "部分完成"} · ${runReason(run)}`,
+        detail: `${formatRunTime(run.completed_at ?? run.started_at)} 次运行 ${status === "FAILED" ? "失败" : "部分完成"} · ${runReason(run)}`,
         href: `/monitors#${monitorAnchorId(target.monitorId)}`,
       };
       (isAutomaticRun(run) ? automaticItems : actionItems).push(notice);

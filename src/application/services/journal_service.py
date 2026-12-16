@@ -92,6 +92,13 @@ class JournalService(ResearchService):
             ],
         }
 
+    def recorded_request(self, request_id: str) -> JournalEntryDTO | None:
+        with self._uow_factory() as uow:
+            entry = uow.journal.get_by_idempotency_key(request_id)
+            if entry is None or entry.authored_by != "user" or entry.confirmed_by != "user":
+                return None
+            return JournalEntryDTO.from_domain(entry)
+
     def playbook_receipt(self, request_id: str) -> PlaybookVersion | None:
         with self._uow_factory() as uow:
             entry = uow.journal.get_by_idempotency_key(request_id)

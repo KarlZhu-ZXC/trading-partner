@@ -73,9 +73,11 @@ export default function OverviewPage() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const compactOverview = reviewMode === "notes" || reviewMode === "activity";
   const fullOverview = !compactOverview || detailsOpen;
-  const noteOverview = useApi<Dict>("/api/overview?scope=notes", { enabled: !fullOverview });
   const backgroundOverview = useApi<Dict>("/api/overview", { enabled: fullOverview });
-  const result = fullOverview ? backgroundOverview : noteOverview;
+  const noteOverview = useApi<Dict>("/api/overview?scope=notes", {
+    enabled: !fullOverview && !backgroundOverview.data,
+  });
+  const result = fullOverview || backgroundOverview.data ? backgroundOverview : noteOverview;
   const reviewCoverage = result.data?.review_coverage as Dict | undefined;
   const scanReceipt = submittedReceipt ?? result.data?.recent_refresh_receipt as Dict | undefined;
   const scanWindow = scanReceipt?.receipt_window as Dict | undefined;
@@ -159,6 +161,16 @@ export default function OverviewPage() {
     || ["health", "monitor_dashboard", "recent_runs"].some(key => (result.data?.[key] as Dict | undefined)?.ok === false)
     || (notifications?.ok === false)
   );
+  const attention = [
+    ...pendingOperationalReviews.map(item => ({
+      key: String(item.review_item_id ?? item.source_key),
+      href: String(item.href ?? "/decision-workbench"), title: String(item.title ?? "核对待处理事项"),
+    })),
+    ...operationalActions,
+  ];
+  const uniqueAttention = [...new Map(attention.map(item => [item.key, item])).values()];
+  const alertLink = (item: typeof uniqueAttention[number]) =>
+    <p key={item.key}><LinkButton href={item.href}>{item.title}</LinkButton></p>;
   const groupedInboxCount = notices.actionItems.length + (otherReviewCount > 0 ? 1 : 0);
 
   return (
@@ -185,8 +197,10 @@ export default function OverviewPage() {
         <Card kicker="异常事项" title="优先核对">
           {triggered > 0 && <LinkButton href="/monitors">查看触发的 {triggered} 条规则</LinkButton>}
           {blindMonitorCount > 0 && <LinkButton href="/monitors">核实缺失的监控数据</LinkButton>}
-          {pendingOperationalReviews.map(item => <p key={String(item.review_item_id ?? item.source_key)}><LinkButton href={String(item.href ?? "/decision-workbench")}>{String(item.title ?? "核对待处理事项")}</LinkButton></p>)}
-          {operationalActions.map(item => <p key={item.key}><LinkButton href={item.href}>{item.title}</LinkButton></p>)}
+          {uniqueAttention.slice(0, 3).map(alertLink)}
+          {uniqueAttention.length > 3 && <Disclosure title={"其余待核对事项 · " + (uniqueAttention.length - 3)} variant="compact">
+            {uniqueAttention.slice(3).map(alertLink)}
+          </Disclosure>}
         </Card>}
       <section key={"panel-" + reviewMode} id={`review-window-panel-${reviewMode}`} role="tabpanel" aria-labelledby={`review-window-${reviewMode}`}>{reviewMode === "notes" ? <NoteDesk /> : reviewMode === "activity" ? <ActivityReview /> : reviewMode === "today" ? <TodayReview /> : <WeeklyReview />}</section>
       <Disclosure key={reviewMode} title="查看后台状态与待办" defaultOpen={!compactOverview} onToggle={setDetailsOpen}>

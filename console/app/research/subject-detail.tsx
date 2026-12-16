@@ -70,11 +70,22 @@ export function ResearchSubjectDetail({
   const revisions = latestRevisionByThesis(listOf<Dict>(state, "latest_revisions"));
   const assumptions = listOf<Dict>(state, "assumptions");
   const invalidations = listOf<Dict>(state, "invalidations");
+  const [openedAt] = useState(() => Date.now());
+  function conditionReview(row: Dict) {
+    const status = String(row.status).toLowerCase();
+    if (status === "triggered") return { priority: 0, label: "已触发，请复核原判断" };
+    if (status === "partially_triggered") return { priority: 1, label: "部分触发，请核对剩余条件" };
+    const checked = Date.parse(String(row.last_checked_at ?? ""));
+    if (!Number.isFinite(checked) || checked > openedAt) return { priority: 2, label: "缺少可核实的检查记录" };
+    const days = Math.floor((openedAt - checked) / 86400000);
+    if (days >= 30) return { priority: 3, label: "距上次检查 " + days + " 天，建议复查" };
+    return { priority: 4, label: "最近检查于 " + formatDate(row.last_checked_at) };
+  }
   const checks = invalidations.filter(row => {
     const revision = revisions.get(String(row.thesis_id));
     return revision && String(row.revision_no) === String(revision.revision_no) &&
       String(row.status).toUpperCase() !== "RETIRED";
-  });
+  }).sort((a,b) => conditionReview(a).priority - conditionReview(b).priority);
   const openQuestions = listOf<Dict>(state, "open_questions");
   const unresolvedQuestionCount = openQuestions.filter((q) => text(q.status).toUpperCase() === "OPEN").length;
   const instrumentCandidates = listOf<Dict>(state, "watchlist_items").filter((candidate) => ATTACHED_INSTRUMENT_STATUSES.has(text(candidate.status, "")));
@@ -256,7 +267,7 @@ export function ResearchSubjectDetail({
       setAcceptedChartSeed(accepted); setChartReviewRequest((value) => value + 1); setActiveModule("trade-plan");
     }
     setChartSeed(null); setChartSeedError(null);
-    const url = new URL(window.location.href); url.searchParams.delete("chart_context"); window.history.replaceState({}, "", url);
+    const url = new URL(window.location.href); url.searchParams.delete("chart_context"); window.history.replaceState(window.history.state, "", url);
   }
 
 
@@ -778,9 +789,10 @@ export function ResearchSubjectDetail({
         </>}
         {thesisEditor && thesisStorageFailed && <ErrorNote>您的编辑内容位于本页面。浏览器无法在刷新时保留这些编辑。</ErrorNote>}
         {checks.length > 0 && <Disclosure title="当前版本的失效条件" variant="compact">
+          <p>满 30 天仅提示复查，未自动判定失效。</p>
           {checks.map(check => <p key={String(check.invalidation_id)}>
             <Badge value={String(check.status).toUpperCase()} /> {text(check.description)} · 核对信号 {text(check.observable)} ·
-            {check.last_checked_at ? " 最近检查 "+formatDate(check.last_checked_at) : " 尚未检查"}
+            {conditionReview(check).label}
             {check.triggered_at ? " · 触发于 "+formatDate(check.triggered_at)+" · "+text(check.triggered_reason) : ""}
           </p>)}
         </Disclosure>}

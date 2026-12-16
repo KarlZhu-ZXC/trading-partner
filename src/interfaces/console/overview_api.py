@@ -49,6 +49,23 @@ async def overview(
         _read(request, "monitor_read", {"request": {"operation": "dashboard", "status": None}}),
         _read(request, "monitor_read", {"request": {"operation": "runs", "limit": 20}}),
     )
+    if scope == "notes":
+        # Keep operational exceptions visible. Full rule payloads belong in Monitors.
+        run_data = runs.get("data")
+        if isinstance(run_data, dict):
+            for row in run_data.get("runs", ()):
+                row["observations"] = [
+                    {"monitor_id": obs.get("monitor_id"),
+                     "monitor_version": obs.get("monitor_version"),
+                     "instrument_id": obs.get("instrument_id")}
+                    for obs in row.get("observations", ())
+                ]
+        dashboard = monitors.get("data")
+        if isinstance(dashboard, dict):
+            for item in dashboard.get("items", ()):
+                item.pop("latest_judgment", None)
+                if isinstance(item.get("monitor"), dict):
+                    item["monitor"].pop("judgment_policy", None)
     result = {
         **workspace,
         "health": health,

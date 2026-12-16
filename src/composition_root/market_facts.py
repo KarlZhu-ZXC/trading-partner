@@ -51,6 +51,7 @@ from application.services.us_research_tool_coordinator import USResearchToolCoor
 from application.services.us_technical_service import USTechnicalService
 from application.services.us_tool_coordinator import USToolCoordinator
 from application.services.wti_daily_bars import WtiDailyBars
+from infrastructure.calendars.us_market_session_calendar import XnysMarketSessionCalendar
 from infrastructure.composition.providers import ProviderInfrastructure
 from infrastructure.config.settings import AppSettings
 from infrastructure.providers.a_share.codecs import (
@@ -271,6 +272,7 @@ def build_market_facts_services(
     )
     moomoo_prices = provider_infrastructure.moomoo_execution_prices
     market_tool_coordinator = MarketToolCoordinator(
+        us_calendar=XnysMarketSessionCalendar(),
         instrument_access=access_service,
         clock=clock,
         id_generator=id_generator,

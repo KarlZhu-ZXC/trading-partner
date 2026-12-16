@@ -739,7 +739,7 @@ python3 "$LAUNCHER" "$STORE" activate "$NAME" --digest "$DIGEST" --expect "$CURR
 的客户端和定时任务指向的版本，并按上文完成候选验证与回退演练。
 
 取得部署授权后追加 `--staging "$STAGE" --deploy "$CURRENT"`，其中 `STAGE` 为已挂载外盘
-的 `build-staging`，`CURRENT` 为预览中的当前摘要。脚本在暂存目录的上一级保存
+的 `build-staging`，`CURRENT` 为预览中的当前摘要。脚本在同一外盘的 `RUNTIME_ROOT/data/backups/` 下保存
 `before-版本-时间戳`，内含 SQLite 在线副本、选版状态和校验回执。原封存版本仍留在本机。
 备份含私人数据，按既有保留策略管理。脚本不迁移数据库，不复制密钥，也不修改定时任务。
 新版本在最终路径构建并封存，复用 `release_switch.py` 核对两版内容、启动服务和检查就绪。
@@ -748,7 +748,11 @@ python3 "$LAUNCHER" "$STORE" activate "$NAME" --digest "$DIGEST" --expect "$CURR
 
 - 仅在获准推送和发布时加 `--publish`。从 main 将已部署提交推到 origin，等待对应的
   quality 工作流成功，再创建草稿并回读校验发行包后发布。发布失败时保留已通过本机检查的版本，
-  检查远端工作流及草稿再续办，避免重复部署。已存在的版本标签不能覆盖。
+  确认当前提交与已部署版本一致、远端尚无同名标签后，用当前版本摘要、原暂存目录及
+  `--publish --resume-publication` 补办发布。例如
+  `python3.13 scripts/release_daily.py "$STORE" --deploy "$CURRENT" --staging "$STAGE" --publish --resume-publication`。
+  该模式不重复备份、切换或清理。已有同名草稿时核对目标、附件清单及逐文件摘要，
+  不一致即停止。正式发布后再次下载并核对。已存在的版本标签不能覆盖。
 - 获准清理时加 `--prune`。所有指定步骤成功后只考虑本次淘汰的上一回退版本。在切换与选版锁内
   核对原摘要、当前与回退版本、`.keep`、本机任务和进程引用。无法确认时保留，不删除运行库或备份。
 

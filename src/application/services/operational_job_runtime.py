@@ -265,6 +265,12 @@ class DurableOperationalJobRuntime:
             return None, "OPERATIONAL_JOB_CANCELLED", error
         except TimeoutError:
             return None, "OPERATIONAL_JOB_TIMEOUT", None
+        except ConnectionError:
+            return None, "OPERATIONAL_JOB_CONNECTION_FAILED", None
+        except PermissionError:
+            return None, "OPERATIONAL_JOB_PERMISSION_DENIED", None
+        except FileNotFoundError:
+            return None, "OPERATIONAL_JOB_INPUT_MISSING", None
         except Exception as error:  # noqa: BLE001 - persist only safe type/code
             return (
                 None,

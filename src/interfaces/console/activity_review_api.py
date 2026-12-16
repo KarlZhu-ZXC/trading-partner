@@ -80,7 +80,7 @@ def _timeline(row: dict[str, Any]) -> dict[str, Any]:
         "quantity", "occurred_at", "feedback_history", "outcome", "linked_decisions",
     ) if key in row}
     if reason := row.get("reason"):
-        result["reason"] = {"label": reason["label"]}
+        result["reason"] = {"label": reason["label"], "adherence": reason.get("adherence")}
     if comparison := row.get("comparison"):
         result["comparison"] = {
             side: {"quantity": comparison[side]["quantity"]} for side in ("before", "after")

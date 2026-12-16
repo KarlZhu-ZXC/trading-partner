@@ -1,7 +1,7 @@
 "use client";
 
 import { displayCode, planPhaseLabel } from "../lib/display-code";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { ActionGroup, ErrorNote, ActionButton, Badge, Card, DescriptionList, Disclosure, Empty, FormActions, formatDate, formatDecimal, shortId,
   Button,
@@ -357,15 +357,64 @@ function ResearchMemoryWorkspace({ subject, onWrite, busy }: { subject: Dict; on
     if (expanded && timeline === null && !loading && !error) void load();
   }, [expanded, timeline, loading]);
 
+  const pendingWrite = useRef<{ signature: string; request: Dict } | null>(null);
+  const sending = useRef(false);
   async function submit() {
+    if (sending.current || !mode) return;
     setError(null);
     if (!title.trim() || !body.trim()) { setError("标题和内容均为必填项。"); return; }
-    const request = mode === "journal" ? { operation: "journal", case_id: subjectId, entry_type: entryType, title: title.trim(), body_markdown: body.trim(), authored_by: "user", confirmed_by: "user", instrument_ids: subject.primary_instrument_id ? [subject.primary_instrument_id] : [], topic_tags: [], idempotency_key: key("journal") } : { operation: "decision", case_id: subjectId, decision_type: decisionType, title: title.trim(), rationale: body.trim(), decided_at: new Date().toISOString(), decided_by: "user", confirmation_mode: "strict_review", primary_instrument_id: subject.primary_instrument_id ?? null, thesis_revision_ids: [], evidence_ids: [], report_ids: [], idempotency_key: key("decision") };
+    const fields = { case_id: subjectId, title: title.trim(), operation: mode };
+    const payload = mode === "journal" ? {
+      ...fields, entry_type: entryType, body_markdown: body.trim(), authored_by: "user",
+      confirmed_by: "user", instrument_ids: subject.primary_instrument_id ? [subject.primary_instrument_id] : [], topic_tags: [],
+    } : {
+      ...fields, decision_type: decisionType, rationale: body.trim(), decided_by: "user",
+      confirmation_mode: "strict_review", primary_instrument_id: subject.primary_instrument_id ?? null,
+      thesis_revision_ids: [], evidence_ids: [], report_ids: [],
+    };
+    const signature = JSON.stringify(payload);
+    sending.current = true;
     try {
-      await onWrite("research_memory_append", request, "research_memory_append");
+      const previous = pendingWrite.current;
+      let recorded = false;
+      if (previous) {
+        const requestId = previous.request.idempotency_key;
+        const check = await postApi<{request_id: string; status: string; receipt?: Dict}>(
+          "/api/investment-process/receipts/read", { request_id: requestId });
+        if (check.request_id !== requestId || !["RECORDED", "NOT_FOUND"].includes(check.status)) {
+          throw new Error();
+        }
+        recorded = check.status === "RECORDED";
+        if (recorded) {
+          const saved = check.receipt;
+          const original = previous.request;
+          if (!saved || saved.subject_id !== subjectId || (original.operation === "journal"
+            ? !saved.journal_id || saved.entry_type !== original.entry_type
+            : !saved.decision_id || saved.decision_type !== original.decision_type ||
+              historicalTime(saved.decided_at) !== historicalTime(original.decided_at))) throw new Error();
+          if (previous.signature !== signature) {
+            pendingWrite.current = null;
+            await load();
+            setError("上一份内容已保存。当前修改仍在草稿中，请核对后再提交。");
+            return;
+          }
+        }
+      }
+      if (!recorded) {
+        if (previous?.signature !== signature) {
+          const prefix = mode === "decision" ? "console-journal-decision-" : "console-journal-entry-";
+          pendingWrite.current = { signature, request: {
+            ...payload, idempotency_key: prefix + crypto.randomUUID(),
+            ...(mode === "decision" ? { decided_at: new Date().toISOString() } : {}),
+          }};
+        }
+        await onWrite("research_memory_append", pendingWrite.current!.request, "research_memory_append");
+      }
+      pendingWrite.current = null;
     } catch {
-      return; // onWrite already surfaced the failure; keep the entry form open.
-    }
+      setError("暂未核实保存结果。重试时会先查回执，原稿沿用同一提交编号。");
+      return;
+    } finally { sending.current = false; }
     const draftId = new URLSearchParams(window.location.search).get("prediction");
     if (draftId && mode === "journal") {
       try { sessionStorage.removeItem("prediction:" + draftId); } catch { /* saved */ }
@@ -374,8 +423,18 @@ function ResearchMemoryWorkspace({ subject, onWrite, busy }: { subject: Dict; on
   }
 
   const items = listOf<Dict>(timeline, "items");
+  const references = new Map<string, string>();
+  for (const item of items) {
+    if (item.entity_type !== "journal") continue;
+    const match = /^Polymarket · 合约 ([0-9]{1,30})$/m.exec(value(item.summary));
+    if (match && !references.has(match[1])) references.set(match[1], value(item.title));
+  }
   return <Card className={`研究-记忆卡 研究-可折叠卡片${expanded ? " expanded" : ""}`} kicker="研究档案" title="研究历史" action={<ActionGroup className="research-detail-actions" align="end">{expanded && <><Button className="close-button" type="button" onClick={() => setMode("journal")}>添加日志条目</Button><Button className="close-button" type="button" onClick={() => setMode("decision")}>记录决策</Button></>}<Button className="research-collapse-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "收起" : `展开${timeline ? ` · ${items.length}` : ""}`}<ChevronDown aria-hidden="true" /></Button></ActionGroup>}>
     {!expanded ? <p className="research-collapsed-hint">日志条目、决策以及完整标的时序默认隐藏。</p> : <>
+    {references.size > 0 && <Disclosure title="历史引用的预测市场">
+      {[...references].map(([id, title]) => <p key={id}><LinkButton size="sm" href={"/predictions?market="+id}>{title} · 合约 {id}</LinkButton></p>)}
+      <p>仅含当前已加载的日志，进入后需手动查询公开市场。</p>
+    </Disclosure>}
     {mode && <div className="continuity-editor"><div className="research-form-grid"><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "记录类型" : "决策类型"}</span>{mode === "journal" ? <Select required value={entryType} onChange={(event) => setEntryType(event.target.value)}>{["note", "observation", "reflection", "postmortem", "question"].map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}</Select> : <Select required value={decisionType} onChange={(event) => setDecisionType(event.target.value)}>{["watch", "no_action", "initiate_intent", "add_intent", "hold", "reduce_intent", "exit_intent", "avoid", "research_more"].map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}</Select>}</label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>标题</span><Input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="research-field research-field-wide"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "正文（Markdown）" : "决策理由"}</span><Textarea required rows={5} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><FormActions className="research-form-actions"><Button className="close-button" type="button" onClick={() => setMode(null)}>取消</Button>
 <ActionButton busy={busy} onClick={() => { void submit(); }} primary>保存</ActionButton></FormActions></div>}
     <ErrorNote>{error}</ErrorNote>{loading ? <Empty>加载时间线…</Empty> : items.length === 0 ? <Empty>目前尚无时间记录。</Empty> : <div className="research-timeline">{items.map((item) => <article key={value(item.entity_id)}><div><Badge value={value(item.entity_type).toUpperCase()} /><time>{formatDate(item.occurred_at)}</time></div><strong>{value(item.title)}</strong><p>{value(item.summary)}</p><small className="mono">{value(item.entity_id)}{item.source_name ? ` · ${value(item.source_name)}` : ""}</small></article>)}</div>}

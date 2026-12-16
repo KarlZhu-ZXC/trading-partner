@@ -84,9 +84,9 @@ function DecisionWorkbench() {
   const [requestedSubjectId, setRequestedSubjectId] = useState("");
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const [reviewInput, setReviewInput] = useState<ReviewInput | null>(null);
-  const [reviewInputValue, setReviewInputValue] = useState("");
-  const [reviewInputError, setReviewInputError] = useState<string | null>(null);
+  const [reviewInput, setReviewInput] = useState<(ReviewInput & {
+    value: string; error: string | null;
+  }) | null>(null);
   const [reviewAcknowledgement, setReviewAcknowledgement] = useState<Dict | null>(null);
   const [decisionOpen, setDecisionOpen] = useState(false);
   const decisionOrigin = useRef<HTMLElement | null>(null);
@@ -129,10 +129,6 @@ function DecisionWorkbench() {
   useJournalDraftGuard(decisionOpen && (decisionDirty || decisionPending), decisionPending);
   const [journalTab, setJournalTab] = useState<JournalTab>("overview");
   const [navigationReady, setNavigationReady] = useState(false);
-  const [cyclePage,setCyclePage] = useState({offset:0, id:""});
-  const {offset:cycleOffset,id:selectedCycleId} = cyclePage;
-  function setCycleOffset(offset:number) { setCyclePage(prev=>({...prev,offset})); }
-  function setSelectedCycleId(id:string) { setCyclePage(prev=>({...prev,id})); }
   const [cyclePageSize, setCyclePageSize] = useState<4 | 6 | 8 | 10>(6);
   const [behaviorReviewBusy, setBehaviorReviewBusy] = useState(false);
   const [behaviorReviewError, setBehaviorReviewError] = useState<string | null>(null);
@@ -154,10 +150,10 @@ function DecisionWorkbench() {
     subjectFilters, setSubjectFilters,
     classificationFilters, setClassificationFilters,
     qualityFilter, setQualityFilter,
-    cycleStatusFilters, setCycleStatusFilters,
+    cycleStatusFilters, setCycleStatusFilters, cycleSortMode, setCycleSortMode,
+    cyclePage: { offset: cycleOffset, id: selectedCycleId }, setCycleOffset, setSelectedCycleId,
     cycleScope, activeExtra, moreFilters, setMoreFilters, showExtra,
   } = useJournalFilters(journalTab);
-  const [cycleSortMode, setCycleSortMode] = useState<CycleSortMode>("LATEST_DESC");
   const [methodFilter, setMethodFilter] = useState(emptyMethod);
   const [pendingNoteDecision, setPendingNoteDecision] = useState<Dict | null>(null);
   const [reviewOffset, setReviewOffset] = useState(0);
@@ -323,12 +319,7 @@ function DecisionWorkbench() {
     if (resumeFilters.current) { resumeFilters.current = false; return; }
     if (restoringSubject.current === subjectId) { restoringSubject.current = null; return; }
     setInstrumentFilters([]);
-    setCyclePage({id:"",offset:0});
   }, [subjectId]);
-
-  useEffect(() => {
-    setCyclePage({id:"",offset:0});
-  }, [accountFilters, classificationFilters, cycleSortMode, cycleStatusFilters, instrumentFilters, periodFilter, customPeriodStart, customPeriodEnd, qualityFilter, cyclePageSize]);
 
   const selected = activeSubjects.find((item) => text(item.subject?.subject_id, "") === subjectId);
   const subject = selected?.subject ?? {};
@@ -669,8 +660,10 @@ function DecisionWorkbench() {
   }, [journalTimelineRows.length, timelineOffset]);
 
   useEffect(() => {
-    if (cycleOffset >= tradeCycles.length && cycleOffset !== 0) setCycleOffset(0);
-  }, [cycleOffset, tradeCycles.length]);
+    if (!workbenchReadReady || !cycleOffset) return;
+    const offset = cycleOffset >= tradeCycles.length ? 0 : Math.floor(cycleOffset / cyclePageSize) * cyclePageSize;
+    if (offset !== cycleOffset) setCycleOffset(offset);
+  }, [cycleOffset, cyclePageSize, tradeCycles.length, workbenchReadReady]);
 
   useEffect(() => {
     setInstrumentTableOffset(0);
@@ -921,9 +914,7 @@ function DecisionWorkbench() {
   }, [nextSteps.length, reviewOffset]);
 
   function openReviewInput(kind: ReviewInput["kind"], item: Dict, status: ReviewInput["status"]) {
-    setReviewInputValue("");
-    setReviewInputError(null);
-    setReviewInput({ kind, item, status });
+    setReviewInput({ kind, item, status, value: "", error: null });
   }
 
   async function persistReviewItem(item: Dict, status: "ACKNOWLEDGED" | "RESOLVED", resolutionNote?: string, dueAt?: string) {
@@ -966,7 +957,7 @@ function DecisionWorkbench() {
     const normalized = value.trim();
     if (reviewInput.kind === "resolution") {
       if (!normalized) {
-        setReviewInputError("请填写判定说明。");
+        setReviewInput({ ...reviewInput, error: "请填写判定说明。" });
         return;
       }
       const { item, status } = reviewInput;
@@ -976,7 +967,7 @@ function DecisionWorkbench() {
     }
     const dueAt = normalized ? endOfDayIsoOrNull(normalized) : undefined;
     if (normalized && !dueAt) {
-      setReviewInputError("到期日期必须使用 YYYY-MM-DD 格式。");
+      setReviewInput({ ...reviewInput, error: "到期日期必须使用 YYYY-MM-DD 格式。" });
       return;
     }
     const { item, status } = reviewInput;
@@ -1711,15 +1702,15 @@ function DecisionWorkbench() {
         title={reviewInput?.kind === "resolution" ? "解决复核事项" : "更新复核截止日期"}
         description={reviewInput ? `${reviewInput.kind === "resolution" ? "此操作关闭" : "更新可选的截止日期"} “${text(reviewInput.item.title, "此复核项目")}”.` : undefined}
         label={reviewInput?.kind === "resolution" ? "判定说明" : "截止日期"}
-        value={reviewInputValue}
-        onChange={setReviewInputValue}
+        value={reviewInput?.value ?? ""}
+        onChange={value => setReviewInput(prev => prev && { ...prev, value, error: null })}
         onSubmit={submitReviewInput}
         onCancel={() => setReviewInput(null)}
         required={reviewInput?.kind === "resolution"}
         inputType={reviewInput?.kind === "due" ? "date" : "text"}
         multiline={reviewInput?.kind === "resolution"}
         helperText={reviewInput?.kind === "resolution" ? "记录这一已存事实或完成的操作以关闭该事项。" : "可选。留空以保持当前到期日期。"}
-        error={reviewInputError}
+        error={reviewInput?.error ?? null}
         confirmLabel={reviewInput?.kind === "resolution" ? "解决项目" : "保存截止日期"}
         tone={reviewInput?.kind === "resolution" ? "warning" : "default"}
       />

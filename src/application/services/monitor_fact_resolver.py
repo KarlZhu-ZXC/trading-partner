@@ -283,9 +283,15 @@ class MonitorFactResolver:
 
     async def _sentiment_fact(self, rule: MonitorRule, as_of: datetime) -> MonitorFact:
         if rule.metric_key and rule.metric_key.startswith("polymarket:"):
-            market_id = rule.metric_key.partition(":")[2]
+            _, market_id, *delta = rule.metric_key.split(":")
             result = await self._us_context.get_prediction_market_context(
-                USGetPredictionMarketContextInput(topic=f"market:{market_id}", as_of=as_of, limit=1)
+                USGetPredictionMarketContextInput(
+                    topic=f"market:{market_id}",
+                    as_of=as_of,
+                    limit=1,
+                    history_market_id=market_id if delta else None,
+                    history_end=as_of if delta else None,
+                )
             )
             for market_row in result.data.markets if result.ok and result.data else ():
                 if (
@@ -299,10 +305,27 @@ class MonitorFactResolver:
                 prices = [
                     price for label, price in market_row.outcomes if label.casefold() == "yes"
                 ]
-                if len(prices) == 1:
+                if len(prices) != 1:
+                    continue
+                if delta:
+                    history = market_row.history
+                    hours = int(delta[-1])
+                    if len(history) < hours + 1 or history[-1][0] > as_of:
+                        continue
+                    span = history[-hours - 1 :]
+                    if any(
+                        seconds != 3600 or at != span[0][0] + timedelta(hours=i)
+                        for i, (at, _, seconds) in enumerate(span)
+                    ):
+                        continue
+                    labels = [name.casefold() for name, _ in market_row.outcomes]
+                    if len(labels) != 2 or set(labels) != {"yes", "no"}:
+                        continue
+                    movement = (span[-1][1] - span[0][1]) * (100 if labels[0] == "yes" else -100)
                     return MonitorFact(
-                        prices[0] * 100, market_row.updated_at, _codes(result.warnings)
+                        movement, min(span[-1][0], market_row.updated_at), _codes(result.warnings)
                     )
+                return MonitorFact(prices[0] * 100, market_row.updated_at, _codes(result.warnings))
             return MonitorFact(
                 None,
                 None,

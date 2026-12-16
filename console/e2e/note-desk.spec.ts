@@ -375,7 +375,8 @@ test("note home loads only recovery context until background details are opened"
   await expect(page.getByRole("link", { name: "系统状态与维护", exact: true })).toHaveAttribute("href", "/operations");
   await expect(page.getByRole("link", { name: "监控状态与运行记录", exact: true })).toHaveAttribute("href", "/monitors");
   await page.getByText("查看后台状态与待办", { exact: true }).click();
-  await expect.poll(() => state.overviewScopes.at(-1)).toBe("notes");
+  await expect(page.getByRole("button", { name: "更新复核队列", exact: true })).toBeHidden();
+  expect(state.overviewScopes).toEqual(["notes", "full"]);
   await expect(page.getByRole("link", { name: "Unresolved Synthetic Order", exact: true })).toBeVisible();
   expect(state.writes).toEqual([]);
 });

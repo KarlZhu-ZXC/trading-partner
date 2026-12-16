@@ -391,10 +391,17 @@ SEC 数据遵守 filed/accepted/publication cutoff；当前估值不能冒充历
 工具调用以 `topic` 传入关键词或 `https://polymarket.com/event/…` 链接。默认只看进行中的市场，`include_closed=true` 可包含已关闭市场。搜索只覆盖上游返回的候选，旧事件优先用原链接。再传入选中市场的 `history_market_id`，可选带时区的 `history_end`。近期按小时采样，回看窗口起点超过 90 天时改用三小时。每个点依次为时间、价格、采样秒数。剔除结算点，缺失时段不补价，首个结果可能是“否”。`as_of` 表示本次查询，历史回看不还原当时的搜索列表或新闻信息。
 指定事件下的合约可用完整双段链接，或用 `market:数字编号` 精确查询。Console 支持常见中文名称，
 会展示实际查询词。已关闭或到期合约默认隐藏最新报价。对照新闻和公告时按可见时间排列，
-仅在有相应采样点时计算 1、6、24 小时变化。可把合约引用带到研究日志草稿中，由本人确认保存。
-概率提醒使用 `SENTIMENT` 类型的 `polymarket:数字编号`，按“是”报价的百分数比较，
-触发与恢复阈值为 0 到 100。已关闭、已到期、缺少有效更新时间或没有“是”报价时不生成数值。
-提醒需用户保存，沿用现有定时监控及数据时效规则。
+图表按选中时点计算 1、6、24 小时变化，并以该时点为截止对照新闻及本机标的日志与决策。
+可把合约编号和选中的报价带到研究日志草稿中，由本人确认保存。档案的研究历史可按合约编号返回查询。
+单次相邻变动至少 5 个百分点或连续三个采样间隔同向时提示，断档不推断连续趋势，展示规则不生成通知。
+
+概率提醒使用 `SENTIMENT` 类型。`polymarket:数字编号` 比较“是”的报价百分数，阈值为 0 到 100。
+`polymarket:数字编号:delta:6` 比较“是”的 6 小时变化，可选 1、6、24 小时。
+变化阈值是带正负号的百分点，例如 `LTE -5` 表示下降至少 5 个百分点。
+变动提醒要求二元合约和连续小时采样，按报价与最新采样中较早的时间检查时效。
+关闭、已到期、缺少有效更新时间或没有“是”报价时不生成数值。监控需本人确认，
+沿用已有的定时、恢复阈值和状态转换规则。监控页按单个监控分页查阅历史，通知投递另见系统页。
+
 数据来自 [Gamma 合约](https://docs.polymarket.com/api-reference/markets/list-markets)、[Gamma 搜索](https://docs.polymarket.com/api-reference/search/search-markets-events-and-profiles) 与 [Data API 历史行情](https://docs.polymarket.com/api-reference/markets/get-a-tokens-price-history)。
 
 Moomoo 路径只执行精确 ticker 相关性过滤、HTML
