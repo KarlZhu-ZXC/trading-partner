@@ -47,6 +47,7 @@ Keep personal copies outside Git.
 | Document | Scope |
 |---|---|
 | [releases/unreleased.md](releases/unreleased.md) | Current unreleased changes |
+| [releases/v0.13.0.md](releases/v0.13.0.md) | Read-only prediction markets, a simpler Console and the v21 capability migration |
 | [releases/v0.12.0.md](releases/v0.12.0.md) | Evidence-aware reviews, Neon Copilot, faster history and release recovery |
 | [releases/v0.11.0.md](releases/v0.11.0.md) | Activity review, the redesigned Console, and isolated local releases |
 | [releases/v0.10.1.md](releases/v0.10.1.md) | DeepSeek default, opt-in OpenCode, and project cleanup |
