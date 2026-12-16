@@ -18,7 +18,6 @@ from application.dto.us_market import (
     MarketGetBarsInput,
     MarketGetContextInput,
     MarketGetSnapshotInput,
-    TechnicalGetSnapshotInput,
     USGetSnapshotInput,
 )
 from application.dto.us_research import USGetInsiderActivityInput
@@ -308,12 +307,6 @@ def _coordinator(
             lambda: MarketGetContextInput(as_of=AS_OF),
         ),
         (
-            "get_technical_snapshot",
-            lambda: TechnicalGetSnapshotInput(
-                instrument_id=_INSTRUMENT_ID, as_of=AS_OF, lookback_sessions=60
-            ),
-        ),
-        (
             "get_us_snapshot",
             lambda: USGetSnapshotInput(
                 instrument_id=_INSTRUMENT_ID, as_of=AS_OF, lookback_sessions=60
@@ -321,7 +314,7 @@ def _coordinator(
         ),
     ],
 )
-async def test_five_handlers_delegate_and_return_us_envelope(
+async def test_market_handlers_delegate_and_return_us_envelope(
     method: str, request_factory: Any
 ) -> None:
     coord, master, data, context, technical = _coordinator()
@@ -350,9 +343,6 @@ async def test_five_handlers_delegate_and_return_us_envelope(
         assert envelope.data.spy.change_percent_basis == (
             "previous_completed_regular_session_close"
         )
-    if method == "get_technical_snapshot":
-        data.get_bars.assert_awaited_once()
-        technical.build_snapshot.assert_called_once()
     if method == "get_us_snapshot":
         data.get_quote.assert_awaited_once()
         data.get_bars.assert_awaited_once()
