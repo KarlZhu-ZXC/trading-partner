@@ -42,11 +42,16 @@ test("a contract opens an unsaved probability rule without requiring a stock", a
   const writes: string[] = [];
   await page.route("**/api/console/**", route => {
     if (route.request().method() !== "GET") writes.push(route.request().url());
-    return route.fulfill({ json: { dashboard: { data: { items: [] } } } });
+    const monitor = { monitor_id: "monitor_existing", name: "已有监控", status: "ACTIVE",
+      cadence: "ON_DEMAND", version: 1, rules: [] };
+    return route.fulfill({ json: { dashboard: { data: { items: [{ monitor, rule_states: [] }] } } } });
   });
   await page.goto("/monitors?prediction=73");
   await expect(page.locator('input[value="polymarket:73"]')).toBeVisible();
-  await expect(page.getByLabel("触发阈值", { exact: false }).first()).toHaveValue("");
+  const threshold = page.getByLabel("触发阈值", { exact: false }).first();
+  await expect(threshold).toHaveValue("");
+  await threshold.fill("65");
+  await expect(threshold).toHaveValue("65");
   await expect(page.getByPlaceholder("此事实类型通常不需要指定标的")).not.toHaveAttribute("required");
   expect(writes).toEqual([]);
 });

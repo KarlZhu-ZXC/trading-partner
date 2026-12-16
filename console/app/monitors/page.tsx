@@ -633,6 +633,7 @@ export default function MonitorsPage() {
               items={dashboardItems}
               filteredItems={filteredItems}
               selectedId={selectedMonitorId}
+              autoSelect={editingMonitor !== null}
               getId={(item) => String(((item.monitor ?? {}) as Dict).monitor_id ?? "")}
               onSelect={selectMonitor}
               onClearSelection={() => setSelectedMonitorId(null)}
