@@ -171,6 +171,21 @@ export async function authenticatedFetch(
   return response;
 }
 
+function readableError(value: string) {
+  const messages: Record<string,string> = {
+    "Activity changed. Reload the first page.": "成交记录已更新，请刷新后从第一页继续。",
+    "Activity page unavailable. Reload the first page.": "当前页已失效，请刷新成交记录。",
+    "Reload the saved reason before submitting a change.": "成交原因已有新版本，请重新读取后再修改。",
+    "Continuation requires the original page version.": "缺少上一页的版本信息，请重新打开第一页。",
+    "Choose an observed date in New York.": "请选择纽约当地已过去或当天的日期。",
+    "Saved activity is unavailable. Retry this window.": "暂时无法读取已保存的成交记录，请重试当前时段。",
+    "Exact version unavailable": "无法读取指定版本，请核对原始记录。",
+    "Failed to fetch": "无法连接本机服务，请稍后重试。",
+    "Not Found": "未找到对应记录，请核对来源或版本。",
+  };
+  return Object.hasOwn(messages, value) ? messages[value] : value;
+}
+
 /**
  * Extract a human-readable message from an error response: a JSON detail
  * (string, or {message}), a top-level message, an error.message, or a short
@@ -185,12 +200,12 @@ export async function responseErrorMessage(response: Response): Promise<string> 
         || text(asRecord(parsed.detail).message)
         || text(parsed.message)
         || text(asRecord(parsed.error).message);
-      if (detail) return detail;
+      if (detail) return readableError(detail);
     } catch {
-      if (body.length < 240) return body;
+      if (body.length < 240) return readableError(body);
     }
   }
-  return `HTTP ${response.status}`;
+  return ({403:"会话失效或权限不足",404:"记录不存在",409:"记录已变更，请刷新后重试",422:"请核对输入内容",429:"请求过于频繁，请稍后重试",502:"上游服务暂不可用",503:"服务暂不可用",504:"读取超时"} as Record<number,string>)[response.status] ?? `请求失败（HTTP ${response.status}）`;
 }
 
 /** Authenticated GET returning parsed JSON ({} on 204). */
@@ -237,7 +252,8 @@ export async function postApi<T>(
     // A non-JSON body (empty 204, plain-text gateway error) keeps payload null.
   }
   if (!response.ok) {
-    throw new Error(payload?.detail ?? `HTTP ${response.status}`);
+    const detail = payload?.detail;
+    throw new Error(typeof detail === "string" ? readableError(detail) : `请求未完成（HTTP ${response.status}），请核对输入或重试。`);
   }
   return payload as T;
 }

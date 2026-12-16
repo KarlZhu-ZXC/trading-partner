@@ -24,17 +24,17 @@ type Forecast = {
 type Report = {
   subject_id: string; as_of: string; coverage: string;
   question_count: number; forecast_count: number; omitted_forecast_count?: number;
-  eligible_count: number; excluded_count: number;
+  brier_score?: string | null; eligible_count: number; excluded_count: number;
   pending_count?: number;
   bins: Bin[]; forecasts: Forecast[];
 };
 
 const reasons: Record<string, string> = {
   RECORDED_AFTER_DEADLINE: "记录于原始观察窗口之后",
-  NOT_DUE: "观察窗口仍处于打开状态",
-  UNRESOLVED: "无确认答复",
-  ANSWER_NOT_VISIBLE: "回答晚于此时间读取",
-  UNCLASSIFIED_OUTCOME: "确认答案中无明确的二元结果",
+  NOT_DUE: "尚未到观察截止时间",
+  UNRESOLVED: "等待确认结果",
+  ANSWER_NOT_VISIBLE: "回答在回看截止时间后才可见",
+  UNCLASSIFIED_OUTCOME: "尚未确认是否发生",
   INSUFFICIENT_EVIDENCE: "回答确认时证据不足",
   INVALID_OBSERVATION_TIME: "观察时间不可用",
   OBSERVATION_OUTSIDE_REVIEW_WINDOW: "观察先于问题，或在问题回答之后",
@@ -86,28 +86,31 @@ export function ProbabilityCalibration({ subjectId, onOpenQuestion }: {
       {(read.error || mismatched) && <p role="status">显示最近一次成功的快照。</p>}
       <DescriptionList columns={2} items={[
         { label: "预测问题", value: report.forecast_count },
-        { label: "符合条件的成果", value: report.eligible_count },
+        { label: "可判定样本", value: report.eligible_count },
         { label: "待处理", value: report.pending_count ?? "不可用" },
         { label: report.pending_count == null ? "已排除或待定" : "已排除",
           value: report.excluded_count - (report.pending_count ?? 0) },
       ]} />
-      <p>截至 {formatDate(report.as_of)} · {report.coverage} · {report.question_count} 已检查此研究标的的保存问题。</p>
+      <p>截至 {formatDate(report.as_of)} · {displayCode(report.coverage)} · 已核对 {report.question_count} 个问题。</p>
       {report.coverage !== "COMPLETE" && <p role="status">{report.omitted_forecast_count
         ? `仅显示最近 ${report.forecast_count} 条预测，已省略更早的 ${report.omitted_forecast_count} 条。`
         : "仅包含最近500个问题。"}</p>}
+      {report.brier_score != null && <p>布里尔分数 {report.brier_score} · 仅含 {report.eligible_count} 个可判定样本。预测与结果的均方误差越小，样本内越准确。</p>}
       {report.eligible_count === 0 && <Empty>已到期的预测中，暂无可纳入统计的复核结果。</Empty>}
-      <Table><thead><tr><th scope="col">先验概率</th><th scope="col">样本数</th><th scope="col">发生次数</th><th scope="col">先验均值</th><th scope="col">观察频率</th></tr></thead>
+      <Table><thead><tr><th scope="col">先验概率</th><th scope="col">样本数</th><th scope="col">发生次数</th><th scope="col">先验均值</th><th scope="col">实际发生率</th><th scope="col">预测偏差</th></tr></thead>
         <tbody>{report.bins.map(bin => <tr key={bin.lower_percent}>
           <td>{bin.lower_percent}–{bin.upper_percent}%{bin.upper_inclusive ? "（含上限）" : "（不含上限）"}</td>
           <td>{bin.count}</td><td>{bin.occurred_count}</td>
           <td>{bin.mean_probability_percent === null ? "不可用" : `${bin.mean_probability_percent}%`}</td>
           <td>{bin.observed_frequency_percent === null ? "不可用" : `${bin.observed_frequency_percent}%`}</td>
+          <td>{bin.mean_probability_percent == null || bin.observed_frequency_percent == null ? "—" :
+            (Number(bin.mean_probability_percent) - Number(bin.observed_frequency_percent)).toFixed(2) + " 个百分点"}</td>
         </tr>)}</tbody></Table>
       <Disclosure title="预测记录及排除项">
         <FormField label="预测样本"><Select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
           <option value="all">所有预测记录</option>
           {report.bins.map(item => <option key={item.lower_percent} value={item.lower_percent}>
-            {item.lower_percent}–{item.upper_percent}% · {item.count} 已包含
+            {item.lower_percent}–{item.upper_percent}% · {item.count} 项可判定
           </option>)}
           {report.pending_count != null && <option value="pending">待处理</option>}
           {report.pending_count != null && <option value="awaiting-answer">窗口已结束，等待回复</option>}

@@ -13,6 +13,7 @@ type Breakdown = { groups: number; actions: Numbers; process: Numbers; plan: Num
 type Cohort = { provider: string; account_ref: string; currency: string; current: Breakdown | null;
   previous: Breakdown | null; sample_keys: string[] };
 export type Studies = {
+  recurring?: { provider: string; account_ref: string; instrument_id: string; currency: string; behavior: string; count: number; review_key: string }[];
   cohorts?: Cohort[];
   current: Trend; previous: Trend; paths: Numbers; weeks: Period[]; months: Period[];
   process: { rating: string; result: string; count: number }[];
@@ -56,6 +57,13 @@ export function StudyPanels({ studies, actions, jump }: {
   const account = useAccountLabel();
   const index = new Map(actions.map(item => [item.review_key, item]));
   return <div className={styles.body}>
+    {!!studies.recurring?.length && <Disclosure title="反复出现的操作" variant="compact">
+      <p>按同一账户、标的和币种分组，排除顺序不明的成交。重复出现本身不能证明操作有误。</p>
+      {studies.recurring.map(row => <p key={row.review_key+row.behavior}>
+        {account(row)} · {row.instrument_id} · {row.currency} · {row.behavior} {row.count} 次
+        <Button size="sm" onClick={()=>jump(row.review_key)}>核对最近一次</Button>
+      </p>)}
+    </Disclosure>}
     <Disclosure title="行为变化与样本" variant="compact">
       <div className={styles.body}>
         {(Math.min(studies.current.groups, studies.previous.groups) < 5 ||

@@ -47,6 +47,40 @@ def _judgment_change(
     }
 
 
+def compare_note_intent(actions: list[dict[str, Any]], judgments: list[dict[str, Any]]) -> None:
+    """Only flag an explicit intent after a recorded decision in the same window."""
+    index: dict[str, list[tuple[datetime, dict[str, Any]]]] = {}
+    for entry in judgments:
+        known = max(datetime.fromisoformat(entry[k]) for k in ("recorded_at", "decided_at"))
+        index.setdefault(entry["instrument_id"], []).append((known, entry))
+    for timeline in index.values():
+        timeline.sort(key=lambda pair: pair[0])
+    for action in actions:
+        note = action.get("prior_note")
+        rows = index.get(action["instrument_id"])
+        if not rows or not note or not note.get("visible_at"):
+            continue
+        terms = note["owner_terms"]
+        if len(terms) != 1 or terms[0] not in {"ADD", "REDUCE"}:
+            continue
+        visible = datetime.fromisoformat(note["visible_at"])
+        pos = bisect_right(rows, visible, key=lambda pair: pair[0])
+        if not pos or rows[pos - 1][0] >= visible:
+            continue
+        entry = rows[pos - 1][1]
+        if pos > 1 and rows[pos - 2][0] == rows[pos - 1][0]:
+            continue
+        if (
+            terms == ["ADD"]
+            and entry["kind"] in {"reduce_intent", "exit_intent", "avoid"}
+            or terms == ["REDUCE"]
+            and entry["kind"] in {"add_intent", "initiate_intent"}
+        ):
+            action["direction_check"] = {
+                key: entry[key] for key in ("subject_id", "decision_id", "kind", "recorded_at")
+            }
+
+
 class ActivityContext:
     def __init__(
         self,
@@ -82,6 +116,13 @@ class ActivityContext:
                 "decision_id": decision.decision_id,
                 "subject_id": decision.subject_id,
                 "kind": decision.decision_type.value,
+                "review_due_at": (
+                    decision.review_due_at.isoformat() if decision.review_due_at else None
+                ),
+                "playbook_version": (
+                    decision.strategy_version
+                    if (decision.strategy_code or "").startswith("playbook:") else None
+                ),
                 "prior_id": decision.supersedes_decision_id,
                 "change": _judgment_change(
                     decision, by_id.get(decision.supersedes_decision_id or ""),
@@ -115,6 +156,7 @@ class ActivityContext:
             "note_revision_id": item.note_revision_id,
             "version": item.version,
             "observed_at": item.observed_at.isoformat(),
+            "visible_at": max(item.observed_at, source or item.observed_at).isoformat(),
             "source_timestamp": source.isoformat() if source else None,
             "coverage": item.coverage.value,
             "owner_block_count": len(blocks),
@@ -213,12 +255,17 @@ class ActivityContext:
                     "plan_version": link.trade_plan_version,
                     "status": link.status.value,
                     "recorded_at": link.created_at.isoformat(),
+                    "fill_at": fill.occurred_at.isoformat(),
                     "recorded_after_fill": link.created_at > fill.occurred_at,
+                    "after_first_fill": link.created_at > first.occurred_at,
                 }
                 for fill in op.fills
                 if (link := links.get(fill.transaction_key)) is not None
             ]
             action["annotation_count"] = len(refs)
+            action["linked_decisions"] = sorted({
+                ref["decision_id"] for ref in refs if ref["decision_id"]
+            })
             action["annotations"] = refs[:3]
             action["plan_links"] = {
                 "linked": sum(bool(ref["plan_id"]) for ref in refs),

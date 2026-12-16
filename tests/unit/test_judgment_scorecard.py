@@ -344,3 +344,7 @@ def test_repository_roundtrip_and_pagination(tmp_path) -> None:
     assert restored[0] == value
     assert repository.get_by_idempotency_key(value.idempotency_key) == value
     assert repository.list(limit=1, offset=1) == ((), 1)
+    assert repository.list(outcome=value.dimensions[0].result_code) == ((value,), 1)
+    assert repository.list(outcome="UNMATCHED") == ((), 0)
+    assert value.dimensions[0].result_code in repository.outcome_codes(value.subject_id, None)
+    assert not repository.outcome_codes("another", None)

@@ -13,6 +13,11 @@ import { postApi } from "../lib/api";
 type Dict = Record<string, unknown>;
 type RuleType = "PRICE_ABOVE" | "PRICE_BELOW" | "RISK_OVERALL_AT_LEAST" | "FACT_COMPARISON";
 
+function requiresInstrument(rule: RuleDraft) {
+  return FACT_CONFIG[rule.fact_type]?.requiresInstrument &&
+    !(rule.fact_type === "SENTIMENT" && /^polymarket:\d{1,30}$/.test(rule.metric_key.trim()));
+}
+
 type RuleDraft = {
   rule_code: string;
   description: string;
@@ -43,7 +48,7 @@ const FACT_CONFIG: Record<string, { placeholder: string; help: string; requiresI
   FUNDAMENTAL: { placeholder: "revenue", help: "A 股使用标准指标代码，美股营收使用 revenue 或 reported:revenue。", requiresInstrument: true },
   COMPANY_EVENT: { placeholder: "ANY", help: "ANY 匹配所有公司事件，比较符须为 OCCURRED（已发生）。", requiresInstrument: true },
   MACRO: { placeholder: "CPIAUCSL", help: "请输入一个 FRED 系列 ID，例如 CPIAUCSL。", requiresInstrument: false },
-  SENTIMENT: { placeholder: "sample_count", help: "美股支持 sample_count（样本数）、weighted_score（加权评分）、disagreement（分歧度），可选填来源后缀。", requiresInstrument: true },
+  SENTIMENT: { placeholder: "sample_count", help: "美股可用样本数 sample_count 或加权评分 weighted_score。预测市场使用 polymarket:合约编号，阈值为「是」的隐含概率，填写 0 到 100。", requiresInstrument: true },
   THESIS_STATE: { placeholder: "status:thesis_…:active", help: "例如 status:<thesis_id>:active 或 hard_invalidation_triggered:<thesis_id>。", requiresInstrument: false },
   PORTFOLIO_RISK: { placeholder: "overall_status", help: "组合风险统一使用 overall_status，0 表示通过，1 表示警告，2 表示超限，3 表示数据不完整。", requiresInstrument: false },
 };
@@ -260,16 +265,22 @@ export function MonitorEditor({
       if (!Number.isInteger(Number(rule.max_fact_age_seconds)) || Number(rule.max_fact_age_seconds) <= 0) return `条件 ${index + 1} 事实年龄必须是正整数秒数。`;
       if ((rule.rule_type === "PRICE_ABOVE" || rule.rule_type === "PRICE_BELOW") && (!rule.instrument_id.trim() || !(Number(rule.price_threshold) > 0))) return `价格条件 ${index + 1} 需要一个标的和一个正阈值。`;
       if (rule.rule_type === "FACT_COMPARISON" && !rule.metric_key.trim()) return `事实条件 ${index + 1} 需要一个指标键。`;
-      if (rule.rule_type === "FACT_COMPARISON" && FACT_CONFIG[rule.fact_type]?.requiresInstrument && !rule.instrument_id.trim()) return `${rule.fact_type} 条件 ${index + 1} 需要一个交易品种。`;
+      if (rule.rule_type === "FACT_COMPARISON" && requiresInstrument(rule) && !rule.instrument_id.trim()) return `${rule.fact_type} 条件 ${index + 1} 需要一个交易品种。`;
       if (rule.rule_type === "FACT_COMPARISON" && rule.fact_type === "COMPANY_EVENT" && rule.comparator !== "OCCURRED") return `公司事件条件 ${index + 1} 必须使用 OCCURRED。`;
       if (rule.rule_type === "FACT_COMPARISON" && rule.fact_type === "PORTFOLIO_RISK" && rule.metric_key !== "overall_status") return `组合风险状况 ${index + 1} 必须使用 overall_status。`;
       if (rule.rule_type === "FACT_COMPARISON" && rule.comparator !== "OCCURRED" && (!rule.numeric_threshold.trim() || !Number.isFinite(Number(rule.numeric_threshold)))) return `事实条件 ${index + 1} 需要数值阈值。`;
       if (rule.recovery_threshold.trim() && !Number.isFinite(Number(rule.recovery_threshold))) return `恢复阈值 ${index + 1} 必须为数值型。`;
+      if (rule.fact_type === "SENTIMENT" && rule.metric_key.trim().startsWith("polymarket:")) {
+        if (requiresInstrument(rule)) return `请核对条件 ${index + 1} 的预测市场合约编号。`;
+        if (rule.comparator === "OCCURRED" || [rule.numeric_threshold, rule.recovery_threshold].some(
+          value => Number(value) < 0 || Number(value) > 100,
+        )) return "预测市场的触发和恢复阈值均须在 0 到 100 之间。";
+      }
       if (rule.recovery_threshold.trim() && ["EQ", "OCCURRED"].includes(rule.comparator)) return `对比项 ${index + 1} 不支持恢复阈值。`;
       if (rule.recovery_threshold.trim() && ["GT", "GTE"].includes(rule.comparator) && Number(rule.recovery_threshold) >= Number(rule.numeric_threshold)) return `恢复阈值 ${index + 1} 必须低于上升规则的触发阈值。`;
-      if (rule.recovery_threshold.trim() && ["LT", "LTE"].includes(rule.comparator) && Number(rule.recovery_threshold) <= Number(rule.numeric_threshold)) return `恢复阈值 ${index + 1} 必须低于下行规则的触发阈值。`;
+      if (rule.recovery_threshold.trim() && ["LT", "LTE"].includes(rule.comparator) && Number(rule.recovery_threshold) <= Number(rule.numeric_threshold)) return `恢复阈值 ${index + 1} 必须高于下行规则的触发阈值。`;
     }
-    if (cadence === "INTERVAL" && (Number(intervalMinutes) < 60 || Number(intervalMinutes) % 60 !== 0)) return "INTERVAL 必须是至少60分钟的整点时段。";
+    if (cadence === "INTERVAL" && (Number(intervalMinutes) < 60 || Number(intervalMinutes) % 60 !== 0)) return "监控间隔至少为 60 分钟，且必须是 60 分钟的整数倍。";
     if (judgmentEnabled) {
       if (!judgmentPlaybook.trim()) return "LLM 判断需要一个经验手册。";
       if (!judgmentInstruments.split("\n").some((item) => item.trim())) return "LLM 判断需至少有一个参考标的。";
@@ -373,7 +384,7 @@ export function MonitorEditor({
               {(rule.rule_type === "PRICE_ABOVE" || rule.rule_type === "PRICE_BELOW") && <><label><FieldLabel required>标的</FieldLabel><Input required value={rule.instrument_id} onChange={(event) => updateRule(index, { instrument_id: event.target.value })} placeholder={primaryInstrumentId || "equity:US:TTWO"} /></label><label><FieldLabel required>价格阈值</FieldLabel><Input required inputMode="decimal" value={rule.price_threshold} onChange={(event) => updateRule(index, { price_threshold: event.target.value })} placeholder="250.00" /></label></>}
               {rule.rule_type === "RISK_OVERALL_AT_LEAST" && <label><FieldLabel required>风险阈值</FieldLabel><Select required value={rule.risk_status_threshold} onChange={(event) => updateRule(index, { risk_status_threshold: event.target.value as RuleDraft["risk_status_threshold"] })}><option value="WARN">注意</option><option value="BREACH">超限</option></Select></label>}
               {rule.rule_type === "FACT_COMPARISON" && <>
-                <label><FieldLabel required={FACT_CONFIG[rule.fact_type]?.requiresInstrument}>标的</FieldLabel><Input required={FACT_CONFIG[rule.fact_type]?.requiresInstrument} value={rule.instrument_id} onChange={(event) => updateRule(index, { instrument_id: event.target.value })} placeholder={FACT_CONFIG[rule.fact_type]?.requiresInstrument ? (primaryInstrumentId || "equity:US:TTWO") : "此事实类型通常不需要指定标的"} /></label>
+                <label><FieldLabel required={requiresInstrument(rule)}>标的</FieldLabel><Input required={requiresInstrument(rule)} value={rule.instrument_id} onChange={(event) => updateRule(index, { instrument_id: event.target.value })} placeholder={requiresInstrument(rule) ? (primaryInstrumentId || "equity:US:TTWO") : "此事实类型通常不需要指定标的"} /></label>
                 <label><FieldLabel required>事实类型</FieldLabel><Select required value={rule.fact_type} onChange={(event) => updateRule(index, factTypePatch(event.target.value))}>{FACT_TYPES.map((value) => <option value={value} key={value}>{displayCode(value)}</option>)}</Select></label>
                 <label><FieldLabel required>{rule.fact_type === "TECHNICAL" ? "技术指标" : "指标键"}</FieldLabel><Input required list={rule.fact_type === "TECHNICAL" ? "technical-metric-presets" : undefined} value={rule.metric_key} onChange={(event) => updateRule(index, { metric_key: event.target.value })} placeholder={FACT_CONFIG[rule.fact_type]?.placeholder} readOnly={["PRICE", "VOLUME", "PORTFOLIO_RISK"].includes(rule.fact_type)} /><small>{FACT_CONFIG[rule.fact_type]?.help}</small></label>
                 {rule.fact_type === "TECHNICAL" && <label><FieldLabel required>指标区间</FieldLabel><Select required value={rule.technical_interval} onChange={(event) => updateRule(index, { technical_interval: event.target.value as "1d" | "1w" })}><option value="1d">每日</option><option value="1w">每周</option></Select></label>}

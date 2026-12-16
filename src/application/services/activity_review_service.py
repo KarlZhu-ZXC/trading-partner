@@ -19,7 +19,7 @@ from application.services.account_cash_flow_coverage import (
     sum_ledger_amounts,
 )
 from application.services.account_transaction_coordinator import AccountTransactionCoordinator
-from application.services.activity_context import ActivityContext
+from application.services.activity_context import ActivityContext, compare_note_intent
 from application.services.activity_history import ActivityHistory
 from application.services.activity_memory import build_memory
 from application.services.activity_path import gross, local_dates, predecessors, statistics
@@ -357,7 +357,9 @@ class ActivityReviewService:
                 try:
                     instruments = {op.fills[0].instrument_id for op in current}
                     scope = tuple(sorted(ref for ref in instruments if ref))
-                    extra["judgments"] = self.context.judgments(scope, start, end)
+                    judgments = self.context.judgments(scope, start, end)
+                    extra["judgments"] = judgments
+                    compare_note_intent(actions, judgments)
                 except Exception:
                     warnings.append("JUDGMENTS_UNAVAILABLE")
             extra["daily"] = _daily(recent, current, actions, hints, end)

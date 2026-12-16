@@ -348,6 +348,27 @@ async def test_a_share_fundamental_without_publication_time_is_not_evaluated() -
 
 
 @pytest.mark.asyncio
+async def test_probability_monitor_uses_yes_in_percent_and_never_settlement():
+    row = SimpleNamespace(
+        market_id="73", closed=False, updated_at=NOW, resolution_at=None,
+        outcomes=(("No", Decimal("0.4")), ("Yes", Decimal("0.6"))),
+    )
+    api = MagicMock()
+    api.get_prediction_market_context = AsyncMock(return_value=SimpleNamespace(
+        ok=True, data=SimpleNamespace(markets=[row]), warnings=(), errors=(),
+    ))
+    resolver = MonitorFactResolver(
+        technical=MagicMock(), a_share=MagicMock(), us_research=MagicMock(),
+        us_context=api, research_uow_factory=MagicMock(),
+    )
+    rule = _rule("PM_73", TradePlanFactType.SENTIMENT, "polymarket:73")
+    assert await resolver.resolve(rule, NOW) == MonitorFact(Decimal(60), NOW)
+    assert api.get_prediction_market_context.call_args.args[0].topic == "market:73"
+    row.closed = True
+    assert (await resolver.resolve(rule, NOW)).value is None
+
+
+@pytest.mark.asyncio
 async def test_technical_fact_uses_requested_weekly_interval() -> None:
     technical = MagicMock()
     technical.get_snapshot = AsyncMock(

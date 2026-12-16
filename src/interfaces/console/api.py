@@ -1199,6 +1199,7 @@ app.include_router(observation_router)
 @app.get("/api/scorecards")
 async def scorecards(
     request: Request,
+    outcome: str | None = Query(None, pattern="^[A-Z0-9_]{1,96}$"),
     subject_id: str | None = Query(default=None, min_length=1, max_length=100),
     thesis_id: str | None = Query(default=None, min_length=1, max_length=100),
     limit: int = Query(default=50, ge=1, le=50),
@@ -1222,6 +1223,8 @@ async def scorecards(
         "limit": limit,
         "offset": offset,
     }
+    if outcome:
+        history_request["outcome"] = outcome
     if subject_id is not None:
         history_request["case_id"] = subject_id
     if thesis_id is not None:

@@ -323,7 +323,6 @@ class AgentRuntimeService:
             turn,
             status=AgentTurnStatus.CANCELLED,
             error_code="AGENT_TURN_CANCELLED",
-            completed_at=self._clock.now(),
         )
         if active is not None:
             active.cancel_event.set()
@@ -391,11 +390,14 @@ class AgentRuntimeService:
         error_http_status: int | None = None,
         error_retryable: bool | None = None,
         error_attempts: int | None = None,
-        completed_at: Any = None,
     ) -> AgentTurn:
         updater = getattr(self._repository, "update_turn", None)
         if updater is None:
             return turn
+        now = self._clock.now()
+        terminal = status in {
+            AgentTurnStatus.FAILED, AgentTurnStatus.CANCELLED, AgentTurnStatus.COMPLETED,
+        }
         value: AgentTurn = updater(
             turn.turn_id,
             status=status,
@@ -405,8 +407,8 @@ class AgentRuntimeService:
             error_http_status=error_http_status,
             error_retryable=error_retryable,
             error_attempts=error_attempts,
-            completed_at=completed_at,
-            now=self._clock.now(),
+            completed_at=now if terminal else None,
+            now=now,
         )
         return value
 
@@ -472,7 +474,6 @@ class AgentRuntimeService:
                 status=AgentTurnStatus.FAILED,
                 error_code="AGENT_TURN_PROCESS_INTERRUPTED",
                 error_retryable=True,
-                completed_at=self._clock.now(),
             )
         except PersistenceError:
             refreshed = getter(turn_id) if callable(getter) else None
@@ -568,7 +569,6 @@ class AgentRuntimeService:
                             error_http_status=http_status,
                             error_retryable=retryable,
                             error_attempts=attempts,
-                            completed_at=self._clock.now(),
                         )
                 provider_id = turn.model_id if turn is not None else request.model_id
                 model = turn.model if turn is not None else request.model
@@ -1471,7 +1471,6 @@ class AgentRuntimeService:
                 turn,
                 status=AgentTurnStatus.COMPLETED,
                 assistant_message_id=assistant_message.message_id,
-                completed_at=self._clock.now(),
             )
         if research_budget is None:
             await self._maybe_refresh_summary(

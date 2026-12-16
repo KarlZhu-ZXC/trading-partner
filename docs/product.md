@@ -883,6 +883,13 @@ signal.
 
 ## Portfolio, risk, monitoring, and review
 
+Scorecard outcome filters run before counting and paging. Available result codes cover the
+selected subject and thesis across pages. Forecast calibration reports the Brier score for
+eligible binary outcomes only. An empty sample has no score. Activity review separates
+first fill, individual fills, note visibility, judgment times and later annotations.
+Same-instrument intent conflicts, recurring behavior and explicit Playbook citations are
+review cues. They neither establish causality nor change a confirmed judgment.
+
 Account sync supports configured Schwab, Moomoo OpenD, or manual CSV sources. Durable
 portfolio reads preserve native currency, snapshot time, coverage, open orders, and
 quality warnings. Exact fees remain required for Net P/L; unavailable fees do not

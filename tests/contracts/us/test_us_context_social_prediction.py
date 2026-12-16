@@ -217,3 +217,28 @@ async def test_closed_market_history_uses_first_outcome_and_stops_at_requested_c
         (cutoff - timedelta(hours=1), Decimal("0.4"), 3600),
         (cutoff, Decimal("0.64"), 3600),
     )
+
+
+@pytest.mark.asyncio
+async def test_exact_prediction_contract_precedes_volume_ranking() -> None:
+    rows = [
+        {"id": str(i), "slug": f"outcome-{i}", "question": "Event?",
+         "outcomes": ["Yes", "No"], "outcomePrices": ["0.7", "0.3"], "volumeNum": i}
+        for i in range(1, 23)
+    ]
+    payload = json.dumps([{"slug": "sample", "markets": rows}]).encode()
+    adapter = PolymarketPredictionAdapter(
+        PayloadTransport(payload, "application/json"), clock=FixedClock(NOW)
+    )
+    result = await adapter.get_prediction_market_context(
+        topic="https://polymarket.com/event/sample/outcome-1", as_of=NOW, limit=20
+    )
+    assert [m.market_id for m in result.value.markets] == ["1"]
+    rows[0].update(updatedAt=NOW.isoformat(), bestBid="0.65", bestAsk="0.72")
+    transport = PayloadTransport(json.dumps(rows).encode(), "application/json")
+    adapter = PolymarketPredictionAdapter(transport, clock=FixedClock(NOW))
+    result = await adapter.get_prediction_market_context(topic="market:1", as_of=NOW, limit=1)
+    market, = result.value.markets
+    assert market.market_id == "1" and market.updated_at == NOW
+    assert market.best_bid == Decimal("0.65") and market.best_ask == Decimal("0.72")
+    assert transport.requests[0].params == {"id": "1"}

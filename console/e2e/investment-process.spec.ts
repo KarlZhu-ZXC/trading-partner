@@ -368,7 +368,9 @@ test("Investment Process reads a summary-only revision's saved text on demand", 
         content_basis: "CACHED_LIST_TEXT", text: offset === "0" ? "First saved passage" : "Continued saved passage",
         next_text_offset: offset === "0" ? 20 : null } } } });
   });
-  await page.getByRole("button", { name: "查看投资流程", exact: true }).click();
+  const side = page.getByRole("button", { name: "侧栏对照", exact: true });
+  await side.click();
+  await expect(page.getByRole("dialog", { name: "投资流程对照" })).toBeVisible();
   const detail = page.getByRole("region", { name: "投资流程详情" });
   const open = detail.getByRole("button", { name: "读取缓存的原始文本" });
   await expect(open).toBeVisible();
@@ -381,6 +383,8 @@ test("Investment Process reads a summary-only revision's saved text on demand", 
   await expect(note).toContainText("Continued saved passage");
   await expect(detail.getByText("已保存的结论与持仓假设")).toHaveCount(0);
   expect(offsets).toEqual(["0", "20"]);
+  await page.keyboard.press("Escape");
+  await expect(side).toBeFocused();
   expect(result.writes).toEqual([]);
 });
 

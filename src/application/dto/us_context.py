@@ -353,6 +353,10 @@ class USPredictionMarketDTO(_DTO):
     url: str | None
     closed: bool = False
     closed_at: datetime | None = None
+    liquidity: DecimalWire | None = None
+    best_bid: DecimalWire | None = None
+    best_ask: DecimalWire | None = None
+    updated_at: datetime | None = None
     history: tuple[tuple[datetime, DecimalWire, int], ...] = ()
 
 
@@ -381,6 +385,10 @@ class USPredictionMarketContextDTO(_DTO):
                     weekly_change=item.weekly_change,
                     closed=item.closed,
                     closed_at=item.closed_at,
+                    liquidity=item.liquidity,
+                    best_bid=item.best_bid,
+                    best_ask=item.best_ask,
+                    updated_at=item.updated_at,
                     history=item.history,
                     url=item.url,
                 )

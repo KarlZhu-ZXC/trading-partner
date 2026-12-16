@@ -170,6 +170,11 @@
       "reason": "v21 adds optional closed markets and dated hourly first-outcome prices.",
       "legacy_contract_sha256": "ef200190abe94a4e25b7b10f2f337ebceb029af802f512ed33cbebd42d7abf35",
       "current_contract_sha256": "3bb0d8ed6deb294b30ed62bf8d7134bed72781c06f35b26b865b441fe8b0926c"
+    },
+    "research_judgment_get:scorecard_history": {
+      "reason": "Optional outcome filter runs before pagination.",
+      "legacy_contract_sha256": "e20944a73d5bbfb8cdd40739f2605ff2397a8e8b1b191f981773c75b82589057",
+      "current_contract_sha256": "d292d2ab99590fbf5d8c7b037f9286d0d3753287790c7c3161e93d1a3efa2b05"
     }
   },
   "operations": [
@@ -333,7 +338,7 @@
       "research_judgment_get",
       "scorecard_history",
       "research_get",
-      "e20944a73d5bbfb8cdd40739f2605ff2397a8e8b1b191f981773c75b82589057",
+      "d292d2ab99590fbf5d8c7b037f9286d0d3753287790c7c3161e93d1a3efa2b05",
       [
         "READ_DURABLE",
         false,

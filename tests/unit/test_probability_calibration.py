@@ -69,6 +69,7 @@ def test_reviewed_outcomes_retain_exact_denominators_and_original_window():
 
     actual, reads, _ = service((question(), negative, question("certain", "100")), source)
     report = actual.probability_calibration("subject1")
+    assert report["brier_score"] == "0.4267"
     assert report["eligible_count"] == 3 and report["excluded_count"] == 0
     assert report["bins"][1]["observed_frequency_percent"] == "100.00"
     assert report["bins"][4] == {
@@ -171,6 +172,7 @@ def test_source_cannot_be_visible_at_answer_if_its_fact_or_record_is_later():
 def test_empty_and_nonforecast_questions_keep_unknown_frequencies():
     actual, reads, _ = service((question(text="An ordinary research question."),))
     report = actual.probability_calibration("subject1")
+    assert report["brier_score"] is None
     assert report["question_count"] == 1 and report["forecast_count"] == 0
     assert not reads
     assert all(row["count"] == 0 and row["observed_frequency_percent"] is None

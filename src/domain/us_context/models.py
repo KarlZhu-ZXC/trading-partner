@@ -296,9 +296,18 @@ class USPredictionMarket:
     url: str | None
     closed: bool = False
     closed_at: datetime | None = None
+    liquidity: Decimal | None = None
+    best_bid: Decimal | None = None
+    best_ask: Decimal | None = None
+    updated_at: datetime | None = None
     history: tuple[tuple[datetime, Decimal, int], ...] = ()
 
     def __post_init__(self) -> None:
+        if self.updated_at is not None:
+            require_aware_datetime(self.updated_at, field_name="updated_at")
+        _decimal(self.liquidity, "liquidity", minimum=Decimal(0))
+        for quote in (self.best_bid, self.best_ask):
+            _decimal(quote, "quote", minimum=Decimal(0), maximum=Decimal(1))
         if self.closed_at is not None:
             require_aware_datetime(self.closed_at, field_name="closed_at")
         previous = None

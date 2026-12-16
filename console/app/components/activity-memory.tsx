@@ -12,6 +12,7 @@ import { historicalTime } from "../lib/historical-trade-plan";
 export type Candidate = { instrument_id: string; currency: string; action: string; count: number;
   purpose: string; scope: string; versions: string[] };
 export type Judgment = { instrument_id: string; subject_id: string; decision_id: string; kind: string;
+  review_due_at?: string | null; playbook_version?: string | null;
   prior_id?: string; recorded_at: string; decided_at: string; thesis_count?: number;
   change?: {from_kind: string; from_recorded_at: string; from_plan_version?: number; to_plan_version?: number;
     plan_changed: boolean; thesis_changed: boolean; evidence_added: number; evidence_removed: number;
@@ -40,12 +41,14 @@ function JudgmentRevision({ entry }: { entry: Judgment }) {
 
 export type TimelineAction = Pick<Action, "provider" | "account_ref" | "instrument_id" | "action" | "quantity" |
   "currency" | "review_key" | "occurred_at" | "feedback_history" | "outcome"> & {
+  linked_decisions?: string[];
   reason?: { label: string } | null;
   comparison?: { before: { quantity: string | null }; after: { quantity: string | null } };
 };
 export function ActivityTimeline({ actions, judgments, candidates, days, jump }: {
   actions: TimelineAction[]; judgments: Judgment[]; candidates: Candidate[]; days: string; jump: (id: string) => void;
 }) {
+  const [view, setView] = useState("all");
   const [chosen, choose] = useState("");
   const [limit, expand] = useState(15);
   const account = useAccountLabel();
@@ -59,9 +62,37 @@ export function ActivityTimeline({ actions, judgments, candidates, days, jump }:
       {item.outcome && " · 已核实周期净额 " + item.outcome + " " + item.currency}</p>
     {item.review_key && <Button onClick={() => jump(item.review_key!)}>查看操作</Button>}
   </> }));
-  const formal = judgments.filter(d => d.instrument_id === instrument).map(d => ({
+  const decisions = judgments.filter(d => d.instrument_id === instrument);
+  const methods = new Map<string, number>();
+  for (const d of decisions) {
+    if (d.playbook_version) methods.set(d.playbook_version, (methods.get(d.playbook_version) ?? 0) + 1);
+  }
+  const executions = new Map<string, TimelineAction[]>();
+  for (const action of subset) {
+    for (const id of action.linked_decisions ?? []) {
+      const rows = executions.get(id) ?? [];
+      rows.push(action);
+      executions.set(id, rows);
+    }
+  }
+  const formal = decisions.filter(d => view === "wait" ? d.kind === "no_action" :
+    view === "playbook" ? d.playbook_version : true).map(d => ({
     at: d.recorded_at, key: d.decision_id, node: <>
       <strong>正式判断 · {judgmentsZh[d.kind] ?? d.kind}{d.prior_id && " · 修订"}</strong><p>决定于 {d.decided_at}</p>
+      {d.kind === "no_action" && <p>复核日期 · {d.review_due_at ? new Date(d.review_due_at).toLocaleDateString("zh-CN") : "未设置"} · 请核对当时的等待条件及后续变化。</p>}
+      {d.playbook_version && <p>经验手册版本 {d.playbook_version} · 本期在该标的被 {methods.get(d.playbook_version)} 份判断引用。引用次数不代表执行成效。</p>}
+      {(executions.get(d.decision_id) ?? []).map(action => {
+        const first = historicalTime(action.occurred_at);
+        const saved = historicalTime(d.recorded_at);
+        const decided = historicalTime(d.decided_at);
+        return <p key={action.review_key}>
+          {account(action)} · {labels[action.action]} · {action.reason?.label ?? "未复盘"}
+          {first !== null && saved !== null && decided !== null
+            ? saved > first || decided > first ? " · 首笔成交后才有完整判断记录" : " · 首笔成交时已有判断记录"
+            : " · 时间待核实"}
+          {action.review_key && <Button size="sm" onClick={() => jump(action.review_key!)}>核对关联操作</Button>}
+        </p>;
+      })}
       <JudgmentRevision entry={d} />
       <InvestmentProcessEntry anchor={{ kind: "decision", subject_id: d.subject_id, decision_id: d.decision_id }} viewLabel="核对判断版本" />
     </>,
@@ -73,7 +104,7 @@ export function ActivityTimeline({ actions, judgments, candidates, days, jump }:
       {reason.has_sentence && <SavedSentence version={reason.version_id} />}
     </>,
   })));
-  const events = [...samples, ...formal, ...feedback].sort((a, b) => {
+  const events = (view === "all" ? [...samples, ...formal, ...feedback] : formal).sort((a, b) => {
     const x = historicalTime(a.at) ?? BigInt(0), y = historicalTime(b.at) ?? BigInt(0);
     return x === y ? 0 : x < y ? 1 : -1;
   });
@@ -81,8 +112,13 @@ export function ActivityTimeline({ actions, judgments, candidates, days, jump }:
       <FormField label="查看标的"><Select value={instrument} onChange={e => { choose(e.target.value); expand(15); }}>
         {instruments.map(key => <option key={key} value={key}>{key}</option>)}
       </Select></FormField>
+      <FormField label="回看范围"><Select value={view} onChange={e=>{setView(e.target.value);expand(15);}}>
+        <option value="all">全部记录</option><option value="formal">判断变化</option>
+        <option value="wait">暂不行动</option><option value="playbook">经验引用</option>
+      </Select></FormField>
+      {view !== "all" && <p>本期同标的 · {events.length} 条记录。只有明确承接的版本才比较差异。</p>}
       <p>本期已存操作与判断，按成交或记录时间倒序排列。各账户独立，个人回看不改变正式判断。</p>
-      {candidates.filter(c => c.instrument_id === instrument).map(candidate => <div className={styles.questions} key={candidate.versions[0]}>
+      {view === "all" && candidates.filter(c => c.instrument_id === instrument).map(candidate => <div className={styles.questions} key={candidate.versions[0]}>
         <strong>{labels[candidate.action]} · {candidate.purpose} · {candidate.count} 次采用经验</strong>
         <p>{candidate.scope === "ACCOUNT" ? "同一账户" : "同一标的各账户"} · 最多带入最近 12 版。请逐条审阅，另行确认规则。</p>
         <QuickLink href={"/playbook?activity=" + encodeURIComponent(candidate.versions[0]) + "&days=" + days}>整理为经验手册草稿</QuickLink>

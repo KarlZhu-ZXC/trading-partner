@@ -26,7 +26,6 @@ import {
   RotateCcw,
   Settings2,
   Square,
-  TriangleAlert,
   Wrench,
   X,
 } from "lucide-react";
@@ -43,7 +42,6 @@ import {
 } from "react";
 import {
   AgentConversation,
-  AgentFailureNotice,
   AgentMessage,
   AgentPendingAction,
   AgentPreferences,
@@ -100,46 +98,19 @@ import {
 } from "../lib/agent-rail-layout.mjs";
 import { mergeAgentReceipts } from "../lib/agent-stream";
 import { useAgentConversation } from "../lib/use-agent-conversation";
-const AGENT_PROVIDER_STORAGE_KEY = "trading-partner-agent-provider-id";
-const LEGACY_AGENT_PROVIDER_STORAGE_KEY = "trading-partner-agent-model-id";
-const AGENT_MODEL_STORAGE_KEY = "trading-partner-agent-model-name";
-const AGENT_REASONING_STORAGE_KEY = "trading-partner-agent-reasoning-effort";
-const AGENT_RAIL_WIDTH_STORAGE_KEY = "trading-partner-agent-rail-width";
-const AGENT_DISMISSED_FAILURES_STORAGE_KEY = "trading-partner-agent-dismissed-failures";
-function scopedAgentStorageKey(
-  base: string,
-  providerId: string,
-  modelName?: string,
-): string {
-  return [base, providerId, modelName].filter(Boolean).join(":");
-}
-
-function readAgentStorage(key: string): string {
-  try {
-    return window.localStorage.getItem(key) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function writeAgentStorage(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // The current-session selection remains usable without persistent storage.
-  }
-}
-
-function readDismissedFailureKeys(): Set<string> {
-  try {
-    const value = JSON.parse(window.localStorage.getItem(AGENT_DISMISSED_FAILURES_STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(value)) return new Set();
-    return new Set(value.filter((item): item is string =>
-      typeof item === "string" && /^[A-Za-z0-9_.:-]{1,320}$/.test(item)).slice(-50));
-  } catch {
-    return new Set();
-  }
-}
+import {
+  AGENT_PROVIDER_STORAGE_KEY,
+  LEGACY_AGENT_PROVIDER_STORAGE_KEY,
+  AGENT_MODEL_STORAGE_KEY,
+  AGENT_REASONING_STORAGE_KEY,
+  AGENT_RAIL_WIDTH_STORAGE_KEY,
+  AGENT_DISMISSED_FAILURES_STORAGE_KEY,
+  scopedAgentStorageKey,
+  readAgentStorage,
+  writeAgentStorage,
+  readDismissedFailureKeys,
+} from "../lib/agent-storage";
+import { AgentFailureNotification } from "./agent-failure-notification";
 
 type AgentRailProps = {
   collapsed: boolean;
@@ -165,58 +136,6 @@ function statusLabel(status: AgentStatus | null, loading: boolean): string {
   if (!status.enabled) return "未启用";
   if (!status.configured) return "需要配置";
   return "已就绪";
-}
-
-function AgentFailureNotification({
-  notice,
-  disabled,
-  onDismiss,
-  onRetry,
-}: {
-  notice: AgentFailureNotice;
-  disabled: boolean;
-  onDismiss: () => void;
-  onRetry: () => void;
-}) {
-  return (
-    <section
-      aria-label="Copilot 服务异常通知"
-      className="agent-failure-notification"
-      role="alert"
-    >
-      <header>
-        <TriangleAlert aria-hidden="true" size={14} />
-        <div><strong>{notice.title}</strong><code>{notice.code}</code></div>
-        <IconButton
-          aria-label="取消服务商错误通知"
-          className="agent-failure-dismiss"
-          onClick={onDismiss}
-          title="关闭通知"
-          type="button"
-        >
-          <X aria-hidden="true" size={12} />
-        </IconButton>
-      </header>
-      <p>{notice.explanation}</p>
-      <dl>
-        {notice.provider_id && <div><dt>服务商</dt><dd>{notice.provider_id}</dd></div>}
-        {notice.model && <div><dt>模型</dt><dd>{notice.model}</dd></div>}
-        {notice.http_status !== null && (
-          <div><dt>HTTP 状态</dt><dd>{displayCode(notice.http_status)}</dd></div>
-        )}
-        {notice.retryable !== null && (
-          <div><dt>可重试</dt><dd>{notice.retryable ? "是" : "否"}</dd></div>
-        )}
-        {notice.attempts !== null && <div><dt>尝试次数</dt><dd>{notice.attempts}</dd></div>}
-      </dl>
-      <footer>
-        <span>{displayCode(notice.next_action)}</span>
-        <Button className="agent-failure-retry" disabled={disabled} onClick={onRetry} size="sm" type="button">
-          <RefreshCw aria-hidden="true" size={11} /> 重试本轮
-        </Button>
-      </footer>
-    </section>
-  );
 }
 
 export function AgentRail({ collapsed, overlayViewport, onCollapsedChange }: AgentRailProps) {

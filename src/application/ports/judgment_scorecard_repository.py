@@ -12,6 +12,10 @@ class JudgmentScorecardRepository(Protocol):
 
     def get_by_idempotency_key(self, key: str) -> JudgmentScorecardRun | None: ...
 
+    def outcome_codes(
+        self, subject_id: str | None, thesis_id: str | None,
+    ) -> tuple[str, ...]: ...
+
     def list(
         self,
         *,
@@ -19,4 +23,5 @@ class JudgmentScorecardRepository(Protocol):
         thesis_id: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        outcome: str | None = None,
     ) -> tuple[tuple[JudgmentScorecardRun, ...], int]: ...

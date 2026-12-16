@@ -200,9 +200,13 @@ class JudgmentScorecardService:
                 thesis_id=request.thesis_id,
                 limit=request.limit,
                 offset=request.offset,
+                outcome=request.outcome,
             )
             data = JudgmentScorecardHistoryDTO(
                 runs=tuple(JudgmentScorecardRunDTO.from_domain(item) for item in values),
+                outcome_codes=self._repository.outcome_codes(
+                    request.subject_id, request.thesis_id,
+                ),
                 total=total,
                 has_more=request.offset + len(values) < total,
             )

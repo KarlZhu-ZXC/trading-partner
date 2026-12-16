@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { ConsoleShell } from "../components/console-shell";
-import { ActionGroup, Button, Card, Empty, ErrorNote, FormField, Input, LinkButton, Select, formatDate } from "../components/ui";
-import { postApi } from "../lib/api";
+import { ActionGroup, Button, Card, ErrorNote, FormField, Input, LinkButton, Select, formatDate } from "../components/ui";
+import { postApi, useApi } from "../lib/api";
 import { safeHttpUrl } from "../lib/presentation-links";
 import styles from "./markets.module.css";
 
-type Point = [string, string, number];
+import { PriceHistory, change, percent, type Point } from "./history";
 type Market = {
+  liquidity?: string | null; best_bid?: string | null; best_ask?: string | null; updated_at?: string | null;
   market_id: string; question: string; closed: boolean; closed_at: string | null;
   outcomes: [string, string][]; history: Point[]; volume: string | null; url: string | null;
   resolution_at: string | null; weekly_change: string | null;
@@ -16,10 +17,18 @@ type Market = {
 type Result = { as_of: string; markets: Market[] };
 type Query = { topic: string; include_closed: boolean; history_market_id?: string; history_end?: string };
 
-const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
 const volume = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
 const label = (text: string) => text === "Yes" ? "是" : text === "No" ? "否" : text;
-const change = (diff: number) => (diff > 0 ? "+" : "") + Number((diff * 100).toFixed(2)) + " 个百分点";
+const aliases: Record<string,string> = {
+  黄仁勋: "Jensen Huang", 英伟达: "Nvidia", 辉达: "Nvidia", 马斯克: "Elon Musk",
+  特斯拉: "Tesla", 苹果: "Apple", 微软: "Microsoft", 谷歌: "Google", 台积电: "TSMC",
+  美联储: "Fed", 降息: "rate cut", 加息: "rate hike", 利率: "rates", 通胀: "inflation",
+  比特币: "Bitcoin", 辞职: "resignation", 离职: "out", 关税: "tariff", 经济衰退: "recession",
+};
+function publicQuery(input: string) {
+  if (input.includes("://")) return input;
+  return input.replace(new RegExp(Object.keys(aliases).join("|"), "g"), key => " " + aliases[key] + " ").trim().replace(/\s+/g," ");
+}
 
 async function readMarkets(query: Query): Promise<Result> {
   const response = await postApi<{ result: { ok: boolean; data?: Result } }>("/api/tools/invoke", {
@@ -31,40 +40,31 @@ async function readMarkets(query: Query): Promise<Result> {
   return reply.data;
 }
 
-function PriceHistory({ points, outcome }: { points: Point[]; outcome: string }) {
-  if (points.length < 2) return <Empty>这段时间的有效报价不足。可调整截止时间，或到原市场查看。</Empty>;
-  const first = points[0];
-  const last = points[points.length - 1];
-  const start = Date.parse(first[0]);
-  const duration = Date.parse(last[0]) - start;
-  const prices = points.map(point => Number(point[1]));
-  const low = Math.max(0, Math.min(...prices) - 0.02);
-  const high = Math.min(1, Math.max(...prices) + 0.02);
-  const resolution = first[2];
-  const uniform = points.every(point => point[2] === resolution);
-  const cadence = uniform ? (resolution === 3600 ? "每小时" : "每 " + resolution / 60 + " 分钟") : "不等间隔";
-  const moves = points.slice(1).flatMap(([at, price, seconds], index) => {
-    const [previous, before] = points[index];
-    return uniform && Date.parse(at) - Date.parse(previous) === seconds * 1000
-      ? [{ at, delta: Number(price) - Number(before) }] : [];
-  });
-  const largest = moves.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
-  const line = points.map(([at, price, seconds], index) => {
-    const gap = index === 0 || Date.parse(at) - Date.parse(points[index - 1][0]) > seconds * 1000;
-    return (gap ? "M" : "L") + ((Date.parse(at) - start) / duration * 800) + " " + ((high - Number(price)) / (high - low) * 110);
-  }).join(" ");
-  return <figure className={styles.figure}>
-    <figcaption>「{outcome}」{cadence}采样 · {points.length} 个时点 · 区间变化 {change(Number(last[1]) - Number(first[1]))}</figcaption>
-    {largest && largest.delta !== 0 && <div>{cadence}最大变动 · 截至 {formatDate(largest.at)} · {change(largest.delta)}</div>}
-    <div className={styles.plot}>
-      <div><span>{percent.format(high)}</span><span>{percent.format(low)}</span></div>
-      <svg viewBox="0 0 800 110" preserveAspectRatio="none" role="img" aria-label={outcome + "的市场隐含概率走势"}>
-        <path d={line} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-      </svg>
-    </div>
-    <div className={styles.ends}>{[first, last].map(([date, price]) =>
-      <span key={date}>{formatDate(date)} · {percent.format(Number(price))}</span>)}</div>
-  </figure>;
+function ResearchLink({market, asOf}: { market: Market; asOf: string }) {
+  const [open,setOpen] = useState(false);
+  const [error,setError] = useState(false);
+  const choices = useApi<{subjects: {subject: {subject_id: string; title: string; status: string}}[]}>("/api/research?scope=library", {enabled:open});
+  const [id,setId] = useState("");
+  function draft() {
+    try {
+      const key = crypto.randomUUID();
+      const point = market.history.at(-1);
+      const details = point ? [label(market.outcomes[0][0]), percent.format(+point[1]), point[0]].join(" · ") : "仅引用公开事件";
+      sessionStorage.setItem("prediction:"+key, JSON.stringify({subject:id, question:market.question,
+        body:[market.question, "Polymarket · 合约 "+market.market_id, market.url, details, "查询于 "+asOf, "市场预期仅供参考，需对照公告。"].join("\n")}));
+      window.location.assign("/research?subject_id="+encodeURIComponent(id)+"&section=history&prediction="+key);
+    } catch { setError(true); }
+  }
+  if (!open) return <Button size="sm" onClick={()=>setOpen(true)}>关联研究</Button>;
+  return <>
+    <Select aria-label="关联研究档案" value={id} onChange={event=>setId(event.target.value)}>
+      <option value="">选择研究档案</option>
+      {choices.data?.subjects?.filter(x=>x.subject?.status?.toLowerCase()!=="archived").map(({subject})=>
+        <option key={subject.subject_id} value={subject.subject_id}>{subject.title}</option>)}
+    </Select>
+    <Button size="sm" disabled={!id || choices.loading || !!choices.error} onClick={draft}>到研究日志确认</Button>
+    {(choices.error || error) && <ErrorNote>档案或草稿暂不可用，请重试。</ErrorNote>}
+  </>;
 }
 
 function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf: string }) {
@@ -72,12 +72,14 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
   const [history, setHistory] = useState<Point[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [reveal, setReveal] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [invalidEnd, setInvalidEnd] = useState(false);
   const link = safeHttpUrl(market.url);
   const source = link?.startsWith("https://polymarket.com/event/") ? link : null;
   const expired = market.resolution_at && Date.parse(market.resolution_at) <= Date.parse(asOf);
   const status = market.closed ? "已关闭" : expired ? "已到期，待确认" : "进行中";
+  const blind = Boolean(market.closed || expired || end) && !reveal;
   const firstOutcome = label(market.outcomes[0][0]);
   async function load() {
     setExpanded(true); setBusy(true); setHistory(null); setFailed(false);
@@ -91,23 +93,33 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
       setHistory(match.history);
     } catch { setFailed(true); } finally { setBusy(false); }
   }
+  const spread = market.best_bid != null && market.best_ask != null ?
+    Math.round((Number(market.best_ask)-Number(market.best_bid))*10000)/100 : null;
+  const canMonitor = !market.closed && !expired && market.outcomes.some(([name])=>name.toLowerCase()==="yes") && /^\d{1,30}$/.test(market.market_id);
   return <article className={styles.market}>
     <div className={styles.summary}>
       <div>
-        <div className={styles.meta}>{status}
+        {blind ? <div className={styles.meta}>盲看 · 隐藏事后信息</div> : <div className={styles.meta}>{status}
           {market.closed_at ? " · 关闭于 " + formatDate(market.closed_at) : market.resolution_at ? " · 截止 " + formatDate(market.resolution_at) : ""}
           {market.volume != null && " · 累计成交 " + volume.format(Number(market.volume)) + " 美元"}
-        </div>
+        </div>}
         <h3 lang="en">{market.question}</h3>
       </div>
-      <div className={styles.prices}>
+      {!blind && <div className={styles.prices}>
         {market.outcomes.map(([name, price]) => <span key={name}>{label(name)} <strong>{percent.format(Number(price))}</strong></span>)}
-      </div>
+      </div>}
     </div>
+    {!blind && <div className={styles.meta}>
+      流动性 {market.liquidity != null ? volume.format(+market.liquidity)+" 美元" : "未知"} · 买卖价差 {spread == null ? "未知" : spread+" 个百分点"} · 更新于 {market.updated_at ? formatDate(market.updated_at) : "未知"}
+      {market.updated_at && Date.parse(asOf) - Date.parse(market.updated_at) > 7200000 && " · 距查询时间已超过两小时"}
+    </div>}
     <div className={styles.footer}>
-      <span>{market.closed || expired ? "上方为结束后的报价，走势已剔除结算点" :
+      <span>{blind ? "回看仅使用截止前的市场价格" : market.closed || expired ? "上方为结束后的报价，走势已剔除结算点" :
         market.weekly_change == null ? "暂无一周变化数据" : "「" + firstOutcome + "」近一周 " + change(Number(market.weekly_change))}</span>
       <ActionGroup>
+        {(market.closed || expired || end) && <Button size="sm" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>{reveal ? "隐藏当前信息" : "揭示当前信息"}</Button>}
+        <ResearchLink market={{...market,history:history ?? []}} asOf={asOf} />
+        {!blind && canMonitor && <LinkButton size="sm" href={"/monitors?prediction="+market.market_id+"&question="+encodeURIComponent(market.question)}>设置概率提醒</LinkButton>}
         {source && <LinkButton size="sm" href={source} external target="_blank" rel="noreferrer">原市场</LinkButton>}
         <Button size="sm" busy={busy} busyLabel="读取走势…" aria-expanded={expanded} onClick={() => expanded ? setExpanded(false) : void load()}>{expanded ? "收起走势" : "查看七日走势"}</Button>
       </ActionGroup>
@@ -116,7 +128,7 @@ function MarketRow({ market, query, asOf }: { market: Market; query: Query; asOf
       {failed && <ErrorNote>走势读取失败，请稍后重试或查看原市场。</ErrorNote>}
       {history && <PriceHistory points={history} outcome={firstOutcome} />}
       <div className={styles.range}>
-        <FormField label="回看截止时间（本地时间）"><Input type="datetime-local" value={end} disabled={busy} onChange={event => { setEnd(event.target.value); setHistory(null); setFailed(false); setInvalidEnd(Date.parse(event.target.value) > Date.now()); }} /></FormField>
+        <FormField label="回看截止时间（本地时间）"><Input type="datetime-local" value={end} disabled={busy} onChange={event => { setEnd(event.target.value); setReveal(false); setHistory(null); setFailed(false); setInvalidEnd(Date.parse(event.target.value) > Date.now()); }} /></FormField>
         <Button size="sm" disabled={invalidEnd} busy={busy} onClick={() => void load()}>{end ? "回看此前七天" : "按默认时间查询"}</Button>
       </div>
       {invalidEnd && <ErrorNote>截止时间不能晚于当前时间。</ErrorNote>}
@@ -132,13 +144,13 @@ export default function PredictionsPage() {
   const [failed, setFailed] = useState(false);
   async function search() {
     if (!topic.trim() || busy) return;
-    const query = { topic: topic.trim(), include_closed: scope === "all" };
+    const query = { topic: publicQuery(topic.trim()), include_closed: scope === "all" };
     setBusy(true); setResult(null); setFailed(false);
     try { setResult({ query, data: await readMarkets(query) }); }
     catch { setFailed(true); } finally { setBusy(false); }
   }
   return <ConsoleShell active="predictions">
-    <Card kicker="Polymarket · 公开事件" title="市场如何看待这件事？" description="价格反映参与者的预期，不能证明事件已发生。请核对原始公告、合约截止时间和结算条件。">
+    <Card kicker="Polymarket · 公开事件" title="市场如何看待这件事？">
       <form className={styles.search} onSubmit={event => { event.preventDefault(); void search(); }}>
         <FormField label="公开关键词或事件链接"><Input type="search" value={topic} maxLength={256} required disabled={busy}
           placeholder="例如 Jensen Huang，或粘贴 Polymarket 事件链接" onChange={event => { setTopic(event.target.value); setResult(null); setFailed(false); }} /></FormField>
@@ -147,7 +159,7 @@ export default function PredictionsPage() {
         </Select></FormField>
         <Button variant="primary" type="submit" busy={busy} busyLabel="查询中…" disabled={!topic.trim()}>查询市场</Button>
       </form>
-      <p className="card-note">仅提交你输入的公开查询。事件标题保留原文，英文关键词通常更易匹配。可粘贴旧事件链接回看。</p>
+      <p className="card-note">仅在查询时发送公开关键词。支持常见中文名称和宏观事件，也可粘贴原链接。{publicQuery(topic.trim()) !== topic.trim() && <>将使用「{publicQuery(topic.trim())}」搜索。</>}</p>
       {failed && <ErrorNote>未能读取 Polymarket。请检查事件链接、网络或数据源设置后重试。</ErrorNote>}
       <div role="status" className={styles.meta}>{result && (result.data.markets.length ?
         "按累计成交额排序 · " + result.data.markets.length + " 个市场 · 查询于 " + formatDate(result.data.as_of) :

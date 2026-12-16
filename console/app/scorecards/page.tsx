@@ -19,7 +19,7 @@ type SubjectAggregate = {
 } & Dict;
 
 const ALL_SUBJECTS = "all";
-const TARGET_DIMENSION_OUTCOMES = ["NOT_EVALUATED", "EVALUATED", "PARTIAL", "PASS", "FAIL"];
+const TARGET_DIMENSION_OUTCOMES = ["COMPLETE", "NOT_EVALUATED", "EVALUATED", "PARTIAL"];
 
 function asList(value: unknown): Dict[] {
   if (Array.isArray(value)) return value.filter((item): item is Dict => item !== null && typeof item === "object");
@@ -144,19 +144,6 @@ function collectThesesFromScorecards(runs: Dict[], subjectId: string): Dict[] {
   return Array.from(byId.values());
 }
 
-function collectDimensionOutcomeCodes(run: Dict): string[] {
-  const result = new Set<string>();
-  const status = upper(run.status);
-  if (status) result.add(status);
-  for (const dimension of asList(run.dimensions)) {
-    const code = upper(dimension.result_code);
-    if (code) result.add(code);
-    const alternative = upper(dimension.status);
-    if (alternative) result.add(alternative);
-  }
-  return Array.from(result);
-}
-
 function sortByGeneratedAt(a: Dict, b: Dict): number {
   return parseDate(b.generated_at) - parseDate(a.generated_at);
 }
@@ -267,6 +254,7 @@ export default function JudgmentScorecardsPage() {
   const scorecardQuery = new URLSearchParams({ limit: "50", offset: String(historyOffset) });
   if (subjectId !== ALL_SUBJECTS) scorecardQuery.set("subject_id", subjectId);
   if (thesisId) scorecardQuery.set("thesis_id", thesisId);
+  if (outcomeFilter !== "ALL") scorecardQuery.set("outcome", outcomeFilter);
   const scorecardsApi = useApi<Dict>(`/api/scorecards?${scorecardQuery.toString()}`);
 
   const subjects = useMemo(() => {
@@ -298,24 +286,10 @@ export default function JudgmentScorecardsPage() {
     }
   }, [subjectById, subjectId, subjects.length]);
 
-  const outcomeSet = useMemo(() => {
-    const codes = new Set(["ALL"]);
-    for (const card of allScorecards) {
-      for (const code of collectDimensionOutcomeCodes(card)) {
-        if (code) codes.add(code);
-      }
-    }
-    TARGET_DIMENSION_OUTCOMES.forEach((item) => codes.add(item));
-    return Array.from(codes);
-  }, [allScorecards]);
-
-  const filtered = useMemo(() => {
-    const base = subjectId === ALL_SUBJECTS
-      ? allScorecards
-      : allScorecards.filter((card) => id(card.subject_id) === subjectId);
-    if (outcomeFilter === "ALL") return base;
-    return base.filter((card) => collectDimensionOutcomeCodes(card).includes(outcomeFilter));
-  }, [allScorecards, outcomeFilter, subjectId]);
+  const outcomeSet = Array.from(new Set([
+    "ALL", outcomeFilter, ...TARGET_DIMENSION_OUTCOMES,
+    ...(Array.isArray(scorecardPage.outcome_codes) ? scorecardPage.outcome_codes.map(upper) : []),
+  ]));
 
   const canGenerate = subjectId !== ALL_SUBJECTS && thesisId !== "";
 
@@ -402,7 +376,7 @@ export default function JudgmentScorecardsPage() {
             </label>
             <label>
               <span>维度结果</span>
-              <Select value={outcomeFilter} onChange={(event) => setOutcomeFilter(event.target.value)}>
+              <Select value={outcomeFilter} onChange={(event) => { setOutcomeFilter(event.target.value); setHistoryOffset(0); }}>
                 {outcomeSet.length > 0 && [...outcomeSet].sort().map((item) => <option key={item} value={item}>{optionLabel(item)}</option>)}
               </Select>
             </label>
@@ -410,15 +384,15 @@ export default function JudgmentScorecardsPage() {
           <p className="card-note">
             最新评分卡首先显示。可通过研究标的和结果进行筛选，浏览模式或未选择投资判断时，生成按钮将被禁用。
           </p>
-          {filtered.length === 0
-            ? <Empty>{subjectId === ALL_SUBJECTS
+          {allScorecards.length === 0
+            ? <Empty>{outcomeFilter !== "ALL" ? "没有符合该维度结果的历史记录。" : subjectId === ALL_SUBJECTS
               ? "请选择一个研究标的以生成评分卡，或调整筛选条件以浏览历史记录。"
               : thesisId === ""
                 ? "请选择一个投资判断以生成评分卡。"
                 : "无匹配的投资判断评分卡。使用“生成评分卡”创建首个不可变运行。"}</Empty>
             : (
               <div className="scorecard-run-grid">
-                {filtered.map((run) => (
+                {allScorecards.map((run) => (
                   <ScorecardCard
                     key={text(run.scorecard_id, `${text(run.subject_id)}-${text(run.generated_at)}`)}
                     run={run}

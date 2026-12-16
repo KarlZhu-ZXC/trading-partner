@@ -383,11 +383,13 @@ def build_research_adapters(container: ApplicationContainer) -> SimpleNamespace:
         thesis_id: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        outcome: str | None = None,
     ) -> dict[str, Any]:
         """Read immutable Judgment Scorecard S0 runs without contacting Providers."""
         try:
             request = JudgmentScorecardHistoryInput.model_validate(
                 {
+                    "outcome": outcome,
                     "subject_id": case_id,
                     "thesis_id": thesis_id,
                     "limit": limit,

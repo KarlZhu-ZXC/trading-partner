@@ -17,6 +17,7 @@ from application.dto.activity_reason import ActivityReasonInput
 from application.services.activity_review_service import ActivityReviewService
 from bootstrap import ApplicationContainer
 from domain.common.errors import DataContractError, TradingPartnerError
+from interfaces.shared.activity_page import ActivityWindow, recent_windows
 from interfaces.shared.durable_reads import run_sync_read
 
 router = APIRouter()
@@ -26,13 +27,12 @@ _View = Literal["review", "cash", "timeline", "candidates"]
 
 
 @dataclass(frozen=True)
-class _Window:
-    scope: tuple[object, ...]
-    expires: float
-    version: str
-    report: dict[str, Any]
+class _Window(ActivityWindow):
     active: list[dict[str, Any]]
     cash: list[dict[str, Any]]
+
+
+_WINDOW_BYTES = 16_000_000
 
 
 def _window(
@@ -41,12 +41,11 @@ def _window(
 ) -> _Window:
     generation = service.continuation_generation()
     scope = service, days, through, generation
-    cached: _Window | None = getattr(request.app.state, "activity_window", None)
-    if (
-        version and cached and cached.version == version and generation
-        and scope == cached.scope and cached.expires > monotonic()
-    ):
-        return cached
+    state = request.app.state
+    if version and generation:
+        for cached in getattr(state, "activity_windows", ()):
+            if cached.scope == scope and cached.version == version and cached.expires > monotonic():
+                return cast(_Window, cached)
 
     report = service.read(days=days, through=through, detail=True)
     # A ticking clock alone must not invalidate a continuation. Include all facts,
@@ -59,23 +58,26 @@ def _window(
     if version and version != digest:
         raise HTTPException(409, "Activity changed. Reload the first page.")
     window = _Window(
-        scope, monotonic() + 60, digest, report,
+        scope, monotonic() + 60, digest, report, len(content),
         [a for a in report["actions"] if not a["cash_management"]],
         [a for a in report["actions"] if a["cash_management"]],
     )
-    # One local, read-only view per application. Always recompute explicit refreshes.
+    # First pages always read fresh. Publish an immutable snapshot. Concurrent
+    # misses can evict one another but never mutate a continuation in use.
     if (
-        generation and len(content) <= 16_000_000
+        generation and window.size <= _WINDOW_BYTES
         and generation == service.continuation_generation()
     ):
-        request.app.state.activity_window = window
+        state.activity_windows = recent_windows(
+            window, getattr(state, "activity_windows", ()), _WINDOW_BYTES,
+        )
     return window
 
 
 def _timeline(row: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {key: row[key] for key in (
         "review_key", "provider", "account_ref", "instrument_id", "action", "currency",
-        "quantity", "occurred_at", "feedback_history", "outcome",
+        "quantity", "occurred_at", "feedback_history", "outcome", "linked_decisions",
     ) if key in row}
     if reason := row.get("reason"):
         result["reason"] = {"label": reason["label"]}

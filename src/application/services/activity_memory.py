@@ -69,6 +69,7 @@ def build_memory(
             "version_id": reason["version_id"],
             "recorded_at": reason["recorded_at"],
             "last_fill_at": op.fills[-1].occurred_at.isoformat(),
+            "adherence": reason.get("adherence"),
             "purpose": reason["purpose"],
             "role": role,
             "label": reason["label"],

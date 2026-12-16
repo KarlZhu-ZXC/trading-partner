@@ -313,7 +313,7 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
       <h3>原始依据</h3>
       {note ? <>
         <strong>{text(note.title)}</strong>
-        <p>版本 {text(note.version)} · 观察中 {formatDate(note.observed_at)} · 来源 {formatDate(note.source_timestamp)} · <Badge value={text(note.coverage)} /></p>
+        <p>版本 {text(note.version)} · 系统记录于 {formatDate(note.observed_at)} · 来源 {formatDate(note.source_timestamp)} · <Badge value={text(note.coverage)} /></p>
         {decision && <small>决策 {decision.decided_at} · 观察中 {text(note.observed_at)} · 来源 {text(note.source_timestamp, "不可用")}</small>}
         <small>{text(note.note_revision_id)}</small>
         <ActionGroup className={styles.actions}>
@@ -384,10 +384,12 @@ function ProcessContent({ detail, onNavigate }: { detail: ProcessDetail; onNavig
           {!hasOrder && executionTime}
           {annotation && <>
             <p>关联决策： {text(annotation.decision_id, "未记录")} · 关系已记录 {formatDate(annotation.created_at)}</p>
-            {recorded !== null && filled !== null && recorded > filled && <p>该决策在本次成交之后被记录。</p>}
+            {decision && annotation.decision_id === decision.decision_id && filled !== null && (
+              recorded === null || !withinCutoff(decision.decided_at, tx?.occurred_at) || recorded > filled
+            ) && <p>无法确认成交前已有这条决策，请核对决策时间和记录时间。</p>}
             {annotation.trade_plan_id != null && <>
-              <p>注解计划参考： {text(annotation.trade_plan_id)} · v{text(annotation.trade_plan_version)}</p>
-              {tx && <ReadLinkedPlan anchor={row.identity} instrument={tx.instrument_id}
+              <p>关联计划 {text(annotation.trade_plan_id)} · v{text(annotation.trade_plan_version)}</p>
+              {tx && <ReadLinkedPlan filled={filled} anchor={row.identity} instrument={tx.instrument_id}
                 source={{ plan_id: annotation.trade_plan_id, plan_version: annotation.trade_plan_version,
                   annotation_version: annotation.version, subject_id: annotation.subject_id, recorded_at: annotation.created_at }} />}
             </>}

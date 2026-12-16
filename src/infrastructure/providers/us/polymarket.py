@@ -36,7 +36,7 @@ from infrastructure.system.clock import SystemClock
 _GAMMA: Final = "https://gamma-api.polymarket.com"
 _HISTORY: Final = "https://data-api.polymarket.com/v2/prices-history"
 _EVENT: Final = re.compile(
-    r"https://(?:www\.)?polymarket\.com/(?:[a-z]{2}/)?event/([a-zA-Z0-9_-]+)(?:/[^?#]*)?(?:[?#].*)?"
+    r"https://(?:www\.)?polymarket\.com/(?:[a-z]{2}/)?event/([a-zA-Z0-9_-]+)(?:/([a-zA-Z0-9_-]+))?/?(?:[?#].*)?"
 )
 
 
@@ -123,8 +123,22 @@ class PolymarketPredictionAdapter:
             require_aware_datetime(history_end, field_name="history_end")
             if history_end > as_of or not history_market_id:
                 raise DataContractError("history_end must be bounded by the query time")
+        events: object
         match = _EVENT.fullmatch(topic)
-        if match:
+        if exact := re.fullmatch(r"market:([0-9]{1,30})", topic):
+            found = await self._json(_GAMMA + "/markets", {"id": exact[1]})
+            if not isinstance(found, list):
+                raise DataContractError("Invalid market listing")
+            events = [
+                {
+                    "markets": [
+                        row
+                        for row in found
+                        if isinstance(row, Mapping) and str(row.get("id")) == exact[1]
+                    ]
+                }
+            ]
+        elif match:
             events = await self._json(_GAMMA + "/events", {"slug": match[1]})
         else:
             if "://" in topic:
@@ -136,6 +150,7 @@ class PolymarketPredictionAdapter:
             events = payload.get("events", []) if isinstance(payload, Mapping) else None
         if not isinstance(events, list):
             raise DataContractError("Polymarket payload has invalid shape")
+        target = match[2] if match else None
         markets: dict[str, USPredictionMarket] = {}
         for event in events:
             if not isinstance(event, Mapping) or not isinstance(event.get("markets"), list):
@@ -146,19 +161,19 @@ class PolymarketPredictionAdapter:
             for row in event["markets"]:
                 if not isinstance(row, Mapping):
                     continue
+                if target and row.get("slug") != target:
+                    continue
                 if history_market_id and str(row.get("id")) != history_market_id:
                     continue
                 market = self._market(row, event_slug=slug, now=now, include_closed=include_closed)
                 if market is None or market.market_id in markets:
                     continue
+                if target:
+                    market = replace(market, url=f"{market.url}/{target}")
                 if history_market_id:
-                    end = (
-                        history_end
-                        or market.closed_at
-                        or (market.resolution_at if market.closed else None)
-                        or as_of
-                    )
-                    points = await self._history(row, min(end, as_of), now)
+                    closed = market.closed_at or (market.resolution_at if market.closed else None)
+                    end = min(as_of, history_end or as_of, closed or as_of)
+                    points = await self._history(row, end, now)
                     market = replace(market, history=points)
                 markets[market.market_id] = market
         ordered = tuple(
@@ -294,7 +309,23 @@ class PolymarketPredictionAdapter:
             else None
         )
         url = f"https://polymarket.com/event/{slug}" if slug else None
+        updated = None
+        if isinstance(raw := row.get("updatedAt"), str):
+            try:
+                stamp = datetime.fromisoformat(raw)
+                if stamp.tzinfo and stamp <= now:
+                    updated = stamp
+            except ValueError:
+                pass
+        bid, ask = _decimal(row.get("bestBid")), _decimal(row.get("bestAsk"))
+        if bid is None or ask is None or not 0 <= bid <= ask <= 1:
+            bid = ask = None
+        liquidity = _decimal(row.get("liquidityNum", row.get("liquidity")))
         return USPredictionMarket(
+            best_bid=bid,
+            best_ask=ask,
+            updated_at=updated,
+            liquidity=liquidity if liquidity is not None and liquidity >= 0 else None,
             market_id=str(market_id)[:256],
             question=question.strip()[:500],
             outcomes=tuple(outcomes),

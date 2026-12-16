@@ -21,6 +21,7 @@ class JudgmentScorecardHistoryInput(_DTO):
     thesis_id: str | None = Field(default=None, min_length=1, max_length=128)
     limit: int = Field(default=20, ge=1, le=50)
     offset: int = Field(default=0, ge=0)
+    outcome: str | None = Field(default=None, pattern="^[A-Z0-9_]{1,96}$")
 
 
 class ScorecardSourceRefDTO(_DTO):
@@ -69,5 +70,6 @@ class JudgmentScorecardRunDTO(_DTO):
 
 class JudgmentScorecardHistoryDTO(_DTO):
     runs: tuple[JudgmentScorecardRunDTO, ...]
+    outcome_codes: tuple[str, ...] = ()
     total: int
     has_more: bool

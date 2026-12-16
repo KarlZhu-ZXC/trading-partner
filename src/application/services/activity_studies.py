@@ -139,11 +139,30 @@ def studies(
     adherence: dict[str, set[str]] = defaultdict(set)
     results: dict[str, str] = {}
     review_targets: list[str] = []
+    repeats: dict[tuple[str, str, str, str, str], list[str]] = defaultdict(list)
     for op, row in zip(current, actions, strict=True):
         if op.cash_management:
             continue
         paths_count[row.get("path_class", "UNKNOWN")] += 1
         saved = row.get("reason") or {}
+        if not op.ambiguity and row.get("instrument_id") and row.get("review_key"):
+            flags = {
+                "偏离计划": saved.get("adherence") == "DEVIATED",
+                "一小时内再入场": op.action == "REENTER"
+                and op.last_exit_seconds is not None
+                and 0 <= op.last_exit_seconds < 3600,
+                "高于原成本加仓": row.get("path_class") == "ADD_UP",
+            }
+            for flag, present in flags.items():
+                if present:
+                    group = (
+                        row["provider"],
+                        row["account_ref"],
+                        row["instrument_id"],
+                        row["currency"],
+                        flag,
+                    )
+                    repeats[group].append(row["review_key"])
         result = "UNVERIFIED"
         cycle = op.cycle
         if cycle and not op.ambiguity and cycle.cycle_id in affected:
@@ -196,6 +215,21 @@ def studies(
         "cycle_process": [
             {"rating": rating, "adherence": plan, "result": outcome, "count": count}
             for (rating, plan, outcome), count in sorted(grouped.items())
+        ],
+        "recurring": [
+            {
+                "provider": provider,
+                "account_ref": account,
+                "instrument_id": symbol,
+                "currency": currency,
+                "behavior": flag,
+                "count": len(keys),
+                "review_key": keys[0],
+            }
+            for (provider, account, symbol, currency, flag), keys in sorted(
+                repeats.items(), key=lambda pair: -len(pair[1])
+            )[:8]
+            if len(keys) > 1
         ],
         "review_plan_count": len(review_targets),
         "review_plan_keys": review_targets[:3],

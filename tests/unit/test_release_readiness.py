@@ -135,3 +135,35 @@ def test_switch_only_rechecks_transient_probe_before_stopping_jobs(tmp_path, mod
     with pytest.raises(ValueError, match="BUILD_MISMATCH"):
         switch.check_current(tmp_path)
     assert probe.call_count == 3
+
+
+def test_daily_backup_and_retirement_are_scoped(tmp_path, modules, monkeypatch):
+    import release_daily as daily
+
+    active, previous, retired = [
+        {"name": "v1.0.0-" + letter * 8, "digest": letter * 64} for letter in "abc"
+    ]
+    store = tmp_path / "store"
+    store.mkdir()
+    for item in (active, previous, retired):
+        (store / item["name"]).mkdir()
+    db = tmp_path / "db"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE alembic_version(version_num TEXT)")
+        conn.execute("INSERT INTO alembic_version VALUES ('test')")
+    monkeypatch.setattr(daily.pinned, "verify", lambda *_: {"head": "test"})
+    state = {"active": active, "previous": previous, "database": str(db)}
+    daily.pinned._write(store / "selection.json", state)
+    daily.backup(store, state, tmp_path / "backup")
+    daily.pinned._check_schema(tmp_path / "backup/runtime.db", "test")
+    root = store / retired["name"]
+    monkeypatch.setattr(daily, "referenced", lambda _: True)
+    daily.prune(store, retired)
+    (root / ".keep").touch()
+    monkeypatch.setattr(daily, "referenced", lambda _: False)
+    for item in (active, previous, retired):
+        daily.prune(store, item)
+        assert (store / item["name"]).exists()
+    (root / ".keep").unlink()
+    daily.prune(store, retired)
+    assert not root.exists()

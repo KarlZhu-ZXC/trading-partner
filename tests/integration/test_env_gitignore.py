@@ -6,39 +6,16 @@ import subprocess
 from pathlib import Path
 
 
-def test_env_is_gitignored(project_root: Path) -> None:
-    env_path = project_root / ".env"
-    # File may or may not exist; check git check-ignore
-    result = subprocess.run(
-        ["git", "check-ignore", "-q", ".env"],
-        cwd=project_root,
-        check=False,
-    )
-    assert result.returncode == 0, ".env must be ignored by git"
-
-    # .env.example must NOT be ignored
-    result_example = subprocess.run(
-        ["git", "check-ignore", "-q", ".env.example"],
-        cwd=project_root,
-        check=False,
-    )
-    assert result_example.returncode == 1, ".env.example must be tracked"
-
-    # Pattern also covers if .env exists with content
-    if env_path.exists():
-        tracked = subprocess.run(
-            ["git", "ls-files", "--error-unmatch", ".env"],
-            cwd=project_root,
-            check=False,
-            capture_output=True,
+def test_private_paths_are_ignored(project_root: Path, tmp_path: Path) -> None:
+    # Isolate the rules from installed symlinks and the user's global excludes.
+    if (project_root / ".git").exists():
+        assert not subprocess.check_output(
+            ["git", "ls-files", "--", ".env", "runtime.env"], cwd=project_root,
         )
-        assert tracked.returncode != 0, ".env must not be tracked by git"
-
-
-def test_runtime_secrets_databases_artifacts_and_backups_are_gitignored(
-    project_root: Path,
-) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_bytes((project_root / ".gitignore").read_bytes())
     paths = (
+        ".env",
         "runtime.env",
         "runtime.env.backup",
         "data/trading_partner.db",
@@ -48,9 +25,9 @@ def test_runtime_secrets_databases_artifacts_and_backups_are_gitignored(
         "data/backups/trading-partner-test.db",
     )
     result = subprocess.run(
-        ["git", "check-ignore", "--stdin"],
-        cwd=project_root,
-        input="\n".join(paths),
+        ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--stdin"],
+        cwd=tmp_path,
+        input="\n".join((*paths, ".env.example")),
         text=True,
         check=False,
         capture_output=True,

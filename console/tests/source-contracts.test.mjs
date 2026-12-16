@@ -163,7 +163,9 @@ test("journal reuses durable workflow stages without replacing specialist pages"
 
 test("agenda route uses the durable Catalyst Agenda write contract", async () => {
   const shellSource = await readFile(new URL("../app/components/console-shell.tsx", import.meta.url), "utf8");
-  const source = await readFile(new URL("../app/agenda/page.tsx", import.meta.url), "utf8");
+  const source = (await Promise.all(["page.tsx", "agenda-model.ts"].map(
+    name => readFile(new URL("../app/agenda/" + name, import.meta.url), "utf8"),
+  ))).join("\n");
   assert.doesNotMatch(shellSource.split("const advancedNavigation")[0], /href: "\/agenda"/);
   assert.match(source, /\/api\/agenda/);
   assert.match(source, /\/api\/agenda\/summary-preview/);
@@ -263,7 +265,7 @@ test("scorecards route uses judgment scorecard source-contract calls", async () 
   assert.match(source, /case_id:\s*subjectId/);
   assert.match(source, /thesis_id:\s*thesisId/);
   assert.doesNotMatch(source, /window\.confirm/);
-  assert.match(source, /TARGET_DIMENSION_OUTCOMES = \["NOT_EVALUATED", "EVALUATED", "PARTIAL", "PASS", "FAIL"\]/);
+  assert.match(source, /scorecardQuery\.set\("outcome", outcomeFilter\)/);
   assert.match(source, /function optionLabel/);
   assert.match(source, /scorecardTotal > 0 && <Paginator/);
 });
@@ -592,7 +594,7 @@ test("Copilot source contracts preserve recovery, confirmation and privacy", asy
   assert.match(railSource, /event\.key !== "Tab"/);
   assert.match(railSource, /AgentMessageCard/);
   assert.match(railSource, /正在编辑先前的消息。发送后将新增一轮对话并保存/);
-  assert.match(railSource, /重试本轮/);
+  assert.match(railSource, /<AgentFailureNotification/);
   assert.match(streamSource, /parseAgentFailureNotice/);
   assert.match(railSource, /Copilot 偏好设置/);
   assert.match(railSource, /仅影响展示/);

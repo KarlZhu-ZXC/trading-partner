@@ -53,6 +53,11 @@ export function JudgmentCalibration({ subjectId, decisionId }: { subjectId: stri
         { label: "对应的投资判断版本", value: current.baseline.thesis_revision_ids.join(" · ") || "未引用任何投资判断修订" },
         { label: "对应的交易计划版本", value: current.baseline.trade_plan_id ? `${current.baseline.trade_plan_id} v${current.baseline.trade_plan_version}` : "未引用交易计划" },
       ]} />}
+      {current.baseline?.decision_type.toLowerCase() === "no_action" && <>
+        <p>暂不行动 · {current.review_status === "DUE" ? "已到复核日，请检查原等待条件是否改变。" :
+          current.review_status === "NOT_DUE" ? "尚未到复核日，保留当时依据。" : "未安排复核日期。"} 没有成交也可以核对原判断。</p>
+        <LinkButton href={`/research?subject_id=${encodeURIComponent(subjectId)}&section=evidence&decision_id=${encodeURIComponent(current.baseline.decision_id)}`}>回到当时的证据</LinkButton>
+      </>}
       <p>截至 {formatDate(current.as_of)} · {Object.entries(current.coverage).map(([key, value]) => `${displayCode(key)}：${displayCode(value)}`).join(" · ")}</p>
       {current.warning_codes.length > 0 && <p>{current.warning_codes.map(scorecardLabel).join(" · ")}</p>}
       {current.warning_codes.includes("NO_MATCHING_SCORECARD") && <LinkButton href={`/scorecards?subject_id=${encodeURIComponent(subjectId)}`}>打开评分卡</LinkButton>}

@@ -129,7 +129,10 @@ function DecisionWorkbench() {
   useJournalDraftGuard(decisionOpen && (decisionDirty || decisionPending), decisionPending);
   const [journalTab, setJournalTab] = useState<JournalTab>("overview");
   const [navigationReady, setNavigationReady] = useState(false);
-  const [cycleOffset, setCycleOffset] = useState(0);
+  const [cyclePage,setCyclePage] = useState({offset:0, id:""});
+  const {offset:cycleOffset,id:selectedCycleId} = cyclePage;
+  function setCycleOffset(offset:number) { setCyclePage(prev=>({...prev,offset})); }
+  function setSelectedCycleId(id:string) { setCyclePage(prev=>({...prev,id})); }
   const [cyclePageSize, setCyclePageSize] = useState<4 | 6 | 8 | 10>(6);
   const [behaviorReviewBusy, setBehaviorReviewBusy] = useState(false);
   const [behaviorReviewError, setBehaviorReviewError] = useState<string | null>(null);
@@ -146,7 +149,7 @@ function DecisionWorkbench() {
     periodFilter, setPeriodFilter,
     customPeriodStart, setCustomPeriodStart,
     customPeriodEnd, setCustomPeriodEnd,
-    accountFilters, setAccountFilters,
+    restoredFilters, accountFilters, setAccountFilters,
     instrumentFilters, setInstrumentFilters,
     subjectFilters, setSubjectFilters,
     classificationFilters, setClassificationFilters,
@@ -155,7 +158,6 @@ function DecisionWorkbench() {
     cycleScope, activeExtra, moreFilters, setMoreFilters, showExtra,
   } = useJournalFilters(journalTab);
   const [cycleSortMode, setCycleSortMode] = useState<CycleSortMode>("LATEST_DESC");
-  const [selectedCycleId, setSelectedCycleId] = useState("");
   const [methodFilter, setMethodFilter] = useState(emptyMethod);
   const [pendingNoteDecision, setPendingNoteDecision] = useState<Dict | null>(null);
   const [reviewOffset, setReviewOffset] = useState(0);
@@ -285,7 +287,7 @@ function DecisionWorkbench() {
 
   function selectJournalTab(value: JournalTab) {
     setJournalTab(value);
-    window.history.replaceState(null, "", `#${value}`);
+    window.history.replaceState(window.history.state, "", `#${value}`);
   }
 
   function updateSubjectFilters(values: string[]) {
@@ -316,22 +318,17 @@ function DecisionWorkbench() {
     setCaptureSubjectId(source.subjectId);
   }
 
+  const resumeFilters = useRef(restoredFilters);
   useEffect(() => {
+    if (resumeFilters.current) { resumeFilters.current = false; return; }
     if (restoringSubject.current === subjectId) { restoringSubject.current = null; return; }
     setInstrumentFilters([]);
-    setSelectedCycleId("");
-    setCycleOffset(0);
+    setCyclePage({id:"",offset:0});
   }, [subjectId]);
 
   useEffect(() => {
-    setSelectedCycleId("");
-    setCycleOffset(0);
-  }, [accountFilters, classificationFilters, cycleSortMode, cycleStatusFilters, instrumentFilters, periodFilter, customPeriodStart, customPeriodEnd, qualityFilter]);
-
-  useEffect(() => {
-    setSelectedCycleId("");
-    setCycleOffset(0);
-  }, [cyclePageSize]);
+    setCyclePage({id:"",offset:0});
+  }, [accountFilters, classificationFilters, cycleSortMode, cycleStatusFilters, instrumentFilters, periodFilter, customPeriodStart, customPeriodEnd, qualityFilter, cyclePageSize]);
 
   const selected = activeSubjects.find((item) => text(item.subject?.subject_id, "") === subjectId);
   const subject = selected?.subject ?? {};

@@ -383,6 +383,20 @@ export default function MonitorsPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const market = params.get("prediction");
+    if (market && /^[0-9]{1,30}$/.test(market)) {
+      const question = params.get("question")?.trim().slice(0, 154) || "预测市场 " + market;
+      setNewMonitorTemplate({
+        name: question, cadence: "INTERVAL", interval_minutes: 60,
+        subject_id: params.get("subject_id") ?? "",
+        rules: [{rule_code: "PM_" + market, description: "「是」的市场预期 · " + question,
+          rule_type: "FACT_COMPARISON", fact_type: "SENTIMENT", severity: "MEDIUM",
+          metric_key: "polymarket:" + market, comparator: "GTE", numeric_threshold: "",
+          max_fact_age_seconds: 7200}],
+      });
+      setEditingMonitor(null);
+      return;
+    }
     const requestedMonitor = params.get("monitor_id");
     if (requestedMonitor) {
       setSelectedMonitorId(requestedMonitor);

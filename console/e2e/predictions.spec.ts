@@ -20,11 +20,13 @@ test("public event search is explicit and history stays with the selected outcom
   });
   await page.goto("/predictions");
   const search = page.getByPlaceholder(/Jensen Huang/);
-  await search.fill("sample");
+  await search.fill("黄仁勋");
   expect(reads).toHaveLength(0);
   await page.getByRole("button", { name: "查询市场" }).click();
   await expect(page.getByText(market.question)).toBeVisible();
-  expect(reads).toEqual([{ operation: "prediction_market", topic: "sample", include_closed: true, limit: 20 }]);
+  await expect(page.getByText("100%", {exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"揭示当前信息"})).toBeVisible();
+  expect(reads).toEqual([{ operation: "prediction_market", topic: "Jensen Huang", include_closed: true, limit: 20 }]);
   await page.getByRole("button", { name: "查看七日走势" }).click();
   await expect(page.getByRole("img", { name: "否的市场隐含概率走势" })).toBeVisible();
   expect(reads[1]).toMatchObject({ history_market_id: "17", topic: market.url });
@@ -34,4 +36,17 @@ test("public event search is explicit and history stays with the selected outcom
   await expect.poll(() => reads[2]?.history_end).toMatch(/Z$/);
   await search.fill("changed");
   await expect(page.getByText(market.question)).toHaveCount(0);
+});
+
+test("a contract opens an unsaved probability rule without requiring a stock", async ({ page }) => {
+  const writes: string[] = [];
+  await page.route("**/api/console/**", route => {
+    if (route.request().method() !== "GET") writes.push(route.request().url());
+    return route.fulfill({ json: { dashboard: { data: { items: [] } } } });
+  });
+  await page.goto("/monitors?prediction=73");
+  await expect(page.locator('input[value="polymarket:73"]')).toBeVisible();
+  await expect(page.getByLabel("触发阈值", { exact: false }).first()).toHaveValue("");
+  await expect(page.getByPlaceholder("此事实类型通常不需要指定标的")).not.toHaveAttribute("required");
+  expect(writes).toEqual([]);
 });

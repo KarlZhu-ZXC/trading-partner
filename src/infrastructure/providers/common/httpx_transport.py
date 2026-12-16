@@ -284,6 +284,9 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
         "data-api.polymarket.com", "/v2/prices-history", _MatchMode.EXACT, frozenset({"GET"}),
     ),
     _AllowEntry(
+        "gamma-api.polymarket.com", "/markets", _MatchMode.EXACT, frozenset({"GET"}),
+    ),
+    _AllowEntry(
         "gamma-api.polymarket.com", "/events", _MatchMode.EXACT, frozenset({"GET"}),
     ),
     _AllowEntry(

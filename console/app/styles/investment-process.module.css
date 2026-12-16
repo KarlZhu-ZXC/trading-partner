@@ -32,3 +32,32 @@
 .meta {
   color: var(--muted);
 }
+
+.drawer {
+  margin: 0 0 0 auto;
+  padding: 0 18px 28px;
+  width: min(720px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: 100vw;
+  background: var(--canvas);
+  color: var(--ink);
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  overscroll-behavior: contain;
+}
+.drawer::backdrop { background: var(--overlay-bg); }
+.drawerBar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 12px;
+  background: var(--canvas);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawer[open] { animation: enterDrawer .18s ease-out; }
+  @keyframes enterDrawer { from { transform: translateX(5%); opacity: .5; } }
+}

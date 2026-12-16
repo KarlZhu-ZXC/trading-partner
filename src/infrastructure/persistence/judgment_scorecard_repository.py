@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import cast
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -133,6 +133,20 @@ class SqlAlchemyJudgmentScorecardRepository:
             )
             return _from_row(row) if row is not None else None
 
+    def outcome_codes(
+        self, subject_id: str | None, thesis_id: str | None,
+    ) -> tuple[str, ...]:
+        row = JudgmentScorecardRunRow
+        dimensions = func.json_each(row.dimensions_json).table_valued("value")
+        code = func.json_extract(dimensions.c.value, "$.result_code")
+        query = select(code).select_from(row).join(dimensions, true()).distinct().order_by(code)
+        if subject_id is not None:
+            query = query.where(row.subject_id == subject_id)
+        if thesis_id is not None:
+            query = query.where(row.thesis_id == thesis_id)
+        with Session(self._engine) as session:
+            return tuple(session.scalars(query))
+
     def list(
         self,
         *,
@@ -140,6 +154,7 @@ class SqlAlchemyJudgmentScorecardRepository:
         thesis_id: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        outcome: str | None = None,
     ) -> tuple[tuple[JudgmentScorecardRun, ...], int]:
         with Session(self._engine) as session:
             statement = select(JudgmentScorecardRunRow)
@@ -154,6 +169,24 @@ class SqlAlchemyJudgmentScorecardRepository:
                 count_statement = count_statement.where(
                     JudgmentScorecardRunRow.thesis_id == thesis_id
                 )
+            if outcome:
+                row = JudgmentScorecardRunRow
+                dimensions = func.json_each(row.dimensions_json).table_valued("value")
+                match = (
+                    select(1)
+                    .select_from(dimensions)
+                    .where(
+                        or_(
+                            func.json_extract(dimensions.c.value, "$.result_code") == outcome,
+                            func.json_extract(dimensions.c.value, "$.status") == outcome,
+                        )
+                    )
+                    .correlate(row)
+                    .exists()
+                )
+                predicate = or_(row.status == outcome, match)
+                statement = statement.where(predicate)
+                count_statement = count_statement.where(predicate)
             total = int(session.scalar(count_statement) or 0)
             rows = session.scalars(
                 statement.order_by(

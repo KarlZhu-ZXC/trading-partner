@@ -70,6 +70,11 @@ export function ResearchSubjectDetail({
   const revisions = latestRevisionByThesis(listOf<Dict>(state, "latest_revisions"));
   const assumptions = listOf<Dict>(state, "assumptions");
   const invalidations = listOf<Dict>(state, "invalidations");
+  const checks = invalidations.filter(row => {
+    const revision = revisions.get(String(row.thesis_id));
+    return revision && String(row.revision_no) === String(revision.revision_no) &&
+      String(row.status).toUpperCase() !== "RETIRED";
+  });
   const openQuestions = listOf<Dict>(state, "open_questions");
   const unresolvedQuestionCount = openQuestions.filter((q) => text(q.status).toUpperCase() === "OPEN").length;
   const instrumentCandidates = listOf<Dict>(state, "watchlist_items").filter((candidate) => ATTACHED_INSTRUMENT_STATUSES.has(text(candidate.status, "")));
@@ -98,7 +103,7 @@ export function ResearchSubjectDetail({
     ...(liveTheses.length > 0 && assumptions.length === 0
       ? [{ key: "assumptions", severity: "GAP", title: "假设不明确", detail: "记录支撑当前投资判断的关键假设。" }]
       : []),
-    ...(liveTheses.length > 0 && invalidations.length === 0
+    ...(liveTheses.some(thesis => !checks.some(row => row.thesis_id === thesis.thesis_id))
       ? [{ key: "invalidations", severity: "GAP", title: "失效条件不明确", detail: "补充一项可验证的条件，说明何时应放弃或下调该判断。" }]
       : []),
     ...(unresolvedQuestionCount > 0
@@ -353,7 +358,7 @@ export function ResearchSubjectDetail({
     const url = new URL(window.location.href);
     url.searchParams.set("section", module);
     for (const key of ["decision_id", "revision_id", "question_id", "question_version"]) url.searchParams.delete(key);
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     const tabBar = document.querySelector(".research-section-nav");
     tabBar?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
@@ -500,7 +505,7 @@ export function ResearchSubjectDetail({
     if (noteSeed?.source.coverage === "FULL") {
       const url = new URL(window.location.href);
       url.searchParams.set("draft_subject", text(researchSubject.subject_id));
-      window.history.replaceState(null, "", url);
+      window.history.replaceState(window.history.state, "", url);
     }
     selectModule("thesis");
   }
@@ -517,7 +522,7 @@ export function ResearchSubjectDetail({
       const revisionId = url.searchParams.get("note_revision_id");
       if (revisionId) clearNoteThesisDraft(text(researchSubject.subject_id), revisionId);
       url.searchParams.delete("draft_subject");
-      window.history.replaceState(null, "", url);
+      window.history.replaceState(window.history.state, "", url);
     }
     setDiscardThesisOpen(false);
     setThesisEditor(false);
@@ -772,6 +777,13 @@ export function ResearchSubjectDetail({
           <LinkButton href={`/research?subject_id=${encodeURIComponent(text(researchSubject.subject_id))}&section=thesis`} target="_blank" rel="noopener noreferrer">在新标签页核对当前判断</LinkButton>
         </>}
         {thesisEditor && thesisStorageFailed && <ErrorNote>您的编辑内容位于本页面。浏览器无法在刷新时保留这些编辑。</ErrorNote>}
+        {checks.length > 0 && <Disclosure title="当前版本的失效条件" variant="compact">
+          {checks.map(check => <p key={String(check.invalidation_id)}>
+            <Badge value={String(check.status).toUpperCase()} /> {text(check.description)} · 核对信号 {text(check.observable)} ·
+            {check.last_checked_at ? " 最近检查 "+formatDate(check.last_checked_at) : " 尚未检查"}
+            {check.triggered_at ? " · 触发于 "+formatDate(check.triggered_at)+" · "+text(check.triggered_reason) : ""}
+          </p>)}
+        </Disclosure>}
         {evidence && currentTargets.length > 0 && !evidenceLinksRead.loading && <p className="card-note">
           {evidence.impacts_has_more || evidence.coverage.impacts !== "COMPLETE" || evidence.coverage.targets !== "COMPLETE" ? "证据记录不完整，暂无法核清证据缺口。" :
             missingEvidence.length > 0 ? `还有${missingEvidence.length} 项当前假设未关联证据。` : "当前假设均已关联证据。"}

@@ -337,12 +337,24 @@ function ResearchMemoryWorkspace({ subject, onWrite, busy }: { subject: Dict; on
 
   useEffect(() => {
     setExpanded(false);
+    setError(null);
     setTimeline(null);
     setMode(null);
+    setTitle(""); setBody("");
+    const key = new URLSearchParams(window.location.search).get("prediction");
+    if (key) {
+      try {
+        const seed = JSON.parse(sessionStorage.getItem("prediction:"+key) ?? "null");
+        if (seed?.subject === subjectId && typeof seed.body === "string" && typeof seed.question === "string") {
+          setTitle(seed.question.slice(0,120)); setBody(seed.body);
+          setEntryType("observation"); setMode("journal"); setExpanded(true);
+        }
+      } catch { setError("预测市场草稿无法读取。"); }
+    }
   }, [subjectId]);
 
   useEffect(() => {
-    if (expanded && timeline === null && !loading) void load();
+    if (expanded && timeline === null && !loading && !error) void load();
   }, [expanded, timeline, loading]);
 
   async function submit() {
@@ -354,11 +366,15 @@ function ResearchMemoryWorkspace({ subject, onWrite, busy }: { subject: Dict; on
     } catch {
       return; // onWrite already surfaced the failure; keep the entry form open.
     }
+    const draftId = new URLSearchParams(window.location.search).get("prediction");
+    if (draftId && mode === "journal") {
+      try { sessionStorage.removeItem("prediction:" + draftId); } catch { /* saved */ }
+    }
     setMode(null); setTitle(""); setBody(""); await load();
   }
 
   const items = listOf<Dict>(timeline, "items");
-  return <Card className={`研究-记忆卡 研究-可折叠卡片${expanded ? " expanded" : ""}`} kicker="持久内存" title="研究历史" subtitle="时间线、日志条目和已确认的决策" action={<ActionGroup className="research-detail-actions" align="end">{expanded && <><Button className="close-button" type="button" onClick={() => setMode("journal")}>添加日志条目</Button><Button className="close-button" type="button" onClick={() => setMode("decision")}>记录决策</Button></>}<Button className="research-collapse-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "收起" : `展开${timeline ? ` · ${items.length}` : ""}`}<ChevronDown aria-hidden="true" /></Button></ActionGroup>}>
+  return <Card className={`研究-记忆卡 研究-可折叠卡片${expanded ? " expanded" : ""}`} kicker="研究档案" title="研究历史" action={<ActionGroup className="research-detail-actions" align="end">{expanded && <><Button className="close-button" type="button" onClick={() => setMode("journal")}>添加日志条目</Button><Button className="close-button" type="button" onClick={() => setMode("decision")}>记录决策</Button></>}<Button className="research-collapse-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "收起" : `展开${timeline ? ` · ${items.length}` : ""}`}<ChevronDown aria-hidden="true" /></Button></ActionGroup>}>
     {!expanded ? <p className="research-collapsed-hint">日志条目、决策以及完整标的时序默认隐藏。</p> : <>
     {mode && <div className="continuity-editor"><div className="research-form-grid"><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "记录类型" : "决策类型"}</span>{mode === "journal" ? <Select required value={entryType} onChange={(event) => setEntryType(event.target.value)}>{["note", "observation", "reflection", "postmortem", "question"].map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}</Select> : <Select required value={decisionType} onChange={(event) => setDecisionType(event.target.value)}>{["watch", "no_action", "initiate_intent", "add_intent", "hold", "reduce_intent", "exit_intent", "avoid", "research_more"].map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}</Select>}</label><label className="research-field"><span><b className="required-mark" aria-hidden="true">*</b>标题</span><Input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="research-field research-field-wide"><span><b className="required-mark" aria-hidden="true">*</b>{mode === "journal" ? "正文（Markdown）" : "决策理由"}</span><Textarea required rows={5} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><FormActions className="research-form-actions"><Button className="close-button" type="button" onClick={() => setMode(null)}>取消</Button>
 <ActionButton busy={busy} onClick={() => { void submit(); }} primary>保存</ActionButton></FormActions></div>}

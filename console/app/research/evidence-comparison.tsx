@@ -151,12 +151,22 @@ export function EvidenceComparison({ subjectId, snapshot }: Props) {
     const lane = laneFor(impact);
     if (lane) lanes[lane].push(impact); else unavailableStance.push(impact);
   }
+  const supported = new Set(lanes.supports.map(exactTargetKey));
+  const conflicts = new Set(lanes.contradicts.map(exactTargetKey).filter(key => supported.has(key)));
+  const review = activeImpacts.filter(impact => {
+    const source = snapshot.sourceByKey.get(sourceKey(impact.source));
+    return !source || impact.source_available === false || !source.fact_at ||
+      source.warning_codes.some(code => /STALE|SUPERSEDED|REVISED|EXPIRED/.test(code)) ||
+      (source.recorded_at && impact.confirmed_at && Date.parse(source.recorded_at) > Date.parse(impact.confirmed_at));
+  });
   const sourceCoverage = snapshot.coverage.sources;
   const impactCoverage = snapshot.coverage.impacts;
 
   return <section className={styles.root} aria-label="证据对比">
     <div className={styles.heading}><p className="card-kicker">比较工作台</p><h3>证据对比</h3></div>
     <p className={styles.scope}>对照支持或反驳投资假设的证据，查看哪些信息仍难以判断。展开来源详情可核对原文。</p>
+    {[...conflicts].map(key => <p className={styles.warning} key={key}>同一版本的假设同时有支持和反驳依据 · {snapshot.targetByKey.get(key)?.statement ?? labels.get(key)}</p>)}
+    {review.length > 0 && <p className={styles.warning}>有 {review.length} 条关联需复查来源、时效或修订记录。{review.slice(0, 3).map(item => snapshot.sourceByKey.get(sourceKey(item.source))?.title ?? "来源不可用").join("、")}</p>}
     <div className={styles.controls}><FormField label="按判断版本和假设筛选"><Select aria-label="按判断版本和假设筛选" value={targetFilter} onChange={(event) => setTargetFilter(event.target.value)}><option value="">全部判断版本和假设</option>{Array.from(labels, ([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></FormField></div>
     {sourceCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">来源信息暂缺。已保留关联和来源编号。</ErrorNote> : sourceCoverage === "PARTIAL" ? <p className={styles.warning} role="status">部分来源信息暂缺，已保留历史引用。</p> : null}
     {impactCoverage === "UNAVAILABLE" ? <ErrorNote role="alert">暂时无法读取证据关联，无法判断是否有记录。</ErrorNote> : impactCoverage === "PARTIAL" ? <p className={styles.warning} role="status">仅加载了部分关联，以下对比可能不完整。</p> : null}

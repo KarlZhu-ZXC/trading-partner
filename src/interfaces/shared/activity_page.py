@@ -1,4 +1,4 @@
-"""Reuse a single bounded, immutable read for continuations of the same SQLite generation."""
+"""Reuse bounded reads for continuations of the same SQLite generation."""
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -11,16 +11,36 @@ from interfaces.shared.durable_page import durable_page, durable_slice, page_off
 
 
 @dataclass(frozen=True)
-class _Archive:
+class ActivityWindow:
     scope: tuple[object, ...]
     expires: float
     version: str
-    result: dict[str, Any]
+    report: dict[str, Any]
+    size: int
+
+
+def recent_windows[T: ActivityWindow](
+    window: T, previous: tuple[T, ...], budget: int
+) -> tuple[T, ...]:
+    """Publish up to three snapshots, sharing the original transport budget."""
+    keep = [window]
+    remaining = budget - window.size
+    for old in previous:
+        if (
+            old.scope[:-1] != window.scope[:-1]
+            and old.expires > monotonic()
+            and old.size <= remaining
+        ):
+            keep.append(old)
+            remaining -= old.size
+            if len(keep) == 3:
+                break
+    return tuple(keep)
 
 
 class ActivityPages:
     def __init__(self) -> None:
-        self._archive: _Archive | None = None
+        self._windows: tuple[ActivityWindow, ...] = ()
 
     def read(
         self,
@@ -34,17 +54,23 @@ class ActivityPages:
         offset = page_offset(cursor)
         before = service.continuation_generation()
         scope = service, through, days, before
-        cached = self._archive
-        if (
-            cursor
-            and cached
-            and before
-            and scope == cached.scope
-            and monotonic() < cached.expires
-            and cursor.split(".")[1] == cached.version
-            and offset < len(cached.result["actions"])
-        ):
-            return deepcopy(durable_slice(cached.result, "actions", cached.version, offset, limit))
+        if cursor and before:
+            for cached in self._windows:
+                if (
+                    scope == cached.scope
+                    and monotonic() < cached.expires
+                    and cursor.split(".")[1] == cached.version
+                    and offset < len(cached.report["actions"])
+                ):
+                    return deepcopy(
+                        durable_slice(
+                            cached.report,
+                            "actions",
+                            cached.version,
+                            offset,
+                            limit,
+                        )
+                    )
 
         report = service.read(through=through, days=days)
         page = durable_page(
@@ -65,6 +91,13 @@ class ActivityPages:
             and 1 < len(report["actions"]) <= 12000
             and before == service.continuation_generation()
         ):
-            self._archive = _Archive(scope, monotonic() + 60, page["page_version"], report)
+            window = ActivityWindow(
+                scope,
+                monotonic() + 60,
+                page["page_version"],
+                report,
+                len(report["actions"]),
+            )
+            self._windows = recent_windows(window, self._windows, 12000)
             return deepcopy(page)
         return page

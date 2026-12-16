@@ -16,6 +16,7 @@ from application.dto.a_share import (
 from application.dto.technical import TechnicalAnalysisInput
 from application.dto.us_context import (
     USGetMacroContextInput,
+    USGetPredictionMarketContextInput,
     USGetSentimentSnapshotInput,
 )
 from application.dto.us_research import (
@@ -281,6 +282,33 @@ class MonitorFactResolver:
         return MonitorFact(series.latest_value, fact_at, _codes(envelope.warnings))
 
     async def _sentiment_fact(self, rule: MonitorRule, as_of: datetime) -> MonitorFact:
+        if rule.metric_key and rule.metric_key.startswith("polymarket:"):
+            market_id = rule.metric_key.partition(":")[2]
+            result = await self._us_context.get_prediction_market_context(
+                USGetPredictionMarketContextInput(topic=f"market:{market_id}", as_of=as_of, limit=1)
+            )
+            for market_row in result.data.markets if result.ok and result.data else ():
+                if (
+                    market_row.market_id != market_id
+                    or market_row.closed
+                    or not market_row.updated_at
+                    or market_row.updated_at > as_of
+                    or (market_row.resolution_at and market_row.resolution_at <= as_of)
+                ):
+                    continue
+                prices = [
+                    price for label, price in market_row.outcomes if label.casefold() == "yes"
+                ]
+                if len(prices) == 1:
+                    return MonitorFact(
+                        prices[0] * 100, market_row.updated_at, _codes(result.warnings)
+                    )
+            return MonitorFact(
+                None,
+                None,
+                _codes(result.warnings),
+                _codes(result.errors) or ("PREDICTION_MARKET_UNAVAILABLE",),
+            )
         assert rule.instrument_id is not None and rule.metric_key is not None
         _asset, market, _symbol = parse_instrument_id(rule.instrument_id)
         if market is Market.US:

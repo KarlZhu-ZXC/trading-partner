@@ -234,15 +234,18 @@ def _cycle_coverage_starts(
     return starts
 
 
-def _cycle_coverage_complete(
+def _cycle_coverage(
     receipts: tuple[AccountActivityCoverageReceipt, ...],
     starts: dict[tuple[VendorId, str], datetime], end: datetime, read_at: datetime,
-) -> bool:
+) -> tuple[AccountActivityCoverageStatus, tuple[str, ...]]:
     eligible = coverage_by_account(receipts, read_at)
-    return bool(starts) and all(
+    complete = bool(starts) and all(
         covering_span(coverage_spans(eligible[key], CYCLE_ACTIVITY_KINDS), start, end) is not None
         for key, start in starts.items()
     )
+    if complete:
+        return AccountActivityCoverageStatus.COMPLETE, ()
+    return AccountActivityCoverageStatus.INCOMPLETE, ("TRADE_CYCLE_COVERAGE_INCOMPLETE",)
 
 
 class AccountTransactionCoordinator:
@@ -842,13 +845,9 @@ class AccountTransactionCoordinator:
             account_keys=tuple(sorted(earliest_by_account)),
             start=min(earliest_by_account.values()), end=as_of, limit=None,
         ) if earliest_by_account else ()
-        coverage_complete = _cycle_coverage_complete(coverage, earliest_by_account, as_of, read_at)
-        coverage_status = (
-            AccountActivityCoverageStatus.COMPLETE
-            if coverage_complete
-            else AccountActivityCoverageStatus.INCOMPLETE
+        coverage_status, coverage_warnings = _cycle_coverage(
+            coverage, earliest_by_account, as_of, read_at,
         )
-        coverage_warnings = () if coverage_complete else ("TRADE_CYCLE_COVERAGE_INCOMPLETE",)
         projection = self._trade_cycles.calculate(
             transactions=transactions,
             as_of=as_of,
@@ -1132,7 +1131,7 @@ class AccountTransactionCoordinator:
                 item for item in cycle_transactions if item.occurred_at >= request.start
             )
             now = self._clock.now()
-            coverage_complete = _cycle_coverage_complete(
+            coverage_status, coverage_warnings = _cycle_coverage(
                 sources.receipts,
                 {key: cycle_starts.get(key, request.start) for key in sources.identities},
                 request.end, now,
@@ -1140,16 +1139,10 @@ class AccountTransactionCoordinator:
             cycle_projection = self._trade_cycles.calculate(
                 transactions=cycle_transactions,
                 as_of=request.end,
-                coverage_status=(
-                    AccountActivityCoverageStatus.COMPLETE
-                    if coverage_complete
-                    else AccountActivityCoverageStatus.INCOMPLETE
-                ),
+                coverage_status=coverage_status,
                 start=request.start,
                 limit=500,
-                coverage_warning_codes=(
-                    () if coverage_complete else ("TRADE_CYCLE_COVERAGE_INCOMPLETE",)
-                ),
+                coverage_warning_codes=coverage_warnings,
             )
             cycle_projection = self._classify_cycles(cycle_projection)
             effective_cycles = self._effective_cycles(cycle_projection)

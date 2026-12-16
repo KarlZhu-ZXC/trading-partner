@@ -389,12 +389,13 @@ def test_repeated_pages_check_generation_and_do_not_rebuild_history(monkeypatch)
             return pages.read(reader, through=None, days=7, cursor=cursor, limit=1)
 
         first = fetch()
+        pages.read(reader, through=None, days=30, cursor=None, limit=1)
         second = fetch(first["next_cursor"])
-        assert len(reads) == 1 and second["actions"][0]["action"] == "OPEN"
+        assert len(reads) == 2 and second["actions"][0]["action"] == "OPEN"
         reader._ledger.append_many((fill(BUY, 2, "inserted"),))
         with pytest.raises(DataContractError):
             fetch(first["next_cursor"])
-        assert len(reads) == 2
+        assert len(reads) == 3
         assert fetch()["actions"][0]["provider_transaction_id"] == "inserted"
     finally:
         engine.dispose()

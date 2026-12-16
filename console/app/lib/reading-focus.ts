@@ -31,9 +31,36 @@ export function startPage(path: string) {
   nextPage = path;
 }
 
+// Keep only a random handle in history. Never persist account filters or notes.
+const positions = new Map<string, number>();
 export function usePageEntry() {
   useLayoutEffect(() => {
     if (nextPage === location.pathname && !location.hash) window.scrollTo({ top: 0, behavior: "instant" });
+    const saved = history.state?.tpReading;
+    const y = !nextPage && saved ? positions.get(saved) : undefined;
     nextPage = null;
+    const token = saved || (crypto.randomUUID?.() ?? String(performance.now()));
+    if (!saved) history.replaceState({...history.state,tpReading:token}, "");
+    function remember() {
+      positions.set(token,window.scrollY);
+      if (positions.size > 16) positions.delete(positions.keys().next().value!);
+    }
+    window.addEventListener("scroll", remember, {passive:true});
+    const observer = new ResizeObserver(() => {
+      if (y != null && document.documentElement.scrollHeight - innerHeight >= y) {
+        window.scrollTo({top:y,behavior:"instant"}); stop();
+      }
+    });
+    function stop() { observer.disconnect(); }
+    if (y) observer.observe(document.body);
+    window.addEventListener("wheel", stop, {once:true});
+    window.addEventListener("pointerdown", stop, {once:true});
+    const timer = window.setTimeout(stop,3000);
+    return () => {
+      clearTimeout(timer); stop();
+      window.removeEventListener("wheel",stop);
+      window.removeEventListener("pointerdown",stop);
+      window.removeEventListener("scroll",remember);
+    };
   }, []);
 }

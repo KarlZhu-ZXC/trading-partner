@@ -7,6 +7,7 @@ import json
 import secrets
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from decimal import Decimal
 from threading import RLock
 from typing import Any
 
@@ -103,6 +104,11 @@ class QuestionResearchService:
                     "exclusion": reason,
                     "pending": pending,
                 })
+        squared_errors = (
+            (probability / Decimal(100) - int(occurred)) ** 2
+            for probability, occurred in samples
+        )
+        brier = sum(squared_errors, Decimal(0)) / len(samples) if samples else None
         return {
             "subject_id": subject_id,
             "as_of": now.isoformat(),
@@ -110,6 +116,7 @@ class QuestionResearchService:
             "question_count": len(questions),
             "forecast_count": len(rows),
             "omitted_forecast_count": len(forecasts) - len(rows),
+            "brier_score": str(brier.quantize(Decimal("0.0001"))) if brier is not None else None,
             "eligible_count": len(samples),
             "excluded_count": len(rows) - len(samples),
             "pending_count": sum(row["pending"] for row in rows),

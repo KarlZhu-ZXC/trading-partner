@@ -380,9 +380,7 @@ def test_console_install_requires_uv(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_agent_project_root_falls_back_outside_checkout(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, project_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-
-    assert agent._project_root().name == "trading-partner"
+    assert agent._project_root() == project_root

@@ -10,9 +10,10 @@
 .prices strong { margin-inline-start: 4px; color: var(--ink); font: 500 17px var(--font-geist-mono); }
 .prices span:first-child strong, .plot svg { color: var(--green); }
 .figure { background: var(--surface-subtle); padding: 14px; margin: 0; }
+.ends strong { color: var(--ink); }
 .plot { display: flex; gap: 10px; margin-block: 12px; }
 .plot > div { display: grid; align-content: space-between; }
-.plot svg { height: 120px; width: 100%; min-width: 0; border-block: 1px dashed var(--line); }
+.plot svg { cursor: crosshair; touch-action: pan-y; height: 120px; width: 100%; min-width: 0; border-block: 1px dashed var(--line); }
 @media (max-width: 680px) { .search, .range { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: no-preference) {
   .figure { animation: reveal 160ms ease-out; }
