@@ -62,6 +62,9 @@ class USPredictionMarketProvider(CategoryProvider, Protocol):
         topic: str,
         limit: int,
         as_of: datetime,
+        include_closed: bool = False,
+        history_market_id: str | None = None,
+        history_end: datetime | None = None,
     ) -> ProviderSuccess[USPredictionMarketContext]: ...
 
 

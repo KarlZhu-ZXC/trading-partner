@@ -4,7 +4,6 @@ import { displayCode } from "../lib/display-code";
 import { useId, useState } from "react";
 import { useAccountLabel } from "../components/account-aliases";
 import { MultiSelectAutosuggest } from "../components/multi-select-autosuggest";
-import { SavedThemeMembership, type ThemeMembershipVersion } from "./saved-theme-membership";
 import { ActionGroup, Button, DescriptionList, Disclosure, Empty, ErrorNote, FormActions, FormField, Input, Select, Table, formatDate, formatDecimal, shortId } from "../components/ui";
 import { listOf } from "../lib/api";
 import { compareDecimals } from "../lib/note-position-preview";
@@ -353,12 +352,11 @@ export function HeldPositionLiquidity({ accounts }: { accounts: Row[] }) {
   </Disclosure>;
 }
 
-type ThemeInput = { accounts: SavedAccountIdentity[] } & ({ instrument_ids: string[] } | { theme_version_id: string });
+type ThemeInput = { accounts: SavedAccountIdentity[]; instrument_ids: string[] };
 type ThemeResult = {
   execution_effect: false; snapshot_ids: string[]; instrument_ids: string[];
   accounts: SavedAccountSource[];
   policy: { version: number; is_system_default: boolean; limit_percent: string } | null;
-  theme_membership?: ThemeMembershipVersion & { unheld_instrument_ids: string[] };
   groups: { currency: string; selected_value: string | null; denominator_value: string | null;
     value_percent: string | null; status: string; missing_value_instrument_ids: string[];
     members: { instrument_id: string; snapshot_id: string; side: string; market_value: string | null }[] }[];
@@ -368,44 +366,35 @@ export function ThemeExposure({ accounts }: { accounts: Row[] }) {
   const accountLabel = useAccountLabel();
   const [selected, setSelected] = useState<string[]>([]);
   const [members, setMembers] = useState<string[]>([]);
-  const [version, setVersion] = useState<ThemeMembershipVersion | null>(null);
   const { clear, run, busy, error, result } = useScopedRead<ThemeResult, ThemeInput>(
     "/api/portfolio/risk/theme-exposure",
     (data, scope) => JSON.stringify(data.snapshot_ids) === JSON.stringify(scope.accounts.map(row => row.snapshot_id)) &&
-      ("theme_version_id" in scope ? data.theme_membership?.version_id === scope.theme_version_id :
-        JSON.stringify(data.instrument_ids) === JSON.stringify(scope.instrument_ids)),
+        JSON.stringify(data.instrument_ids) === JSON.stringify(scope.instrument_ids),
   );
   const scoped = selected.flatMap(id => accounts.filter(account => account.snapshot_id === id));
   const options = [...new Set(scoped.flatMap(account => listOf<Row>(account, "positions")
     .map(row => row.instrument_id).filter((id): id is string => typeof id === "string")))];
   const ready = scoped.length > 0 && scoped.length <= 10 && scoped.length === selected.length &&
     (scoped.length === 1 || scoped.every(account => account.environment === "real")) &&
-    (!!version || (members.length > 0 && members.every(id => options.includes(id))));
+    members.length > 0 && members.every(id => options.includes(id));
   function submit() {
     const exactAccounts = scoped.map(accountIdentity);
-    void run(version ? { accounts: exactAccounts, theme_version_id: version.version_id } :
-      { accounts: exactAccounts, instrument_ids: members });
+    void run({ accounts: exactAccounts, instrument_ids: members });
   }
   return <Disclosure title="主题敞口情景" variant="panel">
-    <p>选择属于本比较主题的持仓。敞口使用每种货币的原始记录市场价值。</p>
+    <p>临时选择同一主题的持仓，按原币分别计算市值和占比。</p>
     <div className="portfolio-form-grid">
       <SavedSnapshotsSelect accounts={accounts} value={selected} onChange={values => {
         clear(); setSelected(values); setMembers([]);
       }} />
-      {!version && <MultiSelectAutosuggest label="主题持仓" required placeholder="选择持仓证券"
+      <MultiSelectAutosuggest label="主题持仓" required placeholder="选择持仓证券"
         options={options.map(value => ({ value, label: shortId(value) }))} value={members}
-        onChange={values => { clear(); setMembers(values); }} />}
+        onChange={values => { clear(); setMembers(values); }} />
     </div>
-    {version && <ActionGroup><p>使用归属关系 · {shortId(version.version_id)} · {formatDate(version.created_at)}</p>
-      <Button onClick={() => { clear(); setVersion(null); }}>手动选择持仓</Button></ActionGroup>}
-    <SavedThemeMembership holdings={options} onUse={selectedVersion => { clear(); setVersion(selectedVersion); }} />
     {scoped.length > 1 && scoped.some(account => account.environment !== "real") && <ErrorNote>多个快照必须属于真实账户。</ErrorNote>}
     {selected.length > 10 && <ErrorNote>最多选择10个账户。</ErrorNote>}
     <FormActions><Button disabled={!ready || busy} onClick={submit}>{busy ? "比较主题敞口…" : "比较主题敞口"}</Button></FormActions>
     {error && <ErrorNote>{error}</ErrorNote>}
-    {ready && result?.theme_membership?.unheld_instrument_ids.length ? <p>
-      这些快照外的已保存成员 · {result.theme_membership.unheld_instrument_ids.map(shortId).join(", ")}
-    </p> : null}
     {ready && result?.groups.map(group => {
       const amount = (value: string | null) => value === null ? "不可用" : `${formatDecimal(value)} ${group.currency}`;
       const policy = result.policy;

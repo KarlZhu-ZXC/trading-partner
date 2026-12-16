@@ -15,14 +15,11 @@ import asyncio
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from application.dto.a_share import (
     AShareCapitalSnapshotDTO,
     BlockTradeRecordDTO,
-    ChipDistributionSnapshotDTO,
     DividendRecordDTO,
-    DragonTigerRecordDTO,
     FundFlowPointDTO,
     MarginRecordDTO,
     NorthboundFlowPointDTO,
@@ -44,11 +41,8 @@ from application.dto.provider_routing import (
 from application.dto.tool_envelope import WarningInfo
 from application.ports.a_share_providers import (
     AShareBlockTradeProvider,
-    AShareChipProvider,
     AShareDailyFlowProvider,
     AShareDisclosureProvider,
-    AShareDragonTigerProvider,
-    AShareIntradayFlowProvider,
     AShareMarginProvider,
     AShareNorthboundProvider,
     AShareShareholderProvider,
@@ -79,9 +73,7 @@ from application.services.provider_router import ProviderRouter
 from domain.a_share.enums import AShareComponentType, BarInterval, CapitalMetricType
 from domain.a_share.models import (
     BlockTradeRecord,
-    ChipDistributionSnapshot,
     DividendRecord,
-    DragonTigerRecord,
     FundFlowPoint,
     MarginRecord,
     NorthboundFlowPoint,
@@ -93,13 +85,11 @@ from domain.common.enums import (
     AssetType,
     DataCategory,
     Market,
-    ReliabilityLevel,
 )
 from domain.common.errors import DataContractError, TradingPartnerError
 from domain.common.time import require_aware_datetime, require_exact_date
 from domain.instruments.models import Instrument
 
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
 _DEFAULT_CURRENT_WINDOW_SECONDS = 300
 _META_WARNING_MESSAGES: dict[str, str] = {
     **PUBLICATION_WARNING_MESSAGES,
@@ -107,18 +97,14 @@ _META_WARNING_MESSAGES: dict[str, str] = {
         "Northbound disclosure is incomplete or non-authoritative"
     ),
     "LOW_RELIABILITY_MARKET_SIGNAL": "Capital metric carries low reliability",
-    "DERIVED_CHIP_DISTRIBUTION": "Chip distribution is a derived turnover-decay estimate",
 }
 
 # Stable operation names (§18.4).
-OP_INTRADAY_FLOW = "a_share.intraday_flow.v1"
 OP_DAILY_FLOW = "a_share.daily_flow.v1"
 OP_NORTHBOUND = "a_share.northbound.v1"
-OP_DRAGON_TIGER = "a_share.dragon_tiger.v1"
 OP_MARGIN = "a_share.margin.v1"
 OP_BLOCK_TRADES = "a_share.block_trades.v1"
 OP_SHAREHOLDER_COUNTS = "a_share.shareholder_counts.v1"
-OP_CHIP_DISTRIBUTION = "a_share.chip_distribution.v2"
 OP_CORPORATE_ACTIONS = "a_share.corporate_actions.v1"
 
 _DEFAULT_MARGIN_LIMIT = 40
@@ -128,14 +114,11 @@ _CAPITAL_COMPONENT_ORDER = tuple(AShareComponentType(metric.value) for metric in
 _DEFAULT_SHAREHOLDER_LIMIT = 40
 
 _OP_BY_METRIC: dict[CapitalMetricType, str] = {
-    CapitalMetricType.INTRADAY_FLOW: OP_INTRADAY_FLOW,
     CapitalMetricType.DAILY_FLOW: OP_DAILY_FLOW,
     CapitalMetricType.NORTHBOUND: OP_NORTHBOUND,
-    CapitalMetricType.DRAGON_TIGER: OP_DRAGON_TIGER,
     CapitalMetricType.MARGIN: OP_MARGIN,
     CapitalMetricType.BLOCK_TRADE: OP_BLOCK_TRADES,
     CapitalMetricType.SHAREHOLDER_COUNT: OP_SHAREHOLDER_COUNTS,
-    CapitalMetricType.CHIP_DISTRIBUTION: OP_CHIP_DISTRIBUTION,
     CapitalMetricType.UNLOCK: OP_CORPORATE_ACTIONS,
     CapitalMetricType.DIVIDEND: OP_CORPORATE_ACTIONS,
 }
@@ -241,14 +224,11 @@ class AShareCapitalService(AShareCapitalValidationMixin):
         router: ProviderRouter,
         clock: Clock,
         calendar: AShareTradingCalendar,
-        intraday_flow_codec: ProviderCacheCodec[tuple[FundFlowPoint, ...]],
         daily_flow_codec: ProviderCacheCodec[tuple[FundFlowPoint, ...]],
         northbound_codec: ProviderCacheCodec[tuple[NorthboundFlowPoint, ...]],
-        dragon_tiger_codec: ProviderCacheCodec[tuple[DragonTigerRecord, ...]],
         margin_codec: ProviderCacheCodec[tuple[MarginRecord, ...]],
         block_trades_codec: ProviderCacheCodec[tuple[BlockTradeRecord, ...]],
         shareholder_counts_codec: ProviderCacheCodec[tuple[ShareholderCountRecord, ...]],
-        chip_distribution_codec: ProviderCacheCodec[ChipDistributionSnapshot],
         corporate_actions_codec: ProviderCacheCodec[tuple[UnlockRecord | DividendRecord, ...]],
         margin_limit: int = _DEFAULT_MARGIN_LIMIT,
         block_trade_limit: int = _DEFAULT_BLOCK_TRADE_LIMIT,
@@ -273,14 +253,11 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                 details={"field": "calendar.version", "rule": "protocol"},
             )
         for name, codec in (
-            ("intraday_flow_codec", intraday_flow_codec),
             ("daily_flow_codec", daily_flow_codec),
             ("northbound_codec", northbound_codec),
-            ("dragon_tiger_codec", dragon_tiger_codec),
             ("margin_codec", margin_codec),
             ("block_trades_codec", block_trades_codec),
             ("shareholder_counts_codec", shareholder_counts_codec),
-            ("chip_distribution_codec", chip_distribution_codec),
             ("corporate_actions_codec", corporate_actions_codec),
         ):
             if codec is None or not hasattr(codec, "codec_id"):
@@ -291,14 +268,11 @@ class AShareCapitalService(AShareCapitalValidationMixin):
         self._router = router
         self._clock = clock
         self._calendar = calendar
-        self._intraday_flow_codec = intraday_flow_codec
         self._daily_flow_codec = daily_flow_codec
         self._northbound_codec = northbound_codec
-        self._dragon_tiger_codec = dragon_tiger_codec
         self._margin_codec = margin_codec
         self._block_trades_codec = block_trades_codec
         self._shareholder_counts_codec = shareholder_counts_codec
-        self._chip_distribution_codec = chip_distribution_codec
         self._corporate_actions_codec = corporate_actions_codec
         self._margin_limit = _require_positive_limit(margin_limit, field="margin_limit")
         self._block_trade_limit = _require_positive_limit(
@@ -361,14 +335,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                 details={"field": "instrument", "rule": "required"},
             )
         self._require_a_share_capital_instrument(instrument, market_scope_ok=False)
-        if (
-            CapitalMetricType.CHIP_DISTRIBUTION in metrics
-            and instrument.asset_type is not AssetType.EQUITY
-        ):
-            raise DataContractError(
-                "chip distribution supports equity only",
-                details={"field": "instrument", "rule": "asset_support"},
-            )
 
     def _require_a_share_capital_instrument(
         self, instrument: Instrument, *, market_scope_ok: bool
@@ -416,7 +382,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
         start: date | None = None,
         end: date | None = None,
         as_of: datetime,
-        trade_date: date | None = None,
     ) -> AShareCapitalResult:
         require_aware_datetime(as_of, field_name="as_of")
         # Single sampled now for composition decisions (publication cutoffs, etc.).
@@ -432,16 +397,9 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                 "end must be >= start",
                 details={"field": "end", "rule": "range_order"},
             )
-        if trade_date is not None:
-            trade_date = require_exact_date(trade_date, field="trade_date")
 
         ordered_metrics, required_metrics, _explicit = self._resolve_metrics(metrics)
         self._require_instrument_rules(instrument, ordered_metrics)
-
-        # Dragon-tiger trade_date default: Asia/Shanghai local day of as_of.
-        effective_trade_date = trade_date
-        if CapitalMetricType.DRAGON_TIGER in ordered_metrics and effective_trade_date is None:
-            effective_trade_date = as_of.astimezone(_SHANGHAI).date()
 
         warnings: list[WarningInfo] = []
         tasks: dict[CapitalMetricType, asyncio.Task[RouterExecutionResult[Any]]] = {}
@@ -457,7 +415,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                             end=end,
                             as_of=as_of,
                             now=now,
-                            trade_date=effective_trade_date,
                             required=metric in required_metrics,
                         )
                     )
@@ -474,15 +431,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                         AShareComponentType(metric.value),
                         settled.meta,
                         settled.value,
-                        empty_reliability=(
-                            ReliabilityLevel.LOW
-                            if metric is CapitalMetricType.CHIP_DISTRIBUTION
-                            else None
-                        ),
-                        empty_authoritative=(
-                            False if metric is CapitalMetricType.CHIP_DISTRIBUTION else None
-                        ),
-                        is_derived=metric is CapitalMetricType.CHIP_DISTRIBUTION,
                     )
                 )
         provenance = tuple(provenance_items)
@@ -541,15 +489,10 @@ class AShareCapitalService(AShareCapitalValidationMixin):
         if CapitalMetricType.DIVIDEND in values:
             dividends = values[CapitalMetricType.DIVIDEND]
 
-        chip = values.get(CapitalMetricType.CHIP_DISTRIBUTION)
         return AShareCapitalSnapshotDTO(
             instrument_id=instrument.instrument_id if instrument is not None else None,
             as_of=as_of,
             metrics=metrics,
-            intraday_flow=tuple(
-                FundFlowPointDTO.from_domain(p)
-                for p in values.get(CapitalMetricType.INTRADAY_FLOW, ())
-            ),
             daily_flow=tuple(
                 FundFlowPointDTO.from_domain(p)
                 for p in values.get(CapitalMetricType.DAILY_FLOW, ())
@@ -557,10 +500,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
             northbound=tuple(
                 NorthboundFlowPointDTO.from_domain(p)
                 for p in values.get(CapitalMetricType.NORTHBOUND, ())
-            ),
-            dragon_tiger=tuple(
-                DragonTigerRecordDTO.from_domain(r)
-                for r in values.get(CapitalMetricType.DRAGON_TIGER, ())
             ),
             margin=tuple(
                 MarginRecordDTO.from_domain(r) for r in values.get(CapitalMetricType.MARGIN, ())
@@ -572,11 +511,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
             shareholder_counts=tuple(
                 ShareholderCountRecordDTO.from_domain(r)
                 for r in values.get(CapitalMetricType.SHAREHOLDER_COUNT, ())
-            ),
-            chip_distribution=(
-                ChipDistributionSnapshotDTO.from_domain(chip)
-                if isinstance(chip, ChipDistributionSnapshot)
-                else None
             ),
             unlocks=tuple(UnlockRecordDTO.from_domain(u) for u in unlocks),
             dividends=tuple(DividendRecordDTO.from_domain(d) for d in dividends),
@@ -603,7 +537,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
         end: date | None,
         as_of: datetime,
         now: datetime,
-        trade_date: date | None,
         required: bool,
     ) -> RouterExecutionResult[Any]:
         policy = capital_metric_router_policy(metric, required=required)
@@ -615,13 +548,8 @@ class AShareCapitalService(AShareCapitalValidationMixin):
             params["start"] = start.isoformat()
         if end is not None:
             params["end"] = end.isoformat()
-        if trade_date is not None and metric is CapitalMetricType.DRAGON_TIGER:
-            params["trade_date"] = trade_date.isoformat()
         fingerprint = build_a_share_fingerprint(operation, instrument_key, params, as_of)
 
-        if metric is CapitalMetricType.INTRADAY_FLOW:
-            assert instrument is not None
-            return await self._exec_intraday(instrument, as_of, policy, fingerprint)
         if metric is CapitalMetricType.DAILY_FLOW:
             assert instrument is not None
             return await self._exec_daily(
@@ -636,15 +564,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
             return await self._exec_northbound(
                 start=start,
                 end=end,
-                as_of=as_of,
-                tool_policy=policy,
-                fingerprint=fingerprint,
-            )
-        if metric is CapitalMetricType.DRAGON_TIGER:
-            assert trade_date is not None
-            return await self._exec_dragon_tiger(
-                instrument,
-                trade_date=trade_date,
                 as_of=as_of,
                 tool_policy=policy,
                 fingerprint=fingerprint,
@@ -667,11 +586,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
                 now=now,
                 tool_policy=policy,
                 fingerprint=fingerprint,
-            )
-        if metric is CapitalMetricType.CHIP_DISTRIBUTION:
-            assert instrument is not None
-            return await self._exec_chip(
-                instrument, as_of=as_of, tool_policy=policy, fingerprint=fingerprint
             )
         if metric is CapitalMetricType.UNLOCK:
             assert instrument is not None
@@ -706,42 +620,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
 
     # --- router executes ------------------------------------------------------
 
-    async def _exec_intraday(
-        self,
-        instrument: Instrument,
-        as_of: datetime,
-        tool_policy: ToolDataPolicy,
-        fingerprint: str,
-    ) -> RouterExecutionResult[tuple[FundFlowPoint, ...]]:
-        async def _call(
-            adapter: CategoryProvider,
-        ) -> ProviderSuccess[tuple[FundFlowPoint, ...]]:
-            if not isinstance(adapter, AShareIntradayFlowProvider):
-                raise DataContractError(
-                    "adapter does not implement required A-share protocol",
-                    details={
-                        "category": DataCategory.CAPITAL.value,
-                        "rule": "protocol",
-                    },
-                )
-            return await adapter.get_intraday_flow(instrument, as_of)
-
-        def _validator(success: ProviderSuccess[tuple[FundFlowPoint, ...]]) -> None:
-            self._validate_fund_flow(success, as_of=as_of, expected_interval=BarInterval.ONE_MINUTE)
-
-        return await self._router.execute(
-            market=Market.A_SHARE,
-            category=DataCategory.CAPITAL,
-            call=_call,
-            operation_name=OP_INTRADAY_FLOW,
-            request_fingerprint=fingerprint,
-            instrument=instrument,
-            as_of=as_of,
-            tool_policy=tool_policy,
-            bypass_cache=False,
-            cache_codec=self._intraday_flow_codec,
-            result_validator=_validator,
-        )
 
     async def _exec_daily(
         self,
@@ -830,46 +708,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
             result_validator=_validator,
         )
 
-    async def _exec_dragon_tiger(
-        self,
-        instrument: Instrument | None,
-        *,
-        trade_date: date,
-        as_of: datetime,
-        tool_policy: ToolDataPolicy,
-        fingerprint: str,
-    ) -> RouterExecutionResult[tuple[DragonTigerRecord, ...]]:
-        async def _call(
-            adapter: CategoryProvider,
-        ) -> ProviderSuccess[tuple[DragonTigerRecord, ...]]:
-            if not isinstance(adapter, AShareDragonTigerProvider):
-                raise DataContractError(
-                    "adapter does not implement required A-share protocol",
-                    details={
-                        "category": DataCategory.CAPITAL.value,
-                        "rule": "protocol",
-                    },
-                )
-            return await adapter.get_dragon_tiger(instrument, trade_date=trade_date, as_of=as_of)
-
-        def _validator(
-            success: ProviderSuccess[tuple[DragonTigerRecord, ...]],
-        ) -> None:
-            self._validate_dragon_tiger(success, trade_date=trade_date, instrument=instrument)
-
-        return await self._router.execute(
-            market=Market.A_SHARE,
-            category=DataCategory.CAPITAL,
-            call=_call,
-            operation_name=OP_DRAGON_TIGER,
-            request_fingerprint=fingerprint,
-            instrument=instrument,
-            as_of=as_of,
-            tool_policy=tool_policy,
-            bypass_cache=False,
-            cache_codec=self._dragon_tiger_codec,
-            result_validator=_validator,
-        )
 
     async def _exec_margin(
         self,
@@ -996,43 +834,6 @@ class AShareCapitalService(AShareCapitalValidationMixin):
             result_validator=_validator,
         )
 
-    async def _exec_chip(
-        self,
-        instrument: Instrument,
-        *,
-        as_of: datetime,
-        tool_policy: ToolDataPolicy,
-        fingerprint: str,
-    ) -> RouterExecutionResult[ChipDistributionSnapshot]:
-        async def _call(
-            adapter: CategoryProvider,
-        ) -> ProviderSuccess[ChipDistributionSnapshot]:
-            if not isinstance(adapter, AShareChipProvider):
-                raise DataContractError(
-                    "adapter does not implement required A-share protocol",
-                    details={
-                        "category": DataCategory.CAPITAL.value,
-                        "rule": "protocol",
-                    },
-                )
-            return await adapter.get_chip_distribution(instrument, as_of)
-
-        def _validator(success: ProviderSuccess[ChipDistributionSnapshot]) -> None:
-            self._validate_chip(success, instrument=instrument, as_of=as_of)
-
-        return await self._router.execute(
-            market=Market.A_SHARE,
-            category=DataCategory.CAPITAL,
-            call=_call,
-            operation_name=OP_CHIP_DISTRIBUTION,
-            request_fingerprint=fingerprint,
-            instrument=instrument,
-            as_of=as_of,
-            tool_policy=tool_policy,
-            bypass_cache=False,
-            cache_codec=self._chip_distribution_codec,
-            result_validator=_validator,
-        )
 
     async def _exec_actions_filtered(
         self,

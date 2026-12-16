@@ -78,7 +78,7 @@ def build_us_context_adapters(container: ApplicationContainer) -> SimpleNamespac
         as_of: datetime | None = None,
         limit_per_source: int = 20,
     ) -> dict[str, Any]:
-        """Return explicit and inferred US discussion sentiment by source."""
+        """Return on-demand Moomoo discussion sentiment for one instrument."""
         try:
             inp = USGetSentimentSnapshotInput.model_validate(
                 {
@@ -100,11 +100,15 @@ def build_us_context_adapters(container: ApplicationContainer) -> SimpleNamespac
         topic: str,
         as_of: datetime | None = None,
         limit: int = 6,
+        include_closed: bool = False,
+        history_market_id: str | None = None,
+        history_end: datetime | None = None,
     ) -> dict[str, Any]:
-        """Return current open Polymarket probabilities for a topic."""
+        """Search a public topic or event URL. Optional 7-day first-outcome history."""
         try:
             inp = USGetPredictionMarketContextInput.model_validate(
-                {"topic": topic, "as_of": as_of, "limit": limit}
+                {"topic": topic, "as_of": as_of, "limit": limit, "include_closed": include_closed,
+                 "history_market_id": history_market_id, "history_end": history_end}
             )
             envelope = await container.services.us_context.get_prediction_market_context(
                 inp

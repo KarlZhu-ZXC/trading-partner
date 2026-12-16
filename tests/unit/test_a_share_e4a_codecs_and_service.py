@@ -21,7 +21,6 @@ from application.dto.provider_routing import (
 from application.dto.tool_envelope import WarningInfo
 from application.ports.a_share_providers import (
     AShareDailyFlowProvider,
-    AShareIntradayFlowProvider,
 )
 from application.services.a_share_capital_service import (
     OP_DAILY_FLOW,
@@ -40,9 +39,6 @@ from application.services.a_share_tool_policies import (
 from domain.a_share.enums import AShareComponentType, BarInterval, CapitalMetricType
 from domain.a_share.models import (
     BlockTradeRecord,
-    ChipDistributionBin,
-    ChipDistributionSnapshot,
-    DragonTigerRecord,
     FundFlowPoint,
     MarginRecord,
     NorthboundFlowPoint,
@@ -51,7 +47,6 @@ from domain.a_share.models import (
     UnlockRecord,
 )
 from domain.common.enums import (
-    AdjustmentMethod,
     AssetType,
     CacheDisposition,
     DataCategory,
@@ -68,11 +63,8 @@ from domain.instruments.models import Instrument
 from infrastructure.providers.a_share.codecs import (
     E4A_CODEC_IDS,
     block_trades_codec,
-    chip_distribution_codec,
     corporate_actions_codec,
     daily_flow_codec,
-    dragon_tiger_codec,
-    intraday_flow_codec,
     margin_codec,
     northbound_codec,
     shareholder_counts_codec,
@@ -126,36 +118,14 @@ def _flow_point(ts: datetime | None = None) -> FundFlowPoint:
     )
 
 
-def _chip_snapshot() -> ChipDistributionSnapshot:
-    return ChipDistributionSnapshot(
-        as_of=AS_OF,
-        bins=(ChipDistributionBin(Decimal("1"), Decimal("2"), Decimal("1")),),
-        profit_ratio=Decimal("0.4"),
-        average_cost=Decimal("1.5"),
-        concentration_90=Decimal("0.1"),
-        concentration_70=Decimal("0.05"),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.LOW,
-        is_authoritative=False,
-        calculation_method="turnover_decay_uniform_range",
-        algorithm_version="tp_chip_v1",
-        lookback_sessions=120,
-        input_adjustment=AdjustmentMethod.FORWARD_ADJUSTED,
-        bar_trade_date=AS_OF.date(),
-    )
-
-
 def test_e4a_codec_ids_complete() -> None:
     expected = frozenset(
         {
-            "a_share_intraday_flow.v1",
             "a_share_daily_flow.v1",
             "a_share_northbound.v1",
-            "a_share_dragon_tiger.v1",
             "a_share_margin.v1",
             "a_share_block_trades.v1",
             "a_share_shareholder_counts.v1",
-            "a_share_chip_distribution.v2",
         }
     )
     assert expected == E4A_CODEC_IDS
@@ -188,7 +158,7 @@ def test_fund_flow_codec_roundtrip_no_float() -> None:
     assert decoded.value[0].main_net_cny == Decimal("1")
 
 
-def test_northbound_codec_and_chip_roundtrip() -> None:
+def test_northbound_codec_roundtrip() -> None:
     nb = (
         NorthboundFlowPoint(
             trade_date=date(2024, 1, 15),
@@ -225,34 +195,6 @@ def test_northbound_codec_and_chip_roundtrip() -> None:
     decoded = codec.decode(_cache_entry(encoded, vendor=VendorId.HKEX))
     assert decoded.value[0].is_authoritative is True
 
-    chip = ChipDistributionSnapshot(
-        as_of=AS_OF,
-        bins=(
-            ChipDistributionBin(
-                price_low=Decimal("1"),
-                price_high=Decimal("2"),
-                holding_ratio=Decimal("1"),
-            ),
-        ),
-        profit_ratio=Decimal("0.4"),
-        average_cost=Decimal("1.5"),
-        concentration_90=Decimal("0.1"),
-        concentration_70=Decimal("0.05"),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.LOW,
-        is_authoritative=False,
-        calculation_method="turnover_decay_uniform_range",
-        algorithm_version="tp_chip_v1",
-        lookback_sessions=120,
-        input_adjustment=AdjustmentMethod.FORWARD_ADJUSTED,
-        bar_trade_date=AS_OF.date(),
-    )
-    c_codec = chip_distribution_codec()
-    c_success = ProviderSuccess(value=chip, meta=_meta())
-    c_enc = c_codec.encode(c_success)
-    c_dec = c_codec.decode(_cache_entry(c_enc))
-    assert c_dec.value.bins[0].holding_ratio == Decimal("1")
-
 
 def test_fingerprint_stable_and_secret_free() -> None:
     fp1 = build_a_share_fingerprint(
@@ -277,11 +219,6 @@ def test_capital_chain_overrides_frozen() -> None:
     assert CAPITAL_METRIC_CHAIN_OVERRIDES[CapitalMetricType.NORTHBOUND] == (
         VendorId.HKEX,
         VendorId.EASTMONEY,
-    )
-    assert CAPITAL_METRIC_CHAIN_OVERRIDES[CapitalMetricType.DRAGON_TIGER] == (
-        VendorId.EASTMONEY,
-        VendorId.SSE,
-        VendorId.SZSE,
     )
     assert CAPITAL_METRIC_CHAIN_OVERRIDES[CapitalMetricType.DAILY_FLOW] == (
         VendorId.EASTMONEY,
@@ -407,14 +344,11 @@ def _service(router: _FakeRouter) -> AShareCapitalService:
         router=router,  # type: ignore[arg-type]
         clock=_Clock(AS_OF),
         calendar=_Calendar(),
-        intraday_flow_codec=intraday_flow_codec(),
         daily_flow_codec=daily_flow_codec(),
         northbound_codec=northbound_codec(),
-        dragon_tiger_codec=dragon_tiger_codec(),
         margin_codec=margin_codec(),
         block_trades_codec=block_trades_codec(),
         shareholder_counts_codec=shareholder_counts_codec(),
-        chip_distribution_codec=chip_distribution_codec(),
         corporate_actions_codec=corporate_actions_codec(),
     )
 
@@ -426,7 +360,6 @@ async def test_default_summary_daily_required_optional_partial() -> None:
             OP_DAILY_FLOW: _ok_result((_flow_point(),)),
             "a_share.margin.v1": _fail_result("margin down"),
             "a_share.shareholder_counts.v1": _ok_result(()),
-            "a_share.chip_distribution.v2": _fail_result("chip down"),
             "unlock": _ok_result(()),
             "dividend": _ok_result(()),
         }
@@ -725,7 +658,6 @@ async def test_cancellation_no_orphan_tasks() -> None:
 
 def test_protocol_runtime_checkable() -> None:
     assert isinstance(object(), AShareDailyFlowProvider) is False
-    assert isinstance(object(), AShareIntradayFlowProvider) is False
 
 
 def test_codec_rejects_float_in_domain() -> None:
@@ -914,61 +846,6 @@ def test_validate_northbound_order_incomplete_and_meta() -> None:
     assert ei3.value.details.get("rule") == "sorted_unique"
 
 
-def test_validate_dragon_tiger_unique_sorted_and_request_match() -> None:
-    svc = _svc()
-    inst = _equity()
-    r1 = DragonTigerRecord(
-        trade_date=date(2024, 1, 15),
-        instrument_id=inst.instrument_id,
-        reason="a-reason",
-        buy_total_cny=Decimal("10"),
-        sell_total_cny=Decimal("3"),
-        net_buy_cny=Decimal("7"),
-        seats=(),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.MEDIUM,
-        is_authoritative=False,
-    )
-    r2 = DragonTigerRecord(
-        trade_date=date(2024, 1, 15),
-        instrument_id=inst.instrument_id,
-        reason="b-reason",
-        buy_total_cny=Decimal("5"),
-        sell_total_cny=Decimal("1"),
-        net_buy_cny=Decimal("4"),
-        seats=(),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.MEDIUM,
-        is_authoritative=False,
-    )
-    svc._validate_dragon_tiger(
-        ProviderSuccess(value=(r1, r2), meta=_meta()),
-        trade_date=date(2024, 1, 15),
-        instrument=inst,
-    )
-    with pytest.raises(DataContractError) as ei:
-        svc._validate_dragon_tiger(
-            ProviderSuccess(value=(r2, r1), meta=_meta()),
-            trade_date=date(2024, 1, 15),
-            instrument=inst,
-        )
-    assert ei.value.details.get("rule") == "sorted_unique"
-    with pytest.raises(DataContractError) as ei2:
-        svc._validate_dragon_tiger(
-            ProviderSuccess(value=(r1, r1), meta=_meta()),
-            trade_date=date(2024, 1, 15),
-            instrument=inst,
-        )
-    assert ei2.value.details.get("rule") == "unique"
-    with pytest.raises(DataContractError) as ei3:
-        svc._validate_dragon_tiger(
-            ProviderSuccess(value=(r1,), meta=_meta()),
-            trade_date=date(2024, 1, 14),
-            instrument=inst,
-        )
-    assert ei3.value.details.get("rule") == "trade_date"
-
-
 def test_validate_margin_block_shareholder_order_and_identity() -> None:
     svc = _svc()
     m1 = MarginRecord(
@@ -1093,12 +970,6 @@ def test_validate_rejects_wrong_container_type_before_conversion() -> None:
     with pytest.raises(DataContractError):
         svc._validate_margin(
             ProviderSuccess(value=[object()], meta=_meta()),  # type: ignore[arg-type]
-            as_of=AS_OF,
-        )
-    with pytest.raises(DataContractError):
-        svc._validate_chip(
-            ProviderSuccess(value="not-chip", meta=_meta()),  # type: ignore[arg-type]
-            instrument=_equity(),
             as_of=AS_OF,
         )
 
@@ -1231,65 +1102,17 @@ async def test_does_not_invent_low_reliability_for_high_data() -> None:
     assert "NORTHBOUND_DISCLOSURE_INCOMPLETE" in codes
 
 
-@pytest.mark.asyncio
-async def test_explicit_chip_required_fails_when_provider_unavailable() -> None:
-    router = _FakeRouter({"a_share.chip_distribution.v2": _fail_result("chip upstream unverified")})
-    svc = _service(router)
-    result = await svc.get(
-        instrument=_equity(),
-        metrics=(CapitalMetricType.CHIP_DISTRIBUTION,),
-        as_of=AS_OF,
-    )
-    assert result.ok is False
-    assert result.data is None
-    assert result.error is not None
-
-
-@pytest.mark.asyncio
-async def test_chip_derived_warning_reaches_final_capital_result() -> None:
-    router = _FakeRouter(
-        {
-            "a_share.chip_distribution.v2": _ok_result(
-                _chip_snapshot(), meta_warnings=("DERIVED_CHIP_DISTRIBUTION",)
-            )
-        }
-    )
-    result = await _service(router).get(
-        instrument=_equity(),
-        metrics=(CapitalMetricType.CHIP_DISTRIBUTION,),
-        as_of=AS_OF,
-    )
-    assert result.ok is True
-    assert [warning.code for warning in result.warnings] == ["DERIVED_CHIP_DISTRIBUTION"]
-
-
-@pytest.mark.asyncio
-async def test_chip_non_equity_is_rejected_before_router() -> None:
-    router = _FakeRouter({})
-    with pytest.raises(DataContractError) as exc:
-        await _service(router).get(
-            instrument=_equity(AssetType.ETF),
-            metrics=(CapitalMetricType.CHIP_DISTRIBUTION,),
-            as_of=AS_OF,
-        )
-    assert exc.value.details.get("rule") == "asset_support"
-    assert router.calls == []
-
-
 def test_current_window_seconds_constructor_rejects_negative() -> None:
     with pytest.raises(DataContractError):
         AShareCapitalService(
             router=_FakeRouter({}),  # type: ignore[arg-type]
             clock=_Clock(AS_OF),
             calendar=_Calendar(),
-            intraday_flow_codec=intraday_flow_codec(),
             daily_flow_codec=daily_flow_codec(),
             northbound_codec=northbound_codec(),
-            dragon_tiger_codec=dragon_tiger_codec(),
             margin_codec=margin_codec(),
             block_trades_codec=block_trades_codec(),
             shareholder_counts_codec=shareholder_counts_codec(),
-            chip_distribution_codec=chip_distribution_codec(),
             corporate_actions_codec=corporate_actions_codec(),
             current_window_seconds=-1,
         )

@@ -14,7 +14,6 @@ import { HoldingAllocation } from "./holding-allocation";
 import { showInstrument } from "../lib/saved-workspace";
 import { PortfolioDiagnostics } from "./portfolio-diagnostics";
 import { CoveredAccountReturns } from "../components/covered-account-returns";
-import { PositionSleeves } from "../components/position-sleeves";
 import { PortfolioBudget } from "../components/portfolio-budget";
 import { PortfolioOpportunities } from "../components/portfolio-opportunities";
 import { HeldPairRisk, HeldPortfolioRisk, HeldPositionLiquidity, ThemeExposure } from "./held-position-risk";
@@ -50,7 +49,7 @@ import { CYCLE_ACTIVITY_COUNTS_HELP, cycleActivityCounts } from "../lib/trade-cy
 import { asObject as asDict, textDash as text } from "../lib/coerce";
 
 type Dict = Record<string, unknown>;
-type Tab = "holdings" | "activity" | "performance" | "risk" | "budget" | "opportunities" | "sleeves";
+type Tab = "holdings" | "activity" | "performance" | "risk" | "budget" | "opportunities";
 type PositionSortKey =
   | "instrument_id"
   | "snapshot_price"
@@ -67,7 +66,6 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "activity", label: "流水" },
   { id: "performance", label: "收益" },
   { id: "risk", label: "风险" },
-  { id: "sleeves", label: "仓位职责" },
   { id: "budget", label: "预算" },
   { id: "opportunities", label: "机会" },
 ];
@@ -658,7 +656,7 @@ function RiskTab({ policyEnvelope, riskEnvelope, accounts, onRefresh }: { policy
 export default function PortfolioPage() {
   const [selectedTab, setTab] = useState<Tab | null>(null);
   const tab = selectedTab ?? "holdings";
-  const tabReadsItsOwnAccounts = tab === "budget" || tab === "opportunities" || tab === "sleeves";
+  const tabReadsItsOwnAccounts = tab === "budget" || tab === "opportunities";
   const route = `/api/portfolio?scope=${tab === "performance" ? "returns" : tab}`;
   const result = useApi<Dict>(route, { enabled: selectedTab !== null && !tabReadsItsOwnAccounts });
   const [syncing, setSyncing] = useState<string | null>(null);
@@ -711,7 +709,6 @@ export default function PortfolioPage() {
     {message && <div className={message.error ? "inline-error" : "inline-success"} role="status">{message.text}</div>}
     <HorizontalTabs items={TABS} value={tab} onChange={selectTab} ariaLabel="投资组合部分" idPrefix="portfolio-tab" panelIdPrefix="portfolio-panel" />
     <div className="portfolio-tab-content" id={`portfolio-panel-${tab}`} role="tabpanel" tabIndex={0} aria-labelledby={`portfolio-tab-${tab}`}>
-      <div hidden={tab !== "sleeves"}><PositionSleeves active={tab === "sleeves"} /></div>
       <div hidden={tab !== "budget"}><PortfolioBudget /></div>
       <div hidden={tab !== "opportunities"}><PortfolioOpportunities /></div>
       {!tabReadsItsOwnAccounts && <DataBoundary loading={selectedTab === null || result.loading || (!result.error && result.dataRoute !== route)} error={result.error}>

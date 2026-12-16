@@ -61,14 +61,6 @@ class MemoryConversationRepository:
     def archive_conversation(self, *args: Any, **kwargs: Any) -> AgentConversation:
         raise NotImplementedError
 
-    def bind_channel(self, value: Any) -> Any:
-        raise NotImplementedError
-
-    def get_binding(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-    def deactivate_channel(self, *args: Any, **kwargs: Any) -> None:
-        return None
 
     def append_message(self, value: AgentMessage) -> AgentMessage:
         conversation = self.conversations[value.conversation_id]

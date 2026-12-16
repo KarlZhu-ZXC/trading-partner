@@ -7,7 +7,6 @@ from typing import Protocol
 
 from domain.agent.enums import AgentChannel, AgentTurnStatus
 from domain.agent.models import (
-    AgentChannelBinding,
     AgentConversation,
     AgentMessage,
     AgentToolReceipt,
@@ -37,23 +36,6 @@ class AgentConversationRepository(Protocol):
         now: datetime | None = None,
     ) -> AgentConversation: ...
 
-    def bind_channel(self, value: AgentChannelBinding) -> AgentChannelBinding: ...
-
-    def get_binding(
-        self,
-        channel: AgentChannel,
-        external_conversation_ref: str,
-        *,
-        active_only: bool = True,
-    ) -> AgentChannelBinding | None: ...
-
-    def deactivate_channel(
-        self,
-        channel: AgentChannel,
-        external_conversation_ref: str,
-        *,
-        now: datetime | None = None,
-    ) -> AgentChannelBinding | None: ...
 
     def append_message(self, value: AgentMessage) -> AgentMessage: ...
 

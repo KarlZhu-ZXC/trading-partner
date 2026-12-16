@@ -65,20 +65,7 @@ def _result(
 
 
 @pytest.mark.asyncio
-async def test_sentiment_service_keeps_sources_separate_and_shows_disagreement() -> None:
-    reddit = USSentimentSample(
-        IID,
-        USSentimentSource.REDDIT,
-        AS_OF,
-        "Bearish inference",
-        USSentimentDirection.BEARISH,
-        USSentimentLabelOrigin.DETERMINISTIC_INFERENCE,
-        Decimal(-1),
-        None,
-        None,
-        None,
-        "reddit_lexicon_v1",
-    )
+async def test_sentiment_reads_moomoo_only_and_does_not_invent_disagreement() -> None:
     moomoo = USSentimentSample(
         IID,
         USSentimentSource.MOOMOO,
@@ -95,7 +82,6 @@ async def test_sentiment_service_keeps_sources_separate_and_shows_disagreement()
     router = MagicMock()
     router.execute = AsyncMock(
         side_effect=[
-            _result(VendorId.REDDIT, (reddit,)),
             _result(VendorId.MOOMOO_FEED, (moomoo,)),
         ]
     )
@@ -106,10 +92,10 @@ async def test_sentiment_service_keeps_sources_separate_and_shows_disagreement()
     )
 
     assert [item.source for item in result.snapshot.summaries] == [
-        USSentimentSource.REDDIT,
         USSentimentSource.MOOMOO,
     ]
-    assert result.snapshot.disagreement == Decimal(1)
+    assert result.snapshot.disagreement is None
+    router.execute.assert_awaited_once()
     assert not result.snapshot.degraded
 
 

@@ -9,16 +9,8 @@ from decimal import Decimal
 import pytest
 
 from application.ports.http_transport import HttpRequest, HttpResponse
-from application.services.futures_contract_service import FuturesContractService
-from application.services.futures_curve_service import FuturesCurveService
 from domain.common.enums import DataCategory, Market, VendorId
 from domain.common.errors import ProviderUnavailableError
-from domain.cross_asset.enums import PriceBasis
-from infrastructure.persistence.database import create_engine_from_url
-from infrastructure.persistence.metadata import Base
-from infrastructure.persistence.sqlalchemy_futures_definition_repository import (
-    SqlAlchemyFuturesDefinitionRepository,
-)
 from infrastructure.providers.cross_asset.dce_official_client import DceOfficialAdapter
 from infrastructure.system.clock import SystemClock
 
@@ -257,44 +249,3 @@ def test_supports_dce_reference_and_statistics() -> None:
     assert adapter.supports(Market.DCE, DataCategory.FUTURES_REFERENCE)
     assert adapter.supports(Market.DCE, DataCategory.FUTURES_STATISTICS)
     assert not adapter.supports(Market.CME, DataCategory.FUTURES_REFERENCE)
-
-
-@pytest.mark.asyncio
-async def test_curve_service_reuses_settlement_basis_and_last_trade_expiry() -> None:
-    """FuturesCurveService reuses DCE adapter without main-continuous substitution."""
-    engine = create_engine_from_url("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    repo = SqlAlchemyFuturesDefinitionRepository(engine)
-    adapter = DceOfficialAdapter(_FixtureTransport(), clock=_FixedClock())
-    contracts = FuturesContractService(
-        reference_provider=adapter,
-        statistics_provider=adapter,
-        repository=repo,
-        clock=_FixedClock(),
-    )
-    curve = FuturesCurveService(contract_service=contracts, clock=_FixedClock())
-
-    product = await contracts.get_product("DCE:LH", AS_OF)
-    assert product.ok and product.data is not None
-    assert any(w.code == "DCE_OFFICIAL_REFERENCE_ONLY" for w in product.warnings)
-
-    chain = await contracts.list_contracts("DCE:LH", AS_OF, refresh=True)
-    assert chain.ok and chain.data is not None
-    assert chain.data[0].instrument_id == "future:DCE:LH2609"
-    assert chain.data[0].expiration_at is not None
-
-    result = await curve.build_curve(
-        "DCE:LH",
-        price_basis=PriceBasis.SETTLEMENT,
-        as_of=AS_OF,
-        contract_limit=3,
-        trade_date=date(2026, 7, 24),
-    )
-    assert result.ok and result.data is not None
-    assert len(result.data.contracts) == 3
-    assert result.data.contracts[0].instrument_id == "future:DCE:LH2609"
-    assert result.data.contracts[0].price == Decimal("14040")
-    # Curve nodes use actual last-trade expiry from contractInfo, not main-cont.
-    assert result.data.contracts[0].expiration_at is not None
-    assert result.data.front_next_spread == Decimal("-220")
-    assert any(w.code == "DCE_OFFICIAL_EOD_ONLY" for w in result.warnings)

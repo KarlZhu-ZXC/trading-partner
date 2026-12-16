@@ -125,7 +125,9 @@ class USContextToolCoordinator:
         request_id, as_of = self._responses.begin(request.as_of)
         try:
             result = await self._prediction.get_context(
-                topic=request.topic, limit=request.limit, as_of=as_of
+                topic=request.topic.strip(), limit=request.limit, as_of=as_of,
+                include_closed=request.include_closed, history_market_id=request.history_market_id,
+                history_end=request.history_end,
             )
             if not result.ok or result.value is None:
                 return self._responses.router_failure(request_id, as_of, result)

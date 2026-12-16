@@ -1,6 +1,5 @@
 """Private portfolio scenarios and exact owner-confirmed Theme membership writes."""
 
-import asyncio
 from datetime import date
 from decimal import Decimal
 from typing import Literal, cast
@@ -28,7 +27,6 @@ from application.dto.portfolio_budget import (
     PortfolioThemeExposureInput,
 )
 from application.dto.portfolio_diagnostics import PortfolioDiagnosticsInput
-from application.dto.theme_membership import ThemeMembershipReceiptInput, ThemeMembershipSaveInput
 from bootstrap import ApplicationContainer
 from domain.common.enums import Market
 from domain.common.errors import TradingPartnerError
@@ -51,26 +49,6 @@ async def theme_membership(
     service = cast(ApplicationContainer, request.app.state.container).services.theme_memberships
     return await preview_response("Saved Theme membership is unavailable", service.read,
                                   theme_id, offset)
-
-
-@router.post("/api/portfolio/risk/themes/membership-receipt")
-async def theme_membership_receipt(
-    request: Request, body: ThemeMembershipReceiptInput,
-) -> JSONResponse:
-    service = cast(ApplicationContainer, request.app.state.container).services.theme_memberships
-    return await preview_response("The exact Theme receipt is unavailable", service.receipt, body)
-
-
-@router.post("/api/portfolio/risk/themes/membership")
-async def save_theme_membership(request: Request, body: ThemeMembershipSaveInput) -> JSONResponse:
-    service = cast(ApplicationContainer, request.app.state.container).services.theme_memberships
-    try:
-        result = await asyncio.to_thread(service.save, body)
-    except TradingPartnerError:
-        raise HTTPException(
-            409, "Check the exact Theme receipt and current version before retrying",
-        ) from None
-    return JSONResponse({"data": jsonable_encoder(result)}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/portfolio/risk/theme-exposure")

@@ -1,4 +1,4 @@
-"""Closed cross-asset futures/spot/basis DTOs.
+"""Closed cross-asset futures/spot DTOs.
 
 Output DTOs mirror frozen domain models with ``extra=forbid`` and Decimal wire
 serialization for the market-data capability.
@@ -9,18 +9,12 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict
 
 from application.dto.market import DecimalWire, MarketBarDTO
 from domain.common.enums import AdjustmentMethod, Market
-from domain.common.time import require_aware_datetime
-from domain.common.values import parse_instrument_id
-from domain.cross_asset.basis_service import BasisLeg, BasisSnapshot
 from domain.cross_asset.enums import (
-    BasisComparability,
     ContractLifecycleStatus,
-    CurveCompleteness,
-    CurveShape,
     OfferSide,
     PriceBasis,
     SettlementMethod,
@@ -31,8 +25,6 @@ from domain.cross_asset.enums import (
 from domain.cross_asset.futures_models import (
     FuturesContractDefinition,
     FuturesContractStatistics,
-    FuturesCurveContractPoint,
-    FuturesCurveSnapshot,
     FuturesProductDefinition,
 )
 from domain.cross_asset.spot_models import CommoditySpotBarSeries, SpotObservation
@@ -151,50 +143,6 @@ class FuturesContractStatisticsDTO(_FrozenForbid):
         )
 
 
-class FuturesCurveContractPointDTO(_FrozenForbid):
-    instrument_id: str
-    contract_month: str
-    expiration_at: datetime | None
-    price: DecimalWire
-    open_interest: DecimalWire | None = None
-    session_volume: DecimalWire | None = None
-
-    @classmethod
-    def from_domain(cls, value: FuturesCurveContractPoint) -> Self:
-        return cls(
-            instrument_id=value.instrument_id,
-            contract_month=value.contract_month,
-            expiration_at=value.expiration_at,
-            price=value.price,
-            open_interest=value.open_interest,
-            session_volume=value.session_volume,
-        )
-
-
-class FuturesCurveSnapshotDTO(_FrozenForbid):
-    product_id: str
-    as_of: datetime
-    price_basis: PriceBasis
-    contracts: tuple[FuturesCurveContractPointDTO, ...]
-    curve_shape: CurveShape
-    completeness: CurveCompleteness
-    front_next_spread: DecimalWire | None = None
-
-    @classmethod
-    def from_domain(cls, value: FuturesCurveSnapshot) -> Self:
-        return cls(
-            product_id=value.product_id,
-            as_of=value.as_of,
-            price_basis=value.price_basis,
-            contracts=tuple(
-                FuturesCurveContractPointDTO.from_domain(item) for item in value.contracts
-            ),
-            curve_shape=value.curve_shape,
-            completeness=value.completeness,
-            front_next_spread=value.front_next_spread,
-        )
-
-
 class SpotObservationDTO(_FrozenForbid):
     instrument_id: str
     currency: str
@@ -259,79 +207,3 @@ class CommoditySpotBarSeriesDTO(_FrozenForbid):
             bars=tuple(MarketBarDTO.from_domain(bar) for bar in value.bars),
             volume_basis=value.volume_basis,
         )
-
-
-class BasisLegDTO(_FrozenForbid):
-    instrument_id: str
-    price: DecimalWire
-    currency: str
-    unit: str
-    observed_at: datetime
-    price_basis: PriceBasis
-    delivery_location: str | None = None
-
-    @classmethod
-    def from_domain(cls, value: BasisLeg) -> Self:
-        return cls(
-            instrument_id=value.instrument_id,
-            price=value.price,
-            currency=value.currency,
-            unit=value.unit,
-            observed_at=value.observed_at,
-            price_basis=value.price_basis,
-            delivery_location=value.delivery_location,
-        )
-
-
-class BasisSnapshotDTO(_FrozenForbid):
-    left_leg: BasisLegDTO
-    right_leg: BasisLegDTO
-    normalized_unit: str | None
-    observation_lag_seconds: int = Field(ge=0)
-    absolute_spread: DecimalWire | None
-    percentage_spread: DecimalWire | None
-    comparability: BasisComparability
-    formula_version: str
-    reason_codes: tuple[str, ...] = ()
-
-    @classmethod
-    def from_domain(cls, value: BasisSnapshot) -> Self:
-        return cls(
-            left_leg=BasisLegDTO.from_domain(value.left_leg),
-            right_leg=BasisLegDTO.from_domain(value.right_leg),
-            normalized_unit=value.normalized_unit,
-            observation_lag_seconds=value.observation_lag_seconds,
-            absolute_spread=value.absolute_spread,
-            percentage_spread=value.percentage_spread,
-            comparability=value.comparability,
-            formula_version=value.formula_version,
-            reason_codes=value.reason_codes,
-        )
-
-
-class SpotFutureBasisInput(_FrozenForbid):
-    """Future market_get_context operation input scaffold (not wired to MCP yet)."""
-
-    left_instrument_id: str
-    right_instrument_id: str
-    max_observation_lag_seconds: int = Field(default=300, ge=0)
-    as_of: datetime | None = None
-
-    @field_validator("left_instrument_id", "right_instrument_id")
-    @classmethod
-    def _instrument_id(cls, value: str) -> str:
-        parse_instrument_id(value)
-        return value
-
-    @field_validator("as_of")
-    @classmethod
-    def _aware_as_of(cls, value: datetime | None) -> datetime | None:
-        if value is not None:
-            require_aware_datetime(value, field_name="as_of")
-        return value
-
-    @model_validator(mode="after")
-    def _distinct_legs(self) -> Self:
-        if self.left_instrument_id == self.right_instrument_id:
-            raise ValueError("left and right instrument ids must differ")
-        return self

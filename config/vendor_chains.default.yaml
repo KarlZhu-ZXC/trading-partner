@@ -21,9 +21,7 @@ markets:
     research_reports:
       vendors: [eastmoney, ths, iwencai]
     capital:
-      vendors: [eastmoney, sina, hkex, sse, szse]
-    limit_up:
-      vendors: [eastmoney, ths]
+      vendors: [eastmoney, sina, hkex]
     options:
       vendors: [sina]
     interactive_qa:
@@ -68,7 +66,7 @@ markets:
     macro:
       vendors: [fred]
     sentiment:
-      vendors: [moomoo_feed, reddit]
+      vendors: [moomoo_feed]
     prediction_market:
       vendors: [polymarket]
     account:

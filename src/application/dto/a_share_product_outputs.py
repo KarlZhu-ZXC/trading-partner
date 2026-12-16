@@ -24,9 +24,7 @@ from application.dto.a_share_core_outputs import (
 )
 from application.dto.a_share_market_outputs import (
     BlockTradeRecordDTO,
-    ChipDistributionSnapshotDTO,
     DividendRecordDTO,
-    DragonTigerRecordDTO,
     FundFlowPointDTO,
     IndustryPerformanceRowDTO,
     MarginRecordDTO,
@@ -36,7 +34,7 @@ from application.dto.a_share_market_outputs import (
     UnlockRecordDTO,
 )
 from application.dto.a_share_provenance import AShareComponentProvenanceDTO
-from application.dto.a_share_signal_outputs import LimitUpContextDTO, SentimentSignalDTO
+from application.dto.a_share_signal_outputs import SentimentSignalDTO
 from application.dto.market import DecimalWire
 from domain.a_share.enums import (
     AShareComponentType,
@@ -48,7 +46,6 @@ from domain.a_share.enums import (
     IndustryCycleType,
     IndustryMeasurementBasis,
     IndustryMetricFrequency,
-    LimitPoolType,
     SentimentSourceType,
 )
 from domain.a_share.models import (
@@ -97,14 +94,11 @@ class AShareCapitalSnapshotDTO(_FrozenForbid):
     instrument_id: str | None
     as_of: datetime
     metrics: tuple[CapitalMetricType, ...]
-    intraday_flow: tuple[FundFlowPointDTO, ...] = ()
     daily_flow: tuple[FundFlowPointDTO, ...] = ()
     northbound: tuple[NorthboundFlowPointDTO, ...] = ()
-    dragon_tiger: tuple[DragonTigerRecordDTO, ...] = ()
     margin: tuple[MarginRecordDTO, ...] = ()
     block_trades: tuple[BlockTradeRecordDTO, ...] = ()
     shareholder_counts: tuple[ShareholderCountRecordDTO, ...] = ()
-    chip_distribution: ChipDistributionSnapshotDTO | None = None
     unlocks: tuple[UnlockRecordDTO, ...] = ()
     dividends: tuple[DividendRecordDTO, ...] = ()
     provenance: tuple[AShareComponentProvenanceDTO, ...]
@@ -243,16 +237,6 @@ def _compact_industry_observations(
     return tuple(sorted(latest.values(), key=lambda item: (item.period_end, item.metric_code)))
 
 
-class AShareLimitUpContextProductDTO(_FrozenForbid):
-    """Product composite for limit-up service."""
-
-    trade_date: date
-    as_of: datetime
-    pools: tuple[LimitPoolType, ...]
-    context: LimitUpContextDTO
-    provenance: tuple[AShareComponentProvenanceDTO, ...]
-
-
 class AShareSentimentSnapshotDTO(_FrozenForbid):
     """Product composite for sentiment service (all sources optional/partial)."""
 
@@ -363,4 +347,3 @@ class CompanyOperatingMetricsSnapshotDTO(_FrozenForbid):
             missing_metric_codes=missing,
             provenance=provenance,
         )
-

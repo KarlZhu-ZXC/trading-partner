@@ -3,7 +3,7 @@
 All protocols are ``@runtime_checkable`` and extend ``CategoryProvider``.
 Router callbacks must narrow with ``isinstance`` — no getattr/reflection.
 
-Capital metrics use eight fine-grained protocols (one method each). There is
+Capital metrics use five fine-grained protocols (one method each). There is
 **no** fat runtime ``AShareCapitalProvider``; §16's grouped capital listing is
 conceptual only (§18.5).
 """
@@ -19,7 +19,6 @@ from application.ports.category_provider import CategoryProvider
 from domain.a_share.enums import (
     BarInterval,
     FinancialStatementType,
-    LimitPoolType,
     SentimentSourceType,
 )
 from domain.a_share.models import (
@@ -28,11 +27,9 @@ from domain.a_share.models import (
     AShareBar,
     AShareQuote,
     BlockTradeRecord,
-    ChipDistributionSnapshot,
     CompanyOperatingMetricsSnapshot,
     ConsensusEstimate,
     DividendRecord,
-    DragonTigerRecord,
     EtfOptionSnapshot,
     F10Section,
     FinancialStatementLine,
@@ -41,7 +38,6 @@ from domain.a_share.models import (
     IndustryCycleSnapshot,
     IndustryPerformanceRow,
     InteractiveQAItem,
-    LimitUpContext,
     MarginRecord,
     MarketBoardSnapshot,
     NewsItem,
@@ -203,13 +199,6 @@ class AShareInteractiveProvider(CategoryProvider, Protocol):
 
 
 @runtime_checkable
-class AShareIntradayFlowProvider(CategoryProvider, Protocol):
-    async def get_intraday_flow(
-        self, instrument: Instrument, as_of: datetime
-    ) -> ProviderSuccess[tuple[FundFlowPoint, ...]]: ...
-
-
-@runtime_checkable
 class AShareDailyFlowProvider(CategoryProvider, Protocol):
     async def get_daily_flow(
         self,
@@ -226,17 +215,6 @@ class AShareNorthboundProvider(CategoryProvider, Protocol):
     async def get_northbound(
         self, *, start: date | None, end: date | None, as_of: datetime
     ) -> ProviderSuccess[tuple[NorthboundFlowPoint, ...]]: ...
-
-
-@runtime_checkable
-class AShareDragonTigerProvider(CategoryProvider, Protocol):
-    async def get_dragon_tiger(
-        self,
-        instrument: Instrument | None,
-        *,
-        trade_date: date,
-        as_of: datetime,
-    ) -> ProviderSuccess[tuple[DragonTigerRecord, ...]]: ...
 
 
 @runtime_checkable
@@ -258,24 +236,6 @@ class AShareShareholderProvider(CategoryProvider, Protocol):
     async def get_shareholder_counts(
         self, instrument: Instrument, *, limit: int, as_of: datetime
     ) -> ProviderSuccess[tuple[ShareholderCountRecord, ...]]: ...
-
-
-@runtime_checkable
-class AShareChipProvider(CategoryProvider, Protocol):
-    async def get_chip_distribution(
-        self, instrument: Instrument, as_of: datetime
-    ) -> ProviderSuccess[ChipDistributionSnapshot]: ...
-
-
-@runtime_checkable
-class AShareLimitUpProvider(CategoryProvider, Protocol):
-    async def get_limit_pools(
-        self,
-        *,
-        trade_date: date,
-        pools: tuple[LimitPoolType, ...],
-        as_of: datetime,
-    ) -> ProviderSuccess[LimitUpContext]: ...
 
 
 @runtime_checkable
@@ -314,26 +274,19 @@ A_SHARE_RUNTIME_PROTOCOLS: tuple[type, ...] = (
     AShareDisclosureProvider,
     AShareNewsProvider,
     AShareInteractiveProvider,
-    AShareIntradayFlowProvider,
     AShareDailyFlowProvider,
     AShareNorthboundProvider,
-    AShareDragonTigerProvider,
     AShareMarginProvider,
     AShareBlockTradeProvider,
     AShareShareholderProvider,
-    AShareChipProvider,
-    AShareLimitUpProvider,
     AShareSentimentProvider,
     AShareOptionProvider,
 )
 
 A_SHARE_CAPITAL_METRIC_PROTOCOLS: tuple[type, ...] = (
-    AShareIntradayFlowProvider,
     AShareDailyFlowProvider,
     AShareNorthboundProvider,
-    AShareDragonTigerProvider,
     AShareMarginProvider,
     AShareBlockTradeProvider,
     AShareShareholderProvider,
-    AShareChipProvider,
 )

@@ -6,7 +6,6 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from application.dto.provider_resilience import RateLimitDecision
 from application.dto.provider_state import CacheEntry
-from application.dto.reddit_state import RedditSampleCacheEntry
 from application.services.provider_cache_support import build_cache_key
 from conftest import FixedClock
 from domain.common.enums import (
@@ -29,18 +27,11 @@ from domain.common.enums import (
     VendorId,
 )
 from domain.common.errors import DataContractError, PersistenceError
-from domain.us_context.enums import (
-    USSentimentDirection,
-    USSentimentLabelOrigin,
-    USSentimentSource,
-)
-from domain.us_context.models import USSentimentSample
 from infrastructure.persistence.provider_cache_store import SqlAlchemyProviderCacheStore
 from infrastructure.persistence.provider_health_store import SqlAlchemyProviderHealthStore
 from infrastructure.persistence.provider_rate_limit_store import (
     SqlAlchemyProviderRateLimitStore,
 )
-from infrastructure.persistence.reddit_state_store import SqlAlchemyRedditStateStore
 from infrastructure.providers.common.rate_limiter import (
     ProviderRateLimiter,
     floor_window_start,
@@ -135,43 +126,6 @@ def health_store(engine: Engine) -> SqlAlchemyProviderHealthStore:
 @pytest.fixture
 def rate_store(engine: Engine) -> SqlAlchemyProviderRateLimitStore:
     return SqlAlchemyProviderRateLimitStore(engine)
-
-
-def test_reddit_state_samples_and_cooldown_roundtrip(
-    engine: Engine, clock: FixedClock, redactor: DefaultSecretRedactor
-) -> None:
-    store = SqlAlchemyRedditStateStore(engine, clock, redactor)
-    sample = USSentimentSample(
-        instrument_id="equity:US:NVDA",
-        source=USSentimentSource.REDDIT,
-        published_at=NOW - timedelta(hours=1),
-        text="NVDA bullish growth",
-        direction=USSentimentDirection.BULLISH,
-        label_origin=USSentimentLabelOrigin.DETERMINISTIC_INFERENCE,
-        score=Decimal(1),
-        likes=None,
-        comments=None,
-        url="https://reddit.test/post/1",
-        classifier_version="reddit_lexicon_v1",
-    )
-    entry = RedditSampleCacheEntry(
-        instrument_id=sample.instrument_id,
-        config_key="01234567" + "89abcdef",
-        samples=(sample,),
-        fetched_at=NOW,
-        expires_at=NOW + timedelta(hours=1),
-    )
-
-    store.set_samples(entry)
-    assert store.get_samples(entry.instrument_id, entry.config_key) == entry
-
-    first = NOW + timedelta(minutes=5)
-    later = NOW + timedelta(minutes=10)
-    store.set_cooldown_until(first, updated_at=NOW)
-    store.set_cooldown_until(NOW + timedelta(minutes=1), updated_at=NOW)
-    assert store.get_cooldown_until() == first
-    store.set_cooldown_until(later, updated_at=NOW)
-    assert store.get_cooldown_until() == later
 
 
 def _entry(

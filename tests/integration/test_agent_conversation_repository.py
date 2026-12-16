@@ -9,7 +9,6 @@ import pytest
 
 from domain.agent import (
     AgentChannel,
-    AgentChannelBinding,
     AgentConversation,
     AgentMessage,
     AgentMessageRole,
@@ -80,41 +79,11 @@ def test_append_sequence_external_dedupe_and_summary_cas(orm_sqlite_url: str) ->
         repo.update_summary(conversation.conversation_id, "stale", 2, 0)
 
 
-def test_binding_and_pending_action_exact_cas(orm_sqlite_url: str) -> None:
+def test_pending_action_exact_cas(orm_sqlite_url: str) -> None:
     engine = create_engine_from_url(orm_sqlite_url)
     repo = SqlAlchemyAgentConversationRepository(engine)
     conversation, now = _conversation()
     repo.create_conversation(conversation)
-    binding = AgentChannelBinding(
-        "agent_binding_test",
-        conversation.conversation_id,
-        AgentChannel.TELEGRAM,
-        "chat:1",
-        now,
-        now,
-    )
-    assert repo.bind_channel(binding).is_active
-    assert repo.get_binding(AgentChannel.TELEGRAM, "chat:1") is not None
-    assert repo.deactivate_channel(AgentChannel.TELEGRAM, "chat:1") is not None
-    second_conversation = AgentConversation(
-        "agent_conversation_second",
-        "user",
-        "Second",
-        now,
-        now,
-    )
-    repo.create_conversation(second_conversation)
-    rebound = repo.bind_channel(
-        AgentChannelBinding(
-            "agent_binding_second",
-            second_conversation.conversation_id,
-            AgentChannel.TELEGRAM,
-            "chat:1",
-            now,
-            now,
-        )
-    )
-    assert rebound.conversation_id == second_conversation.conversation_id
     args = {"operation": "create", "title": "Bounded"}
     action = AgentPendingAction(
         "agent_pending_action_test",

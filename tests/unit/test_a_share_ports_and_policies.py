@@ -37,7 +37,6 @@ from application.services.a_share_tool_policies import (
     SNAPSHOT_FULL_POLICY,
     SNAPSHOT_SUMMARY_POLICY,
     capital_metric_router_policy,
-    capital_tool_policy_for_metrics,
 )
 from application.services.criticality_policy import CriticalityPolicy
 from domain.a_share.enums import AShareMarketScope, CapitalMetricType
@@ -52,8 +51,8 @@ US_ETF = "etf:US:SPY"
 
 
 def test_runtime_protocol_inventory_and_no_fat_capital() -> None:
-    assert len(A_SHARE_RUNTIME_PROTOCOLS) == 20
-    assert len(A_SHARE_CAPITAL_METRIC_PROTOCOLS) == 8
+    assert len(A_SHARE_RUNTIME_PROTOCOLS) == 16
+    assert len(A_SHARE_CAPITAL_METRIC_PROTOCOLS) == 5
     names = {p.__name__ for p in A_SHARE_RUNTIME_PROTOCOLS}
     assert "AShareCapitalProvider" not in names
     assert "AShareCapitalProvider" not in dir(ports)
@@ -63,14 +62,11 @@ def test_runtime_protocol_inventory_and_no_fat_capital() -> None:
 
 def test_capital_protocols_are_single_method() -> None:
     expected = {
-        "AShareIntradayFlowProvider": "get_intraday_flow",
         "AShareDailyFlowProvider": "get_daily_flow",
         "AShareNorthboundProvider": "get_northbound",
-        "AShareDragonTigerProvider": "get_dragon_tiger",
         "AShareMarginProvider": "get_margin",
         "AShareBlockTradeProvider": "get_block_trades",
         "AShareShareholderProvider": "get_shareholder_counts",
-        "AShareChipProvider": "get_chip_distribution",
     }
     for proto in A_SHARE_CAPITAL_METRIC_PROTOCOLS:
         methods = [
@@ -134,11 +130,6 @@ def test_capital_metric_ownership_and_chains() -> None:
         VendorId.HKEX,
         VendorId.EASTMONEY,
     )
-    assert CAPITAL_METRIC_CHAIN_OVERRIDES[CapitalMetricType.DRAGON_TIGER] == (
-        VendorId.EASTMONEY,
-        VendorId.SSE,
-        VendorId.SZSE,
-    )
     assert CAPITAL_METRIC_CHAIN_OVERRIDES[CapitalMetricType.DAILY_FLOW] == (
         VendorId.EASTMONEY,
         VendorId.SINA,
@@ -147,22 +138,9 @@ def test_capital_metric_ownership_and_chains() -> None:
     assert CapitalMetricType.DAILY_FLOW in CAPITAL_DEFAULT_SUMMARY_METRICS
 
 
-def test_capital_tool_policy_explicit_metrics_classification_only() -> None:
-    empty = capital_tool_policy_for_metrics(())
-    assert empty.required_categories == (DataCategory.CAPITAL,)
-    assert empty.category_chain_overrides == {}
-    explicit = capital_tool_policy_for_metrics(
-        (CapitalMetricType.NORTHBOUND, CapitalMetricType.UNLOCK)
-    )
-    assert DataCategory.CAPITAL in explicit.required_categories
-    assert DataCategory.CORPORATE_ACTIONS in explicit.required_categories
-    # Classification only — never emit chain overrides (including empty).
-    assert explicit.category_chain_overrides == {}
-
-
 def test_capital_metric_router_policy_all_metrics_and_semantics() -> None:
     """Every metric: one category, exact non-empty chain, required/optional."""
-    assert len(CapitalMetricType) == 10
+    assert len(CapitalMetricType) == 7
     for metric in CapitalMetricType:
         required_policy = capital_metric_router_policy(metric, required=True)
         optional_policy = capital_metric_router_policy(metric, required=False)
@@ -194,19 +172,6 @@ def test_capital_metric_router_policy_all_metrics_and_semantics() -> None:
     assert set(CAPITAL_DEFAULT_SUMMARY_METRICS) == (
         CAPITAL_DEFAULT_REQUIRED_METRICS | CAPITAL_DEFAULT_OPTIONAL_METRICS
     )
-
-    # Multi-metric classification still never yields empty chains for Router use.
-    multi = capital_tool_policy_for_metrics(
-        (
-            CapitalMetricType.DAILY_FLOW,
-            CapitalMetricType.NORTHBOUND,
-            CapitalMetricType.DRAGON_TIGER,
-            CapitalMetricType.UNLOCK,
-        )
-    )
-    assert multi.category_chain_overrides == {}
-    for override in multi.category_chain_overrides.values():
-        assert override  # would fail if empty chain slipped in
 
 
 def test_asset_support_matrix_covers_tools_and_asset_types() -> None:

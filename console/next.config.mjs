@@ -1,9 +1,9 @@
-import type { NextConfig } from "next";
-import { PHASE_PRODUCTION_SERVER } from "next/constants";
+import { PHASE_PRODUCTION_SERVER } from "next/constants.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export default function nextConfig(phase: string): NextConfig {
+/** @param {string} phase @returns {import("next").NextConfig} */
+export default function nextConfig(phase) {
   const distDir = process.env.CONSOLE_BUILD_DIR ?? ".next";
   if (phase === PHASE_PRODUCTION_SERVER) {
     // Capture the artifact being loaded before the server begins accepting requests.

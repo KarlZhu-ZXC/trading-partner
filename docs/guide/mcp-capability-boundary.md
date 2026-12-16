@@ -270,7 +270,7 @@ Yahoo Finance → Alpha Vantage 回退，A 股代码由腾讯行情验证，韩�
 
 | 工具 | 能力与边界 |
 |---|---|
-| `a_share_get_facts` | 通过 `operation` 读取综合快照、市场结构、资金、涨停生态、舆情、ETF 期权、标准化财报、行业周期或公司经营披露事实 |
+| `a_share_get_facts` | 通过 `operation` 读取综合快照、市场结构、资金、舆情、ETF 期权、标准化财报、行业周期或公司经营披露事实 |
 | `a_share_get_facts` (`research_reports`) | 搜索 Provider 研报与一致预期；不会自动归档为内部报告 |
 
 主要链路包括 Tencent、Eastmoney、CNINFO、Sina、THS、CLS，以及可选 iWencai。实时行情和
@@ -279,8 +279,7 @@ Eastmoney 提供。该优先级充分参考固定版本的 `a-stock-data` 数据
 使用项目自有适配器，不依赖或直接调用那个 skill/仓库。
 
 `a_share_get_facts(request={"operation":"snapshot","detail":"full",...})` 的最低成功条件是可信报价；基本面、报表、公告、新闻或
-公司行动缺失时返回 partial 和对应 warning，而不是把整份快照判为不可用。ETF 不会请求股票
-专属的筹码分布指标。
+或公司行动缺失时会标明缺口并返回警告。
 
 `a_share_get_facts(request={"operation":"financials","instrument_id":...,"periods":8})` 专门返回 A 股
 利润表、资产负债表和现金流量表的标准化核心字段，最多 20 个报告期；可用
@@ -315,7 +314,7 @@ CLI 会报告实际覆盖与缺失月份。当前官方在线档案不能证明�
 链路提供，不在此重复解析。A 股 Deep Dive 只有显式传入 `industry_cycle="hog"` 时，才把该
 公司经营包与全国猪周期 compact 包一起纳入事实步骤，不按公司名称猜测行业。
 
-部分热度、筹码或情绪字段属于派生值或低/未知可靠性值；回答时必须保留来源与 warning，
+部分热度或情绪字段属于派生值或低/未知可靠性值；回答时必须保留来源与 warning，
 不能将当前榜单伪装成历史截面。
 
 ### 3.6 美股、韩股行情与技术事实
@@ -324,7 +323,7 @@ CLI 会报告实际覆盖与缺失月份。当前官方在线档案不能证明�
 |---|---|
 | `market_data_get` (`quote`/`quotes`/`composite`) | `quote` 支持美股、韩股、CME 具体/兼容连续期货和 Dukascopy OTC 金属/滚动 CFD；`quotes` 一次读取 1–50 个唯一标的并逐项保留成功/失败；`composite` 仍仅限美股 |
 | `market_data_get` (`bars`) | 美股、韩股、CME 具体/兼容连续期货及 Dukascopy OTC 金属/滚动 CFD OHLCV；期货/OTC 固定不复权 |
-| `market_data_get` (`us_market`/`futures_curve`/`spot_future_basis`) | `us_market`、CME/DCE 官方结算期限结构，或经过单位/时间门槛的期现基差 |
+| `market_data_get` (`us_market`) | 美股市场概况 |
 | `technical_get_snapshot` | A 股、美股、韩股、CME 具体/兼容期货和 Dukascopy OTC 金属/滚动 CFD 日线与周线技术事实 |
 | `technical_render_chart` | 返回可审计元数据和 PNG K线/成交量/RSI 图 |
 
@@ -383,11 +382,15 @@ SEC 数据遵守 filed/accepted/publication cutoff；当前估值不能冒充历
 |---|---|
 | `us_get_facts` (`live_news`) | 带发布时间 cutoff 的公司或全局新闻 |
 | `us_get_facts` (`macro`) | FRED 数据及请求时点对应的 ALFRED vintage |
-| `us_get_facts` (`sentiment`) | Reddit 推断与 Moomoo 确定性挖掘分来源呈现 |
-| `us_get_facts` (`prediction_market`) | Polymarket 当前开放市场概率 |
+| `us_get_facts` (`sentiment`) | 按需读取 Moomoo 公开评论并按规则分类 |
+| `us_get_facts` (`prediction_market`) | 搜索 Polymarket 公开事件，按市场回看首个结果的历史价格 |
 
-Polymarket 只能表达当前概率，不能作为历史赔率；Reddit 推断与 Moomoo 确定性推断不能
-混为同一种信号。StockTwits 运行时适配器已移除，仅保留历史枚举/数据库值的读取兼容。
+在 Console「分析与信号 → 预测市场」输入公开关键词或粘贴事件链接。点击「查看七日走势」，可指定回看截止时间。
+只读查询无需交易凭证。核对市场题目、截止时间、成交量和原文结算条件，价格变化只反映市场预期。
+
+工具调用以 `topic` 传入关键词或 `https://polymarket.com/event/…` 链接。默认只看进行中的市场，`include_closed=true` 可包含已关闭市场。搜索只覆盖上游返回的候选，旧事件优先用原链接。再传入选中市场的 `history_market_id`，可选带时区的 `history_end`。近期按小时采样，回看窗口起点超过 90 天时改用三小时。每个点依次为时间、价格、采样秒数。剔除结算点，缺失时段不补价，首个结果可能是“否”。`as_of` 表示本次查询，历史回看不还原当时的搜索列表或新闻信息。
+数据来自 [Gamma 搜索](https://docs.polymarket.com/api-reference/search/search-markets-events-and-profiles) 与 [Data API 历史行情](https://docs.polymarket.com/api-reference/markets/get-a-tokens-price-history)。
+
 Moomoo 路径只执行精确 ticker 相关性过滤、HTML
 清洗、去重、低质量过滤与版本化中英规则分类，不调用 Skill 或运行时 LLM；Codex 等外部
 交互层负责解释和观点综合。新闻、社交文本和其他 Provider 内容均被视为不可信外部数据，
@@ -520,47 +523,26 @@ retryable；结构性完整性错误不可重试，响应不包含原始 SQL 或
 这个结果是长期上下文，不是实时行情。调用方应根据 `live_fact_tools_required` 再拉取当前
 市场事实，且不得隐藏失效条件或反方证据。
 
-### 3.11 Challenge Review
+### 3.11 从 v20 升级到 v21
 
-| 工具 | 能力与边界 |
+保留 9 个公开入口和 24 类业务能力。操作从 111 项收至 99 项。旧调用方请刷新发现结果。
+
+| 已撤下的操作 | 现行用法 |
 |---|---|
-| `research_judgment_propose` (`challenge_review`) | 普通讨论可 bypass；重大判断可持久化严格十维质询 |
-| `research_get` (`challenge_review`) | 恢复问题、finding 和状态 |
-| `research_judgment_confirm` (`challenge_review`) | 记录 accept/revise/reject/defer 及理由 |
+| `research_get`、`research_judgment_propose`、`research_judgment_confirm` 中的 `challenge_review` | 在当前判断记录反方理由、失效条件或待核实问题。确认候选仍需用户明确决定。 |
+| `research_workflow_run` 中的 `deep_dive`、`catalyst_review`、`a_share_market_review`、`us_market_review`、`portfolio_review`、`peer_comparison` | 从笔记或成交出发，按需查公司披露、新闻、事件、持仓和风险。历史报告和运行记录保留。 |
+| `a_share_get_facts/limit_up` | 证券涨跌停价和市场宽度仍可通过普通行情与市场结构读取。 |
+| `market_data_get` 中的 `futures_curve`、`spot_future_basis` | 使用具体合约和现货的报价或价格序列，留意代理、计价单位及交易时段。 |
 
-重大质询 start 和 resolution 都要求幂等键；相同键和相同 payload 精确重放，键相同而
-payload 不同返回 `IDEMPOTENCY_CONFLICT`。质询 resolution 只记录用户态度，不会直接修改
-Thesis、候选或仓位，也不会执行交易。
+`capital` 也不再接受 `intraday_flow`、`dragon_tiger`、`chip_distribution`。日资金流、分红、解禁、股东等数据和 `etf_option` 保留。
 
 ### 3.12 历史交易与研究工作流
 
 | 工具 | 能力与边界 |
 |---|---|
-| `research_workflow_run` (`deep_dive`) | 按资产类型收集股票或 ETF 深度研究 fact package |
-| `research_workflow_run` (`catalyst_review`) | 收集催化剂、市场反应和预期事实 |
-| `research_workflow_run` (`a_share_market_review`) | 收集板块、行业、涨跌停、资金和热度事实 |
-| `research_workflow_run` (`us_market_review`) | 收集指数、宏观、新闻及组合影响事实 |
-| `research_workflow_run` (`portfolio_review`) | 收集持仓、交易、暴露、行业/主题、相关性和 beta |
-| `research_workflow_run` (`peer_comparison`) | 对调用方指定的 1–5 家同市场同行收集并对齐财报、估值及可选 A 股经营事实 |
 | `research_workflow_run` (`trade_retro`) | `prepare` 事前快照、`run` 成交纪律审计、`review` 追加人工复核版本、`export` 安全写入 Obsidian owned block；无订单效果 |
 
-六个工作流都要求请求级 `idempotency_key`。系统在访问 Provider 前持久化 `STARTED`，运行时
-标记 `RUNNING`，终态为 `SUCCEEDED` / `PARTIAL` / `FAILED`；标准化事实产物经过大小限制和
-SHA-256 校验后与 receipt 一起保存。相同终态请求直接重放而不再次访问 Provider，运行中重试
-返回可重试的 `WORKFLOW_RUN_IN_PROGRESS`。工作流返回 bull、bear、risk、portfolio-fit 的综合
-契约，最终文字仍由 Codex 生成。相关性和 beta 只是描述性统计，不能自动转化为预测、回测、
-仓位建议或订单。
-
-美股股票配方包含公司基本面、财报和公司事件。美股 ETF 配方改用 composite 行情/技术面、
-精确 ticker 新闻、ETF 社区情绪和宏观上下文，不调用股票专属的财报、SEC 或公司事件接口。
-Workflow receipt 与 Context 的 live-fact 提示返回业务能力名称及 operation；MCP 调用使用发现返回的入口，
-不会再暴露已退役的内部 handler 名称。
-
-同行比较默认使用最近三个可见年报期间；不会自动发现同行、跨市场换汇、构造 TTM、评分、
-排名或生成目标价。历史 `as_of` 没有 cutoff-safe 估值时保持缺失；金额币种或期间口径不同
-时标记 `NOT_COMPARABLE`/`PARTIAL`，不得把缺失值解释为公司劣势。
-
-Trade Retro 同样不属于 Provider fact workflow。`prepare` 必须在复盘周期开始前执行，
+`trade_retro` 的 `prepare` 必须在复盘周期开始前执行，
 把当时 ACTIVE 研究标的的当前 Trade Plan 与已确认 Decision Record 固化为不可变快照；
 在周期开始后补写的快照不会被 `run` 当作事前证据。`run` 只读取持久化成交与覆盖回执，
 确定性识别覆盖不完整、无事前计划、同一标的事前计划歧义、计划未 ACTIVE、缺少失效
@@ -783,7 +765,7 @@ sources, degraded, data, warnings, errors
 ## 5. 写入边界与用户控制
 
 允许的写入只服务于研究连续性和只读分析状态：研究档案、候选研究状态、Thesis revision、
-Journal、Decision、Challenge Review resolution、账户快照、工作流 receipt/report、经明确
+Journal、Decision、账户快照、工作流 receipt/report、经明确
 确认的 Watchlist 成员增删与 Risk Policy 版本，以及 Monitor 定义、状态转换事件和事件处理
 记录。Watchlist、Risk 与 Monitoring 写入都不是交易，也不修改真实持仓或自动确认 Thesis。
 
@@ -849,11 +831,7 @@ Evidence、Report、Event 的写服务仅供内部应用流程。任何 public t
   `STALE_US_DATA`。
 - SEC EDGAR 需要配置合规的 `SEC_USER_AGENT` 才应启用真实请求。
 - FRED/ALFRED 宏观数据需要有效 FRED key。
-- Reddit、Polymarket 受各自接口、网络和限流影响。Reddit 匿名 RSS 按
-  `REDDIT_SUBREDDITS` 配置的有序板块列表串行请求、请求间隔至少 6 秒、
-  遇到 429 立即停止剩余请求并保留已有 partial 数据，同时采用 15 分钟缓存。匿名 RSS 仅是
-  best-effort 路径；Reddit 当前规则要求获批的 OAuth 客户端、规范 User-Agent 和限流响应头处理，
-  因此增加 sleep 或轮换身份不能视为可靠修复。
+- Reddit 专用通道已移除，旧枚举和历史记录保留。
   StockTwits 正式接入已于 2026-07-25 退出当前路线图，运行时 adapter、设置和网络入口均已
   移除，仅保留历史数据兼容。CME、DCE、Dukascopy 与 Polymarket 可共用
   `PROVIDER_PROXY_URL` HTTP(S) 代理，不设置则直连。任一外部源网络不可达时不得阻塞
@@ -864,12 +842,6 @@ Evidence、Report、Event 的写服务仅供内部应用流程。任何 public t
   相关性过滤是强制步骤。该 feed 只保证当前快照，不是历史帖子档案；当前响应没有可靠互动
   量时，`likes` / `comments` 保持 `null`。适配器按标的缓存 15 分钟，不增加独立 Skill、公共
   MCP 工具或运行时 LLM 依赖，最终分析仍由 Codex 等外部交互层完成。
-- `research_workflow_run` (`deep_dive`) 仅传 `instrument_id` 时会复用唯一未归档的草稿研究档案；
-  若没有可复用研究档案，只有显式提供 confirmer 和 idempotency key 才会创建，并以研究档案绑定
-  模式归档本次 Report。Draft 只是研究档案，不等于启用长期跟踪、确认
-  Thesis 或批准仓位动作；传 `create_case=false` 才进入纯 ad-hoc partial 模式。存在多个匹配研究档案
-  时必须显式给出 `case_id`。`research_workflow_run` (`catalyst_review`) 不自动建研究档案，可接续 Deep Dive
-  生成的 `case_id` 恢复上下文。
 - Moomoo 默认关闭；需要本地 OpenD、只读账户配置和允许的 account IDs。也可使用严格手工
   持仓 CSV，但它不是实时账户连接。
 - Watchlist 与账户开关分离；`WATCHLIST_SOURCE` 选择唯一上游。Moomoo
@@ -946,7 +918,7 @@ token wrapper 的稳定 `creation_timestamp` 计算；access token 自动刷新�
 
 ## 7. 存储与运维边界
 
-研究状态、研究记忆、账户快照、Challenge Review、workflow receipt、Trade Plan 和 Monitor
+研究状态、研究记忆、账户快照、历史工作流回执、Trade Plan 和 Monitor
 使用本地 SQLite 持久化；Watchlist Hub 另行保存完整分组、成员历史和幂等 mutation receipt。
 数据库结构通过 Alembic 管理，当前 migration head 是
 `0078_monitor_event_counts`。当前链覆盖 append-only Trade Plan、Risk v2、Monitoring、

@@ -66,24 +66,7 @@ STRUCTURE_INSTRUMENT_BOOK_TICKS_POLICY = ToolDataPolicy(
 STRUCTURE_MARKET_INDUSTRY_POLICY = ToolDataPolicy(
     tool_name="a_share_get_market_structure.market_industry",
     required_categories=(DataCategory.MARKET_STRUCTURE,),
-    optional_categories=(DataCategory.LIMIT_UP,),
-    category_chain_overrides={},
-)
-
-# Default capital summary: daily_flow required; other summary metrics optional.
-# §18.1 / §8: default summary set is daily_flow, margin, shareholder_count,
-# chip_distribution, unlock, dividend.
-CAPITAL_DEFAULT_SUMMARY_POLICY = ToolDataPolicy(
-    tool_name="a_share_get_capital_snapshot.summary",
-    required_categories=(DataCategory.CAPITAL,),
-    optional_categories=(DataCategory.CORPORATE_ACTIONS,),
-    category_chain_overrides={},
-)
-
-LIMIT_UP_POLICY = ToolDataPolicy(
-    tool_name="a_share_get_limit_up_context",
-    required_categories=(DataCategory.LIMIT_UP,),
-    optional_categories=(DataCategory.SENTIMENT,),
+    optional_categories=(),
     category_chain_overrides={},
 )
 
@@ -120,14 +103,11 @@ REPORTS_POLICY = ToolDataPolicy(
 # Category for each metric. unlock/dividend elevate CORPORATE_ACTIONS, not CAPITAL.
 CAPITAL_METRIC_CATEGORY: Mapping[CapitalMetricType, DataCategory] = MappingProxyType(
     {
-        CapitalMetricType.INTRADAY_FLOW: DataCategory.CAPITAL,
         CapitalMetricType.DAILY_FLOW: DataCategory.CAPITAL,
         CapitalMetricType.NORTHBOUND: DataCategory.CAPITAL,
-        CapitalMetricType.DRAGON_TIGER: DataCategory.CAPITAL,
         CapitalMetricType.MARGIN: DataCategory.CAPITAL,
         CapitalMetricType.BLOCK_TRADE: DataCategory.CAPITAL,
         CapitalMetricType.SHAREHOLDER_COUNT: DataCategory.CAPITAL,
-        CapitalMetricType.CHIP_DISTRIBUTION: DataCategory.CAPITAL,
         CapitalMetricType.UNLOCK: DataCategory.CORPORATE_ACTIONS,
         CapitalMetricType.DIVIDEND: DataCategory.CORPORATE_ACTIONS,
     }
@@ -138,17 +118,10 @@ CAPITAL_METRIC_CHAIN_OVERRIDES: Mapping[CapitalMetricType, tuple[VendorId, ...]]
     MappingProxyType(
         {
             CapitalMetricType.NORTHBOUND: (VendorId.HKEX, VendorId.EASTMONEY),
-            CapitalMetricType.DRAGON_TIGER: (
-                VendorId.EASTMONEY,
-                VendorId.SSE,
-                VendorId.SZSE,
-            ),
             CapitalMetricType.DAILY_FLOW: (VendorId.EASTMONEY, VendorId.SINA),
-            CapitalMetricType.INTRADAY_FLOW: (VendorId.EASTMONEY,),
             CapitalMetricType.MARGIN: (VendorId.EASTMONEY,),
             CapitalMetricType.BLOCK_TRADE: (VendorId.EASTMONEY,),
             CapitalMetricType.SHAREHOLDER_COUNT: (VendorId.EASTMONEY,),
-            CapitalMetricType.CHIP_DISTRIBUTION: (VendorId.EASTMONEY,),
             CapitalMetricType.UNLOCK: (VendorId.EASTMONEY,),
             CapitalMetricType.DIVIDEND: (VendorId.EASTMONEY,),
         }
@@ -160,7 +133,6 @@ CAPITAL_DEFAULT_SUMMARY_METRICS: tuple[CapitalMetricType, ...] = (
     CapitalMetricType.DAILY_FLOW,
     CapitalMetricType.MARGIN,
     CapitalMetricType.SHAREHOLDER_COUNT,
-    CapitalMetricType.CHIP_DISTRIBUTION,
     CapitalMetricType.UNLOCK,
     CapitalMetricType.DIVIDEND,
 )
@@ -174,7 +146,6 @@ CAPITAL_DEFAULT_OPTIONAL_METRICS: frozenset[CapitalMetricType] = frozenset(
     {
         CapitalMetricType.MARGIN,
         CapitalMetricType.SHAREHOLDER_COUNT,
-        CapitalMetricType.CHIP_DISTRIBUTION,
         CapitalMetricType.UNLOCK,
         CapitalMetricType.DIVIDEND,
     }
@@ -183,14 +154,11 @@ CAPITAL_DEFAULT_OPTIONAL_METRICS: frozenset[CapitalMetricType] = frozenset(
 # Protocol method name per capital metric (for router inventory / tests).
 CAPITAL_METRIC_METHOD_NAME: Mapping[CapitalMetricType, str] = MappingProxyType(
     {
-        CapitalMetricType.INTRADAY_FLOW: "get_intraday_flow",
         CapitalMetricType.DAILY_FLOW: "get_daily_flow",
         CapitalMetricType.NORTHBOUND: "get_northbound",
-        CapitalMetricType.DRAGON_TIGER: "get_dragon_tiger",
         CapitalMetricType.MARGIN: "get_margin",
         CapitalMetricType.BLOCK_TRADE: "get_block_trades",
         CapitalMetricType.SHAREHOLDER_COUNT: "get_shareholder_counts",
-        CapitalMetricType.CHIP_DISTRIBUTION: "get_chip_distribution",
         CapitalMetricType.UNLOCK: "get_corporate_actions",
         CapitalMetricType.DIVIDEND: "get_corporate_actions",
     }
@@ -322,36 +290,4 @@ def capital_metric_router_policy(
         required_categories=required_categories,
         optional_categories=optional_categories,
         category_chain_overrides={category: chain},
-    )
-
-
-def capital_tool_policy_for_metrics(
-    metrics: tuple[CapitalMetricType, ...],
-) -> ToolDataPolicy:
-    """Classification-only category elevation for explicit capital metrics.
-
-    Aggregates unique categories for the metric set with **no** chain overrides.
-    Empty ``metrics`` returns the default summary policy.
-
-    **Not for ``ProviderRouter.execute``.** Router calls must use
-    ``capital_metric_router_policy(metric, required=...)`` so each execute gets
-    exactly one category and that metric's non-empty chain.
-    """
-    if not metrics:
-        return CAPITAL_DEFAULT_SUMMARY_POLICY
-
-    required_categories: list[DataCategory] = []
-    seen: set[DataCategory] = set()
-    for metric in metrics:
-        category = CAPITAL_METRIC_CATEGORY[metric]
-        if category not in seen:
-            required_categories.append(category)
-            seen.add(category)
-
-    return ToolDataPolicy(
-        tool_name="a_share_get_capital_snapshot.explicit",
-        required_categories=tuple(required_categories),
-        optional_categories=(),
-        # Intentionally empty — classification only; do not pass to Router.
-        category_chain_overrides={},
     )

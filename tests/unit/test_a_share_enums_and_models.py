@@ -14,7 +14,6 @@ from domain.a_share.enums import (
     BarInterval,
     CapitalMetricType,
     FinancialStatementType,
-    LimitPoolType,
     OptionType,
     SentimentSourceType,
     TickDirection,
@@ -22,11 +21,7 @@ from domain.a_share.enums import (
 from domain.a_share.models import (
     AShareBar,
     AShareQuote,
-    ChipDistributionBin,
-    ChipDistributionSnapshot,
     ConsensusEstimate,
-    DragonTigerRecord,
-    DragonTigerSeat,
     EtfOptionContract,
     FundFlowPoint,
     OrderBookLevel,
@@ -95,20 +90,15 @@ def test_a_share_business_enum_wire_values() -> None:
     assert TickDirection.BUY.value == "buy"
     assert FinancialStatementType.BALANCE_SHEET.value == "balance_sheet"
     assert CapitalMetricType.DAILY_FLOW.value == "daily_flow"
-    assert CapitalMetricType.DRAGON_TIGER.value == "dragon_tiger"
-    assert LimitPoolType.BROKEN_LIMIT.value == "broken_limit"
     assert SentimentSourceType.THS_HOT.value == "ths_hot"
     assert OptionType.CALL.value == "call"
     # Frozen capital metric enum order for default merge.
     assert [m.value for m in CapitalMetricType] == [
-        "intraday_flow",
         "daily_flow",
         "northbound",
-        "dragon_tiger",
         "margin",
         "block_trade",
         "shareholder_count",
-        "chip_distribution",
         "unlock",
         "dividend",
     ]
@@ -241,66 +231,6 @@ def test_trade_tick_and_fund_flow() -> None:
         is_authoritative=False,
     )
     assert flow.source_vendor is VendorId.EASTMONEY
-
-
-def test_dragon_tiger_net_consistency() -> None:
-    with pytest.raises(DataContractError, match="net_buy"):
-        DragonTigerRecord(
-            trade_date=date(2024, 1, 10),
-            instrument_id=INSTRUMENT,
-            reason="limit up",
-            buy_total_cny=Decimal("100"),
-            sell_total_cny=Decimal("40"),
-            net_buy_cny=Decimal("50"),
-            seats=(
-                DragonTigerSeat(
-                    rank=1,
-                    side="buy",
-                    branch_name="branch",
-                    amount_cny=Decimal("100"),
-                    is_institution=False,
-                ),
-            ),
-            source_vendor=VendorId.EASTMONEY,
-            reliability=ReliabilityLevel.MEDIUM,
-            is_authoritative=True,
-        )
-
-
-def test_chip_bins_order_and_ratio() -> None:
-    with pytest.raises(DataContractError, match=r"\[0, 1\]"):
-        ChipDistributionBin(
-            price_low=Decimal("10"),
-            price_high=Decimal("11"),
-            holding_ratio=Decimal("1.5"),
-        )
-    ChipDistributionSnapshot(
-        as_of=NOW,
-        bins=(
-            ChipDistributionBin(
-                price_low=Decimal("10"),
-                price_high=Decimal("11"),
-                holding_ratio=Decimal("0.4"),
-            ),
-            ChipDistributionBin(
-                price_low=Decimal("11"),
-                price_high=Decimal("12"),
-                holding_ratio=Decimal("0.6"),
-            ),
-        ),
-        profit_ratio=Decimal("0.5"),
-        average_cost=Decimal("10.5"),
-        concentration_90=Decimal("0.9"),
-        concentration_70=Decimal("0.7"),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.LOW,
-        is_authoritative=False,
-        calculation_method="turnover_decay_uniform_range",
-        algorithm_version="tp_chip_v1",
-        lookback_sessions=120,
-        input_adjustment=AdjustmentMethod.FORWARD_ADJUSTED,
-        bar_trade_date=NOW.date(),
-    )
 
 
 def test_consensus_metric_whitelist() -> None:

@@ -23,7 +23,7 @@ const extraCommands = [
   { label: "事件日历", href: "/agenda", icon: CalendarDays, alias: "agenda 财报 公告 日程" },
   { label: "监控", href: "/monitors", icon: Radar, alias: "monitors 预警 提醒" },
   { label: "经验手册", href: "/playbook", icon: BookMarked, alias: "playbook 经验" },
-  { label: "判断评分卡", href: "/scorecards", icon: ListChecks, alias: "scorecards 评分" },
+  { label: "预测市场", href: "/predictions", icon: ChartNoAxesCombined, alias: "Polymarket 事件 概率" },
   { label: "工具箱", href: "/capabilities", icon: Blocks, alias: "capabilities 工具" },
 ];
 

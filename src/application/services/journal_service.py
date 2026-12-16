@@ -270,18 +270,6 @@ class JournalService(ResearchService):
             allow_valuation=False, allow_sleeves=True,
         )
 
-    def append_theme_membership(
-        self, *, body_markdown: str, instrument_ids: tuple[str, ...],
-        scope_tag: str, parent_id: str | None, slot_key: str,
-    ) -> ToolEnvelope[JournalEntryDTO]:
-        return self._append(
-            subject_id=None, entry_type=JournalEntryType.NOTE, title="Theme membership",
-            body_markdown=body_markdown, authored_by="user", confirmed_by="user",
-            instrument_ids=instrument_ids, topic_tags=("theme_membership_v1", scope_tag),
-            related_entity_type=None, related_entity_id=None, supersedes_journal_id=parent_id,
-            idempotency_key=slot_key, allow_chart_version=False, allow_catalyst_impact=False,
-            allow_valuation=False, allow_theme_membership=True,
-        )
 
     def append_activity_reason(
         self, *, title: str, body: str, tags: tuple[str, ...], parent: str | None, slot: str,
@@ -326,7 +314,6 @@ class JournalService(ResearchService):
         allow_catalyst_impact: bool,
         allow_valuation: bool,
         allow_sleeves: bool = False,
-        allow_theme_membership: bool = False,
         allow_retro_action: bool = False,
         allow_activity_reason: bool = False,
     ) -> ToolEnvelope[JournalEntryDTO]:
@@ -376,7 +363,7 @@ class JournalService(ResearchService):
                     "Sleeve ledger versions require their dedicated reviewed source workflow."
                 )
 
-            if "theme_membership_v1" in tags and not allow_theme_membership:
+            if "theme_membership_v1" in tags:
                 raise InputValidationError(
                     "Theme membership versions require their dedicated confirmation workflow."
                 )

@@ -108,7 +108,7 @@ def build_review_workspace(
         notes, instrument_uow, clock, us_data_service=market_facts.us_data,
         a_share_data_service=market_facts.a_share_data, session_calendars=session_calendars,
     )
-    theme_memberships = ThemeMembershipService(uow, journal, clock)
+    theme_memberships = ThemeMembershipService(uow, clock)
     return ReviewWorkspace(
         workspace=WorkspaceService(SqlAlchemyWorkspaceSearch(engine), snapshots, clock, redactor),
         activity_review=ActivityReviewService(

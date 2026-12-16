@@ -135,9 +135,21 @@ class USGetSentimentSnapshotInput(_DTO):
 
 
 class USGetPredictionMarketContextInput(_DTO):
-    topic: str = Field(min_length=1, max_length=256)
+    topic: str = Field(min_length=1, max_length=256, pattern=r"\S")
+    include_closed: bool = False
+    history_market_id: str | None = Field(default=None, pattern=r"^[0-9]{1,30}$")
+    history_end: datetime | None = None
+
     as_of: datetime | None = None
     limit: int = Field(default=6, ge=1, le=20)
+
+    @model_validator(mode="after")
+    def validate_history(self) -> Self:
+        if self.history_end is not None:
+            _aware(self.history_end)
+            if not self.history_market_id:
+                raise ValueError("history_end requires history_market_id")
+        return self
 
     @field_validator("as_of")
     @classmethod
@@ -339,6 +351,9 @@ class USPredictionMarketDTO(_DTO):
     resolution_at: datetime | None
     weekly_change: DecimalWire | None
     url: str | None
+    closed: bool = False
+    closed_at: datetime | None = None
+    history: tuple[tuple[datetime, DecimalWire, int], ...] = ()
 
 
 class USPredictionMarketContextDTO(_DTO):
@@ -364,6 +379,9 @@ class USPredictionMarketContextDTO(_DTO):
                     volume=item.volume,
                     resolution_at=item.resolution_at,
                     weekly_change=item.weekly_change,
+                    closed=item.closed,
+                    closed_at=item.closed_at,
+                    history=item.history,
                     url=item.url,
                 )
                 for item in self.markets

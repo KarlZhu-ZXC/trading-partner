@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -39,16 +38,9 @@ from domain.us_context.models import (
 
 OP_NEWS = "us.news_feed.v1"
 OP_MACRO = "us.macro_context.v1"
-OP_SENTIMENT_REDDIT = "us.sentiment.reddit.v1"
 OP_SENTIMENT_MOOMOO = "us.sentiment.moomoo.v1"
 OP_PREDICTION = "us.prediction_market_context.v1"
 
-_REDDIT_POLICY = ToolDataPolicy(
-    tool_name="us_get_sentiment_snapshot",
-    required_categories=(),
-    optional_categories=(DataCategory.SENTIMENT,),
-    category_chain_overrides={DataCategory.SENTIMENT: (VendorId.REDDIT,)},
-)
 _MOOMOO_POLICY = ToolDataPolicy(
     tool_name="us_get_sentiment_snapshot",
     required_categories=(),
@@ -200,66 +192,9 @@ class USSentimentService:
     ) -> USSentimentServiceResult:
         _request(self._clock, as_of)
         _range(start, end)
-        results = await asyncio.gather(
-            self._source(
-                instrument,
-                source=USSentimentSource.REDDIT,
-                policy=_REDDIT_POLICY,
-                operation=OP_SENTIMENT_REDDIT,
-                start=start,
-                end=end,
-                limit=limit,
-                as_of=as_of,
-            ),
-            self._source(
-                instrument,
-                source=USSentimentSource.MOOMOO,
-                policy=_MOOMOO_POLICY,
-                operation=OP_SENTIMENT_MOOMOO,
-                start=start,
-                end=end,
-                limit=limit,
-                as_of=as_of,
-            ),
-        )
-        samples = tuple(
-            sample
-            for result in results
-            if result.ok and isinstance(result.value, tuple)
-            for sample in result.value
-        )
-        summaries = tuple(
-            self._summary(source, tuple(item for item in samples if item.source is source))
-            for source in USSentimentSource
-            if source in {USSentimentSource.REDDIT, USSentimentSource.MOOMOO}
-            and any(item.source is source for item in samples)
-        )
-        scores = [item.weighted_score for item in summaries if item.weighted_score is not None]
-        disagreement = max(scores) - min(scores) if len(scores) > 1 else None
-        failed = sum(not result.ok for result in results)
-        snapshot = USSentimentSnapshot(
-            instrument_id=instrument.instrument_id,
-            as_of=as_of,
-            summaries=summaries,
-            samples=tuple(sorted(samples, key=lambda item: item.published_at, reverse=True)),
-            disagreement=disagreement,
-            degraded=bool(failed),
-            warning_codes=("US_SENTIMENT_PARTIAL",) if failed else (),
-        )
-        return USSentimentServiceResult(snapshot, results)
+        source = USSentimentSource.MOOMOO
+        operation = OP_SENTIMENT_MOOMOO
 
-    async def _source(
-        self,
-        instrument: Instrument,
-        *,
-        source: USSentimentSource,
-        policy: ToolDataPolicy,
-        operation: str,
-        start: date | None,
-        end: date | None,
-        limit: int,
-        as_of: datetime,
-    ) -> RouterExecutionResult[tuple[USSentimentSample, ...]]:
         async def call(
             adapter: CategoryProvider,
         ) -> ProviderSuccess[tuple[USSentimentSample, ...]]:
@@ -287,7 +222,7 @@ class USSentimentService:
             "end": end.isoformat() if end else "",
             "limit": str(limit),
         }
-        return await self._router.execute(
+        result = await self._router.execute(
             market=Market.US,
             category=DataCategory.SENTIMENT,
             call=call,
@@ -297,10 +232,21 @@ class USSentimentService:
             ),
             instrument=instrument,
             as_of=as_of,
-            tool_policy=policy,
+            tool_policy=_MOOMOO_POLICY,
             cache_codec=self._codec,
             result_validator=validate,
         )
+        samples = result.value if result.ok and isinstance(result.value, tuple) else ()
+        snapshot = USSentimentSnapshot(
+            instrument_id=instrument.instrument_id,
+            as_of=as_of,
+            summaries=(self._summary(source, samples),) if samples else (),
+            samples=tuple(sorted(samples, key=lambda item: item.published_at, reverse=True)),
+            disagreement=None,
+            degraded=not result.ok,
+            warning_codes=("US_SENTIMENT_PARTIAL",) if not result.ok else (),
+        )
+        return USSentimentServiceResult(snapshot, (result,))
 
     @staticmethod
     def _summary(
@@ -342,7 +288,14 @@ class USPredictionMarketService:
         self._router, self._clock, self._codec = router, clock, codec
 
     async def get_context(
-        self, *, topic: str, limit: int, as_of: datetime
+        self,
+        *,
+        topic: str,
+        limit: int,
+        as_of: datetime,
+        include_closed: bool = False,
+        history_market_id: str | None = None,
+        history_end: datetime | None = None,
     ) -> RouterExecutionResult[USPredictionMarketContext]:
         _request(self._clock, as_of)
 
@@ -350,7 +303,12 @@ class USPredictionMarketService:
             if not isinstance(adapter, USPredictionMarketProvider):
                 raise DataContractError("adapter does not implement USPredictionMarketProvider")
             return await adapter.get_prediction_market_context(
-                topic=topic, limit=limit, as_of=as_of
+                topic=topic,
+                limit=limit,
+                as_of=as_of,
+                include_closed=include_closed,
+                history_market_id=history_market_id,
+                history_end=history_end,
             )
 
         def validate(success: ProviderSuccess[USPredictionMarketContext]) -> None:
@@ -362,7 +320,13 @@ class USPredictionMarketService:
             ):
                 raise DataContractError("prediction context does not match request")
 
-        params = {"topic": topic, "limit": str(limit)}
+        params = {
+            "topic": topic,
+            "limit": str(limit),
+            "include_closed": str(include_closed),
+            "history_market_id": history_market_id or "",
+            "history_end": history_end.isoformat() if history_end else "",
+        }
         return await self._router.execute(
             market=Market.US,
             category=DataCategory.PREDICTION_MARKET,

@@ -294,8 +294,22 @@ class USPredictionMarket:
     resolution_at: datetime | None
     weekly_change: Decimal | None
     url: str | None
+    closed: bool = False
+    closed_at: datetime | None = None
+    history: tuple[tuple[datetime, Decimal, int], ...] = ()
 
     def __post_init__(self) -> None:
+        if self.closed_at is not None:
+            require_aware_datetime(self.closed_at, field_name="closed_at")
+        previous = None
+        for time, price, resolution in self.history:
+            if type(resolution) is not int or resolution <= 0:
+                raise DataContractError("history requires a positive quote resolution")
+            require_aware_datetime(time, field_name="history")
+            _decimal(price, "price", minimum=Decimal(0), maximum=Decimal(1))
+            if previous is not None and time <= previous:
+                raise DataContractError("history must be chronological")
+            previous = time
         _text(self.market_id, "market_id", 256)
         _text(self.question, "question", 500)
         if not isinstance(self.outcomes, tuple) or not self.outcomes:

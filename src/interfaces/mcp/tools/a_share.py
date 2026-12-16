@@ -14,7 +14,6 @@ from application.dto.a_share import (
     AShareGetEtfOptionSnapshotInput,
     AShareGetFinancialStatementsInput,
     AShareGetIndustryCycleInput,
-    AShareGetLimitUpContextInput,
     AShareGetMarketStructureInput,
     AShareGetSentimentSnapshotInput,
     AShareGetSnapshotInput,
@@ -34,7 +33,6 @@ def build_a_share_adapters(container: ApplicationContainer) -> SimpleNamespace:
             "snapshot",
             "market_structure",
             "capital",
-            "limit_up",
             "sentiment",
             "etf_option",
             "financials",
@@ -58,7 +56,6 @@ def build_a_share_adapters(container: ApplicationContainer) -> SimpleNamespace:
         industry_limit: int = 20,
         tick_limit: int = 100,
         metrics: list[str] | None = None,
-        pools: list[str] | None = None,
         sentiment_sources: list[str] | None = None,
         expiry: date | None = None,
         strike_center: str | None = None,
@@ -98,10 +95,6 @@ def build_a_share_adapters(container: ApplicationContainer) -> SimpleNamespace:
             )
         if operation == "capital":
             return await a_share_get_capital_snapshot(instrument_id, metrics, start, end, as_of)
-        if operation == "limit_up":
-            if trade_date is None:
-                raise ValueError("trade_date is required for operation=limit_up")
-            return await a_share_get_limit_up_context(trade_date, pools, as_of)
         if operation == "sentiment":
             return await a_share_get_sentiment_snapshot(
                 instrument_id, sentiment_sources, trade_date, as_of
@@ -179,7 +172,7 @@ def build_a_share_adapters(container: ApplicationContainer) -> SimpleNamespace:
             except Exception as exc:  # noqa: BLE001
                 return _unexpected_failure(container, exc)
         raise ValueError(
-            "operation must be snapshot, market_structure, capital, limit_up, "
+            "operation must be snapshot, market_structure, capital, "
             "sentiment, etf_option, financials, industry_cycle, or "
             "company_operating_metrics"
         )
@@ -271,26 +264,6 @@ def build_a_share_adapters(container: ApplicationContainer) -> SimpleNamespace:
         except Exception as exc:  # noqa: BLE001
             return _unexpected_failure(container, exc)
 
-    async def a_share_get_limit_up_context(
-        trade_date: date,
-        pools: list[str] | None = None,
-        as_of: datetime | None = None,
-    ) -> dict[str, Any]:
-        """Return A-share limit-up / limit-down context Tool Envelope."""
-        try:
-            inp = AShareGetLimitUpContextInput.model_validate(
-                {
-                    "trade_date": trade_date,
-                    "pools": tuple(pools or ()),
-                    "as_of": as_of,
-                }
-            )
-            envelope = await container.services.a_share.get_limit_up_context(inp)
-            return envelope.model_dump(mode="json")
-        except ValidationError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            return _unexpected_failure(container, exc)
 
     async def a_share_get_sentiment_snapshot(
         instrument_id: str | None = None,

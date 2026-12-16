@@ -687,7 +687,8 @@ Monitor Run/observation/event、研究记录、交易和账户快照都不自动
 1. 准备固定的源码、配置默认文件、迁移、`pyproject.toml`、`uv.lock`、Console 源码与锁文件。
    不带 Git 元数据、运行数据、个人基准文件或环境文件。使用独立的可编辑安装，
    在版本根目录运行 `UV_LINK_MODE=copy uv sync --locked --no-dev --extra all`，
-   在它的 `console/` 下运行 `npm ci` 和 `npm run build`。按实际启用能力核对可选依赖。
+   在它的 `console/` 下运行 `npm ci` 和 `npm run build:release`。发布构建离线移除开发依赖与 `.next/cache`，不改锁文件。
+   若需在同一份构建上验证浏览器交互，先运行 `npm run build`，完成验证后运行 `npm run trim:release`，再启动检查并封存。开发目录继续使用 `npm run build`。
    用户配置保留在外部运行目录的所有者专用 `runtime.env`。路径和 SQLite URL 须与启用参数一致。
 2. 封存会复制 Node 可执行文件，核对 Python 实际导入路径，并固定源码、依赖、迁移头和 Web 构建指纹。
    将回显的摘要独立保存在可信回执中。Python 基础解释器的真实路径与文件指纹也会核对，

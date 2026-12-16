@@ -330,7 +330,7 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /url\.searchParams\.set\("section", module\)/);
   assert.match(continuitySource, /activeModule !== "trade-plan"/);
   assert.match(continuitySource, /activeModule !== "history"/);
-  assert.match(continuitySource, /activeModule !== "evidence"/);
+  assert.match(source, /activeModule !== "evidence"/);
   assert.match(styles, /\.main-content \{ overflow-x: clip; \}/);
   assert.match(styles, /\.entity-filters \{ display:grid; grid-template-columns:/);
   assert.match(styles, /\.tabs button\[aria-selected="true"\]/);
@@ -338,7 +338,7 @@ test("research console is a responsive Research Subject/Thesis master-detail wor
   assert.match(source, /标的筛选/);
   assert.match(source, /candidateInstrumentId/);
   assert.match(source, /instrument_resolve[^\n]*preserve_full_result: true/);
-  assert.ok((continuitySource.match(/preserve_full_result: true/g) ?? []).length >= 3);
+  assert.match(continuitySource, /preserve_full_result: true/);
   assert.match(source, /instrument_resolve/);
   assert.match(source, /role="combobox"/);
   assert.match(source, /candidate-instrument-suggestions/);

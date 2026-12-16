@@ -956,25 +956,6 @@ def test_d5b_resilience_defaults() -> None:
     assert s.enable_circuit_breaker is True
     assert s.auth_failure_fallback is False
     assert s.http_max_response_bytes == 20_000_000
-    assert s.reddit_min_interval_seconds == 6.0
-    assert s.reddit_cache_ttl_seconds == 3600
-    assert s.reddit_cooldown_default_seconds == 900
-    assert s.reddit_cooldown_max_seconds == 3600
-    assert s.reddit_subreddits == "wallstreetbets,stocks,investing"
-    assert s.reddit_apify_enabled is False
-    assert s.reddit_apify_actor_id == "harshmaur/reddit-scraper"
-    assert s.reddit_apify_subreddits == (
-        "stocks,investing,securityanalysis,valueinvesting,wallstreetbets,shortsqueeze"
-    )
-    assert s.reddit_apify_lookback_map == {
-        "stocks": 7,
-        "investing": 14,
-        "securityanalysis": 30,
-        "valueinvesting": 30,
-        "wallstreetbets": 3,
-        "shortsqueeze": 2,
-    }
-    assert s.reddit_apify_max_charge_usd == Decimal("0.20")
     assert s.apify_api_token is None
     assert s.weekend_rwa_proxy_enabled is True
     assert s.weekend_rwa_proxy_cache_ttl_seconds == 60
@@ -985,57 +966,6 @@ def test_d5b_resilience_defaults() -> None:
     assert s.ig_weekend_gold_max_charge_usd == Decimal("0.03")
     assert s.ig_weekend_gold_timeout_seconds == 120.0
     assert s.moomoo_sentiment_enabled is True
-
-
-def test_reddit_subreddits_normalizes_input() -> None:
-    s = _base_settings(
-        reddit_subreddits=" WallStreetBets , STOCKS, investing_extra ",
-    )
-    assert s.reddit_subreddits == "wallstreetbets,stocks,investing_extra"
-
-
-def test_reddit_apify_subreddits_normalizes_input() -> None:
-    s = _base_settings(
-        reddit_apify_subreddits=" Stocks , SecurityAnalysis , ValueInvesting ",
-        reddit_apify_lookback_days_by_subreddit=("stocks:7,securityanalysis:30,valueinvesting:30"),
-    )
-    assert s.reddit_apify_subreddits == "stocks,securityanalysis,valueinvesting"
-
-
-def test_reddit_apify_lookbacks_normalize_and_require_exact_coverage() -> None:
-    s = _base_settings(
-        reddit_apify_subreddits="stocks,shortsqueeze",
-        reddit_apify_lookback_days_by_subreddit=" Stocks : 7 , ShortSqueeze:2 ",
-    )
-    assert s.reddit_apify_lookback_days_by_subreddit == "stocks:7,shortsqueeze:2"
-    assert s.reddit_apify_lookback_map == {"stocks": 7, "shortsqueeze": 2}
-
-    with pytest.raises(ValidationError):
-        _base_settings(
-            reddit_apify_subreddits="stocks,shortsqueeze",
-            reddit_apify_lookback_days_by_subreddit="stocks:7",
-        )
-    with pytest.raises(ValidationError):
-        _base_settings(
-            reddit_apify_subreddits="stocks",
-            reddit_apify_lookback_days_by_subreddit="stocks:0",
-        )
-
-
-def test_reddit_subreddits_rejects_illegal_configurations() -> None:
-    with pytest.raises(ValidationError):
-        _base_settings(reddit_subreddits="   ")
-    with pytest.raises(ValidationError):
-        _base_settings(reddit_subreddits="wallstreetbets,wallstreetbets")
-    with pytest.raises(ValidationError):
-        _base_settings(reddit_subreddits="a,b,c,d,e,f,g,h,i,j,k")
-    with pytest.raises(ValidationError):
-        _base_settings(reddit_subreddits="wallstreetbets,abc-def")
-    with pytest.raises(ValidationError):
-        _base_settings(
-            reddit_cooldown_default_seconds=901,
-            reddit_cooldown_max_seconds=900,
-        )
 
 
 def test_timeout_for_market_vs_default() -> None:

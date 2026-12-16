@@ -154,7 +154,6 @@ def _coordinator(
         snapshot_service=snap,
         market_structure_service=MagicMock(),
         capital_service=MagicMock(),
-        limit_up_service=MagicMock(),
         sentiment_service=MagicMock(),
         etf_option_service=MagicMock(),
         industry_cycle_service=MagicMock(),

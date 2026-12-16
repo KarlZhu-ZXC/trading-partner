@@ -284,18 +284,18 @@ async def test_closed_variant_invalid_does_not_call_application() -> None:
     registry = create_capability_registry(container)
     result = await registry.invoke(
         "research_workflow_run",
-        {"request": {"operation": "deep_dive"}},
+        {"request": {"operation": "trade_retro"}},
         confirmation="research_workflow_run",
     )
     assert result["ok"] is False
     error = result["errors"][0]
     assert error["code"] == "TOOL_INPUT_INVALID"
     assert error["details"]["tool"] == "research_workflow_run"
-    assert error["details"]["operation"] == "deep_dive"
+    assert error["details"]["operation"] == "trade_retro"
     assert "idempotency_key" in error["details"]["missing_fields"]
     assert "traceback" not in json.dumps(result).lower()
     assert "/Users/" not in json.dumps(result)
-    container.services.workflows.run_deep_dive.assert_not_called()
+    container.services.trade_retro.run.assert_not_called()
 
 
 @pytest.mark.asyncio

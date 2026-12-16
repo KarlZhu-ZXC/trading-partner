@@ -80,8 +80,8 @@ No new table, migration, reminder scheduler or autonomous judgment is introduced
 ## Note conversation context and default loading
 
 Console's primary navigation contains Notes, Journal, Research and Portfolio.
-Charts, Monitors, Agenda, Retro, Scorecards, Capabilities and System remain available
-in the specialist navigation. Risk and unresolved operational actions remain visible.
+Charts, Predictions, Monitors, Agenda, Retro, Capabilities and System remain available
+in the specialist navigation. Access Scorecards from a specific review or calibration. Risk and unresolved operational actions remain visible.
 Copilot defaults to closed for new preferences, is loaded on explicit opening, and
 stays mounted after first use so collapsing does not discard a draft or active turn.
 Existing explicit open preferences and `?agent=open` are respected. Question Research
@@ -349,8 +349,8 @@ workspace. The chart supports six candle/bar styles, common overlay and pane
 indicators, zoom/crosshair interaction, SMC overlays, drawing tools, and PNG export.
 Console reads complete local results and does not implicitly refresh a broker.
 
-The public `mcp_vnext_shadow` v20 surface has nine entry tools over 24 business
-capabilities and 111 operations. `capability_discover` reveals operations and exact schemas on demand;
+The public `mcp_vnext_shadow` v21 surface has nine entry tools over 24 business
+capabilities and 99 operations. See the [operation migration](guide/mcp-capability-boundary.md#311-从-v20-升级到-v21). `capability_discover` reveals operations and exact schemas on demand;
 read and write gateways preserve the original capability validation. Identity,
 judgment confirmation, sync, broker-order, and chart operations keep dedicated
 entry tools. The tool count may change through an explicit compatibility migration.
@@ -587,14 +587,8 @@ Historical process reads resolve that saved version at the original Decision tim
 Library pagination, retired versions and save-receipt recovery retain their identities.
 [Playbook workflow](guide/note-decision-workflow.md#保存并复用-playbook)
 
-Portfolio → Sleeves allocates saved real-account US/A-share stock and ETF shares
-among Long Term, Tactical and Unassigned through owner-reviewed Journal versions.
-The owner-selected LIFO policy matches sales and internal moves to newest purchase
-lots. Moves retain original book cost and fees. Exact account, Instrument, currency,
-snapshot, activity coverage, opening basis and predecessor identities accompany each
-version. Missing monetary basis stays unknown, and unreconciled shares block saves.
-An opening checkpoint is explicitly one aggregate lot. Source reads and previews use
-local durable facts. [Sleeve workflow](guide/note-decision-workflow.md#核对并保存实际持仓职责)
+The Portfolio view uses saved holdings and temporary theme selections. Existing
+sleeve and theme membership records remain available for historical reads.
 
 Judgment Calibration pins a user Decision and its exact Thesis/Plan references,
 separately showing factual outcomes, matched Plan observations, adherence records and
@@ -807,12 +801,13 @@ advances it after a completed review. User drafts are not auto-submitted on relo
 
 ## Market and company facts
 
-- A-share: quotes, market structure, capital flow, limit-up and sentiment context,
+- A-share: quotes, market structure, daily capital flow and sentiment context,
   ETF options, statements, research reports, operating disclosures, and optional
   hog-cycle data.
 - US: quotes and bars, market context, SEC-first statements and filings, insiders,
-  company events and updates, news, macro, source-separated sentiment, and prediction
-  market context.
+  company events and updates, news, macro, on-demand Moomoo sentiment and public Polymarket event lookup.
+  A selected market can show seven days of first-outcome prices and sampling intervals.
+  History excludes settlement payouts. Search results show current listing metadata.
 - Korea: Instrument resolution plus Yahoo quote/bars, shared technical analysis,
   manual Watchlist, monitoring, and XKRX post-market dispatch. DART, KR brokerage,
   fundamentals, news, sentiment, breadth, and Position Sizing are unavailable.
@@ -1012,7 +1007,7 @@ migration head but never migrates as a side effect of a read.
   Private-note enrichment uses an unofficial read-only Web surface and can fall
   back to local cache after authentication, throttling or page-shape failures.
   Summary-only content never becomes full-text analysis or Decision material.
-- Free public Reddit RSS, CME, DCE, Dukascopy and Polymarket sources are best effort;
+- Public CME, DCE, Dukascopy and Polymarket sources are best effort;
   failures remain typed and fallbacks must be explicitly configured and bounded.
 - Performance stays within its native-currency, fee, corporate-action and cost-basis
   coverage. Missing inputs are not estimated into complete results.

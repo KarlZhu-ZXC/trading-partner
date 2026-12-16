@@ -2,7 +2,7 @@
 
 Owns ``market_get_snapshot``, ``market_get_bars``, and ``market_get_context``
 routing across US equity/index/legacy continuous futures, CME specific
-contracts, OTC commodity spot/CFD, futures curves, and optional basis.
+contracts and OTC commodity spot/CFD.
 
 US-only composite and technical surfaces stay on :class:`USToolCoordinator`.
 Never imports infrastructure or MCP layers.
@@ -12,15 +12,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Any
 
-from application.dto.cross_asset import BasisSnapshotDTO
 from application.dto.error_mapper import to_error_info, to_error_info_from_exception
 from application.dto.market_batch import MarketBatchQuoteItemDTO, MarketBatchQuotesDTO
 from application.dto.tool_envelope import (
     ErrorInfo,
-    SourceReference,
     ToolEnvelope,
     WarningInfo,
 )
@@ -35,7 +32,6 @@ from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.services._router_envelope_support import FRESHNESS_ORDER, provider_sources
 from application.services.commodity_spot_service import CommoditySpotService
-from application.services.futures_curve_service import FuturesCurveService
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.us_market_data_service import USMarketDataService
 from application.services.us_tool_coordinator import USToolCoordinator
@@ -45,8 +41,6 @@ from domain.common.enums import (
     AssetType,
     Freshness,
     Market,
-    SourceRole,
-    VendorId,
 )
 from domain.common.errors import (
     DataContractError,
@@ -54,31 +48,16 @@ from domain.common.errors import (
     TradingPartnerError,
 )
 from domain.common.ids import EntityIdPrefix
-from domain.cross_asset.basis_service import BasisLeg, build_basis_snapshot
 from domain.cross_asset.cme_identity import WTI_MAIN_INSTRUMENT_ID
-from domain.cross_asset.enums import OfferSide, PriceBasis
+from domain.cross_asset.enums import OfferSide
 from domain.instruments.models import Instrument
 from domain.us_market.enums import USBarInterval
 
 _DCE_QUOTE_BARS_UNAVAILABLE = NoMarketData(
-    "DCE specific contracts have no quote/OHLCV path in Phase 3A; "
-    "use market_get_context(operation=futures_curve) for official EOD facts",
+    "DCE specific contracts have no quote/OHLCV path.",
     details={"code": "DCE_QUOTE_BARS_UNAVAILABLE", "market": Market.DCE.value},
 )
 
-_BASIS_UNAVAILABLE = WarningInfo(
-    code="SPOT_FUTURE_BASIS_UNAVAILABLE",
-    message=(
-        "Spot/future basis could not be computed from current services "
-        "without fabricating observations."
-    ),
-    details={},
-)
-_BASIS_NOT_COMPARABLE = WarningInfo(
-    code="BASIS_NOT_COMPARABLE",
-    message="Spot and futures legs are not comparable under the disclosed gate.",
-    details={},
-)
 
 def _parse_offer_side(raw: str | None) -> OfferSide:
     if raw is None:
@@ -101,17 +80,8 @@ def _is_otc_spot_or_cfd(instrument: Instrument) -> bool:
     }
 
 
-def _futures_price_unit(symbol: str) -> str:
-    upper = symbol.upper()
-    if upper.startswith(("GC", "SI", "MGC", "PL", "PA")):
-        return "USD/troy_oz"
-    if upper.startswith("HG"):
-        return "USD/lb"
-    return "contract_price"
-
-
 class MarketToolCoordinator:
-    """Routes generalized market tools across US, CME, OTC, and curve/basis ops."""
+    """Routes generalized market tools across US, CME and OTC markets."""
 
     def __init__(
         self,
@@ -123,7 +93,6 @@ class MarketToolCoordinator:
         us_tool_coordinator: USToolCoordinator,
         data_service: USMarketDataService,
         commodity_spot_service: CommoditySpotService | None = None,
-        futures_curve_service: FuturesCurveService | None = None,
         wti_daily_bars: WtiDailyBars | None = None,
     ) -> None:
         self._instrument_access = instrument_access
@@ -133,7 +102,6 @@ class MarketToolCoordinator:
         self._us = us_tool_coordinator
         self._data_service = data_service
         self._commodity_spot = commodity_spot_service
-        self._futures_curve = futures_curve_service
         self._wti_daily_bars = wti_daily_bars
 
     async def get_market_snapshot(self, request: MarketGetSnapshotInput) -> ToolEnvelope[Any]:
@@ -256,10 +224,6 @@ class MarketToolCoordinator:
                 return await self._us.get_market_context(
                     request.model_copy(update={"as_of": effective_as_of})
                 )
-            if request.operation == "futures_curve":
-                return await self._futures_curve_envelope(request_id, effective_as_of, request)
-            if request.operation == "spot_future_basis":
-                return await self._spot_future_basis_envelope(request_id, effective_as_of, request)
             raise DataContractError(
                 "unsupported market_get_context operation",
                 details={"operation": request.operation},
@@ -371,187 +335,6 @@ class MarketToolCoordinator:
             warnings=result.warnings,
         )
 
-    async def _futures_curve_envelope(
-        self,
-        request_id: str,
-        effective_as_of: datetime,
-        request: MarketGetContextInput,
-    ) -> ToolEnvelope[Any]:
-        if self._futures_curve is None:
-            raise NoMarketData(
-                "futures curve service is not configured",
-                details={"code": "PROVIDER_NOT_CONFIGURED"},
-            )
-        assert request.product_key is not None
-        try:
-            basis = PriceBasis(request.price_basis)
-        except ValueError as exc:
-            raise DataContractError(
-                "price_basis must be a known PriceBasis",
-                details={"field": "price_basis", "value": request.price_basis},
-            ) from exc
-        result = await self._futures_curve.build_curve(
-            request.product_key,
-            price_basis=basis,
-            as_of=effective_as_of,
-            contract_limit=request.contract_limit,
-            trade_date=request.trade_date,
-        )
-        market = Market.DCE if request.product_key.startswith("DCE:") else Market.CME
-        if not result.ok or result.data is None:
-            return self._service_failure(
-                request_id,
-                effective_as_of,
-                result.error
-                or NoMarketData(
-                    "futures curve unavailable",
-                    details={"code": "FUTURES_CHAIN_UNAVAILABLE"},
-                ),
-                warnings=result.warnings,
-                market=market,
-            )
-        return ToolEnvelope.success(
-            request_id=request_id,
-            market=market,
-            as_of=effective_as_of,
-            fetched_at=self._clock.now(),
-            freshness=Freshness.UNKNOWN,
-            sources=(
-                SourceReference(
-                    name=(
-                        VendorId.DCE_OFFICIAL.value
-                        if market is Market.DCE
-                        else VendorId.CME_PUBLIC.value
-                    ),
-                    role=SourceRole.PRIMARY,
-                ),
-            ),
-            data=result.data,
-            degraded=bool(result.warnings),
-            warnings=result.warnings,
-        )
-
-    async def _spot_future_basis_envelope(
-        self,
-        request_id: str,
-        effective_as_of: datetime,
-        request: MarketGetContextInput,
-    ) -> ToolEnvelope[Any]:
-        """Compute basis only from real service observations; never fabricate."""
-        if self._commodity_spot is None:
-            return self._service_failure(
-                request_id,
-                effective_as_of,
-                NoMarketData(
-                    "spot/future basis unavailable without commodity spot service",
-                    details={"code": "SPOT_FUTURE_BASIS_UNAVAILABLE"},
-                ),
-                warnings=(_BASIS_UNAVAILABLE,),
-                market=None,
-            )
-        assert request.left_instrument_id is not None
-        assert request.right_instrument_id is not None
-        left = await self._instrument_access.get(
-            request.left_instrument_id,
-            as_of=effective_as_of,
-        )
-        right = await self._instrument_access.get(
-            request.right_instrument_id,
-            as_of=effective_as_of,
-        )
-        try:
-            left_leg = await self._basis_leg(left, effective_as_of)
-            right_leg = await self._basis_leg(right, effective_as_of)
-        except TradingPartnerError as exc:
-            return self._service_failure(
-                request_id,
-                effective_as_of,
-                exc,
-                warnings=(_BASIS_UNAVAILABLE,),
-                market=None,
-            )
-        snapshot = build_basis_snapshot(
-            left_leg,
-            right_leg,
-            max_observation_lag_seconds=request.max_observation_lag_seconds,
-            # OTC broker feed vs exchange futures is never a clean benchmark pair.
-            indicative_only=True,
-        )
-        warnings: tuple[WarningInfo, ...] = ()
-        if snapshot.comparability.value == "NOT_COMPARABLE":
-            warnings = (_BASIS_NOT_COMPARABLE,)
-        return ToolEnvelope.success(
-            request_id=request_id,
-            market=None,
-            as_of=effective_as_of,
-            fetched_at=self._clock.now(),
-            freshness=Freshness.UNKNOWN,
-            sources=(
-                SourceReference(name=VendorId.DUKASCOPY.value, role=SourceRole.PRIMARY),
-                SourceReference(name=VendorId.YFINANCE.value, role=SourceRole.PRIMARY),
-            ),
-            data=BasisSnapshotDTO.from_domain(snapshot),
-            degraded=bool(warnings),
-            warnings=warnings,
-        )
-
-    async def _basis_leg(self, instrument: Instrument, as_of: datetime) -> BasisLeg:
-        if _is_otc_spot_or_cfd(instrument):
-            assert self._commodity_spot is not None
-            spot_result = await self._commodity_spot.get_quote(instrument, as_of=as_of)
-            if not spot_result.ok or spot_result.data is None:
-                raise spot_result.error or NoMarketData(
-                    "spot leg unavailable for basis",
-                    details={"instrument_id": instrument.instrument_id},
-                )
-            obs = spot_result.data
-            price: Decimal | None = obs.mid if obs.mid is not None else obs.last
-            price_basis = PriceBasis.MID if obs.mid is not None else PriceBasis.LAST
-            if price is None and obs.bid is not None and obs.ask is not None:
-                price = (obs.bid + obs.ask) / Decimal("2")
-                price_basis = PriceBasis.MID
-            if price is None or obs.quote_at is None:
-                raise NoMarketData(
-                    "spot observation lacks mid/last and quote_at for basis",
-                    details={
-                        "instrument_id": instrument.instrument_id,
-                        "code": "BASIS_NOT_COMPARABLE",
-                    },
-                )
-            return BasisLeg(
-                instrument_id=obs.instrument_id,
-                price=price,
-                currency=obs.currency,
-                unit=obs.unit,
-                observed_at=obs.quote_at,
-                price_basis=price_basis,
-                delivery_location=obs.delivery_location,
-            )
-        if instrument.asset_type is AssetType.FUTURE and instrument.market is Market.CME:
-            quote_result = await self._data_service.get_quote(instrument, as_of)
-            if not quote_result.ok or quote_result.value is None:
-                raise quote_result.error or NoMarketData(
-                    "futures leg unavailable for basis",
-                    details={"instrument_id": instrument.instrument_id},
-                )
-            quote = quote_result.value
-            return BasisLeg(
-                instrument_id=quote.instrument_id,
-                price=quote.last,
-                currency="USD",
-                unit=_futures_price_unit(instrument.symbol),
-                observed_at=quote.quote_at,
-                price_basis=PriceBasis.LAST,
-                delivery_location=None,
-            )
-        raise DataContractError(
-            "basis legs must be OTC spot/CFD or a specific CME future",
-            details={
-                "instrument_id": instrument.instrument_id,
-                "market": instrument.market.value,
-                "asset_type": instrument.asset_type.value,
-            },
-        )
 
     def _service_failure(
         self,

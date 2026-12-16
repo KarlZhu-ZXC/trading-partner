@@ -9,24 +9,14 @@ import pytest
 
 from application.dto.cross_asset import (
     FuturesContractDefinitionDTO,
-    SpotFutureBasisInput,
     SpotObservationDTO,
 )
 from domain.common.enums import AssetType, Market
 from domain.common.errors import DataContractError
 from domain.common.values import build_instrument_id, parse_instrument_id
-from domain.cross_asset.basis_service import (
-    BASIS_FORMULA_VERSION,
-    BasisLeg,
-    build_basis_snapshot,
-    classify_curve_shape,
-)
 from domain.cross_asset.enums import (
-    BasisComparability,
     ContinuousAdjustment,
     ContractLifecycleStatus,
-    CurveCompleteness,
-    CurveShape,
     PriceBasis,
     RollRule,
     SettlementMethod,
@@ -36,8 +26,6 @@ from domain.cross_asset.futures_models import (
     ContinuousContractMapping,
     ContinuousSeriesDefinition,
     FuturesContractDefinition,
-    FuturesCurveContractPoint,
-    FuturesCurveSnapshot,
     FuturesProductDefinition,
 )
 from domain.cross_asset.spot_models import SpotObservation
@@ -174,34 +162,7 @@ def test_continuous_mapping_requires_distinct_contract() -> None:
         )
 
 
-def test_curve_shape_and_front_next_spread() -> None:
-    near = FuturesCurveContractPoint(
-        instrument_id="future:CME:GCZ26",
-        contract_month="2026-12",
-        expiration_at=datetime(2026, 12, 29, 17, 0, tzinfo=UTC),
-        price=Decimal("2350.0"),
-    )
-    far = FuturesCurveContractPoint(
-        instrument_id="future:CME:GCG27",
-        contract_month="2027-02",
-        expiration_at=datetime(2027, 2, 24, 17, 0, tzinfo=UTC),
-        price=Decimal("2360.0"),
-    )
-    assert classify_curve_shape((near, far)) is CurveShape.CONTANGO
-    spread = far.price - near.price
-    curve = FuturesCurveSnapshot(
-        product_id=_PRODUCT_ID,
-        as_of=_AS_OF,
-        price_basis=PriceBasis.SETTLEMENT,
-        contracts=(near, far),
-        curve_shape=CurveShape.CONTANGO,
-        completeness=CurveCompleteness.COMPLETE,
-        front_next_spread=spread,
-    )
-    assert curve.front_next_spread == Decimal("10.0")
-
-
-def test_xauusd_spot_observation_and_basis_comparability() -> None:
+def test_xauusd_spot_observation() -> None:
     spot = SpotObservation(
         instrument_id="commodity_spot:OTC:XAUUSD",
         currency="USD",
@@ -213,46 +174,7 @@ def test_xauusd_spot_observation_and_basis_comparability() -> None:
         ask=Decimal("2348.40"),
         mid=Decimal("2348.25"),
     )
-    left = BasisLeg(
-        instrument_id=spot.instrument_id,
-        price=spot.mid or Decimal("0"),
-        currency=spot.currency,
-        unit=spot.unit,
-        observed_at=_AS_OF,
-        price_basis=PriceBasis.MID,
-    )
-    right = BasisLeg(
-        instrument_id="future:CME:GCZ26",
-        price=Decimal("2350.00"),
-        currency="USD",
-        unit="USD/oz",
-        observed_at=_AS_OF,
-        price_basis=PriceBasis.MID,
-    )
-    comparable = build_basis_snapshot(
-        left,
-        right,
-        max_observation_lag_seconds=300,
-    )
-    assert comparable.comparability is BasisComparability.COMPARABLE
-    assert comparable.absolute_spread == Decimal("-1.75")
-    assert comparable.formula_version == BASIS_FORMULA_VERSION
-
-    mismatched = build_basis_snapshot(
-        left,
-        BasisLeg(
-            instrument_id="future:CME:GCZ26",
-            price=Decimal("2350.00"),
-            currency="USD",
-            unit="USD/t.oz",
-            observed_at=_AS_OF,
-            price_basis=PriceBasis.MID,
-        ),
-        max_observation_lag_seconds=300,
-    )
-    assert mismatched.comparability is BasisComparability.NOT_COMPARABLE
-    assert "UNIT_MISMATCH" in mismatched.reason_codes
-    assert mismatched.absolute_spread is None
+    assert spot.mid == Decimal("2348.25")
 
 
 def test_dto_round_trip_scaffolding() -> None:
@@ -281,26 +203,13 @@ def test_dto_round_trip_scaffolding() -> None:
     assert spot_dto.display_price == Decimal("2348.25")
     assert spot_dto.price_basis is PriceBasis.LAST
 
-    basis_input = SpotFutureBasisInput(
-        left_instrument_id="commodity_spot:OTC:XAUUSD",
-        right_instrument_id="future:CME:GCZ26",
-        max_observation_lag_seconds=120,
-        as_of=_AS_OF,
-    )
-    assert basis_input.max_observation_lag_seconds == 120
-    with pytest.raises(ValueError):
-        SpotFutureBasisInput(
-            left_instrument_id="future:CME:GCZ26",
-            right_instrument_id="future:CME:GCZ26",
-        )
-
 
 def test_product_rejects_mismatched_product_key() -> None:
     with pytest.raises(DataContractError, match="product_key"):
         _product(product_key="CME:SI", root="GC")
 
 
-def test_contract_rejects_bad_month_and_float_prices() -> None:
+def test_contract_rejects_bad_month() -> None:
     with pytest.raises(DataContractError, match="YYYY-MM"):
         FuturesContractDefinition(
             instrument_id="future:CME:GCZ26",
@@ -308,11 +217,4 @@ def test_contract_rejects_bad_month_and_float_prices() -> None:
             contract_month="202612",
             status=ContractLifecycleStatus.ACTIVE,
             definition_as_of=_AS_OF,
-        )
-    with pytest.raises(DataContractError, match="float"):
-        FuturesCurveContractPoint(
-            instrument_id="future:CME:GCZ26",
-            contract_month="2026-12",
-            expiration_at=None,
-            price=2350.0,  # type: ignore[arg-type]
         )

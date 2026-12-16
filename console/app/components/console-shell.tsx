@@ -14,7 +14,7 @@ import {
   ChartNoAxesCombined,
   CalendarDays,
   History,
-  ListChecks,
+  ChartSpline,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -42,6 +42,7 @@ export const CONSOLE_PAGE_LABELS = {
   playbook: "经验手册",
   charts: "图表",
   scorecards: "评分卡",
+  predictions: "预测市场",
   agenda: "事件日历",
   monitors: "监控",
   capabilities: "工具箱",
@@ -67,6 +68,7 @@ const advancedNavigation: Array<{ label: string; items: NavigationItem[] }> = [
     label: "分析与信号",
     items: [
       { href: "/charts", icon: ChartNoAxesCombined, key: "charts" },
+      { href: "/predictions", icon: ChartSpline, key: "predictions" },
       { href: "/monitors", icon: Radar, key: "monitors" },
       { href: "/agenda", icon: CalendarDays, key: "agenda" },
     ],
@@ -76,7 +78,6 @@ const advancedNavigation: Array<{ label: string; items: NavigationItem[] }> = [
     items: [
       { href: "/playbook", icon: Compass, key: "playbook" },
       { href: "/retro", icon: Workflow, key: "retro" },
-      { href: "/scorecards", icon: ListChecks, key: "scorecards" },
     ],
   },
 ];

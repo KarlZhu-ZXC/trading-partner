@@ -21,7 +21,6 @@ from infrastructure.config.settings import AppSettings
 from infrastructure.config.vendor_chain import YamlVendorChainConfig
 from infrastructure.observability.tracing import get_telemetry
 from infrastructure.persistence.provider_state_backend import build_provider_state_backend
-from infrastructure.persistence.reddit_state_store import build_reddit_state_store
 from infrastructure.providers.a_share.cls import CLSAShareAdapter
 from infrastructure.providers.a_share.cninfo import CninfoAShareAdapter
 from infrastructure.providers.a_share.eastmoney import EastmoneyAShareAdapter
@@ -83,7 +82,6 @@ from infrastructure.providers.us.moomoo_overnight import (
 )
 from infrastructure.providers.us.moomoo_sentiment import MoomooSentimentAdapter
 from infrastructure.providers.us.polymarket import PolymarketPredictionAdapter
-from infrastructure.providers.us.reddit import RedditSentimentAdapter
 from infrastructure.providers.us.sec_research import SECResearchAdapter
 from infrastructure.providers.us.sina_futures import SinaMetalFuturesAdapter
 from infrastructure.providers.us.yahoo_finance_research import YahooFinanceResearchAdapter
@@ -438,28 +436,6 @@ def build_provider_infrastructure(
             clock=clock,
             enabled=settings.moomoo_sentiment_enabled,
             timeout_seconds=settings.provider_timeout_default_seconds,
-        ),
-    )
-    registry.register(
-        VendorId.REDDIT,
-        RedditSentimentAdapter(
-            a_share_transport,
-            user_agent=settings.reddit_user_agent,
-            subreddits=tuple(settings.reddit_subreddits.split(",")),
-            clock=clock,
-            enabled=settings.reddit_enabled,
-            timeout_seconds=settings.provider_timeout_default_seconds,
-            min_interval_seconds=settings.reddit_min_interval_seconds,
-            cache_ttl_seconds=settings.reddit_cache_ttl_seconds,
-            cooldown_default_seconds=settings.reddit_cooldown_default_seconds,
-            cooldown_max_seconds=settings.reddit_cooldown_max_seconds,
-            apify_enabled=settings.reddit_apify_enabled,
-            apify_api_token=settings.apify_api_token,
-            apify_actor_id=settings.reddit_apify_actor_id,
-            apify_subreddits=tuple(settings.reddit_apify_subreddits.split(",")),
-            apify_lookback_days=settings.reddit_apify_lookback_map,
-            apify_max_charge_usd=settings.reddit_apify_max_charge_usd,
-            state_store=build_reddit_state_store(engine, clock, secret_redactor),
         ),
     )
     registry.register(

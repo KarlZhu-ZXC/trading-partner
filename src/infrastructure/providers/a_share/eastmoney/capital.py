@@ -7,21 +7,13 @@ from __future__ import annotations
 
 from infrastructure.providers.a_share.eastmoney.common import (
     _DAILY_FLOW_URL,
-    _KLINE_URL,
     _MILLION_CNY,
     _NORTHBOUND_MUTUAL_TYPES,
     SHANGHAI,
-    AdjustmentMethod,
-    AssetType,
     BarInterval,
     BlockTradeRecord,
-    ChipDistributionBin,
-    ChipDistributionSnapshot,
-    ChipInputBar,
     DataCategory,
     DataContractError,
-    DragonTigerRecord,
-    DragonTigerSeat,
     FundFlowPoint,
     HttpRequest,
     Instrument,
@@ -36,10 +28,8 @@ from infrastructure.providers.a_share.eastmoney.common import (
     date,
     datetime,
     decimal_from_text,
-    derive_tp_chip_v1,
     eastmoney_secid,
     infer_session_basic,
-    instrument_id_from_code,
     int_from_text,
     loads_json_decimal,
     parse_shanghai_date,
@@ -48,7 +38,6 @@ from infrastructure.providers.a_share.eastmoney.common import (
     require_a_share_instrument,
     require_aware_datetime,
     require_decimal,
-    require_exact_date,
     require_int,
 )
 
@@ -314,161 +303,6 @@ class EastmoneyCapitalMixin:
         _ = now
         return ProviderSuccess(value=tuple(points), meta=meta)
 
-    async def get_dragon_tiger(
-        self,
-        instrument: Instrument | None,
-        *,
-        trade_date: date,
-        as_of: datetime,
-    ) -> ProviderSuccess[tuple[DragonTigerRecord, ...]]:
-        self._require_configured()
-        self._require_as_of(as_of)
-        trade_date = require_exact_date(trade_date, field="trade_date")
-        as_of_day = as_of.astimezone(SHANGHAI).date()
-        if trade_date > as_of_day:
-            raise DataContractError(
-                "trade_date must not be later than as_of local day",
-                details={"field": "trade_date", "rule": "as_of_cutoff"},
-            )
-        day_s = trade_date.isoformat()
-        filter_expr = f"(TRADE_DATE='{day_s}')"
-        code6: str | None = None
-        if instrument is not None:
-            code6, _suffix = require_a_share_instrument(instrument)
-            filter_expr = f"(TRADE_DATE='{day_s}')(SECURITY_CODE=\"{code6}\")"
-        summary_payload = await self._datacenter_get(
-            report_name="RPT_DAILYBILLBOARD_DETAILSNEW",
-            filter_expr=filter_expr,
-            columns=(
-                "TRADE_DATE,SECUCODE,SECURITY_CODE,EXPLANATION,EXPLAIN,"
-                "BILLBOARD_BUY_AMT,BILLBOARD_SELL_AMT,BILLBOARD_NET_AMT,"
-                "SUM_BUY_AMT,SUM_SELL_AMT,NET_BS_AMT"
-            ),
-            page_size=50,
-            operation="dragon_tiger",
-            sort_columns="TRADE_DATE",
-            sort_types="-1",
-        )
-        rows = self._require_datacenter_rows(summary_payload, operation="dragon_tiger")
-        records: list[DragonTigerRecord] = []
-        for row in rows:
-            sec = row.get("SECUCODE") or row.get("SECURITY_CODE")
-            if not isinstance(sec, str) or not sec.strip():
-                raise DataContractError(
-                    "Eastmoney dragon tiger missing SECUCODE",
-                    details={
-                        "vendor": self.vendor_id.value,
-                        "operation": "dragon_tiger",
-                        "rule": "contract_drift",
-                    },
-                )
-            sec_u = sec.strip().upper()
-            if "." not in sec_u:
-                # SECURITY_CODE alone — require instrument for identity.
-                if instrument is None:
-                    continue
-                inst_id = instrument.instrument_id
-            else:
-                code_part, suffix_part = sec_u.rsplit(".", 1)
-                inst_id = instrument_id_from_code(
-                    code_part.zfill(6), suffix_part, asset=AssetType.EQUITY
-                )
-            if instrument is not None and inst_id != instrument.instrument_id:
-                continue
-            reason = row.get("EXPLANATION") or row.get("EXPLAIN") or "dragon_tiger"
-            if not isinstance(reason, str) or not reason.strip():
-                reason = "dragon_tiger"
-            buy = require_decimal(
-                row.get("BILLBOARD_BUY_AMT")
-                if row.get("BILLBOARD_BUY_AMT") is not None
-                else row.get("SUM_BUY_AMT"),
-                field="buy_total_cny",
-            )
-            sell = require_decimal(
-                row.get("BILLBOARD_SELL_AMT")
-                if row.get("BILLBOARD_SELL_AMT") is not None
-                else row.get("SUM_SELL_AMT"),
-                field="sell_total_cny",
-            )
-            net = decimal_from_text(
-                row.get("BILLBOARD_NET_AMT")
-                if row.get("BILLBOARD_NET_AMT") is not None
-                else row.get("NET_BS_AMT"),
-                field="net_buy_cny",
-            )
-            if net is None:
-                net = buy - sell
-            seats = await self._fetch_dragon_seats(
-                trade_date=trade_date,
-                security_code=code6 or sec_u.split(".")[0].zfill(6),
-            )
-            records.append(
-                DragonTigerRecord(
-                    trade_date=trade_date,
-                    instrument_id=inst_id,
-                    reason=reason.strip()[:500],
-                    buy_total_cny=buy,
-                    sell_total_cny=sell,
-                    net_buy_cny=net,
-                    seats=tuple(seats),
-                    source_vendor=VendorId.EASTMONEY,
-                    reliability=ReliabilityLevel.MEDIUM,
-                    is_authoritative=False,
-                )
-            )
-        records.sort(key=lambda r: (r.instrument_id, r.reason))
-        fetched_at = self._clock.now()
-        require_aware_datetime(fetched_at, field_name="fetched_at")
-        session = infer_session_basic(Market.A_SHARE, as_of, timezone="Asia/Shanghai")
-        return ProviderSuccess(
-            value=tuple(records),
-            meta=self._meta(
-                category=DataCategory.CAPITAL,
-                as_of=as_of,
-                fetched_at=fetched_at,
-                session=session,
-            ),
-        )
-
-    async def _fetch_dragon_seats(
-        self, *, trade_date: date, security_code: str
-    ) -> list[DragonTigerSeat]:
-        day_s = trade_date.isoformat()
-        payload = await self._datacenter_get(
-            report_name="RPT_OPERATEDEPT_TRADE",
-            filter_expr=(f"(TRADE_DATE='{day_s}')(SECURITY_CODE=\"{security_code}\")"),
-            columns=("RANK,TRADE_DIRECTION,OPERATEDEPT_NAME,BUY_AMT_REAL,SELL_AMT_REAL,NET"),
-            page_size=40,
-            operation="dragon_tiger",
-            sort_columns="RANK",
-            sort_types="1",
-        )
-        seats: list[DragonTigerSeat] = []
-        for row in self._require_datacenter_rows(payload, operation="dragon_tiger"):
-            rank = require_int(row.get("RANK"), field="rank")
-            direction = row.get("TRADE_DIRECTION")
-            direction_s = str(direction).strip() if direction is not None else "0"
-            # 0 = buy ranking, 1 = sell ranking (Eastmoney convention).
-            side = "sell" if direction_s in {"1", "卖", "sell"} else "buy"
-            branch = row.get("OPERATEDEPT_NAME")
-            if not isinstance(branch, str) or not branch.strip():
-                continue
-            if side == "buy":
-                amount = require_decimal(row.get("BUY_AMT_REAL"), field="amount_cny")
-            else:
-                amount = require_decimal(row.get("SELL_AMT_REAL"), field="amount_cny")
-            name_l = branch.strip()
-            is_inst = "机构" in name_l or "专用" in name_l
-            seats.append(
-                DragonTigerSeat(
-                    rank=rank,
-                    side=side,
-                    branch_name=name_l[:200],
-                    amount_cny=amount,
-                    is_institution=is_inst if is_inst else None,
-                )
-            )
-        return seats
 
     async def get_margin(
         self, instrument: Instrument, *, limit: int, as_of: datetime
@@ -710,181 +544,3 @@ class EastmoneyCapitalMixin:
 
             meta = _replace(meta, warnings=("PUBLICATION_TIME_UNKNOWN_EXCLUDED",))
         return ProviderSuccess(value=tuple(records), meta=meta)
-
-    async def get_chip_distribution(
-        self, instrument: Instrument, as_of: datetime
-    ) -> ProviderSuccess[ChipDistributionSnapshot]:
-        self._require_configured()
-        sampled_now = self._require_as_of(as_of)
-        code6, suffix = require_a_share_instrument(instrument)
-        if instrument.asset_type is not AssetType.EQUITY:
-            raise DataContractError(
-                "chip distribution supports equity only",
-                details={"field": "instrument", "rule": "asset_support"},
-            )
-        local_day = as_of.astimezone(SHANGHAI).date()
-        sessions = self._calendar.sessions_for(local_day)
-        end_day = (
-            local_day
-            if sessions and as_of >= sessions[-1].end_at
-            else self._calendar.previous_trading_day(local_day)
-        )
-        reverse_days: list[date] = []
-        day = end_day
-        while len(reverse_days) < 120:
-            reverse_days.append(day)
-            if len(reverse_days) < 120:
-                day = self._calendar.previous_trading_day(day)
-        expected_days = tuple(reversed(reverse_days))
-        response = await self._gated_send(
-            HttpRequest(
-                method="GET",
-                url=_KLINE_URL,
-                params={
-                    "secid": eastmoney_secid(code6, suffix),
-                    "klt": "101",
-                    "fqt": "1",
-                    "beg": expected_days[0].strftime("%Y%m%d"),
-                    "end": end_day.strftime("%Y%m%d"),
-                    "fields1": "f1,f2,f3,f4,f5,f6",
-                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-                },
-                headers=self._headers(),
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
-        )
-        self._raise_for_http_status(response.status_code, operation="chip_distribution")
-        self._require_json_content_type(response.headers, operation="chip_distribution")
-        data = self._require_data_object(
-            loads_json_decimal(response.body), operation="chip_distribution"
-        )
-        if data is None:
-            raise DataContractError(
-                "chip input is missing required sessions",
-                details={"field": "data", "rule": "missing_session"},
-            )
-        response_code = data.get("code")
-        response_market = data.get("market")
-        expected_market = 1 if suffix == "SH" else 0
-        if (
-            response_code != code6
-            or type(response_market) is not int
-            or response_market != expected_market
-        ):
-            raise DataContractError(
-                "chip input identity does not match requested instrument",
-                details={"field": "data", "rule": "identity_mismatch"},
-            )
-        rows = data.get("klines")
-        if not isinstance(rows, list) or len(rows) != 120:
-            raise DataContractError(
-                "chip rows must contain 120 sessions",
-                details={"field": "klines", "rule": "exact_120"},
-            )
-        dates: list[date] = []
-        inputs: list[ChipInputBar] = []
-        for index, raw in enumerate(rows):
-            if not isinstance(raw, str):
-                raise DataContractError(
-                    "chip kline row must be string",
-                    details={"field": "klines", "index": index, "rule": "type"},
-                )
-            parts = raw.split(",")
-            if len(parts) != 11:
-                raise DataContractError(
-                    "chip kline row width mismatch",
-                    details={"field": "klines", "index": index, "rule": "width"},
-                )
-            date_text = parts[0].strip()
-            try:
-                parsed_date = date.fromisoformat(date_text)
-            except ValueError as exc:
-                raise DataContractError(
-                    "chip kline date invalid",
-                    details={"field": "klines", "index": index, "rule": "date"},
-                ) from exc
-            if parsed_date.isoformat() != date_text:
-                raise DataContractError(
-                    "chip kline date invalid",
-                    details={"field": "klines", "index": index, "rule": "date"},
-                )
-            dates.append(parsed_date)
-            open_price = require_decimal(parts[1], field=f"chip[{index}].open")
-            close_price = require_decimal(parts[2], field=f"chip[{index}].close")
-            high_price = require_decimal(parts[3], field=f"chip[{index}].high")
-            low_price = require_decimal(parts[4], field=f"chip[{index}].low")
-            volume = require_decimal(parts[5], field=f"chip[{index}].volume")
-            amount = require_decimal(parts[6], field=f"chip[{index}].amount")
-            require_decimal(parts[7], field=f"chip[{index}].amplitude")
-            require_decimal(parts[8], field=f"chip[{index}].pct_change")
-            require_decimal(parts[9], field=f"chip[{index}].change")
-            turnover_percent = require_decimal(
-                parts[10], field=f"chip[{index}].turnover_percent"
-            )
-            if (
-                min(open_price, close_price, high_price, low_price) <= 0
-                or high_price < max(open_price, close_price, low_price)
-                or low_price > min(open_price, close_price, high_price)
-                or volume < 0
-                or amount < 0
-                or turnover_percent < 0
-            ):
-                raise DataContractError(
-                    "chip kline numeric range mismatch",
-                    details={"field": "klines", "index": index, "rule": "range"},
-                )
-            inputs.append(
-                ChipInputBar(
-                    low=low_price,
-                    high=high_price,
-                    close=close_price,
-                    turnover_percent=turnover_percent,
-                )
-            )
-        if tuple(dates) != expected_days:
-            raise DataContractError(
-                "chip sessions mismatch", details={"field": "klines", "rule": "session_sequence"}
-            )
-        result = derive_tp_chip_v1(inputs)
-        snapshot_at = self._calendar.sessions_for(end_day)[-1].end_at
-        fetched_at = sampled_now
-        from dataclasses import replace
-
-        meta = self._meta(
-            category=DataCategory.CAPITAL,
-            as_of=as_of,
-            fetched_at=fetched_at,
-            session=infer_session_basic(Market.A_SHARE, as_of, timezone="Asia/Shanghai"),
-            data_timestamp=snapshot_at,
-            adjustment=AdjustmentMethod.FORWARD_ADJUSTED,
-        )
-        meta = replace(meta, warnings=("DERIVED_CHIP_DISTRIBUTION",))
-        return ProviderSuccess(
-            value=ChipDistributionSnapshot(
-                as_of=snapshot_at,
-                bins=tuple(
-                    ChipDistributionBin(
-                        price_low=result.edges[i],
-                        price_high=result.edges[i + 1],
-                        holding_ratio=result.weights[i],
-                    )
-                    for i in range(len(result.weights))
-                ),
-                profit_ratio=result.profit_ratio,
-                average_cost=result.average_cost,
-                concentration_90=result.concentration_90,
-                concentration_70=result.concentration_70,
-                source_vendor=VendorId.EASTMONEY,
-                reliability=ReliabilityLevel.LOW,
-                is_authoritative=False,
-                calculation_method="turnover_decay_uniform_range",
-                algorithm_version="tp_chip_v1",
-                lookback_sessions=120,
-                input_adjustment=AdjustmentMethod.FORWARD_ADJUSTED,
-                bar_trade_date=end_day,
-            ),
-            meta=meta,
-        )
-
-    # --- E4b limit pools + sentiment -----------------------------------------

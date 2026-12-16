@@ -55,16 +55,9 @@ def _validate_semantics(
         raise DataContractError("is_authoritative must be exact bool or None")
     if type(is_derived) is not bool:
         raise DataContractError("is_derived must be exact bool")
-    chip = component is AShareComponentType.CHIP_DISTRIBUTION
-    if is_derived is not chip:
-        raise DataContractError("only chip_distribution is derived")
-    if chip and _DERIVED_WARNING not in meta.warnings:
-        raise DataContractError("derived component requires DERIVED_CHIP_DISTRIBUTION")
-    if not chip and _DERIVED_WARNING in meta.warnings:
-        raise DataContractError("non-derived component must not carry derived warning")
-    if reliability is ReliabilityLevel.LOW and not (
-        chip or _LOW_WARNING in meta.warnings
-    ):
+    if is_derived or _DERIVED_WARNING in meta.warnings:
+        raise DataContractError("derived data is not supported")
+    if reliability is ReliabilityLevel.LOW and _LOW_WARNING not in meta.warnings:
         raise DataContractError("low reliability requires LOW_RELIABILITY_MARKET_SIGNAL")
 
 
@@ -139,16 +132,9 @@ class AShareComponentProvenanceDTO(BaseModel):
         if self.data_delay_seconds is not None and self.data_delay_seconds < 0:
             raise ValueError("data_delay_seconds must be nonnegative")
         # Reconstructing ProviderResultMeta is deliberately avoided: latency is not wire data.
-        chip = self.component is AShareComponentType.CHIP_DISTRIBUTION
-        if self.is_derived is not chip:
-            raise ValueError("only chip_distribution is derived")
-        if chip and _DERIVED_WARNING not in self.warnings:
-            raise ValueError("derived component requires DERIVED_CHIP_DISTRIBUTION")
-        if not chip and _DERIVED_WARNING in self.warnings:
-            raise ValueError("non-derived component must not carry derived warning")
-        if self.reliability is ReliabilityLevel.LOW and not (
-            chip or _LOW_WARNING in self.warnings
-        ):
+        if self.is_derived or _DERIVED_WARNING in self.warnings:
+            raise ValueError("derived data is not supported")
+        if self.reliability is ReliabilityLevel.LOW and _LOW_WARNING not in self.warnings:
             raise ValueError("low reliability requires LOW_RELIABILITY_MARKET_SIGNAL")
         return self
 

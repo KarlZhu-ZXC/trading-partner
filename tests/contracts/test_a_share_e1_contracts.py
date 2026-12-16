@@ -91,22 +91,19 @@ def test_protocols_extend_category_provider_and_are_async() -> None:
             assert inspect.iscoroutinefunction(getattr(proto, name)), f"{proto.__name__}.{name}"
 
 
-def test_eight_capital_protocols_only() -> None:
-    assert len(A_SHARE_CAPITAL_METRIC_PROTOCOLS) == 8
+def test_capital_protocols_stay_metric_specific() -> None:
+    assert len(A_SHARE_CAPITAL_METRIC_PROTOCOLS) == 5
     # Ensure fat capital protocol is not defined in the ports module AST.
     ports_path = SRC / "application" / "ports" / "a_share_providers.py"
     tree = ast.parse(ports_path.read_text(encoding="utf-8"))
     class_names = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
     assert "AShareCapitalProvider" not in class_names
     for name in (
-        "AShareIntradayFlowProvider",
         "AShareDailyFlowProvider",
         "AShareNorthboundProvider",
-        "AShareDragonTigerProvider",
         "AShareMarginProvider",
         "AShareBlockTradeProvider",
         "AShareShareholderProvider",
-        "AShareChipProvider",
     ):
         assert name in class_names
 

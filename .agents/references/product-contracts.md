@@ -5,8 +5,8 @@ relevant to the affected behavior; paths in this document are repository-relativ
 
 ## Implemented boundary
 
-The public `mcp_vnext_shadow` v20 surface has nine entry tools over the
-24-capability/111-operation Registry. `capability_discover` reveals a compact catalog,
+The public `mcp_vnext_shadow` v21 surface has nine entry tools over the
+24-capability/99-operation Registry. `capability_discover` reveals a compact catalog,
 operation names, or one exact original input schema plus `call_tool`. `capability_read`
 routes only READ_DURABLE/READ_PROVIDER capabilities; `capability_write` routes only
 non-reserved confirmation-gated capabilities and requires the original capability
@@ -151,7 +151,7 @@ order authorization.
   explicit training opt-in.
 
 - `research_get` (`query`, `context`, `attention`, `state`, `thesis_history`,
-  `scorecard_history`, `challenge_review`, `search`, `report`, `timeline`, `agenda`)
+  `scorecard_history`, `search`, `report`, `timeline`, `agenda`)
 - `investment_case_manage` (`create`, `update`, `archive`)
 - `research_judgment_propose` (`research_state`, `thesis_revision`)
 - `research_judgment_confirm`
@@ -800,11 +800,10 @@ cutoffs remain rejected. No new table, MCP operation or investment write is adde
 
 **Provider facts and technicals**
 
-- `a_share_get_facts` (`snapshot`, `market_structure`, `capital`, `limit_up`,
+- `a_share_get_facts` (`snapshot`, `market_structure`, `capital`,
   `sentiment`, `etf_option`, `financials`, `industry_cycle`,
   `company_operating_metrics`, or `research_reports`)
-- `market_data_get` (`quote`, bounded `quotes`, `composite`, `bars`, `us_market`, `futures_curve`,
-  or `spot_future_basis`)
+- `market_data_get` (`quote`, bounded `quotes`, `composite`, `bars` or `us_market`)
 - `technical_get_snapshot`
 - `technical_render_chart`
 - `us_get_facts` (`fundamentals_snapshot`, `fundamental_statements`, `filings`,
@@ -951,9 +950,16 @@ Korean-market integrations.
   and full-cost disclosures; financial statements remain owned by the existing
   fundamentals/statements path. Raw PDFs and extracted text never leave the Provider.
 
-`us_get_facts(request={"operation":"sentiment",...})` keeps Reddit inference and Moomoo
-public-feed inference
-source-separated. The Moomoo path is deterministic:
+`us_get_facts/prediction_market` accepts a public topic or Polymarket event link.
+Use `include_closed` to include ended markets and `history_market_id` for the first
+outcome’s seven-day price series. Each point carries its UTC time, price and observed
+resolution in seconds. Use three-hour buckets for windows starting over 90 days ago.
+Exclude settlement payouts. `history_end` bounds the series only.
+Never infer earlier knowledge from current listing metadata or a resolved price.
+Send only the public query. Do not pass private note text or portfolio context.
+
+`us_get_facts/sentiment` uses the Moomoo public feed on demand.
+Reddit is historical only. The Moomoo path is deterministic. In particular,
 it performs exact-symbol relevance filtering, HTML cleanup, deduplication,
 low-quality filtering, and versioned bilingual rule classification. It never
 invokes a Skill or an LLM; Codex or another external host interprets the returned
@@ -970,7 +976,7 @@ adapter, setting, and network allowlist were removed; historical enum/database
 values remain readable for compatibility. Agents must not retry, scrape, or request
 credentials for it.
 
-**Accounts, sync, portfolio, workflows, and Challenge Review**
+**Accounts, sync, portfolio and workflows**
 
 - `portfolio_get` (`positions`, `transactions`) — durable only; positions preserve the
   full native-currency snapshot context, timestamps, open orders, and quality
@@ -999,7 +1005,7 @@ credentials for it.
   matching the checkpoint's account, Instrument, currency, time and quantity,
   with zero or unreported cash and fees. Later trades, DRIPs, dividends, and corporate actions continue
   normally, and any new mismatch fails closed again.
-Console Position Sleeves reuses global owner-reviewed Journal NOTE versions tagged
+The separate Position Sleeves UI is retired. Compatibility services use Journal NOTE versions tagged
 `sleeve_ledger_v1` over saved REAL US/A-share long stock/ETF positions. The reserved
 tag requires the dedicated source-preview-confirm workflow. New buys enter Unassigned.
 Owner-selected `recorded_lifo_sleeves_v1` consumes newest purchase lots for sales and
@@ -1028,7 +1034,7 @@ priority. Preview evidence remains available independently.
 Expanding a fill or opening checkpoint reads its original ledger facts against
 the exact snapshot, Instrument, role and saved source fingerprint. An updated
 source withholds that detail while the immutable projection remains readable.
-The sleeve selector reuses the Budget UTC cutoff rule. Its source read reports
+The compatibility sleeve service reuses the Budget UTC cutoff rule. Its source read reports
 the first gap in the required activity coverage while preserving the same
 source fingerprint, projection and confirmation contract.
 When confirming a zero opening position without a checkpoint, the preview
@@ -1072,9 +1078,7 @@ historical summaries and Review records are not rewritten.
   `daily_equity`, `trade_cycles`, `trade_cycle_override_preview`, `journal_timeline`,
   `behavior_summary`, `behavior_review_history`, `unlinked_activity`, `simulate_addition`,
   `retro_history`)
-- `research_get` (`challenge_review`) restores a Challenge Review
-- `research_judgment_propose` (`challenge_review`) starts one; explicit resolution
-  uses `research_judgment_confirm` (`challenge_review`)
+- Use the Thesis invalidation note and open questions for counterarguments.
 - `broker_order_manage` — calculate the SGOV Shadow Preview, or preview/submit/read/
   cancel one exact Schwab US stock/ETF order through the expiring current-chat
   confirmation contract; no generic broker request or replacement operation
@@ -1123,21 +1127,14 @@ endpoints in native USD and basis points using each endpoint as its denominator.
 Positive is adverse and fees are excluded. A failed quote read preserves the
 broker execution timestamp and withholds the range.
 
-- `research_workflow_run` (`deep_dive`, `catalyst_review`,
-  `a_share_market_review`, `us_market_review`, `portfolio_review`, `peer_comparison`,
-  `trade_retro`)
+- `research_workflow_run` (`trade_retro`, `judgment_scorecard` or `evaluate_view`)
 
 QuantConnect/LEAN code generation, backtesting, and result import are removed.
-The public schema is `mcp-vnext-shadow-v20`; `research_workflow_run` rejects the
+The public schema is `mcp-vnext-shadow-v21`; `research_workflow_run` rejects the
 retired `historical_validation_prepare` and `historical_validation_import` operations.
 Existing private artifacts are historical files only, not a runtime capability.
 
-Compact workflows never accept hidden Research Subject creation or account refresh. Create a
-Research Subject first with `investment_case_manage(request={"operation":"create",...})`;
-refresh accounts first with `external_state_sync(request={"operation":"accounts"})`.
-Peer Comparison accepts one primary and 1–5 caller-specified same-market A-share/US
-equity peers. It aligns normalized statements and optional current valuation facts,
-does not discover/rank peers, and never mutates a Research Subject, Thesis, Trade Plan, or account.
+Only use supported fact operations on demand. The [v21 migration](../../docs/guide/mcp-capability-boundary.md#311-从-v20-升级到-v21) lists retired operations.
 
 Trade Retro is an immutable transaction-versus-plan discipline audit, not another
 performance-attribution engine. `prepare` captures the current Trade Plan and
@@ -1451,15 +1448,12 @@ non-crossed displayed bids in order. Return the exact priced and unpriced shares
 per-level size, gross displayed proceeds, weighted price and difference from
 the first displayed bid for the priced portion. There is no fill, fee, quote-age
 or execution-slippage estimate.
-The Console theme-exposure scenario uses selected held Instruments or an exact saved
-Theme membership version against exact saved account snapshots. It sums gross recorded market value separately
-by position currency, with a threshold check only for complete denominators.
-Keep exact member contributions, snapshot times and current policy version.
-Show saved members absent from the chosen snapshots. Theme membership versions
-use reserved global Journal entries and require an exact active Theme, reviewed
-Instrument set, expected predecessor and explicit owner confirmation. One request
-may occupy each predecessor slot. Read its exact receipt before retrying an unknown
-save. Research links and freeform tags do not assign membership.
+The Console theme-exposure scenario uses temporary selections of held Instruments
+against exact saved account snapshots. It sums gross recorded market value separately
+by currency, with a threshold check only for complete denominators.
+Keep member contributions, snapshot times and current policy version.
+The archived membership reader accepts exact historical versions and identifies
+absent members. Reserved Journal tags cannot be used to create new versions.
 
 Every explicitly supplied Monitor rule requires a bounded human-readable
 `description` on create/update. The stable `rule_code` remains a machine identity;
@@ -1646,8 +1640,8 @@ timestamp, or overnight value falls back explicitly with
 Phase 1G combines current
 Yahoo/Alpha facts with separately based SEC reported facts and preserves filing
 visibility cutoffs. Phase 1H adds dated news,
-vintage-safe FRED observations, source-separated social sentiment, and
-current-only prediction-market probabilities. Phase 1I account ports read Schwab
+vintage-safe FRED observations, Moomoo sentiment and public Polymarket
+event prices with optional history. Phase 1I account ports read Schwab
 through a project-owned `schwab-py` OAuth token, Moomoo OpenD, or a strict manual
 CSV; persist account snapshots; and compute deterministic gross portfolio exposure
 without implicit FX conversion. The Schwab account adapter exposes balances,
@@ -1740,21 +1734,9 @@ residuals still require explicit human review.
 Phase 1J restores one current durable Research Subject
 context with contrary-first
 evidence, explicit budget truncation, and optional latest portfolio positions.
-Phase 1K bypasses ordinary discussion but persists material strict reviews with a
-versioned ten-dimension checklist and explicit non-executing user resolution.
-The workflow surface returns actual fact packages for six workflows while Codex remains the
-synthesizer. Workflow receipts/reports and normalized historical transactions are
-durable; workflow outputs never execute or directly mutate a current investment
-judgment (`Thesis`). An
-instrument-only `research_workflow_run(request={"operation":"deep_dive",...})` reuses one
-non-archived Draft instrument
-research file by default. Creating a new Draft requires explicit confirmer and
-idempotency key; `create_case=false` preserves ad-hoc mode.
-Draft Research Subject creation is a research-folder write, not long-term tracking, Thesis confirmation,
-or trading authority. Catalyst Review does not auto-create a Research Subject.
-For A-share Deep Dive, `industry_cycle="hog"` explicitly adds the compact national
-hog-cycle package and, for equities, the company operating-metrics package. The
-workflow never infers an industry cycle from an instrument or company name.
+The six report recipes and standalone Challenge Review operations are retired.
+Keep historical reports, workflow receipts, formal judgments and transaction records.
+Create a Research Subject only through the explicit owner-reviewed path.
 
 Phase 2 selects exactly one active watchlist upstream (`MOOMOO` or `MANUAL_CSV`).
 The database persists complete group/membership lifecycle history and mutation

@@ -19,7 +19,6 @@ from domain.a_share.enums import (
     BarInterval,
     CapitalMetricType,
     FinancialStatementType,
-    LimitPoolType,
     SentimentSourceType,
 )
 from domain.common.enums import AdjustmentMethod, AssetType
@@ -362,31 +361,6 @@ class AShareGetCapitalSnapshotInput(_FrozenForbid):
         return self
 
 
-class AShareGetLimitUpContextInput(_FrozenForbid):
-    trade_date: date
-    pools: tuple[LimitPoolType, ...] = ()
-    as_of: datetime | None = None
-
-    @field_validator("as_of")
-    @classmethod
-    def _aware_as_of(cls, value: datetime | None) -> datetime | None:
-        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
-            raise ValueError("as_of must be timezone-aware")
-        return value
-
-    @field_validator("trade_date", mode="before")
-    @classmethod
-    def _exact_dates(cls, value: object) -> object:
-        return require_exact_date_wire(value)
-
-    @field_validator("pools")
-    @classmethod
-    def _unique_pools(cls, value: tuple[LimitPoolType, ...]) -> tuple[LimitPoolType, ...]:
-        if len(set(value)) != len(value):
-            raise ValueError("pools must not contain duplicates")
-        return value
-
-
 class AShareGetSentimentSnapshotInput(_FrozenForbid):
     instrument_id: str | None = None
     sources: tuple[SentimentSourceType, ...] = ()
@@ -508,4 +482,3 @@ class ResearchSearchReportsInput(_FrozenForbid):
         ):
             raise ValueError("published_to must be >= published_from")
         return self
-

@@ -24,13 +24,12 @@ from interfaces.capabilities.registration import (
 from interfaces.capabilities.registry import CompactCapabilityRegistry
 from interfaces.mcp.tool_inventory import MCP_VNEXT_TOOL_NAMES, PUBLIC_TOOL_NAMES
 from interfaces.mcp.tools.a_share import build_a_share_adapters
-from interfaces.mcp.tools.challenge import build_challenge_adapters
 from interfaces.mcp.tools.compact_registration_a_share import _register_a_share
 from interfaces.mcp.tools.compact_registration_external_sync import _register_external_sync
 from interfaces.mcp.tools.compact_registration_market_us import _register_market_and_us
-from interfaces.mcp.tools.compact_registration_portfolio_challenge import (
-    _register_portfolio_challenge_workflows,
+from interfaces.mcp.tools.compact_registration_portfolio import (
     _register_portfolio_get,
+    _register_portfolio_workflows,
 )
 from interfaces.mcp.tools.compact_registration_watchlist_risk_monitoring import (
     _register_watchlist_risk_monitoring,
@@ -73,7 +72,6 @@ def create_capability_registry(
         us_research=build_us_research_adapters(container),
         us_context=build_us_context_adapters(container),
         portfolio=build_portfolio_adapters(container),
-        challenge=build_challenge_adapters(container),
         execution=build_execution_adapters(container),
         workflows=build_workflow_adapters(container),
         watchlist=build_watchlist_adapters(container),
@@ -131,7 +129,6 @@ def create_capability_registry(
             _full_spec("state", adapters.research.research_state_get),
             _full_spec("thesis_history", adapters.research.thesis_history_get),
             _full_spec("scorecard_history", adapters.research.judgment_scorecard_history),
-            _full_spec("challenge_review", adapters.challenge.challenge_review_get),
             _full_spec("search", adapters.research_memory.research_search),
             _full_spec("report", adapters.research_memory.research_report_get),
             _full_spec("timeline", adapters.research_memory.research_timeline_get),
@@ -167,7 +164,6 @@ def create_capability_registry(
         variants=(
             _full_spec("research_state", adapters.research.research_state_update),
             _full_spec("thesis_revision", adapters.research.thesis_revision_propose),
-            _full_spec("challenge_review", adapters.challenge.challenge_review_start),
         ),
         policy=APPEND,
     )
@@ -175,11 +171,10 @@ def create_capability_registry(
         registry,
         name="research_judgment_confirm",
         description=(
-            "Apply an explicit candidate decision or resolve a non-executing Challenge Review."
+            "Apply an explicitly reviewed candidate decision."
         ),
         variants=(
             _full_spec("candidate", adapters.research.thesis_revision_confirm),
-            _full_spec("challenge_review", adapters.challenge.challenge_review_resolve),
         ),
         policy=APPEND,
     )
@@ -239,7 +234,7 @@ def create_capability_registry(
         ),
         policy=MANAGE_OPEN_WORLD,
     )
-    _register_portfolio_challenge_workflows(
+    _register_portfolio_workflows(
         registry,
         adapters.workflows,
         adapters.view_review,

@@ -188,7 +188,7 @@ export function ThesisEditor({
         <Field label="标题" className="research-field-wide" required><Input value={draft.title} required onChange={(event) => onChange({ ...draft, title: event.target.value })} /></Field>
         <Field label="判断内容" className="research-field-wide" required><Textarea value={draft.statement} required onChange={(event) => onChange({ ...draft, statement: event.target.value })} rows={5} /></Field>
         <Field label="判断依据" className="research-field-wide" required><Textarea value={draft.rationale} required onChange={(event) => onChange({ ...draft, rationale: event.target.value })} rows={5} /></Field>
-        <Field label="失效检查说明" className="research-field-wide" required><Textarea value={draft.invalidationCheckNote} required onChange={(event) => onChange({ ...draft, invalidationCheckNote: event.target.value })} rows={4} /></Field>
+        <Field label="失效检查说明" className="research-field-wide" required><Textarea placeholder="哪些事实会推翻当前判断？也可记录最有力的反方理由或待核实的问题。" value={draft.invalidationCheckNote} required onChange={(event) => onChange({ ...draft, invalidationCheckNote: event.target.value })} rows={4} /></Field>
         <div className="research-status-control">
           {thesisId && <label className="research-status-toggle"><Input type="checkbox" checked={statusExplicit} onChange={(event) => onStatusExplicitChange(event.target.checked)} />同时更新状态</label>}
           <Field label="提议状态" required={!thesisId || statusExplicit}>

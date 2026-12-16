@@ -215,24 +215,9 @@ class TradePlanVersionConflict(TradingPartnerError):
     default_retryable = False
 
 
-class ChallengeReviewNotFound(TradingPartnerError):
-    default_code = "CHALLENGE_REVIEW_NOT_FOUND"
-    default_retryable = False
-
-
-class ChallengeReviewAlreadyResolved(TradingPartnerError):
-    default_code = "CHALLENGE_REVIEW_ALREADY_RESOLVED"
-    default_retryable = False
-
-
 class WorkflowRunNotFound(TradingPartnerError):
     default_code = "WORKFLOW_RUN_NOT_FOUND"
     default_retryable = False
-
-
-class WorkflowRunInProgress(TradingPartnerError):
-    default_code = "WORKFLOW_RUN_IN_PROGRESS"
-    default_retryable = True
 
 
 class TradeRetroRunNotFound(TradingPartnerError):

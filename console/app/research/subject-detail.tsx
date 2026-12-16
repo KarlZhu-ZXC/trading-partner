@@ -17,7 +17,8 @@ import { ResearchContinuity } from "./research-continuity";
 import { ResearchChanges } from "./research-changes";
 import { ObservationResearchSource } from "./observation-research-source";
 import { asObject as asDict, textDash as text } from "../lib/coerce";
-import { normalizeEvidenceLinks, type SharedEvidenceLinksRead } from "../lib/evidence-links";
+import { sourceKey } from "../lib/research-source-reader";
+import { exactTargetKey, normalizeEvidenceLinks, type SharedEvidenceLinksRead } from "../lib/evidence-links";
 import { EvidenceImpactPanel } from "./evidence-impact-panel";
 import { useResearchDraftGuard } from "../lib/draft-guard";
 import { QuestionResearchPanel, type QuestionReference } from "./question-research-panel";
@@ -101,7 +102,7 @@ export function ResearchSubjectDetail({
       ? [{ key: "invalidations", severity: "GAP", title: "失效条件不明确", detail: "补充一项可验证的条件，说明何时应放弃或下调该判断。" }]
       : []),
     ...(unresolvedQuestionCount > 0
-      ? [{ key: "questions", severity: "OPEN", title: `${unresolvedQuestionCount} 开放问题${unresolvedQuestionCount === 1 ? "" : "s"}`, detail: "在增加信心前，须用新证据解决这些问题。" }]
+      ? [{ key: "questions", severity: "OPEN", title: `${unresolvedQuestionCount} 个待核实问题`, detail: "在增加信心前，请先核对相关证据。" }]
       : []),
     ...(pendingCandidates.length > 0
       ? [{ key: "candidates", severity: "REVIEW", title: `${pendingCandidates.length} 项候选待复核`, detail: "确认、拒绝或撤回每一条具体提案。" }]
@@ -200,6 +201,17 @@ export function ResearchSubjectDetail({
   const [archiveConfirmation, setArchiveConfirmation] = useState(false);
   const [restoreConfirmation, setRestoreConfirmation] = useState(false);
   const [archiveReasonOpen, setArchiveReasonOpen] = useState(false);
+  const evidence = evidenceLinksRead.snapshot;
+  const currentTargets = evidence?.targets.filter(target => target.is_current) ?? [];
+  const currentEvidence = evidence?.activeImpacts.filter(impact =>
+    evidence.targetByKey.get(exactTargetKey(impact))?.is_current) ?? [];
+  const linkedTargets = new Set(currentEvidence.map(exactTargetKey));
+  const missingEvidence = currentTargets.filter(target => !linkedTargets.has(exactTargetKey(target)));
+  const unavailable = currentEvidence.filter(impact => impact.source_available === false).length;
+  const opposing = currentEvidence.filter(impact => impact.stance === "contradicts").length;
+  const oldestFact = currentEvidence.map(impact => evidence?.sourceByKey.get(sourceKey(impact.source))?.fact_at)
+    .filter((at): at is string => Boolean(at && Number.isFinite(Date.parse(at))))
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   const [archiveReason, setArchiveReason] = useState("研究范围已结束或判断已失效");
   const [archiveReasonError, setArchiveReasonError] = useState<string | null>(null);
   const [thesisSourceRevisionId, setThesisSourceRevisionId] = useState<string | null>(null);
@@ -743,6 +755,7 @@ export function ResearchSubjectDetail({
       </Card>
       </section>
       <section id="research-panel-evidence" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-evidence" hidden={activeModule !== "evidence"}>
+        <p className="card-note">想了解事件预期的变化？ <LinkButton href="/predictions" size="sm">查阅预测市场</LinkButton></p>
         <EvidenceImpactPanel subjectId={text(researchSubject.subject_id)} onWrite={onWrite} onRefresh={onRefresh} busy={busy} linksRead={evidenceLinksRead} />
         <DecisionReplayPanel key={reviewLink.decisionId ?? ""} subjectId={text(researchSubject.subject_id)} linksRead={evidenceLinksRead} linkedDecisionId={reviewLink.decisionId} />
       </section>
@@ -759,6 +772,14 @@ export function ResearchSubjectDetail({
           <LinkButton href={`/research?subject_id=${encodeURIComponent(text(researchSubject.subject_id))}&section=thesis`} target="_blank" rel="noopener noreferrer">在新标签页核对当前判断</LinkButton>
         </>}
         {thesisEditor && thesisStorageFailed && <ErrorNote>您的编辑内容位于本页面。浏览器无法在刷新时保留这些编辑。</ErrorNote>}
+        {evidence && currentTargets.length > 0 && !evidenceLinksRead.loading && <p className="card-note">
+          {evidence.impacts_has_more || evidence.coverage.impacts !== "COMPLETE" || evidence.coverage.targets !== "COMPLETE" ? "证据记录不完整，暂无法核清证据缺口。" :
+            missingEvidence.length > 0 ? `还有${missingEvidence.length} 项当前假设未关联证据。` : "当前假设均已关联证据。"}
+          {oldestFact && <>已知证据中最早的事实发生于 {formatDate(oldestFact)}，请核对是否仍适用。</>}
+          {unavailable > 0 && `有 ${unavailable} 条证据的原始来源已不可用，请重新核实。`}
+          {opposing > 0 && `其中有 ${opposing} 条反证，请核对失效条件。`}
+          <Button size="sm" onClick={() => setActiveModule("evidence")}>核对证据</Button>
+        </p>}
         {thesisEditor ? <ThesisEditor draft={thesisDraft} thesisId={thesisId} sourceNote={thesisSourceNote} availableTheses={theses} statusExplicit={thesisStatusExplicit} subjectStatus={String(researchSubject.status).toLowerCase()} showRoleNextToStatus={showRoleNextToStatus} busy={busy || proposal.pending} saveDisabled={Boolean(thesisBaseError || thesisSourceError || thesisRoleConflict)} error={thesisSourceError ?? detailError ?? (proposal.pending ? null : proposal.error)} onChange={changeThesisDraft} onStatusExplicitChange={setThesisStatusExplicit} onCancel={() => { if (thesisDirty) setDiscardThesisOpen(true); else closeThesisEditor(); }} onSave={() => { void saveThesis(); }} /> : theses.length === 0 ? <div className="research-no-thesis"><p>尚未有投资判断。请使用上方的“创建投资判断”功能撰写你的观点。</p></div> : <ThesisRelationshipList theses={theses} revisions={revisions} assumptions={assumptions} invalidations={invalidations} onEdit={startThesisEditor} onReadRevision={openConfirmedRevision} busy={busy || proposal.pending} canActivate={String(researchSubject.status).toLowerCase() === "active"} onActivate={target => {
             startThesisEditor(target);
             setThesisDraft(current => ({ ...current, thesisStatus: "active" }));

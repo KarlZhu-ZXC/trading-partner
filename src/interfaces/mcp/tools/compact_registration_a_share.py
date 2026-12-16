@@ -56,12 +56,6 @@ def _register_a_share(registry: CapabilityRegistrar, adapters: SimpleNamespace) 
             adapter_operation="capital",
         ),
         _spec(
-            "limit_up",
-            adapters.a_share_get_facts,
-            ("trade_date", "pools", "as_of"),
-            adapter_operation="limit_up",
-        ),
-        _spec(
             "sentiment",
             adapters.a_share_get_facts,
             ("instrument_id", "sentiment_sources", "trade_date", "as_of"),

@@ -10,7 +10,6 @@ from pathlib import Path
 from application.ports.agent_conversation_repository import AgentConversationRepository
 from application.ports.agent_pending_action_repository import AgentPendingActionRepository
 from application.ports.agent_preferences_repository import AgentPreferencesRepository
-from application.ports.challenge_review_repository import ChallengeReviewRepository
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
 from application.ports.industry_metric_repository import IndustryMetricRepository
@@ -35,7 +34,6 @@ from application.services.commodity_spot_service import CommoditySpotService
 from application.services.criticality_policy import CriticalityPolicy
 from application.services.data_quality_service import DataQualityService
 from application.services.futures_contract_service import FuturesContractService
-from application.services.futures_curve_service import FuturesCurveService
 from application.services.futures_instrument_directory import FuturesInstrumentDirectory
 from application.services.health_service import HealthService
 from application.services.instrument_access_service import InstrumentAccessService
@@ -47,19 +45,14 @@ from application.services.monitor_evaluation_service import MonitorEvaluationSer
 from application.services.monitor_tool_coordinator import MonitorToolCoordinator
 from application.services.notification_service import NotificationService
 from application.services.operational_job_runtime import DurableOperationalJobRuntime
-from application.services.peer_comparison_service import PeerComparisonService
 from application.services.performance_reconciliation_service import (
     PerformanceReconciliationService,
 )
-from application.services.portfolio_enrichment_calculator import PortfolioEnrichmentCalculator
-from application.services.portfolio_review_fact_service import PortfolioReviewFactService
-from application.services.portfolio_risk_calculator import PortfolioRiskCalculator
 from application.services.portfolio_service import PortfolioService
 from application.services.portfolio_tool_coordinator import PortfolioToolCoordinator
 from application.services.position_sizing_service import PositionSizingService
 from application.services.post_market_sync_service import PostMarketSyncService
 from application.services.provider_router import ProviderRouter
-from application.services.research_workflow_orchestrator import ResearchWorkflowOrchestrator
 from application.services.review_item_refresh_service import ReviewItemRefreshService
 from application.services.review_item_service import ReviewItemService
 from application.services.review_workspace_query_service import ReviewWorkspaceQueryService
@@ -77,7 +70,6 @@ from composition_root.phase4 import build_phase4_services
 from composition_root.research import build_research_services
 from composition_root.review_workspace import build_review_workspace
 from domain.common.enums import AppEnvironment, DataCategory, Market, VendorId
-from domain.company_comparison.calculator import PeerComparisonCalculator
 from infrastructure.artifacts.trade_retro import ObsidianTradeRetroExporter
 from infrastructure.composition import (
     CompositionOverrides,
@@ -97,9 +89,6 @@ from infrastructure.observability.tracing import configure_tracing
 from infrastructure.persistence.audit_log_writer import SqlAlchemyAuditLogWriter
 from infrastructure.persistence.catalyst_agenda_outcome_reader import (
     SqlAlchemyCatalystAgendaOutcomeReader,
-)
-from infrastructure.persistence.challenge_review_repository import (
-    SqlAlchemyChallengeReviewRepository,
 )
 from infrastructure.persistence.instrument_unit_of_work import SqlAlchemyInstrumentUnitOfWork
 from infrastructure.persistence.monitor_repository import SqlAlchemyMonitorRepository
@@ -225,7 +214,6 @@ def build_application(
     database = persistence.database
     account_snapshot_repository = persistence.account_snapshots
     account_transaction_repository = persistence.account_transactions
-    workflow_run_repository = persistence.workflow_runs
     industry_metric_repository = persistence.industry_metrics
     post_market_sync_run_repository = persistence.post_market_sync_runs
     research_unit_of_work_factory = persistence.research_uow_factory
@@ -352,10 +340,6 @@ def build_application(
         clock=clock,
         id_generator=id_generator,
     )
-    futures_curve_service = FuturesCurveService(
-        contract_service=futures_contract_service,
-        clock=clock,
-    )
     commodity_spot_service = CommoditySpotService(
         provider=commodity_spot_adapter,
         clock=clock,
@@ -420,7 +404,6 @@ def build_application(
         access_service=access_service,
         instrument_master_service=instrument_master_service,
         commodity_spot_service=commodity_spot_service,
-        futures_curve_service=futures_curve_service,
         industry_metric_repository=industry_metric_repository,
         provider_infrastructure=provider_infrastructure,
     )
@@ -518,14 +501,10 @@ def build_application(
         agent_model_providers,
         clock,
     )
-    challenge_review_repository: ChallengeReviewRepository = SqlAlchemyChallengeReviewRepository(
-        engine
-    )
     research_services = build_research_services(
         external_notes=persistence.external_notes,
         uow_factory=research_unit_of_work_factory,
         account_snapshot_repository=account_snapshot_repository,
-        challenge_review_repository=challenge_review_repository,
         clock=clock,
         id_generator=id_generator,
         secret_redactor=secret_redactor,
@@ -535,7 +514,6 @@ def build_application(
     journal_service = research_services.journal
     decision_record_service = research_services.decisions
     research_context_builder = research_services.research_context
-    challenge_review_service = research_services.challenge
     trade_retro_service = TradeRetroService(
         persistence.trade_retro,
         account_transaction_repository,
@@ -664,44 +642,6 @@ def build_application(
         OwnerOnlyBrokerReconciliationWriter(reconciliation_root),
         clock,
     )
-    portfolio_review_fact_service = PortfolioReviewFactService(
-        account_service,
-        instrument_resolve_service,
-        research_context_builder,
-        market_facts.a_share,
-        market_facts.us,
-        market_facts.us_research,
-        PortfolioRiskCalculator(),
-        PortfolioEnrichmentCalculator(),
-        clock,
-        id_generator,
-        secret_redactor,
-    )
-    peer_comparison_service = PeerComparisonService(
-        a_share=market_facts.a_share,
-        us_research=market_facts.us_research,
-        calculator=PeerComparisonCalculator(),
-        clock=clock,
-        id_generator=id_generator,
-        secret_redactor=secret_redactor,
-    )
-    research_workflow_orchestrator = ResearchWorkflowOrchestrator(
-        workflow_run_repository,
-        research_subject_service,
-        research_context_builder,
-        research_archive_service,
-        market_facts.a_share,
-        market_facts.us,
-        market_facts.us_research,
-        market_facts.us_context,
-        portfolio_tool_coordinator,
-        phase4.account_transactions,
-        portfolio_review_fact_service,
-        peer_comparison_service,
-        clock,
-        id_generator,
-        secret_redactor,
-    )
     review_item_refresh = ReviewItemRefreshService(
         clock,
         decision_record_service,
@@ -807,13 +747,11 @@ def build_application(
             risk=risk_tool_coordinator,
             monitoring=monitor_tool_coordinator,
             research_context=research_context_builder,
-            challenge=challenge_review_service,
             account_transactions=phase4.account_transactions,
             activity_annotations=phase4.activity_annotations,
             trade_cycle_overrides=phase4.trade_cycle_overrides,
             behavior_reviews=phase4.behavior_reviews,
             daily_equity=phase4.daily_equity,
-            workflows=research_workflow_orchestrator,
             watchlist=watchlist_hub_service,
             trade_retro=trade_retro_service,
             scorecards=judgment_scorecard_service,

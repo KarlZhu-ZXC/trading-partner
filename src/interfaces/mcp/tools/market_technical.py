@@ -107,33 +107,15 @@ def build_market_technical_adapters(
             return _unexpected_failure(container, exc)
 
     async def market_get_context(
-        operation: Literal["us_market", "futures_curve", "spot_future_basis"] = "us_market",
+        operation: Literal["us_market"] = "us_market",
         as_of: datetime | None = None,
-        product_key: str | None = None,
-        price_basis: str = "settlement",
-        trade_date: date | None = None,
-        contract_limit: int = 6,
-        left_instrument_id: str | None = None,
-        right_instrument_id: str | None = None,
-        max_observation_lag_seconds: int = 300,
     ) -> dict[str, Any]:
-        """US market context (default), futures settlement curve, or spot/future basis."""
+        """US market context."""
         try:
             payload: dict[str, Any] = {
                 "operation": operation,
                 "as_of": as_of,
-                "price_basis": price_basis,
-                "contract_limit": contract_limit,
-                "max_observation_lag_seconds": max_observation_lag_seconds,
             }
-            if product_key is not None:
-                payload["product_key"] = product_key
-            if trade_date is not None:
-                payload["trade_date"] = trade_date
-            if left_instrument_id is not None:
-                payload["left_instrument_id"] = left_instrument_id
-            if right_instrument_id is not None:
-                payload["right_instrument_id"] = right_instrument_id
             inp = MarketGetContextInput.model_validate(payload)
             envelope = await container.services.market.get_market_context(inp)
             return envelope.model_dump(mode="json")

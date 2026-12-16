@@ -522,7 +522,7 @@ async def test_allows_strict_bearer_only_for_apify_paths() -> None:
     transport = _transport(_FixedHandler(status=201))
     response = await transport.send(
         _req(
-            "https://api.apify.com/v2/acts/harshmaur~reddit-scraper/runs",
+            "https://api.apify.com/v2/acts/apify~web-scraper/runs",
             method="POST",
             headers={
                 "Accept": "application/json",
@@ -536,7 +536,7 @@ async def test_allows_strict_bearer_only_for_apify_paths() -> None:
     with pytest.raises(DataContractError):
         await transport.send(
             _req(
-                "https://api.apify.com/v2/acts/harshmaur~reddit-scraper/runs",
+                "https://api.apify.com/v2/acts/apify~web-scraper/runs",
                 method="POST",
                 headers={"Authorization": "Basic not-allowed"},
                 body=b"{}",

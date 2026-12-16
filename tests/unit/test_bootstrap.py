@@ -29,7 +29,6 @@ from infrastructure.persistence.provider_state_backend import (
     provider_state_schema_ready,
 )
 from infrastructure.providers.a_share.codecs import (
-    CODEC_CHIP_DISTRIBUTION,
     CODEC_SENTIMENT,
 )
 from infrastructure.providers.a_share.eastmoney import EastmoneyAShareAdapter
@@ -72,7 +71,6 @@ _REAL_US_VENDORS = (
     VendorId.ALPHA_VANTAGE,
     VendorId.SEC_EDGAR,
     VendorId.FRED,
-    VendorId.REDDIT,
     VendorId.MOOMOO_FEED,
     VendorId.POLYMARKET,
     VendorId.SCHWAB,
@@ -351,10 +349,6 @@ def test_e5b_single_transport_gate_calendar_and_codec_identity(
         assert (
             snap._corporate_actions_codec  # type: ignore[attr-defined]
             is capital._corporate_actions_codec  # type: ignore[attr-defined]
-        )
-        assert capital._chip_distribution_codec.codec_id == CODEC_CHIP_DISTRIBUTION  # type: ignore[attr-defined]
-        assert capital._chip_distribution_codec.codec_id == (  # type: ignore[attr-defined]
-            "a_share_chip_distribution.v2"
         )
         assert sentiment._sentiment_codec.codec_id == CODEC_SENTIMENT  # type: ignore[attr-defined]
         assert sentiment._sentiment_codec.codec_id == "a_share_sentiment.v2"  # type: ignore[attr-defined]

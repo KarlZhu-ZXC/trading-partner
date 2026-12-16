@@ -7,13 +7,11 @@ from __future__ import annotations
 
 from infrastructure.providers.a_share.eastmoney.common import (
     _F10_SECTION_REPORTS,
-    _INTRADAY_FLOW_URL,
     _NEWS_LIST_URL,
     _REPORT_LIST_URL,
     _STATEMENT_REPORT_NAMES,
     AnalystReportItem,
     Any,
-    BarInterval,
     ConsensusEstimate,
     DataCategory,
     DataContractError,
@@ -23,7 +21,6 @@ from infrastructure.providers.a_share.eastmoney.common import (
     FinancialStatementLine,
     FinancialStatementType,
     FundamentalMetric,
-    FundFlowPoint,
     HttpRequest,
     Instrument,
     Mapping,
@@ -38,7 +35,6 @@ from infrastructure.providers.a_share.eastmoney.common import (
     date,
     datetime,
     decimal_from_text,
-    eastmoney_secid,
     infer_session_basic,
     int_from_text,
     loads_json_decimal,
@@ -1174,50 +1170,3 @@ class EastmoneyFundamentalsMixin:
         )
 
     # --- E4a capital / chips ---------------------------------------------------
-
-    async def get_intraday_flow(
-        self, instrument: Instrument, as_of: datetime
-    ) -> ProviderSuccess[tuple[FundFlowPoint, ...]]:
-        self._require_configured()
-        self._require_as_of(as_of)
-        code6, suffix = require_a_share_instrument(instrument)
-        secid = eastmoney_secid(code6, suffix)
-        response = await self._gated_send(
-            HttpRequest(
-                method="GET",
-                url=_INTRADAY_FLOW_URL,
-                params={
-                    "lmt": "0",
-                    "klt": "1",
-                    "secid": secid,
-                    "fields1": "f1,f2,f3,f7",
-                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65",
-                },
-                headers=self._headers(),
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
-        )
-        self._raise_for_http_status(response.status_code, operation="intraday_flow")
-        self._require_json_content_type(response.headers, operation="intraday_flow")
-        payload = loads_json_decimal(response.body)
-        points = self._parse_fflow_klines(
-            payload,
-            operation="intraday_flow",
-            interval=BarInterval.ONE_MINUTE,
-            as_of=as_of,
-            start=None,
-            end=None,
-        )
-        fetched_at = self._clock.now()
-        require_aware_datetime(fetched_at, field_name="fetched_at")
-        session = infer_session_basic(Market.A_SHARE, as_of, timezone="Asia/Shanghai")
-        return ProviderSuccess(
-            value=tuple(points),
-            meta=self._meta(
-                category=DataCategory.CAPITAL,
-                as_of=as_of,
-                fetched_at=fetched_at,
-                session=session,
-            ),
-        )

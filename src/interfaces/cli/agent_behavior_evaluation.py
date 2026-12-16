@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from application.dto.agent import AgentTurnRequest, EphemeralContext
@@ -28,12 +28,10 @@ from application.ports.agent_tool_gateway import (
 from application.services.agent_context_service import AgentContextService
 from application.services.agent_pending_action_service import (
     AgentPendingActionService,
-    PendingActionProposal,
 )
 from application.services.agent_runtime_service import AgentRuntimeService
 from domain.agent.enums import AgentChannel, AgentPendingActionStatus, AgentTurnStatus
-from domain.agent.models import AgentPendingAction, arguments_digest
-from domain.common.ids import EntityIdPrefix
+from domain.agent.models import AgentPendingAction
 from interfaces.agent.action_gateway import AgentActionGateway
 from interfaces.agent.prompts import AGENT_SYSTEM_PROMPT
 from interfaces.cli.agent_evaluation_support import (
@@ -242,47 +240,6 @@ class _Gateway(AgentToolGateway):
                 result_size_bytes=96,
             ),
         )
-
-
-class _PendingGateway:
-    def __init__(self, clock: EvaluationClock, ids: EvaluationIds) -> None:
-        self.clock = clock
-        self.ids = ids
-        self.proposals: list[PendingActionProposal] = []
-
-    def prepare(
-        self,
-        *,
-        conversation_id: str,
-        channel: AgentChannel,
-        principal: str,
-        capability: str,
-        operation: str,
-        arguments: dict[str, Any],
-        presented_summary: str,
-    ) -> PendingActionProposal:
-        now = self.clock.now()
-        action = AgentPendingAction(
-            action_id=self.ids.new(EntityIdPrefix.AGENT_PENDING_ACTION),
-            conversation_id=conversation_id,
-            channel=channel,
-            principal=principal,
-            normalized_arguments=arguments,
-            arguments_sha256=arguments_digest(arguments),
-            presented_summary=presented_summary,
-            expires_at=now + timedelta(minutes=10),
-            created_at=now,
-            updated_at=now,
-            status=AgentPendingActionStatus.PRESENTED,
-            capability=capability,
-            operation=operation,
-            token_sha256="0" * 64,
-        )
-        proposal = PendingActionProposal(
-            action=action, confirmation_token="eval-confirmation-token"
-        )
-        self.proposals.append(proposal)
-        return proposal
 
 
 class _PendingRepository:

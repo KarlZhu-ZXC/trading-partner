@@ -29,8 +29,8 @@ def _register_market_and_us(
         registry,
         name="market_data_get",
         description=(
-            "Read cross-market quote(s)/composite, bars, US market context, "
-            "futures curve, or basis. Quote previous_close follows the returned "
+            "Read cross-market quote(s)/composite, bars or US market context. "
+            "Quote previous_close follows the returned "
             "quote session; previous_close_basis distinguishes a completed regular "
             "session from a completed futures daily bar and never means calendar yesterday."
         ),
@@ -55,23 +55,6 @@ def _register_market_and_us(
                 ("as_of",),
                 adapter_operation="us_market",
             ),
-            _spec(
-                "futures_curve",
-                market.market_get_context,
-                ("as_of", "product_key", "price_basis", "trade_date", "contract_limit"),
-                adapter_operation="futures_curve",
-            ),
-            _spec(
-                "spot_future_basis",
-                market.market_get_context,
-                (
-                    "as_of",
-                    "left_instrument_id",
-                    "right_instrument_id",
-                    "max_observation_lag_seconds",
-                ),
-                adapter_operation="spot_future_basis",
-            ),
         ),
         policy=READ_PROVIDER,
     )
@@ -86,7 +69,7 @@ def _register_market_and_us(
         name="us_get_facts",
         description=(
             "Read US equity company facts, dated US equity/ETF live news, vintage-safe "
-            "macro context, source-separated sentiment, or current prediction-market context."
+            "macro context, Moomoo sentiment or public Polymarket events and price history."
         ),
         variants=(
             _spec(

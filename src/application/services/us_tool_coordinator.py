@@ -25,13 +25,11 @@ from application.dto.us_market import (
     MarketGetBarsInput,
     MarketGetContextInput,
     MarketGetSnapshotInput,
-    TechnicalGetSnapshotInput,
     USBarSeriesDTO,
     USCompositeSnapshotDTO,
     USGetSnapshotInput,
     USMarketContextDTO,
     USQuoteDTO,
-    USTechnicalSnapshotDTO,
 )
 from application.ports.clock import Clock
 from application.ports.id_generator import IdGenerator
@@ -432,48 +430,6 @@ class USToolCoordinator:
         except Exception as exc:  # noqa: BLE001 — envelope boundary
             return self._responses.failure(request_id, effective_as_of, exc)
 
-    async def get_technical_snapshot(
-        self, request: TechnicalGetSnapshotInput
-    ) -> ToolEnvelope[USTechnicalSnapshotDTO]:
-        request_id, effective_as_of = self._responses.begin(request.as_of)
-        try:
-            instrument = await self._instrument_access.get(
-                request.instrument_id, as_of=effective_as_of
-            )
-            bars_result = await self._fetch_technical_bars(
-                instrument,
-                as_of=effective_as_of,
-                lookback_sessions=request.lookback_sessions,
-            )
-            if not bars_result.ok:
-                return self._router_failure(request_id, effective_as_of, bars_result)
-            series = bars_result.value
-            if not isinstance(series, USBarSeries):
-                raise DataContractError(
-                    "bars value must be USBarSeries",
-                    details={"field": "value", "rule": "type"},
-                )
-            snapshot = self._technical_service.build_snapshot(
-                instrument,
-                series=series,
-                as_of=effective_as_of,
-                lookback_sessions=request.lookback_sessions,
-            )
-            metas = _metas_from_router(bars_result)
-            warnings = _merge_warnings(
-                router_warnings=bars_result.warnings,
-                metas=metas,
-                extra_codes=(),
-            )
-            return self._success_envelope(
-                request_id,
-                effective_as_of,
-                data=USTechnicalSnapshotDTO.from_domain(snapshot),
-                metas=metas,
-                warnings=warnings,
-            )
-        except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._responses.failure(request_id, effective_as_of, exc)
 
     async def get_us_snapshot(
         self, request: USGetSnapshotInput

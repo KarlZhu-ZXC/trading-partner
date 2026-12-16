@@ -28,7 +28,6 @@ from domain.a_share.enums import (
     IndustryCycleType,
     IndustryMeasurementBasis,
     IndustryMetricFrequency,
-    LimitPoolType,
     OptionType,
     SentimentSourceType,
     TickDirection,
@@ -39,15 +38,11 @@ from domain.a_share.models import (
     AShareBar,
     AShareQuote,
     BlockTradeRecord,
-    ChipDistributionBin,
-    ChipDistributionSnapshot,
     CompanyOperatingMetricObservation,
     CompanyOperatingMetricsSnapshot,
     ConsensusEstimate,
     DividendRecord,
     DocumentParseReceipt,
-    DragonTigerRecord,
-    DragonTigerSeat,
     EtfOptionContract,
     EtfOptionQuote,
     EtfOptionSnapshot,
@@ -59,9 +54,6 @@ from domain.a_share.models import (
     IndustryMetricObservation,
     IndustryPerformanceRow,
     InteractiveQAItem,
-    LimitPoolEntry,
-    LimitUpContext,
-    LimitUpLadderRung,
     MarginRecord,
     MarketBoardSnapshot,
     NewsItem,
@@ -299,21 +291,6 @@ DESIGN_FIELD_INVENTORY: dict[str, frozenset[str]] = {
             "is_authoritative",
         }
     ),
-    "DragonTigerSeat": frozenset({"rank", "side", "branch_name", "amount_cny", "is_institution"}),
-    "DragonTigerRecord": frozenset(
-        {
-            "trade_date",
-            "instrument_id",
-            "reason",
-            "buy_total_cny",
-            "sell_total_cny",
-            "net_buy_cny",
-            "seats",
-            "source_vendor",
-            "reliability",
-            "is_authoritative",
-        }
-    ),
     "MarginRecord": frozenset(
         {
             "trade_date",
@@ -353,25 +330,6 @@ DESIGN_FIELD_INVENTORY: dict[str, frozenset[str]] = {
             "is_authoritative",
         }
     ),
-    "ChipDistributionBin": frozenset({"price_low", "price_high", "holding_ratio"}),
-    "ChipDistributionSnapshot": frozenset(
-        {
-            "as_of",
-            "bins",
-            "profit_ratio",
-            "average_cost",
-            "concentration_90",
-            "concentration_70",
-            "source_vendor",
-            "reliability",
-            "is_authoritative",
-            "calculation_method",
-            "algorithm_version",
-            "lookback_sessions",
-            "input_adjustment",
-            "bar_trade_date",
-        }
-    ),
     "UnlockRecord": frozenset(
         {
             "unlock_date",
@@ -398,42 +356,6 @@ DESIGN_FIELD_INVENTORY: dict[str, frozenset[str]] = {
             "reliability",
             "is_authoritative",
         }
-    ),
-    "LimitPoolEntry": frozenset(
-        {
-            "pool_type",
-            "trade_date",
-            "instrument_id",
-            "name",
-            "last",
-            "change_percent",
-            "consecutive_limit_count",
-            "days_and_boards",
-            "first_seal_at",
-            "last_seal_at",
-            "seal_amount_cny",
-            "broken_count",
-            "industry",
-            "reason_tags",
-            "source_vendor",
-            "reliability",
-        }
-    ),
-    "LimitUpContext": frozenset(
-        {
-            "trade_date",
-            "entries",
-            "limit_up_count",
-            "limit_down_count",
-            "broken_limit_count",
-            "broken_rate",
-            "max_consecutive_count",
-            "promotion_rate",
-            "ladder",
-        }
-    ),
-    "LimitUpLadderRung": frozenset(
-        {"consecutive_limit_count", "instrument_count", "instrument_ids"}
     ),
     "SentimentSignal": frozenset(
         {
@@ -551,18 +473,6 @@ def _all_domain_instances() -> dict[str, object]:
         published_at=NOW,
         source_url="https://www.nahs.org.cn/jcyj/scxs/example.htm",
     )
-    seat = DragonTigerSeat(
-        rank=1,
-        side="buy",
-        branch_name="branch-a",
-        amount_cny=Decimal("100"),
-        is_institution=False,
-    )
-    bin_row = ChipDistributionBin(
-        price_low=Decimal("10"),
-        price_high=Decimal("11"),
-        holding_ratio=Decimal("1"),
-    )
     estimate = ConsensusEstimate(
         fiscal_year=2024,
         metric="eps",
@@ -605,29 +515,6 @@ def _all_domain_instances() -> dict[str, object]:
         leading_instrument_id=EQUITY,
         leading_change_percent=Decimal("3.0"),
         turnover_amount_cny=Decimal("1e9"),
-    )
-    entry = LimitPoolEntry(
-        pool_type=LimitPoolType.LIMIT_UP,
-        trade_date=DAY,
-        instrument_id=EQUITY,
-        name="Moutai",
-        last=Decimal("1700"),
-        change_percent=Decimal("10"),
-        consecutive_limit_count=2,
-        days_and_boards="2/2",
-        first_seal_at=NOW,
-        last_seal_at=NOW + timedelta(minutes=30),
-        seal_amount_cny=Decimal("1e8"),
-        broken_count=0,
-        industry="liquor",
-        reason_tags=("earnings",),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.MEDIUM,
-    )
-    rung = LimitUpLadderRung(
-        consecutive_limit_count=2,
-        instrument_count=1,
-        instrument_ids=(EQUITY,),
     )
     company_observation = CompanyOperatingMetricObservation(
         instrument_id=EQUITY,
@@ -793,19 +680,6 @@ def _all_domain_instances() -> dict[str, object]:
             disclosure_note=None,
             **_vendor_kwargs(),
         ),
-        "DragonTigerSeat": seat,
-        "DragonTigerRecord": DragonTigerRecord(
-            trade_date=DAY,
-            instrument_id=EQUITY,
-            reason="limit up",
-            buy_total_cny=Decimal("100"),
-            sell_total_cny=Decimal("40"),
-            net_buy_cny=Decimal("60"),
-            seats=(seat,),
-            source_vendor=VendorId.EASTMONEY,
-            reliability=ReliabilityLevel.MEDIUM,
-            is_authoritative=True,
-        ),
         "MarginRecord": MarginRecord(
             trade_date=DAY,
             financing_balance_cny=Decimal("1e9"),
@@ -833,23 +707,6 @@ def _all_domain_instances() -> dict[str, object]:
             average_holding_shares=Decimal("1000"),
             **_vendor_kwargs(),
         ),
-        "ChipDistributionBin": bin_row,
-        "ChipDistributionSnapshot": ChipDistributionSnapshot(
-            as_of=NOW,
-            bins=(bin_row,),
-            profit_ratio=Decimal("0.5"),
-            average_cost=Decimal("10.5"),
-            concentration_90=Decimal("0.9"),
-            concentration_70=Decimal("0.7"),
-            calculation_method="turnover_decay_uniform_range",
-            algorithm_version="tp_chip_v1",
-            lookback_sessions=120,
-            input_adjustment=AdjustmentMethod.FORWARD_ADJUSTED,
-            bar_trade_date=DAY,
-            source_vendor=VendorId.EASTMONEY,
-            reliability=ReliabilityLevel.LOW,
-            is_authoritative=False,
-        ),
         "UnlockRecord": UnlockRecord(
             unlock_date=DAY,
             published_at=NOW,
@@ -868,19 +725,6 @@ def _all_domain_instances() -> dict[str, object]:
             transfer_shares_per_share=None,
             published_at=NOW,
             **_vendor_kwargs(),
-        ),
-        "LimitPoolEntry": entry,
-        "LimitUpLadderRung": rung,
-        "LimitUpContext": LimitUpContext(
-            trade_date=DAY,
-            entries=(entry,),
-            limit_up_count=5,
-            limit_down_count=1,
-            broken_limit_count=2,
-            broken_rate=Decimal("0.1"),
-            max_consecutive_count=5,
-            promotion_rate=Decimal("0.3"),
-            ladder=(rung,),
         ),
         "SentimentSignal": SentimentSignal(
             source_type=SentimentSourceType.THS_HOT,
@@ -1009,39 +853,6 @@ def test_a_share_identity_us_and_wrong_assets() -> None:
     _quote(instrument_id=ETF)
     _quote(instrument_id=INDEX)
 
-    # Dragon tiger / limit pool: equity only.
-    with pytest.raises(DataContractError, match="asset type|A_SHARE"):
-        DragonTigerRecord(
-            trade_date=DAY,
-            instrument_id=ETF,
-            reason="x",
-            buy_total_cny=Decimal("1"),
-            sell_total_cny=Decimal("0"),
-            net_buy_cny=Decimal("1"),
-            seats=(),
-            source_vendor=VendorId.EASTMONEY,
-            reliability=ReliabilityLevel.MEDIUM,
-            is_authoritative=True,
-        )
-    with pytest.raises(DataContractError, match="asset type|A_SHARE"):
-        LimitPoolEntry(
-            pool_type=LimitPoolType.LIMIT_UP,
-            trade_date=DAY,
-            instrument_id=US_EQUITY,
-            name="x",
-            last=Decimal("1"),
-            change_percent=Decimal("1"),
-            consecutive_limit_count=None,
-            days_and_boards=None,
-            first_seal_at=None,
-            last_seal_at=None,
-            seal_amount_cny=None,
-            broken_count=None,
-            industry=None,
-            reason_tags=(),
-            source_vendor=VendorId.EASTMONEY,
-            reliability=ReliabilityLevel.MEDIUM,
-        )
 
     # Option contract identity.
     with pytest.raises(DataContractError, match="asset type"):
@@ -1115,25 +926,6 @@ def test_family_representative_validation_failures() -> None:
         )
 
     # Capital family: ratio + net consistency.
-    with pytest.raises(DataContractError, match=r"\[0, 1\]"):
-        ChipDistributionBin(
-            price_low=Decimal("1"),
-            price_high=Decimal("2"),
-            holding_ratio=Decimal("2"),
-        )
-    with pytest.raises(DataContractError, match="net_buy"):
-        DragonTigerRecord(
-            trade_date=DAY,
-            instrument_id=EQUITY,
-            reason="x",
-            buy_total_cny=Decimal("10"),
-            sell_total_cny=Decimal("1"),
-            net_buy_cny=Decimal("0"),
-            seats=(),
-            source_vendor=VendorId.EASTMONEY,
-            reliability=ReliabilityLevel.MEDIUM,
-            is_authoritative=False,
-        )
 
     # Research family: consensus whitelist.
     with pytest.raises(DataContractError, match="eps|revenue|net_income"):
@@ -1147,36 +939,6 @@ def test_family_representative_validation_failures() -> None:
         )
 
     # Limit family uniqueness.
-    entry = LimitPoolEntry(
-        pool_type=LimitPoolType.LIMIT_UP,
-        trade_date=DAY,
-        instrument_id=EQUITY,
-        name="x",
-        last=Decimal("1"),
-        change_percent=Decimal("1"),
-        consecutive_limit_count=None,
-        days_and_boards=None,
-        first_seal_at=None,
-        last_seal_at=None,
-        seal_amount_cny=None,
-        broken_count=None,
-        industry=None,
-        reason_tags=(),
-        source_vendor=VendorId.EASTMONEY,
-        reliability=ReliabilityLevel.MEDIUM,
-    )
-    with pytest.raises(DataContractError, match="unique"):
-        LimitUpContext(
-            trade_date=DAY,
-            entries=(entry, entry),
-            limit_up_count=1,
-            limit_down_count=0,
-            broken_limit_count=0,
-            broken_rate=None,
-            max_consecutive_count=None,
-            promotion_rate=None,
-            ladder=(),
-        )
 
     # Options family: positive strike + source_provided.
     with pytest.raises(DataContractError, match="positive"):

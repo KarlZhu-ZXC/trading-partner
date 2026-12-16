@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from decimal import Decimal
+from hashlib import sha256
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from application.dto.portfolio_budget import PortfolioThemeExposureInput
 from application.dto.research_memory import ResearchSearchQuery
-from application.dto.theme_membership import ThemeMembershipReceiptInput, ThemeMembershipSaveInput
+from application.dto.theme_membership import ThemeMembershipDocument
 from application.dto.tool_envelope import DUPLICATE_IDEMPOTENCY_KEY
 from application.services._research_memory_write_support import (
     compute_journal_idempotency_payload_sha256,
@@ -40,7 +41,8 @@ from domain.common.enums import (
     ResearchSearchEntityType,
     ResearchSubjectType,
 )
-from domain.common.errors import IdempotencyConflict
+from domain.common.ids import EntityIdPrefix
+from domain.research.models import JournalEntry
 from infrastructure.persistence.instrument_unit_of_work import SqlAlchemyInstrumentUnitOfWork
 from infrastructure.persistence.orm import JournalEntryRow, SystemAuditLogRow
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
@@ -73,51 +75,63 @@ def _base_append(**overrides: Any) -> dict[str, Any]:
     return base
 
 
-def test_theme_membership_versions_pin_exact_choices_and_recover_save_receipt(harness):
+def test_archived_theme_version_pins_exact_holdings_and_rejects_ordinary_writes(harness):
     journal, _, factory, clock, ids, engine = harness
     theme = create_subject(factory, ids, clock, ResearchSubjectType.THEME)
     with SqlAlchemyInstrumentUnitOfWork(engine, clock) as uow:
         for item in (ONE, TWO):
             uow.instruments.upsert_instrument(item)
         uow.commit()
-    service = ThemeMembershipService(factory, journal, clock)
-    body = ThemeMembershipSaveInput(
-        theme_subject_id=theme, instrument_ids=(ONE.instrument_id,),
-        request_id="console-theme-00000000-0000-4000-8000-000000000001", confirmed=True,
+    service = ThemeMembershipService(factory, clock)
+    document = ThemeMembershipDocument(
+        theme_subject_id=theme,
+        instrument_ids=(ONE.instrument_id,),
+        request_id="console-theme-00000000-0000-4000-8000-000000000001",
     )
-    assert service.receipt(ThemeMembershipReceiptInput(
-        **body.model_dump(exclude={"confirmed", "instrument_ids"}),
-    ))["status"] == "NOT_FOUND"
-    first = service.save(body)
-    assert service.save(body) == first
-    with pytest.raises(IdempotencyConflict):
-        service.save(body.model_copy(update={"instrument_ids": (TWO.instrument_id,)}))
-    competing = body.model_copy(update={
-        "request_id": "console-theme-00000000-0000-4000-8000-000000000002",
-    })
-    assert service.receipt(competing)["status"] == "CONFLICT"
-    with pytest.raises(IdempotencyConflict):
-        service.save(competing)
-    second = service.save(competing.model_copy(update={
-        "expected_version_id": first["version_id"], "instrument_ids": (TWO.instrument_id,),
-    }))
-    assert service.read(theme)["current"] == second
-    assert service.version(first["version_id"]) == first
-    assert service.receipt(body) == {"status": "RECORDED", "version": first}
+    archive = JournalEntry(
+        journal_id=ids.new(EntityIdPrefix.JOURNAL),
+        subject_id=None,
+        entry_type=JournalEntryType.NOTE,
+        title="Archived membership",
+        body_markdown="# Theme membership\n\n```json\n" + document.model_dump_json() + "\n```",
+        created_at=clock.now(),
+        authored_by="user",
+        confirmed_by="user",
+        instrument_ids=document.instrument_ids,
+        topic_tags=(
+            "theme_membership_v1",
+            "theme-membership:" + sha256(theme.encode()).hexdigest(),
+        ),
+        related_entity_type=None,
+        related_entity_id=None,
+        supersedes_journal_id=None,
+        schema_version=1,
+    )
+    with factory() as uow:
+        uow.journal.add(
+            archive, idempotency_key="archived-theme", idempotency_payload_sha256="a" * 64
+        )
+        uow.commit()
+    first = service.version(archive.journal_id)
+    assert service.read(theme)["current"] == first
     assert journal.append(**_base_append(topic_tags=("theme_membership_v1",))).ok is False
-    with Session(engine) as db:
-        assert len(db.scalars(select(JournalEntryRow)).all()) == 2
 
     budget, _, _ = service_fixture()
     budget._read_theme_membership = service.version
     account = snapshot()
-    request = PortfolioThemeExposureInput.model_validate({
-        "accounts": [{
-            "snapshot_id": account.snapshot_id, "account_ref": account.account_ref,
-            "provider": account.provider.value, "environment": account.environment.value,
-        }],
-        "theme_version_id": first["version_id"],
-    })
+    request = PortfolioThemeExposureInput.model_validate(
+        {
+            "accounts": [
+                {
+                    "snapshot_id": account.snapshot_id,
+                    "account_ref": account.account_ref,
+                    "provider": account.provider.value,
+                    "environment": account.environment.value,
+                }
+            ],
+            "theme_version_id": first["version_id"],
+        }
+    )
     exposure = budget.theme_exposure(request)
     assert exposure["instrument_ids"] == (ONE.instrument_id,)
     assert exposure["theme_membership"]["version_id"] == first["version_id"]

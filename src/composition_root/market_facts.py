@@ -22,13 +22,11 @@ from application.services.a_share_company_operating_metrics_service import (
 )
 from application.services.a_share_etf_option_service import AShareEtfOptionService
 from application.services.a_share_industry_cycle_service import AShareIndustryCycleService
-from application.services.a_share_limit_up_service import AShareLimitUpService
 from application.services.a_share_market_structure_service import AShareMarketStructureService
 from application.services.a_share_sentiment_service import AShareSentimentService
 from application.services.a_share_snapshot_service import AShareSnapshotService
 from application.services.a_share_tool_coordinator import AShareToolCoordinator
 from application.services.commodity_spot_service import CommoditySpotService
-from application.services.futures_curve_service import FuturesCurveService
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.instrument_master_service import InstrumentMasterService
 from application.services.market_tool_coordinator import MarketToolCoordinator
@@ -59,17 +57,13 @@ from infrastructure.providers.a_share.codecs import (
     announcements_codec,
     bars_codec,
     block_trades_codec,
-    chip_distribution_codec,
     consensus_codec,
     corporate_actions_codec,
     daily_flow_codec,
-    dragon_tiger_codec,
     f10_codec,
     fundamentals_codec,
     industry_performance_codec,
     interactive_qa_codec,
-    intraday_flow_codec,
-    limit_context_codec,
     margin_codec,
     market_board_codec,
     news_codec,
@@ -133,7 +127,6 @@ def build_market_facts_services(
     access_service: InstrumentAccessService,
     instrument_master_service: InstrumentMasterService,
     commodity_spot_service: CommoditySpotService,
-    futures_curve_service: FuturesCurveService,
     industry_metric_repository: IndustryMetricRepository,
     provider_infrastructure: ProviderInfrastructure,
 ) -> MarketFactsBundle:
@@ -152,15 +145,11 @@ def build_market_facts_services(
     corporate_actions_cache_codec = corporate_actions_codec()
     reports_cache_codec = reports_codec()
     consensus_cache_codec = consensus_codec()
-    intraday_flow_cache_codec = intraday_flow_codec()
     daily_flow_cache_codec = daily_flow_codec()
     northbound_cache_codec = northbound_codec()
-    dragon_tiger_cache_codec = dragon_tiger_codec()
     margin_cache_codec = margin_codec()
     block_trades_cache_codec = block_trades_codec()
     shareholder_counts_cache_codec = shareholder_counts_codec()
-    chip_distribution_cache_codec = chip_distribution_codec()
-    limit_context_cache_codec = limit_context_codec()
     sentiment_cache_codec = sentiment_codec()
     interactive_qa_cache_codec = interactive_qa_codec()
     option_snapshot_cache_codec = option_snapshot_codec()
@@ -192,22 +181,13 @@ def build_market_facts_services(
         router=provider_router,
         clock=clock,
         calendar=a_share_calendar,
-        intraday_flow_codec=intraday_flow_cache_codec,
         daily_flow_codec=daily_flow_cache_codec,
         northbound_codec=northbound_cache_codec,
-        dragon_tiger_codec=dragon_tiger_cache_codec,
         margin_codec=margin_cache_codec,
         block_trades_codec=block_trades_cache_codec,
         shareholder_counts_codec=shareholder_counts_cache_codec,
-        chip_distribution_codec=chip_distribution_cache_codec,
         corporate_actions_codec=corporate_actions_cache_codec,
         current_window_seconds=settings.a_share_current_window_seconds,
-    )
-    a_share_limit_up_service = AShareLimitUpService(
-        router=provider_router,
-        clock=clock,
-        calendar=a_share_calendar,
-        limit_context_codec=limit_context_cache_codec,
     )
     a_share_sentiment_service = AShareSentimentService(
         router=provider_router,
@@ -243,7 +223,6 @@ def build_market_facts_services(
         snapshot_service=a_share_snapshot_service,
         market_structure_service=a_share_market_structure_service,
         capital_service=a_share_capital_service,
-        limit_up_service=a_share_limit_up_service,
         sentiment_service=a_share_sentiment_service,
         etf_option_service=a_share_etf_option_service,
         industry_cycle_service=a_share_industry_cycle_service,
@@ -299,7 +278,6 @@ def build_market_facts_services(
         us_tool_coordinator=us_tool_coordinator,
         data_service=us_market_data_service,
         commodity_spot_service=commodity_spot_service,
-        futures_curve_service=futures_curve_service,
         wti_daily_bars=WtiDailyBars(
             us_market_data_service, clock,
             moomoo_prices.wti_main_daily if moomoo_prices is not None else None,

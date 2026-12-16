@@ -1,0 +1,20 @@
+.search, .range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, .32fr) auto; align-items: end; gap: 12px; }
+.search { margin-block: 8px; }
+.range { grid-template-columns: minmax(0, 260px) auto; justify-content: start; }
+.market { border-top: 1px solid var(--line); padding-block: 20px; display: grid; gap: 12px; }
+.summary, .footer, .prices, .ends { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+.summary > div:first-child { flex: 1 1 340px; min-width: 0; }
+.market h3 { font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; margin: 5px 0 0; }
+.meta, .footer, .ends, .figure, .prices { color: var(--muted); font-size: var(--text-label); line-height: 1.6; font-variant-numeric: tabular-nums; }
+.meta:not(:empty) { padding-block: 4px; }
+.prices strong { margin-inline-start: 4px; color: var(--ink); font: 500 17px var(--font-geist-mono); }
+.prices span:first-child strong, .plot svg { color: var(--green); }
+.figure { background: var(--surface-subtle); padding: 14px; margin: 0; }
+.plot { display: flex; gap: 10px; margin-block: 12px; }
+.plot > div { display: grid; align-content: space-between; }
+.plot svg { height: 120px; width: 100%; min-width: 0; border-block: 1px dashed var(--line); }
+@media (max-width: 680px) { .search, .range { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: no-preference) {
+  .figure { animation: reveal 160ms ease-out; }
+  @keyframes reveal { from { opacity: 0; transform: translateY(4px); } }
+}

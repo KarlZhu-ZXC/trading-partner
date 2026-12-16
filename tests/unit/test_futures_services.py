@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
-from decimal import Decimal
+from datetime import UTC, datetime
 
 import pytest
 
 from application.ports.http_transport import HttpRequest, HttpResponse
 from application.services.futures_contract_service import FuturesContractService
-from application.services.futures_curve_service import FuturesCurveService
-from domain.cross_asset.enums import CurveCompleteness, CurveShape, PriceBasis
 from infrastructure.persistence.database import create_engine_from_url
 from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.sqlalchemy_futures_definition_repository import (
@@ -152,7 +149,6 @@ class _FixedClock(SystemClock):
 
 def _services() -> tuple[
     FuturesContractService,
-    FuturesCurveService,
     SqlAlchemyFuturesDefinitionRepository,
 ]:
     engine = create_engine_from_url("sqlite:///:memory:")
@@ -165,13 +161,12 @@ def _services() -> tuple[
         repository=repo,
         clock=_FixedClock(),
     )
-    curve = FuturesCurveService(contract_service=contracts, clock=_FixedClock())
-    return contracts, curve, repo
+    return contracts, repo
 
 
 @pytest.mark.asyncio
 async def test_contract_service_caches_product_and_chain() -> None:
-    contracts, _, repo = _services()
+    contracts, repo = _services()
     product = await contracts.get_product("CME:GC", AS_OF)
     assert product.ok and product.data is not None
     assert product.data.root == "GC"
@@ -186,24 +181,3 @@ async def test_contract_service_caches_product_and_chain() -> None:
     cached = await contracts.list_contracts("CME:GC", AS_OF, refresh=False)
     assert cached.ok and cached.from_cache is True
     assert repo.get_product("CME:GC", AS_OF) is not None
-
-
-@pytest.mark.asyncio
-async def test_curve_service_settlement_completeness_and_spread() -> None:
-    contracts, curve, _ = _services()
-    await contracts.get_product("CME:GC", AS_OF)
-    await contracts.list_contracts("CME:GC", AS_OF, refresh=True)
-    result = await curve.build_curve(
-        "CME:GC",
-        price_basis=PriceBasis.SETTLEMENT,
-        as_of=AS_OF,
-        contract_limit=6,
-        trade_date=date(2026, 7, 24),
-    )
-    assert result.ok and result.data is not None
-    assert result.data.completeness is CurveCompleteness.COMPLETE
-    assert result.data.curve_shape is CurveShape.CONTANGO
-    assert result.data.front_next_spread == Decimal("10")
-    assert len(result.data.contracts) == 6
-    assert result.data.contracts[0].instrument_id == "future:CME:GCZ26"
-    assert result.data.contracts[1].price == Decimal("110")

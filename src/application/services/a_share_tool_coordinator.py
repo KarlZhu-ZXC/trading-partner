@@ -19,11 +19,9 @@ from application.dto.a_share import (
     AShareGetEtfOptionSnapshotInput,
     AShareGetFinancialStatementsInput,
     AShareGetIndustryCycleInput,
-    AShareGetLimitUpContextInput,
     AShareGetMarketStructureInput,
     AShareGetSentimentSnapshotInput,
     AShareGetSnapshotInput,
-    AShareLimitUpContextProductDTO,
     AShareMarketStructureSnapshotDTO,
     AShareSentimentSnapshotDTO,
     CompanyOperatingMetricsSnapshotDTO,
@@ -49,7 +47,6 @@ from application.services.a_share_company_operating_metrics_service import (
 )
 from application.services.a_share_etf_option_service import AShareEtfOptionService
 from application.services.a_share_industry_cycle_service import AShareIndustryCycleService
-from application.services.a_share_limit_up_service import AShareLimitUpService
 from application.services.a_share_market_structure_service import (
     AShareMarketStructureService,
 )
@@ -123,15 +120,10 @@ _UNKNOWN_RELIABILITY_WARNING = WarningInfo(
     message="One or more A-share components have unknown reliability.",
     details={},
 )
-# Reuse exact product codes for LOW / derived / publication-time exclusion.
+# Reuse exact product codes for LOW / publication-time exclusion.
 _LOW_RELIABILITY_WARNING = WarningInfo(
     code="LOW_RELIABILITY_MARKET_SIGNAL",
     message="One or more A-share components carry low reliability.",
-    details={},
-)
-_DERIVED_CHIP_WARNING = WarningInfo(
-    code="DERIVED_CHIP_DISTRIBUTION",
-    message="Chip distribution is a derived turnover-decay estimate",
     details={},
 )
 _PUBLICATION_EXCLUDED_WARNING = WarningInfo(
@@ -154,7 +146,6 @@ class AShareToolCoordinator:
         snapshot_service: AShareSnapshotService,
         market_structure_service: AShareMarketStructureService,
         capital_service: AShareCapitalService,
-        limit_up_service: AShareLimitUpService,
         sentiment_service: AShareSentimentService,
         etf_option_service: AShareEtfOptionService,
         industry_cycle_service: AShareIndustryCycleService,
@@ -167,7 +158,6 @@ class AShareToolCoordinator:
         self._snapshot_service = snapshot_service
         self._market_structure_service = market_structure_service
         self._capital_service = capital_service
-        self._limit_up_service = limit_up_service
         self._sentiment_service = sentiment_service
         self._etf_option_service = etf_option_service
         self._industry_cycle_service = industry_cycle_service
@@ -282,19 +272,6 @@ class AShareToolCoordinator:
             return self._responses.failure(request_id, effective_as_of, exc)
         return self._envelope_from_result(request_id, effective_as_of, result)
 
-    async def get_limit_up_context(
-        self, request: AShareGetLimitUpContextInput
-    ) -> ToolEnvelope[AShareLimitUpContextProductDTO]:
-        request_id, effective_as_of = self._responses.begin(request.as_of)
-        try:
-            result = await self._limit_up_service.get(
-                trade_date=request.trade_date,
-                pools=request.pools,
-                as_of=effective_as_of,
-            )
-        except Exception as exc:  # noqa: BLE001 — envelope boundary
-            return self._responses.failure(request_id, effective_as_of, exc)
-        return self._envelope_from_result(request_id, effective_as_of, result)
 
     async def get_sentiment_snapshot(
         self, request: AShareGetSentimentSnapshotInput
@@ -480,8 +457,6 @@ def _synthesized_warnings_from_provenance(
             or "LOW_RELIABILITY_MARKET_SIGNAL" in meta.warnings
         ):
             _add(_LOW_RELIABILITY_WARNING)
-        if item.is_derived or "DERIVED_CHIP_DISTRIBUTION" in meta.warnings:
-            _add(_DERIVED_CHIP_WARNING)
         if "PUBLICATION_TIME_UNKNOWN_EXCLUDED" in meta.warnings:
             _add(_PUBLICATION_EXCLUDED_WARNING)
     return tuple(out)

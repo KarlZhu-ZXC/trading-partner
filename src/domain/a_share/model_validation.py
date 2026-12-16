@@ -60,7 +60,6 @@ _SOURCE_URL_MAX = 2_000
 
 _NORTHBOUND_CHANNELS = frozenset({"sh", "sz", "total", "connect"})
 _CONSENSUS_METRICS = frozenset({"eps", "revenue", "net_income"})
-_DRAGON_TIGER_SIDES = frozenset({"buy", "sell"})
 
 def _require_positive_int(value: object, *, field: str) -> int:
     number = _require_int(value, field=field)
@@ -233,4 +232,3 @@ def _require_int_tuple(value: object, *, field: str) -> tuple[int, ...]:
     for idx, item in enumerate(items):
         out.append(_require_nonnegative_int(item, field=f"{field}[{idx}]"))
     return tuple(out)
-

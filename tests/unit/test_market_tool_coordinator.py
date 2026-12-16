@@ -10,8 +10,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from application.dto.cross_asset import (
-    BasisSnapshotDTO,
-    FuturesCurveSnapshotDTO,
     SpotObservationDTO,
 )
 from application.dto.provider_routing import ProviderResultMeta
@@ -27,7 +25,6 @@ from application.services.commodity_spot_service import (
     CommoditySpotBarsResult,
     CommoditySpotQuoteResult,
 )
-from application.services.futures_curve_service import FuturesCurveResult
 from application.services.instrument_access_service import InstrumentAccessService
 from application.services.market_tool_coordinator import MarketToolCoordinator
 from application.services.wti_daily_bars import WtiDailyBars
@@ -45,9 +42,6 @@ from domain.common.enums import (
 )
 from domain.common.errors import ProviderEntitlementError
 from domain.cross_asset.enums import (
-    BasisComparability,
-    CurveCompleteness,
-    CurveShape,
     OfferSide,
     PriceBasis,
     SpotVenueBasis,
@@ -136,7 +130,6 @@ def _coordinator(
     *,
     instruments: dict[str, Instrument] | None = None,
     commodity: MagicMock | None = None,
-    curve: MagicMock | None = None,
 ) -> tuple[MarketToolCoordinator, MagicMock]:
     instruments = instruments or {
         _US_EQ.instrument_id: _US_EQ,
@@ -172,7 +165,6 @@ def _coordinator(
         us_tool_coordinator=us,
         data_service=data,
         commodity_spot_service=commodity,
-        futures_curve_service=curve,
     )
     return coord, us
 
@@ -589,53 +581,6 @@ async def test_bars_otc_forces_none_and_offer_side() -> None:
 
 
 @pytest.mark.asyncio
-async def test_context_futures_curve_uses_curve_service() -> None:
-    curve_svc = MagicMock()
-    curve_data = FuturesCurveSnapshotDTO(
-        product_id="futures_product_test",
-        as_of=AS_OF,
-        price_basis=PriceBasis.SETTLEMENT,
-        contracts=(),
-        curve_shape=CurveShape.NOT_EVALUATED,
-        completeness=CurveCompleteness.EMPTY,
-        front_next_spread=None,
-    )
-    curve_svc.build_curve = AsyncMock(
-        return_value=FuturesCurveResult(ok=True, data=curve_data, warnings=(), error=None)
-    )
-    coord, us = _coordinator(curve=curve_svc)
-    env = await coord.get_market_context(
-        MarketGetContextInput(
-            operation="futures_curve",
-            product_key="DCE:LH",
-            price_basis="settlement",
-            contract_limit=6,
-            as_of=AS_OF,
-        )
-    )
-    assert env.ok is True
-    assert env.market == Market.DCE
-    curve_svc.build_curve.assert_awaited_once()
-    us.get_market_context.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_context_spot_future_basis_unavailable_without_spot_service() -> None:
-    coord, _us = _coordinator(commodity=None)
-    env = await coord.get_market_context(
-        MarketGetContextInput(
-            operation="spot_future_basis",
-            left_instrument_id=_OTC_XAU.instrument_id,
-            right_instrument_id=_CME_FUT.instrument_id,
-            as_of=AS_OF,
-        )
-    )
-    assert env.ok is False
-    assert any(e.code for e in env.errors)
-    assert any(w.code == "SPOT_FUTURE_BASIS_UNAVAILABLE" for w in env.warnings)
-
-
-@pytest.mark.asyncio
 async def test_context_default_us_market_delegates() -> None:
     coord, us = _coordinator()
     await coord.get_market_context(MarketGetContextInput(as_of=AS_OF))
@@ -649,19 +594,6 @@ def test_snapshot_input_accepts_cme_and_otc() -> None:
     assert cme.instrument_id.startswith("future:CME:")
     assert otc.instrument_id.startswith("commodity_spot:OTC:")
     assert cfd.instrument_id.startswith("cfd:OTC:")
-
-
-def test_context_input_requires_product_key_for_curve() -> None:
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError):
-        MarketGetContextInput.model_validate({"operation": "futures_curve"})
-    ok = MarketGetContextInput.model_validate(
-        {"operation": "futures_curve", "product_key": "CME:GC"}
-    )
-    assert ok.product_key == "CME:GC"
-    assert ok.operation == "futures_curve"
-    assert ok.price_basis == "settlement"
 
 
 @pytest.mark.asyncio
@@ -723,97 +655,3 @@ async def test_us_delegation_pins_one_cutoff_across_coordinators(
     if operation != "context":
         assert access.get.await_args.kwargs["as_of"] == expected_as_of
     assert clock.call_count == (0 if explicit_as_of else 1)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("prices", "expected_price", "expected_basis"),
-    [
-        ({"bid": "2400", "ask": "2402"}, "2401", PriceBasis.MID),
-        ({"mid": "2401", "last": "2399"}, "2401", PriceBasis.MID),
-        ({"mid": "0", "last": "2399"}, "0", PriceBasis.MID),
-        ({"last": "2399"}, "2399", PriceBasis.LAST),
-        ({"bid": "2400", "ask": "2402", "last": "2399"}, "2399", PriceBasis.LAST),
-        ({"bid": "2400", "last": "2399"}, "2399", PriceBasis.LAST),
-    ],
-    ids=["derived_mid", "explicit_mid", "zero_mid", "last", "last_over_bid_ask", "last_with_bid"],
-)
-async def test_spot_future_basis_preserves_selected_price_basis_and_comparability(
-    prices: dict[str, str], expected_price: str, expected_basis: PriceBasis
-) -> None:
-    from dataclasses import replace
-
-    from test_us_tool_coordinator import _meta, _ok, _quote
-
-    spot = SpotObservationDTO(
-        instrument_id=_OTC_XAU.instrument_id, currency="USD", unit="USD/troy_oz",
-        quote_at=AS_OF, venue_basis=SpotVenueBasis.DUKASCOPY_SWFX, source="fixture",
-        **{field: Decimal(value) for field, value in prices.items()},
-    )
-    commodity = MagicMock()
-    commodity.get_quote = AsyncMock(
-        return_value=CommoditySpotQuoteResult(ok=True, data=spot, warnings=(), error=None),
-    )
-    coordinator, _us = _coordinator(commodity=commodity)
-    future_quote = replace(
-        _quote(), instrument_id=_CME_FUT.instrument_id, quote_at=AS_OF,
-        last=Decimal("2405"), open=None, high=None, low=None,
-    )
-    coordinator._data_service.get_quote = AsyncMock(  # noqa: SLF001
-        return_value=_ok(future_quote, _meta()),
-    )
-    envelope = await coordinator.get_market_context(
-        MarketGetContextInput(
-            operation="spot_future_basis", left_instrument_id=_OTC_XAU.instrument_id,
-            right_instrument_id=_CME_FUT.instrument_id, as_of=AS_OF,
-        ),
-    )
-    assert envelope.ok is True
-    assert isinstance(envelope.data, BasisSnapshotDTO)
-    result = envelope.data
-    assert result.left_leg.price == Decimal(expected_price)
-    assert result.left_leg.price_basis is expected_basis
-    assert result.right_leg.price == Decimal("2405")
-    assert result.right_leg.price_basis is PriceBasis.LAST
-    if expected_basis is PriceBasis.MID:
-        assert result.comparability is BasisComparability.NOT_COMPARABLE
-        assert result.reason_codes == ("PRICE_BASIS_MISMATCH",)
-        assert result.absolute_spread is None
-        assert result.percentage_spread is None
-        assert envelope.degraded is True
-        assert [warning.code for warning in envelope.warnings] == ["BASIS_NOT_COMPARABLE"]
-    else:
-        assert result.comparability is BasisComparability.INDICATIVE_ONLY
-        assert result.absolute_spread == Decimal(expected_price) - Decimal("2405")
-        assert result.reason_codes == ("INDICATIVE_DELIVERY_OR_GRADE",)
-        assert envelope.warnings == ()
-    for field, value in prices.items():
-        assert getattr(spot, field) == Decimal(value)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("prices", [{"bid": "2400"}, {"ask": "2402"}, {}])
-async def test_spot_future_basis_rejects_one_sided_or_absent_prices(
-    prices: dict[str, str],
-) -> None:
-    spot = SpotObservationDTO(
-        instrument_id=_OTC_XAU.instrument_id, currency="USD", unit="USD/troy_oz",
-        quote_at=AS_OF, venue_basis=SpotVenueBasis.DUKASCOPY_SWFX, source="fixture",
-        **{field: Decimal(value) for field, value in prices.items()},
-    )
-    commodity = MagicMock()
-    commodity.get_quote = AsyncMock(
-        return_value=CommoditySpotQuoteResult(ok=True, data=spot, warnings=(), error=None),
-    )
-    coordinator, _us = _coordinator(commodity=commodity)
-    envelope = await coordinator.get_market_context(
-        MarketGetContextInput(
-            operation="spot_future_basis", left_instrument_id=_OTC_XAU.instrument_id,
-            right_instrument_id=_CME_FUT.instrument_id, as_of=AS_OF,
-        ),
-    )
-    assert envelope.ok is False
-    assert envelope.data is None
-    assert envelope.errors[0].code == "NO_MARKET_DATA"
-    assert envelope.errors[0].details["code"] == "BASIS_NOT_COMPARABLE"
-    assert [warning.code for warning in envelope.warnings] == ["SPOT_FUTURE_BASIS_UNAVAILABLE"]

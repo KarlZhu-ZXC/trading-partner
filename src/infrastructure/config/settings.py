@@ -251,18 +251,6 @@ class AppSettings(BaseSettings):
     moomoo_sentiment_enabled: bool = True
     moomoo_community_heat_enabled: bool = False
     moomoo_community_heat_limit: int = Field(default=20, ge=1, le=200)
-    reddit_enabled: bool = True
-    reddit_subreddits: str = "wallstreetbets,stocks,investing"
-    reddit_apify_enabled: bool = False
-    reddit_apify_actor_id: str = Field(default="harshmaur/reddit-scraper", min_length=1)
-    reddit_apify_subreddits: str = (
-        "stocks,investing,securityanalysis,valueinvesting,wallstreetbets,shortsqueeze"
-    )
-    reddit_apify_lookback_days_by_subreddit: str = (
-        "stocks:7,investing:14,securityanalysis:30,valueinvesting:30,"
-        "wallstreetbets:3,shortsqueeze:2"
-    )
-    reddit_apify_max_charge_usd: Decimal = Field(default=Decimal("0.20"), gt=0)
     apify_api_token: str | None = None
     # Keyless weekend references: Binance PAXG/USDC for XAUUSD and
     # Hyperliquid XYZ CL/USDC for the Dukascopy light-oil CFD.
@@ -275,11 +263,6 @@ class AppSettings(BaseSettings):
     ig_weekend_gold_max_charge_usd: Decimal = Field(default=Decimal("0.03"), gt=0)
     ig_weekend_gold_timeout_seconds: float = Field(default=120.0, ge=30, le=300)
     polymarket_enabled: bool = True
-    reddit_user_agent: str = Field(default="TradingPartner/1.0", min_length=1)
-    reddit_min_interval_seconds: float = Field(default=6.0, ge=0)
-    reddit_cache_ttl_seconds: int = Field(default=3600, gt=0)
-    reddit_cooldown_default_seconds: int = Field(default=900, gt=0)
-    reddit_cooldown_max_seconds: int = Field(default=3600, gt=0)
     # General outbound proxy for CME/DCE/Dukascopy, weekend references,
     # Polymarket, and Telegram.
     provider_proxy_url: str | None = None
@@ -740,79 +723,6 @@ class AppSettings(BaseSettings):
             raise ValueError("moomoo_host must be local")
         return value
 
-    @field_validator("reddit_subreddits", "reddit_apify_subreddits", mode="before")
-    @classmethod
-    def _normalize_reddit_subreddits(cls, value: object) -> str:
-        if value is None:
-            return "wallstreetbets,stocks,investing"
-        if not isinstance(value, str):
-            raise ValueError("reddit_subreddits must be a comma-separated string")
-        parts: list[str] = []
-        for raw in value.split(","):
-            item = raw.strip().lower()
-            if not item:
-                raise ValueError("reddit_subreddits entries must be non-empty")
-            if re.fullmatch(r"[a-z0-9_]+", item) is None:
-                raise ValueError("reddit_subreddits entries must be lowercase alnum or underscore")
-            if item in parts:
-                raise ValueError("reddit_subreddits entries must be unique")
-            parts.append(item)
-        if len(parts) > 10:
-            raise ValueError("reddit_subreddits may contain at most 10 entries")
-        if not parts:
-            raise ValueError("reddit_subreddits must not be empty")
-        return ",".join(parts)
-
-    @field_validator("reddit_apify_lookback_days_by_subreddit", mode="before")
-    @classmethod
-    def _normalize_reddit_apify_lookbacks(cls, value: object) -> str:
-        if not isinstance(value, str):
-            raise ValueError("reddit Apify lookbacks must be a comma-separated mapping")
-        normalized: list[str] = []
-        seen: set[str] = set()
-        for raw_entry in value.split(","):
-            name, separator, raw_days = raw_entry.strip().partition(":")
-            name = name.strip().lower()
-            raw_days = raw_days.strip()
-            if not separator or not name or not raw_days.isdigit():
-                raise ValueError("reddit Apify lookbacks must use subreddit:days entries")
-            days = int(raw_days)
-            if re.fullmatch(r"[a-z0-9_]+", name) is None or not 1 <= days <= 365:
-                raise ValueError("invalid Reddit Apify subreddit lookback")
-            if name in seen:
-                raise ValueError("Reddit Apify lookback subreddits must be unique")
-            seen.add(name)
-            normalized.append(f"{name}:{days}")
-        if not normalized:
-            raise ValueError("Reddit Apify lookbacks must not be empty")
-        return ",".join(normalized)
-
-    @model_validator(mode="after")
-    def _reddit_apify_lookbacks_cover_subreddits(self) -> Self:
-        configured = set(self.reddit_apify_subreddits.split(","))
-        mapped = {
-            entry.partition(":")[0]
-            for entry in self.reddit_apify_lookback_days_by_subreddit.split(",")
-        }
-        if mapped != configured:
-            raise ValueError("Reddit Apify lookbacks must exactly cover configured subreddits")
-        return self
-
-    @property
-    def reddit_apify_lookback_map(self) -> dict[str, int]:
-        return {
-            name: int(days)
-            for entry in self.reddit_apify_lookback_days_by_subreddit.split(",")
-            for name, _, days in (entry.partition(":"),)
-        }
-
-    @model_validator(mode="after")
-    def _validate_reddit_cooldown_bounds(self) -> Self:
-        if self.reddit_cooldown_max_seconds < self.reddit_cooldown_default_seconds:
-            raise ValueError(
-                "reddit_cooldown_max_seconds must be >= reddit_cooldown_default_seconds"
-            )
-        return self
 
     @model_validator(mode="after")
     def _validate_telegram_notification_configuration(self) -> Self:

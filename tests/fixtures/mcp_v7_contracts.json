@@ -165,6 +165,11 @@
       "reason": "v16 adds optional stable account-context pagination; existing note and private-content gates are unchanged.",
       "legacy_contract_sha256": "45189d1cd2b2e880c8921a40e8dc401c39c47b912fa7777e21bdfad8941f13e8",
       "current_contract_sha256": "f5b9d1cc0e54362007c1024f426876c8fa9ae2bff9800d315d3aff4369f1e626"
+    },
+    "us_context_get:prediction_market": {
+      "reason": "v21 adds optional closed markets and dated hourly first-outcome prices.",
+      "legacy_contract_sha256": "ef200190abe94a4e25b7b10f2f337ebceb029af802f512ed33cbebd42d7abf35",
+      "current_contract_sha256": "3bb0d8ed6deb294b30ed62bf8d7134bed72781c06f35b26b865b441fe8b0926c"
     }
   },
   "operations": [
@@ -868,7 +873,7 @@
       "us_context_get",
       "prediction_market",
       "us_get_facts",
-      "ef200190abe94a4e25b7b10f2f337ebceb029af802f512ed33cbebd42d7abf35",
+      "3bb0d8ed6deb294b30ed62bf8d7134bed72781c06f35b26b865b441fe8b0926c",
       [
         "READ_PROVIDER",
         false,

@@ -10,9 +10,7 @@ from application.ports.a_share_trading_calendar import AShareTradingCalendar
 from domain.a_share.enums import BarInterval
 from domain.a_share.models import (
     BlockTradeRecord,
-    ChipDistributionSnapshot,
     DividendRecord,
-    DragonTigerRecord,
     FundFlowPoint,
     MarginRecord,
     NorthboundFlowPoint,
@@ -20,14 +18,10 @@ from domain.a_share.models import (
     UnlockRecord,
 )
 from domain.common.enums import (
-    AdjustmentMethod,
-    AssetType,
     DataCategory,
     ReliabilityLevel,
-    VendorId,
 )
 from domain.common.errors import DataContractError
-from domain.instruments.models import Instrument
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -259,62 +253,6 @@ class AShareCapitalValidationMixin:
                     },
                 )
 
-    def _validate_dragon_tiger(
-        self,
-        success: ProviderSuccess[tuple[DragonTigerRecord, ...]],
-        *,
-        trade_date: date,
-        instrument: Instrument | None,
-    ) -> None:
-        self._require_success(success, expected_category=DataCategory.CAPITAL)
-        if not isinstance(success.value, tuple):
-            raise DataContractError(
-                "success.value must be a tuple of DragonTigerRecord",
-                details={"field": "value", "rule": "type"},
-            )
-        seen: set[tuple[str, str]] = set()
-        prev_key: tuple[str, str] | None = None
-        for idx, record in enumerate(success.value):
-            if not isinstance(record, DragonTigerRecord):
-                raise DataContractError(
-                    "dragon tiger elements must be DragonTigerRecord",
-                    details={"field": "value", "index": idx, "rule": "type"},
-                )
-            if record.trade_date != trade_date:
-                raise DataContractError(
-                    "dragon tiger trade_date must match request",
-                    details={
-                        "field": "trade_date",
-                        "index": idx,
-                        "rule": "trade_date",
-                    },
-                )
-            if instrument is not None and record.instrument_id != instrument.instrument_id:
-                raise DataContractError(
-                    "dragon tiger instrument_id must match request",
-                    details={
-                        "field": "instrument_id",
-                        "index": idx,
-                        "rule": "identity",
-                    },
-                )
-            identity = (record.instrument_id, record.reason)
-            if identity in seen:
-                raise DataContractError(
-                    "dragon tiger identity must be unique (instrument_id+reason)",
-                    details={"field": "identity", "index": idx, "rule": "unique"},
-                )
-            seen.add(identity)
-            if prev_key is not None and identity < prev_key:
-                raise DataContractError(
-                    "dragon tiger must be sorted by instrument_id then reason ascending",
-                    details={
-                        "field": "identity",
-                        "index": idx,
-                        "rule": "sorted_unique",
-                    },
-                )
-            prev_key = identity
 
     def _validate_margin(
         self,
@@ -469,69 +407,6 @@ class AShareCapitalValidationMixin:
                 )
             prev_key = sort_key
 
-    def _validate_chip(
-        self,
-        success: ProviderSuccess[ChipDistributionSnapshot],
-        *,
-        instrument: Instrument,
-        as_of: datetime,
-    ) -> None:
-        if instrument.asset_type is not AssetType.EQUITY:
-            raise DataContractError(
-                "chip distribution supports equity only",
-                details={"field": "instrument", "rule": "asset_support"},
-            )
-        self._require_success(success, expected_category=DataCategory.CAPITAL)
-        if not isinstance(success.value, ChipDistributionSnapshot):
-            raise DataContractError(
-                "success.value must be ChipDistributionSnapshot",
-                details={
-                    "field": "value",
-                    "rule": "type",
-                    "type": type(success.value).__name__,
-                },
-            )
-        if success.value.as_of > as_of:
-            raise DataContractError(
-                "chip as_of must be <= request as_of",
-                details={"field": "as_of", "rule": "as_of_cutoff"},
-            )
-        value = success.value
-        if (
-            success.meta.vendor is not VendorId.EASTMONEY
-            or success.meta.as_of != as_of
-            or success.meta.adjustment is not AdjustmentMethod.FORWARD_ADJUSTED
-        ):
-            raise DataContractError(
-                "chip provider meta provenance mismatch", details={"rule": "provenance"}
-            )
-        if set(success.meta.warnings) != {"DERIVED_CHIP_DISTRIBUTION"}:
-            raise DataContractError(
-                "chip warning must be exact derived marker", details={"rule": "warning"}
-            )
-        if (
-            value.source_vendor is not VendorId.EASTMONEY
-            or value.reliability is not ReliabilityLevel.LOW
-            or value.is_authoritative is not False
-        ):
-            raise DataContractError(
-                "chip source provenance mismatch", details={"rule": "provenance"}
-            )
-        if (
-            value.calculation_method != "turnover_decay_uniform_range"
-            or value.algorithm_version != "tp_chip_v1"
-            or value.lookback_sessions != 120
-            or value.input_adjustment is not AdjustmentMethod.FORWARD_ADJUSTED
-        ):
-            raise DataContractError(
-                "chip algorithm invariant mismatch", details={"rule": "algorithm"}
-            )
-        sessions = self._calendar.sessions_for(value.bar_trade_date)
-        if not sessions or value.as_of != sessions[-1].end_at:
-            raise DataContractError(
-                "chip snapshot time must be the bar session close",
-                details={"field": "as_of", "rule": "session_close"},
-            )
 
     def _validate_corporate_actions(
         self,

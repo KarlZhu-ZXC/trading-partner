@@ -17,12 +17,12 @@ from domain.common.enums import AliasType, AssetType, Market, ResolveMatchType
 from domain.common.errors import DataContractError, InvalidInstrument, PersistenceError
 from domain.common.values import build_instrument_id
 from domain.instruments.models import Instrument, InstrumentAlias
-from infrastructure.persistence.instrument_seed_loader import InstrumentSeedLoader
 from infrastructure.persistence.instrument_unit_of_work import (
     SqlAlchemyInstrumentUnitOfWork,
 )
 from infrastructure.persistence.metadata import Base
 from infrastructure.persistence.seeds import default_instruments_seed_path
+from instrument_seed_loader import InstrumentSeedLoader
 
 NOW = datetime(2026, 7, 17, 12, 0, 0, tzinfo=UTC)
 SEED_PATH = default_instruments_seed_path()

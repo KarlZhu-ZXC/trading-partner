@@ -10,13 +10,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from application.ports.account_snapshot_repository import AccountSnapshotRepository
-from application.ports.challenge_review_repository import ChallengeReviewRepository
 from application.ports.clock import Clock
 from application.ports.external_note_repository import ExternalNoteRepository
 from application.ports.id_generator import IdGenerator
 from application.ports.secret_redactor import SecretRedactor
 from application.services._research_support import UowFactory
-from application.services.challenge_review_service import ChallengeReviewService
 from application.services.decision_record_service import DecisionRecordService
 from application.services.journal_service import JournalService
 from application.services.research_archive_service import ResearchArchiveService
@@ -41,14 +39,12 @@ class ResearchServices:
     journal: JournalService
     decisions: DecisionRecordService
     research_context: ResearchContextBuilder
-    challenge: ChallengeReviewService
 
 
 def build_research_services(
     *,
     uow_factory: UowFactory,
     account_snapshot_repository: AccountSnapshotRepository,
-    challenge_review_repository: ChallengeReviewRepository,
     clock: Clock,
     id_generator: IdGenerator,
     secret_redactor: SecretRedactor,
@@ -114,13 +110,6 @@ def build_research_services(
             secret_redactor,
         ),
         research_context=research_context,
-        challenge=ChallengeReviewService(
-            challenge_review_repository,
-            research_context,
-            clock,
-            id_generator,
-            secret_redactor,
-        ),
     )
 
 

@@ -136,6 +136,7 @@ export function normalizeEvidenceLinks(data: Record<string, unknown>, subjectId:
     coverage: {
       decisions: text(coverage.decisions, "UNKNOWN"),
       sources: text(coverage.sources, "UNKNOWN"),
+      targets: text(coverage.targets, "UNKNOWN"),
       impacts: text(coverage.impacts, "UNKNOWN"),
       impact_history: text(coverage.impact_history, "UNKNOWN"),
     },

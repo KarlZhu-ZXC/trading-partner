@@ -8,13 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from a_share_fixture_transport import FixtureHttpTransport, ScriptedHttpTransport
-from application.ports.http_transport import HttpResponse
+from a_share_fixture_transport import FixtureHttpTransport
 from conftest import FixedClock
 from domain.a_share.enums import BarInterval
 from domain.common.enums import AssetType, DataCategory, Market, ReliabilityLevel, VendorId
 from domain.common.errors import (
-    CalendarOutOfRange,
     DataContractError,
     ProviderRateLimitError,
 )
@@ -22,10 +20,6 @@ from domain.instruments.models import Instrument
 from infrastructure.providers.a_share.eastmoney import EastmoneyAShareAdapter
 from infrastructure.providers.a_share.eastmoney_gate import (
     create_isolated_eastmoney_request_gate_for_tests,
-)
-from infrastructure.providers.a_share.exchanges import (
-    SseAShareDisclosureAdapter,
-    SzseAShareDisclosureAdapter,
 )
 from infrastructure.providers.a_share.hkex import HkexNorthboundAdapter
 from infrastructure.providers.a_share.sina import SinaAShareAdapter
@@ -94,42 +88,6 @@ def _fixture_body(vendor: str, operation: str, case: str) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_em_intraday_flow_success() -> None:
-    adapter = _em("intraday_flow", "success")
-    result = await adapter.get_intraday_flow(_equity(), AS_OF)
-    assert result.meta.vendor is VendorId.EASTMONEY
-    assert result.meta.category is DataCategory.CAPITAL
-    assert result.value
-    assert all(p.interval is BarInterval.ONE_MINUTE for p in result.value)
-    assert all(type(p.main_net_cny) is Decimal or p.main_net_cny is None for p in result.value)
-    assert all(p.occurred_at <= AS_OF for p in result.value)
-    # Sorted unique ascending
-    times = [p.occurred_at for p in result.value]
-    assert times == sorted(set(times))
-
-
-@pytest.mark.asyncio
-async def test_em_intraday_flow_no_data_empty_success() -> None:
-    adapter = _em("intraday_flow", "no_data")
-    result = await adapter.get_intraday_flow(_equity(), AS_OF)
-    assert result.value == ()
-
-
-@pytest.mark.asyncio
-async def test_em_intraday_flow_contract_drift() -> None:
-    adapter = _em("intraday_flow", "contract_drift")
-    with pytest.raises(DataContractError):
-        await adapter.get_intraday_flow(_equity(), AS_OF)
-
-
-@pytest.mark.asyncio
-async def test_em_intraday_flow_rate_limit() -> None:
-    adapter = _em("intraday_flow", "rate_limit")
-    with pytest.raises(ProviderRateLimitError):
-        await adapter.get_intraday_flow(_equity(), AS_OF)
-
-
-@pytest.mark.asyncio
 async def test_em_daily_flow_success() -> None:
     adapter = _em("daily_flow", "success")
     result = await adapter.get_daily_flow(
@@ -140,7 +98,7 @@ async def test_em_daily_flow_success() -> None:
     assert all(not p.is_authoritative for p in result.value)
 
 
-# --- Northbound / margin / block / shareholder / chip -------------------------
+# --- Northbound / margin / block / shareholder -------------------------
 
 
 @pytest.mark.asyncio
@@ -156,38 +114,6 @@ async def test_em_northbound_success() -> None:
     assert all(p.is_authoritative is False for p in result.value)
     assert all(p.reliability is ReliabilityLevel.LOW for p in result.value)
     assert "NORTHBOUND_DISCLOSURE_INCOMPLETE" in result.meta.warnings
-
-
-@pytest.mark.asyncio
-async def test_em_dragon_tiger_success_scripted() -> None:
-    transport = ScriptedHttpTransport(
-        responses=[
-            HttpResponse(
-                status_code=200,
-                headers=dict(_JSON),
-                body=_fixture_body("eastmoney", "dragon_tiger", "success_summary"),
-            ),
-            HttpResponse(
-                status_code=200,
-                headers=dict(_JSON),
-                body=_fixture_body("eastmoney", "dragon_tiger", "success_seats"),
-            ),
-        ]
-    )
-    adapter = EastmoneyAShareAdapter(
-        transport,
-        _gate(),
-        calendar=_calendar(),
-        clock=FixedClock(AS_OF),
-    )
-    inst = _equity("002140.SZ", exchange="SZSE")
-    result = await adapter.get_dragon_tiger(inst, trade_date=date(2024, 1, 15), as_of=AS_OF)
-    assert len(result.value) == 1
-    rec = result.value[0]
-    assert rec.instrument_id == inst.instrument_id
-    assert rec.net_buy_cny == rec.buy_total_cny - rec.sell_total_cny
-    assert rec.seats
-    assert all(s.side in {"buy", "sell"} for s in rec.seats)
 
 
 @pytest.mark.asyncio
@@ -214,30 +140,6 @@ async def test_em_shareholder_success() -> None:
     result = await adapter.get_shareholder_counts(_equity(), limit=10, as_of=AS_OF)
     assert result.value
     assert all(r.published_at is None or r.published_at <= AS_OF for r in result.value)
-
-
-@pytest.mark.asyncio
-async def test_em_chip_calendar_coverage_fails_before_network() -> None:
-    """Derived chip requires all 120 calendar sessions before network I/O."""
-
-    class _CountingTransport:
-        def __init__(self) -> None:
-            self.requests: list[object] = []
-
-        async def send(self, request: object) -> object:
-            self.requests.append(request)
-            raise AssertionError("chip distribution must not perform network I/O")
-
-    transport = _CountingTransport()
-    adapter = EastmoneyAShareAdapter(
-        transport,  # type: ignore[arg-type]
-        _gate(),
-        calendar=_calendar(),
-        clock=FixedClock(AS_OF),
-    )
-    with pytest.raises(CalendarOutOfRange):
-        await adapter.get_chip_distribution(_equity(), AS_OF)
-    assert transport.requests == []
 
 
 # --- Sina daily flow fallback -------------------------------------------------
@@ -413,39 +315,6 @@ async def test_hkex_northbound_contract_drift() -> None:
 
 
 # --- SSE / SZSE dragon tiger fallback ----------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_sse_dragon_tiger_success() -> None:
-    transport = FixtureHttpTransport(vendor="sse", operation="dragon_tiger", case="success")
-    adapter = SseAShareDisclosureAdapter(transport, clock=FixedClock(AS_OF))
-    result = await adapter.get_dragon_tiger(
-        _equity("600519.SH", exchange="SSE"),
-        trade_date=date(2024, 1, 15),
-        as_of=AS_OF,
-    )
-    assert result.meta.vendor is VendorId.SSE
-    assert result.value
-    assert result.value[0].instrument_id == "equity:A_SHARE:600519.SH"
-
-
-@pytest.mark.asyncio
-async def test_sse_dragon_tiger_no_data() -> None:
-    transport = FixtureHttpTransport(vendor="sse", operation="dragon_tiger", case="no_data")
-    adapter = SseAShareDisclosureAdapter(transport, clock=FixedClock(AS_OF))
-    result = await adapter.get_dragon_tiger(_equity(), trade_date=date(2024, 1, 15), as_of=AS_OF)
-    assert result.value == ()
-
-
-@pytest.mark.asyncio
-async def test_szse_dragon_tiger_success() -> None:
-    transport = FixtureHttpTransport(vendor="szse", operation="dragon_tiger", case="success")
-    adapter = SzseAShareDisclosureAdapter(transport, clock=FixedClock(AS_OF))
-    inst = _equity("002140.SZ", exchange="SZSE")
-    result = await adapter.get_dragon_tiger(inst, trade_date=date(2024, 1, 15), as_of=AS_OF)
-    assert result.meta.vendor is VendorId.SZSE
-    assert result.value
-    assert result.value[0].instrument_id == inst.instrument_id
 
 
 def test_sina_does_not_claim_intraday() -> None:

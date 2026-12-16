@@ -20,7 +20,6 @@ from application.services.broker_order_service import BrokerOrderService
 from application.services.cash_sweep_shadow_service import CashSweepShadowService
 from application.services.catalyst_agenda_service import CatalystAgendaService
 from application.services.catalyst_impact_review_service import CatalystImpactReviewService
-from application.services.challenge_review_service import ChallengeReviewService
 from application.services.chart_drawing_service import ChartDrawingService
 from application.services.cycle_excursion_service import CycleExcursionService
 from application.services.daily_equity_materialization_service import (
@@ -63,7 +62,6 @@ from application.services.research_search_service import ResearchSearchService
 from application.services.research_state_query_service import ResearchStateQueryService
 from application.services.research_subject_service import ResearchSubjectService
 from application.services.research_timeline_service import ResearchTimelineService
-from application.services.research_workflow_orchestrator import ResearchWorkflowOrchestrator
 from application.services.review_item_refresh_service import ReviewItemRefreshService
 from application.services.review_item_service import ReviewItemService
 from application.services.review_workspace_query_service import ReviewWorkspaceQueryService
@@ -109,13 +107,11 @@ class ApplicationServices:
     risk: RiskToolCoordinator
     monitoring: MonitorToolCoordinator
     research_context: ResearchContextBuilder
-    challenge: ChallengeReviewService
     account_transactions: AccountTransactionCoordinator
     activity_annotations: ActivityAnnotationService
     trade_cycle_overrides: TradeCycleOverrideService
     behavior_reviews: BehaviorReviewService
     daily_equity: DailyEquityMaterializationService
-    workflows: ResearchWorkflowOrchestrator
     watchlist: WatchlistHubService
     trade_retro: TradeRetroService
     scorecards: JudgmentScorecardService

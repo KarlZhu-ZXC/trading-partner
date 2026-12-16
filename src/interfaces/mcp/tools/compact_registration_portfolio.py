@@ -68,7 +68,7 @@ def _register_portfolio_get(
     )
 
 
-def _register_portfolio_challenge_workflows(
+def _register_portfolio_workflows(
     registry: CapabilityRegistrar,
     workflows: SimpleNamespace,
     view_review: SimpleNamespace,
@@ -79,50 +79,16 @@ def _register_portfolio_challenge_workflows(
     from interfaces.capabilities.registration import (
         _full_spec,
         _register_flat_dispatch_tool,
-        _spec,
     )
 
     _register_flat_dispatch_tool(
         registry,
         name="research_workflow_run",
         description=(
-            "Run one closed research, market, portfolio, or peer-comparison workflow, "
-            "one durable Trade Retro, one deterministic "
+            "Run one durable Trade Retro, one deterministic "
             "Judgment Scorecard, or one explicitly requested escalated View review."
         ),
         variants=(
-            _spec(
-                "deep_dive",
-                workflows.research_run_deep_dive,
-                (
-                    "idempotency_key",
-                    "case_id",
-                    "instrument_id",
-                    "as_of",
-                    "lookback_days",
-                    "industry_cycle",
-                    "industry_cycle_lookback_months",
-                    "company_operating_lookback_months",
-                    "company_operating_document_limit",
-                ),
-                overrides={"create_subject": False},
-            ),
-            _full_spec("catalyst_review", workflows.research_run_catalyst_review),
-            _full_spec("a_share_market_review", workflows.a_share_run_market_review),
-            _full_spec("us_market_review", workflows.us_run_market_review),
-            _spec(
-                "portfolio_review",
-                workflows.portfolio_run_review,
-                (
-                    "idempotency_key",
-                    "account_snapshot_ids",
-                    "as_of",
-                    "risk_lookback_sessions",
-                    "max_risk_instruments",
-                ),
-                overrides={"refresh_accounts": False, "providers": ()},
-            ),
-            _full_spec("peer_comparison", workflows.research_run_peer_comparison),
             _full_spec("trade_retro", workflows.trade_retro),
             _full_spec("judgment_scorecard", workflows.judgment_scorecard),
             _full_spec("evaluate_view", view_review.view_review_run),

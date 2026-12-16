@@ -10,14 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 INPUTS = (
     "src", "migrations", "alembic.ini", "pyproject.toml", "uv.lock", "scripts",
     "config", "console/app", "console/public", "console/dev", "console/scripts",
-    "console/package.json", "console/package-lock.json", "console/next.config.ts",
+    "console/package.json", "console/package-lock.json", "console/next.config.mjs",
     "console/proxy.ts", "console/tsconfig.json",
 )
 REQUIRED = {
     "src/bootstrap.py", "src/application/ports/database.py", "pyproject.toml", "uv.lock",
     "config/vendor_chains.default.yaml", "migrations/env.py", "alembic.ini",
     "scripts/pinned_release.py", "scripts/project_mcp.py", "console/app/page.tsx",
-    "console/package.json", "console/package-lock.json", "console/next.config.ts",
+    "console/package.json", "console/package-lock.json", "console/next.config.mjs",
 }
 
 

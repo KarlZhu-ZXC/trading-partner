@@ -50,7 +50,6 @@ from application.dto.provider_state import (
     ProviderHealthSnapshot,
     ProviderRateLimitSnapshot,
 )
-from application.dto.reddit_state import RedditSampleCacheEntry
 from application.dto.tool_envelope import (
     ErrorInfo,
     SourceReference,
@@ -101,7 +100,6 @@ __all__ = [
     "ProviderRateLimitSnapshot",
     "ProviderResultMeta",
     "ProviderSuccess",
-    "RedditSampleCacheEntry",
     "RateLimitDecision",
     "RateLimitPolicy",
     "RouterExecutionResult",

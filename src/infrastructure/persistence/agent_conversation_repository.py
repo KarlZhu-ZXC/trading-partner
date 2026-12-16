@@ -21,7 +21,6 @@ from domain.agent.enums import (
     AgentTurnStatus,
 )
 from domain.agent.models import (
-    AgentChannelBinding,
     AgentConversation,
     AgentMessage,
     AgentToolReceipt,
@@ -29,7 +28,6 @@ from domain.agent.models import (
 )
 from domain.common.errors import DataContractError, IdempotencyConflict, PersistenceError
 from infrastructure.persistence.orm import (
-    AgentChannelBindingRow,
     AgentConversationRow,
     AgentMessageRow,
     AgentToolReceiptRow,
@@ -62,18 +60,6 @@ def _conversation(row: AgentConversationRow) -> AgentConversation:
         summary_through_sequence=row.summary_through_sequence,
         next_message_sequence=row.next_message_sequence,
         version=row.version,
-    )
-
-
-def _binding(row: AgentChannelBindingRow) -> AgentChannelBinding:
-    return AgentChannelBinding(
-        binding_id=row.binding_id,
-        conversation_id=row.conversation_id,
-        channel=AgentChannel(row.channel),
-        external_conversation_ref=row.external_conversation_ref,
-        is_active=bool(row.is_active),
-        created_at=datetime.fromisoformat(row.created_at),
-        updated_at=datetime.fromisoformat(row.updated_at),
     )
 
 
@@ -283,117 +269,6 @@ class SqlAlchemyAgentConversationRepository(AgentConversationRepository):
         assert value is not None
         return value
 
-    def bind_channel(self, value: AgentChannelBinding) -> AgentChannelBinding:
-        if self.get_conversation(value.conversation_id) is None:
-            raise PersistenceError("Agent conversation was not found", retryable=False)
-        existing = self.get_binding(
-            value.channel,
-            value.external_conversation_ref,
-            active_only=False,
-        )
-        if existing is not None:
-            if existing.conversation_id != value.conversation_id:
-                # Historical inactive bindings may be superseded by a new
-                # conversation (``/new`` or a one-time handoff).  The partial
-                # active unique index permits the new row while retaining the
-                # old immutable binding history.
-                if existing.is_active or not value.is_active:
-                    raise IdempotencyConflict("External Agent conversation is already bound")
-            elif existing.is_active == value.is_active:
-                return existing
-            if existing.conversation_id == value.conversation_id and value.is_active:
-                with Session(self._engine) as session:
-                    result = session.execute(
-                        update(AgentChannelBindingRow)
-                        .where(AgentChannelBindingRow.binding_id == existing.binding_id)
-                        .values(
-                            is_active=True,
-                            updated_at=value.updated_at.isoformat(),
-                        )
-                    )
-                    if result.rowcount != 1:  # type: ignore[attr-defined]
-                        session.rollback()
-                        raise PersistenceError("Agent channel binding was changed concurrently")
-                    session.commit()
-                rebound = self.get_binding(value.channel, value.external_conversation_ref)
-                assert rebound is not None
-                return rebound
-
-        row = AgentChannelBindingRow(
-            binding_id=value.binding_id,
-            conversation_id=value.conversation_id,
-            channel=value.channel.value,
-            external_conversation_ref=value.external_conversation_ref,
-            is_active=value.is_active,
-            created_at=value.created_at.isoformat(),
-            updated_at=value.updated_at.isoformat(),
-        )
-        try:
-            with Session(self._engine, expire_on_commit=False) as session, session.begin():
-                session.add(row)
-            return value
-        except IntegrityError as exc:
-            replay = self.get_binding(value.channel, value.external_conversation_ref)
-            if replay is not None and replay.conversation_id == value.conversation_id:
-                return replay
-            raise IdempotencyConflict(
-                "Agent channel binding conflicts with an active binding"
-            ) from exc
-
-    bind = bind_channel
-
-    def get_binding(
-        self,
-        channel: AgentChannel,
-        external_conversation_ref: str,
-        *,
-        active_only: bool = True,
-    ) -> AgentChannelBinding | None:
-        if not isinstance(channel, AgentChannel):
-            raise DataContractError("channel is invalid")
-        with Session(self._engine) as session:
-            query = select(AgentChannelBindingRow).where(
-                AgentChannelBindingRow.channel == channel.value,
-                AgentChannelBindingRow.external_conversation_ref == external_conversation_ref,
-            )
-            if active_only:
-                query = query.where(AgentChannelBindingRow.is_active.is_(True))
-            row = session.scalars(
-                query.order_by(AgentChannelBindingRow.updated_at.desc()).limit(1)
-            ).first()
-            return None if row is None else _binding(row)
-
-    get_active_binding = get_binding
-
-    def deactivate_channel(
-        self,
-        channel: AgentChannel,
-        external_conversation_ref: str,
-        *,
-        now: datetime | None = None,
-    ) -> AgentChannelBinding | None:
-        current = self.get_binding(channel, external_conversation_ref)
-        if current is None:
-            return None
-        timestamp = _now(now)
-        with Session(self._engine) as session:
-            result = session.execute(
-                update(AgentChannelBindingRow)
-                .where(
-                    AgentChannelBindingRow.binding_id == current.binding_id,
-                    AgentChannelBindingRow.is_active.is_(True),
-                )
-                .values(is_active=False, updated_at=timestamp.isoformat())
-            )
-            if result.rowcount != 1:  # type: ignore[attr-defined]
-                session.rollback()
-                return self.get_binding(channel, external_conversation_ref)
-            session.commit()
-        with Session(self._engine) as session:
-            row = session.get(AgentChannelBindingRow, current.binding_id)
-            return None if row is None else _binding(row)
-
-    deactivate = deactivate_channel
 
     def append_message(self, value: AgentMessage) -> AgentMessage:
         if value.external_message_ref is not None:

@@ -1,13 +1,4 @@
-"""SSE / SZSE A-share announcement + dragon-tiger fallback adapters (Phase 1E).
-
-Corporate actions remain Eastmoney-owned. These adapters support
-``ANNOUNCEMENTS`` and E4a ``CAPITAL`` dragon-tiger fallback only.
-
-Paths frozen to §20:
-- SSE: ``query.sse.com.cn/infodisplay/`` family (incl. showTradePublicFile.do)
-- SZSE: ``www.szse.cn/api/disc/announcement/annList``;
-  ``www.szse.cn/api/report/ShowReport/data`` for dragon-tiger fallback
-"""
+"""SSE and SZSE official A-share announcement adapters."""
 
 from __future__ import annotations
 
@@ -19,8 +10,6 @@ from application.ports.http_transport import HttpRequest, HttpTransport
 from domain.a_share.models import (
     AnnouncementItem,
     DividendRecord,
-    DragonTigerRecord,
-    DragonTigerSeat,
     UnlockRecord,
 )
 from domain.common.enums import (
@@ -28,7 +17,6 @@ from domain.common.enums import (
     DataCategory,
     Freshness,
     Market,
-    ReliabilityLevel,
     SourceRole,
     TradingSession,
     VendorId,
@@ -44,15 +32,10 @@ from domain.instruments.models import Instrument
 from domain.market.session import infer_session_basic
 from infrastructure.providers.a_share._parsing import (
     content_type_matches,
-    decimal_from_text,
-    instrument_id_from_code,
     loads_json_decimal,
     parse_shanghai_datetime,
     publication_cutoff_keep,
     require_a_share_instrument,
-    require_decimal,
-    require_exact_date,
-    require_int,
     require_nonnegative_exact_int,
     sanitize_public_url,
 )
@@ -62,11 +45,7 @@ from infrastructure.system.clock import SystemClock
 _SSE_ANNOUNCE_URL = (
     "https://query.sse.com.cn/infodisplay/queryLatestBulletinNew.do"
 )
-_SSE_DRAGON_URL = (
-    "https://query.sse.com.cn/infodisplay/showTradePublicFile.do"
-)
 _SZSE_ANNOUNCE_URL = "https://www.szse.cn/api/disc/announcement/annList"
-_SZSE_REPORT_URL = "https://www.szse.cn/api/report/ShowReport/data"
 _JSON_CONTENT = ("application/json", "text/json", "text/plain", "text/javascript")
 
 
@@ -108,7 +87,6 @@ class _ExchangeAnnouncementBase:
     def supports(self, market: Market, category: DataCategory) -> bool:
         return market is Market.A_SHARE and category in {
             DataCategory.ANNOUNCEMENTS,
-            DataCategory.CAPITAL,
         }
 
     def is_configured(self) -> bool:
@@ -262,121 +240,14 @@ class _ExchangeAnnouncementBase:
             },
         )
 
-    def _capital_meta(
-        self, *, as_of: datetime, fetched_at: datetime
-    ) -> ProviderResultMeta:
-        session = infer_session_basic(Market.A_SHARE, as_of, timezone="Asia/Shanghai")
-        if not isinstance(session, TradingSession):
-            session = TradingSession.UNKNOWN
-        return ProviderResultMeta(
-            vendor=self.vendor,
-            category=DataCategory.CAPITAL,
-            role=SourceRole.FALLBACK,
-            as_of=as_of,
-            fetched_at=fetched_at,
-            freshness=Freshness.UNKNOWN,
-            session=session,
-            latency_ms=None,
-            cache_disposition=CacheDisposition.MISS,
-            adjustment=None,
-            data_delay_seconds=None,
-            warnings=(),
-        )
-
-    async def get_dragon_tiger(
-        self,
-        instrument: Instrument | None,
-        *,
-        trade_date: date,
-        as_of: datetime,
-    ) -> ProviderSuccess[tuple[DragonTigerRecord, ...]]:
-        """Dragon-tiger fallback; fixture-locked offline contracts."""
-        self._require_configured()
-        self._require_as_of(as_of)
-        trade_date = require_exact_date(trade_date, field="trade_date")
-        if instrument is not None:
-            code6, suffix = require_a_share_instrument(instrument)
-            self._require_exchange(suffix)
-        else:
-            code6, suffix = None, None
-        records = await self._fetch_dragon_tiger(
-            instrument=instrument,
-            code6=code6,
-            trade_date=trade_date,
-            as_of=as_of,
-        )
-        fetched_at = self._clock.now()
-        require_aware_datetime(fetched_at, field_name="fetched_at")
-        return ProviderSuccess(
-            value=tuple(records),
-            meta=self._capital_meta(as_of=as_of, fetched_at=fetched_at),
-        )
-
-    async def _fetch_dragon_tiger(
-        self,
-        *,
-        instrument: Instrument | None,
-        code6: str | None,
-        trade_date: date,
-        as_of: datetime,
-    ) -> list[DragonTigerRecord]:
-        raise NotImplementedError
-
 
 class SseAShareDisclosureAdapter(_ExchangeAnnouncementBase):
-    """SSE official disclosure announcement + dragon-tiger fallback."""
+    """SSE official disclosure announcement."""
 
     vendor = VendorId.SSE
     _supported_suffixes = frozenset({"SH"})
     _url = _SSE_ANNOUNCE_URL
 
-    async def _fetch_dragon_tiger(
-        self,
-        *,
-        instrument: Instrument | None,
-        code6: str | None,
-        trade_date: date,
-        as_of: datetime,
-    ) -> list[DragonTigerRecord]:
-        # Fixture-locked JSON under showTradePublicFile.do family.
-        response = await self._transport.send(
-            HttpRequest(
-                method="GET",
-                url=_SSE_DRAGON_URL,
-                params={
-                    "isPagination": "true",
-                    "pageHelp.pageSize": "50",
-                    "pageHelp.pageNo": "1",
-                    "tradeDate": trade_date.isoformat(),
-                },
-                headers={
-                    "Accept": "application/json,text/javascript,text/plain,*/*",
-                    "User-Agent": self._user_agent,
-                    "Referer": "https://www.sse.com.cn/",
-                },
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
-        )
-        self._raise_for_http_status(response.status_code, operation="dragon_tiger")
-        if not content_type_matches(response.headers, allowed_substrings=_JSON_CONTENT):
-            raise DataContractError(
-                "SSE dragon tiger Content-Type is not acceptable",
-                details={
-                    "vendor": self.vendor.value,
-                    "operation": "dragon_tiger",
-                    "rule": "content_type",
-                },
-            )
-        payload = loads_json_decimal(response.body)
-        return _parse_exchange_dragon_json(
-            payload,
-            vendor=self.vendor,
-            trade_date=trade_date,
-            instrument=instrument,
-            code6=code6,
-            default_suffix="SH",
-        )
 
     def _build_request(self, *, code6: str, limit: int) -> HttpRequest:
         return HttpRequest(
@@ -691,174 +562,3 @@ class SzseAShareDisclosureAdapter(_ExchangeAnnouncementBase):
             )
         items.sort(key=lambda a: (-a.published_at.timestamp(), a.announcement_key))
         return items, unknown_excluded
-
-    async def _fetch_dragon_tiger(
-        self,
-        *,
-        instrument: Instrument | None,
-        code6: str | None,
-        trade_date: date,
-        as_of: datetime,
-    ) -> list[DragonTigerRecord]:
-        response = await self._transport.send(
-            HttpRequest(
-                method="GET",
-                url=_SZSE_REPORT_URL,
-                params={
-                    "SHOWTYPE": "JSON",
-                    "CATALOGID": "1834_xxpl",
-                    "TABKEY": "tab1",
-                    "txtStart": trade_date.isoformat(),
-                    "txtEnd": trade_date.isoformat(),
-                    "random": "0.1",
-                },
-                headers={
-                    "Accept": "application/json,text/plain,*/*",
-                    "User-Agent": self._user_agent,
-                    "Referer": "https://www.szse.cn/",
-                },
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
-        )
-        self._raise_for_http_status(response.status_code, operation="dragon_tiger")
-        if not content_type_matches(response.headers, allowed_substrings=_JSON_CONTENT):
-            raise DataContractError(
-                "SZSE dragon tiger Content-Type is not acceptable",
-                details={
-                    "vendor": self.vendor.value,
-                    "operation": "dragon_tiger",
-                    "rule": "content_type",
-                },
-            )
-        payload = loads_json_decimal(response.body)
-        return _parse_exchange_dragon_json(
-            payload,
-            vendor=self.vendor,
-            trade_date=trade_date,
-            instrument=instrument,
-            code6=code6,
-            default_suffix="SZ",
-        )
-
-
-def _parse_exchange_dragon_json(
-    payload: object,
-    *,
-    vendor: VendorId,
-    trade_date: date,
-    instrument: Instrument | None,
-    code6: str | None,
-    default_suffix: str,
-) -> list[DragonTigerRecord]:
-    """Parse fixture-locked dragon-tiger JSON shared by SSE/SZSE fallbacks."""
-    if isinstance(payload, list) and payload:
-        # SZSE sometimes returns a list of report tables.
-        first = payload[0]
-        if isinstance(first, dict) and "data" in first:
-            payload = first
-    if not isinstance(payload, dict):
-        raise DataContractError(
-            f"{vendor.value} dragon tiger payload failed contract validation",
-            details={
-                "vendor": vendor.value,
-                "operation": "dragon_tiger",
-                "rule": "contract_drift",
-            },
-        )
-    rows = payload.get("records") or payload.get("data") or payload.get("result")
-    if rows is None:
-        return []
-    if not isinstance(rows, list):
-        raise DataContractError(
-            f"{vendor.value} dragon tiger rows must be a list",
-            details={
-                "vendor": vendor.value,
-                "operation": "dragon_tiger",
-                "rule": "contract_drift",
-            },
-        )
-    records: list[DragonTigerRecord] = []
-    for idx, row in enumerate(rows):
-        if not isinstance(row, dict):
-            raise DataContractError(
-                f"{vendor.value} dragon tiger row failed contract validation",
-                details={
-                    "vendor": vendor.value,
-                    "operation": "dragon_tiger",
-                    "rule": "contract_drift",
-                    "index": idx,
-                },
-            )
-        sec = row.get("SECURITY_CODE") or row.get("code") or row.get("zqdm")
-        if sec is None and code6 is not None:
-            sec = code6
-        if not isinstance(sec, str) and not isinstance(sec, int):
-            continue
-        sec_s = str(sec).strip().zfill(6)
-        if code6 is not None and sec_s != code6:
-            continue
-        if instrument is not None:
-            inst_id = instrument.instrument_id
-        else:
-            inst_id = instrument_id_from_code(sec_s, default_suffix)
-        reason = row.get("reason") or row.get("EXPLANATION") or row.get("yy") or "dragon_tiger"
-        if not isinstance(reason, str) or not reason.strip():
-            reason = "dragon_tiger"
-        buy = require_decimal(
-            row.get("buy_total_cny") or row.get("BUY") or row.get("mrje"),
-            field="buy_total_cny",
-        )
-        sell = require_decimal(
-            row.get("sell_total_cny") or row.get("SELL") or row.get("mcje"),
-            field="sell_total_cny",
-        )
-        net_raw = row.get("net_buy_cny") or row.get("NET")
-        net = decimal_from_text(net_raw, field="net_buy_cny")
-        if net is None:
-            net = buy - sell
-        seats_raw = row.get("seats")
-        seats: list[DragonTigerSeat] = []
-        if isinstance(seats_raw, list):
-            for sidx, seat in enumerate(seats_raw):
-                if not isinstance(seat, dict):
-                    raise DataContractError(
-                        f"{vendor.value} dragon tiger seat failed contract",
-                        details={
-                            "vendor": vendor.value,
-                            "operation": "dragon_tiger",
-                            "rule": "contract_drift",
-                            "index": sidx,
-                        },
-                    )
-                seats.append(
-                    DragonTigerSeat(
-                        rank=require_int(seat.get("rank"), field="rank"),
-                        side=str(seat.get("side") or "buy"),
-                        branch_name=str(seat.get("branch_name") or "unknown")[:200],
-                        amount_cny=require_decimal(
-                            seat.get("amount_cny"), field="amount_cny"
-                        ),
-                        is_institution=(
-                            bool(seat.get("is_institution"))
-                            if seat.get("is_institution") is not None
-                            else None
-                        ),
-                    )
-                )
-        records.append(
-            DragonTigerRecord(
-                trade_date=trade_date,
-                instrument_id=inst_id,
-                reason=reason.strip()[:500],
-                buy_total_cny=buy,
-                sell_total_cny=sell,
-                net_buy_cny=net,
-                seats=tuple(seats),
-                source_vendor=vendor,
-                reliability=ReliabilityLevel.MEDIUM,
-                is_authoritative=False,
-            )
-        )
-    records.sort(key=lambda r: (r.instrument_id, r.reason))
-    return records

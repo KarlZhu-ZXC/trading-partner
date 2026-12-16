@@ -135,7 +135,7 @@ def test_v7_public_inventory_renames_only_the_three_approved_groups() -> None:
     assert set(contracts["removed_tool_names"]).isdisjoint(registry.policies)
 
 
-def test_v7_retains_every_operation_schema_default_and_policy() -> None:
+def test_v7_retains_unretired_operation_schemas_defaults_and_policies() -> None:
     contracts = _contracts()
     registry = create_capability_registry(_container())
     descriptors = registry.operation_descriptors()
@@ -146,15 +146,30 @@ def test_v7_retains_every_operation_schema_default_and_policy() -> None:
     assert len({(item[0], item[1]) for item in expected_operations}) == 109
     # The compatibility fixture covers all original operations and records migrations.
     additions = {("portfolio_get", op) for op in ("fill_cycle_review", "activity_review")}
-    assert len(descriptors) == contracts["operation_count"] + len(additions)
+    retired = {
+        ("research_get", "challenge_review"),
+        ("research_judgment_propose", "challenge_review"),
+        ("research_judgment_confirm", "challenge_review"),
+        ("a_share_get_facts", "limit_up"),
+        ("market_data_get", "futures_curve"),
+        ("market_data_get", "spot_future_basis"),
+        *(("research_workflow_run", op) for op in (
+            "deep_dive", "catalyst_review", "a_share_market_review", "us_market_review",
+            "portfolio_review", "peer_comparison",
+        )),
+    }
+    assert len(descriptors) == contracts["operation_count"] + len(additions) - len(retired)
 
     actual = {
         (descriptor.capability, descriptor.operation): descriptor for descriptor in descriptors
     }
     expected_keys = {(item[2], item[1]) for item in expected_operations}
-    assert set(actual) == expected_keys | additions
+    assert retired <= expected_keys
+    assert set(actual) == (expected_keys - retired) | additions
 
     for old_capability, operation, new_capability, schema_sha256, policy in expected_operations:
+        if (new_capability, operation) in retired:
+            continue
         descriptor = actual[(new_capability, operation)]
         assert (
             _contract_sha256(descriptor.exact_schema, descriptor.arguments_schema)

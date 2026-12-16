@@ -73,14 +73,11 @@ def test_component_type_wire_inventory_is_stable() -> None:
         "ticks",
         "industries",
         "market_board",
-        "intraday_flow",
         "daily_flow",
         "northbound",
-        "dragon_tiger",
         "margin",
         "block_trade",
         "shareholder_count",
-        "chip_distribution",
         "unlock",
         "dividend",
         "limit_context",
@@ -99,10 +96,10 @@ def test_component_type_wire_inventory_is_stable() -> None:
     )
 
 
-def test_derived_provenance_requires_and_only_allows_derived_warning() -> None:
+def test_direct_facts_cannot_be_marked_as_derived() -> None:
     with pytest.raises(DataContractError):
         AShareComponentProvenance(
-            component=AShareComponentType.CHIP_DISTRIBUTION,
+            component=AShareComponentType.BARS,
             meta=_meta(),
             reliability=None,
             is_authoritative=None,

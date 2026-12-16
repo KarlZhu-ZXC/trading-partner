@@ -31,14 +31,11 @@ class AShareComponentType(StrEnum):
     TICKS = "ticks"
     INDUSTRIES = "industries"
     MARKET_BOARD = "market_board"
-    INTRADAY_FLOW = "intraday_flow"
     DAILY_FLOW = "daily_flow"
     NORTHBOUND = "northbound"
-    DRAGON_TIGER = "dragon_tiger"
     MARGIN = "margin"
     BLOCK_TRADE = "block_trade"
     SHAREHOLDER_COUNT = "shareholder_count"
-    CHIP_DISTRIBUTION = "chip_distribution"
     UNLOCK = "unlock"
     DIVIDEND = "dividend"
     LIMIT_CONTEXT = "limit_context"
@@ -125,23 +122,13 @@ class FinancialStatementType(StrEnum):
 
 
 class CapitalMetricType(StrEnum):
-    INTRADAY_FLOW = "intraday_flow"
     DAILY_FLOW = "daily_flow"
     NORTHBOUND = "northbound"
-    DRAGON_TIGER = "dragon_tiger"
     MARGIN = "margin"
     BLOCK_TRADE = "block_trade"
     SHAREHOLDER_COUNT = "shareholder_count"
-    CHIP_DISTRIBUTION = "chip_distribution"
     UNLOCK = "unlock"
     DIVIDEND = "dividend"
-
-
-class LimitPoolType(StrEnum):
-    LIMIT_UP = "limit_up"
-    BROKEN_LIMIT = "broken_limit"
-    LIMIT_DOWN = "limit_down"
-    PREVIOUS_LIMIT_UP = "previous_limit_up"
 
 
 class SentimentSourceType(StrEnum):

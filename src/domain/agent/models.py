@@ -158,29 +158,6 @@ class AgentConversation:
 
 
 @dataclass(frozen=True, slots=True)
-class AgentChannelBinding:
-    binding_id: str
-    conversation_id: str
-    channel: AgentChannel
-    external_conversation_ref: str
-    created_at: datetime
-    updated_at: datetime
-    is_active: bool = True
-
-    def __post_init__(self) -> None:
-        _text(self.binding_id, "binding_id", 160)
-        _text(self.conversation_id, "conversation_id", 160)
-        _enum(self.channel, AgentChannel, "channel")
-        _text(self.external_conversation_ref, "external_conversation_ref", 512)
-        if type(self.is_active) is not bool:
-            raise DataContractError("is_active must be a boolean")
-        _time(self.created_at, "created_at")
-        _time(self.updated_at, "updated_at")
-        if self.updated_at < self.created_at:
-            raise DataContractError("updated_at must not precede created_at")
-
-
-@dataclass(frozen=True, slots=True)
 class AgentMessage:
     message_id: str
     conversation_id: str
@@ -417,7 +394,6 @@ class AgentPendingAction:
 
 # Compatibility aliases for callers that use the shorter entity names.
 Conversation = AgentConversation
-ChannelBinding = AgentChannelBinding
 Message = AgentMessage
 ToolReceipt = AgentToolReceipt
 PendingAction = AgentPendingAction

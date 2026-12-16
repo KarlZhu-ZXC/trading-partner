@@ -3,7 +3,7 @@
 import { displayCode, planPhaseLabel } from "../lib/display-code";
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { ActionGroup, ErrorNote, ActionButton, Badge, Card, DescriptionList, Disclosure, Empty, FormActions, displayJson, formatDate, formatDecimal, shortId,
+import { ActionGroup, ErrorNote, ActionButton, Badge, Card, DescriptionList, Disclosure, Empty, FormActions, formatDate, formatDecimal, shortId,
   Button,
   Input,
   Select,
@@ -25,10 +25,6 @@ type Dict = Record<string, unknown>;
 
 function key(prefix: string): string {
   return `console-${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function split(value: string): string[] {
-  return value.split(/[\n,\uFF0C]/).map((item) => item.trim()).filter(Boolean);
 }
 
 function localIso(source?: string): string {
@@ -371,56 +367,6 @@ function ResearchMemoryWorkspace({ subject, onWrite, busy }: { subject: Dict; on
   </Card>;
 }
 
-function WorkflowWorkspace({ subject }: { subject: Dict }) {
-  const [running, setRunning] = useState<string | null>(null);
-  const [result, setResult] = useState<unknown>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [topic, setTopic] = useState("");
-  const [peers, setPeers] = useState("");
-  const subjectId = value(subject.subject_id, "");
-
-  async function run(operation: string) {
-    setRunning(operation); setError(null);
-    const request: Dict = { operation, idempotency_key: key(operation) };
-    if (["deep_dive", "catalyst_review"].includes(operation)) { request.case_id = subjectId; request.lookback_days = 365; }
-    if (operation === "catalyst_review" && topic.trim()) request.topic = topic.trim();
-    if (operation === "peer_comparison") { request.primary_instrument_id = subject.primary_instrument_id; request.peer_instrument_ids = split(peers); request.period_mode = "annual"; request.periods = 3; request.include_valuation = true; request.include_operating_metrics = false; }
-    if (operation === "portfolio_review") { request.account_snapshot_ids = []; request.risk_lookback_sessions = 126; request.max_risk_instruments = 12; }
-    try {
-      if (operation === "peer_comparison" && split(peers).length === 0) { throw new Error("同行比较需至少一个同市场标的。"); }
-      const response = await postApi<Dict>("/api/tools/invoke", { tool_name: "research_workflow_run", arguments: { request }, confirmation: "research_workflow_run", preserve_full_result: true });
-      setResult(response);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "工作流失败"); }
-    finally { setRunning(null); }
-  }
-  return <Card className="research-workflow-card" kicker="事实整理 · 不自动形成判断" title="研究工作流"><div className="workflow-launchers"><article><strong>标的研究</strong><span>事实包已保存，投资判断不会自动更新。</span><label><small>催化事件主题</small><Input value={topic} onChange={(event) => setTopic(event.target.value)} /></label><div><ActionButton busy={running === "deep_dive"} onClick={() => { void run("deep_dive"); }}>深入分析</ActionButton><ActionButton busy={running === "catalyst_review"} onClick={() => { void run("catalyst_review"); }}>催化事件复核</ActionButton></div></article><article><strong>同行对比</strong><span>输入1–5个同市场对标企业，它们不会被自动发现或排序。</span><label><small><b className="required-mark" aria-hidden="true">*</b>同类型标的 ID</small><Textarea required rows={2} value={peers} onChange={(event) => setPeers(event.target.value)} placeholder="equity:US:AMD, equity:US:INTC" /></label><ActionButton busy={running === "peer_comparison"} onClick={() => { void run("peer_comparison"); }}>运行对比</ActionButton></article><article><strong>市场与投资组合</strong><span>使用当前服务商或持久化账户信息，此处不运行历史回测。</span><div><ActionButton busy={running === "a_share_market_review"} onClick={() => { void run("a_share_market_review"); }}>A股复核</ActionButton><ActionButton busy={running === "us_market_review"} onClick={() => { void run("us_market_review"); }}>美国复核</ActionButton><ActionButton busy={running === "portfolio_review"} onClick={() => { void run("portfolio_review"); }}>组合复核</ActionButton></div></article></div><ErrorNote>{error}</ErrorNote>{result !== null && <Disclosure className="research-raw" variant="code" defaultOpen title="工作流回执及事实包"><pre>{displayJson(result)}</pre></Disclosure>}</Card>;
-}
-
-function ChallengeWorkspace({ subject }: { subject: Dict }) {
-  const [review, setReview] = useState<Dict | null>(null);
-  const [reviewId, setReviewId] = useState("");
-  const [trigger, setTrigger] = useState("discussion");
-  const [proposedAction, setProposedAction] = useState("");
-  const [resolution, setResolution] = useState("defer");
-  const [rationale, setRationale] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function invoke(toolName: string, request: Dict, confirmation?: string) {
-    setBusy(true); setError(null);
-    try {
-      const response = await postApi<Dict>("/api/tools/invoke", { tool_name: toolName, arguments: { request }, confirmation, preserve_full_result: true });
-      const envelope = (response.result ?? response) as Dict;
-      const data = envelopeData<Dict>(envelope);
-      const next = data?.review && typeof data.review === "object" ? data.review as Dict : data;
-      setReview(next ?? null);
-      if (next?.review_id) setReviewId(String(next.review_id));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "挑战复核失败"); }
-    finally { setBusy(false); }
-  }
-  return <Card className="research-challenge-card" kicker="严格复核 · 非执行" title="挑战复核"><div className="challenge-controls"><label><span>复核编号</span><Input value={reviewId} onChange={(event) => setReviewId(event.target.value)} placeholder="challenge_<uuid7>" /></label><ActionButton busy={busy} onClick={() => { if (reviewId.trim()) void invoke("research_get", { operation: "challenge_review", review_id: reviewId.trim() }); }}>加载</ActionButton><label><span><b className="required-mark" aria-hidden="true">*</b>触发条件</span><Select required value={trigger} onChange={(event) => setTrigger(event.target.value)}>{["discussion", "thesis_activation", "confidence_increase", "invalidation_relaxation", "position_intent", "contrary_evidence", "position_thesis_conflict", "stale_review", "confidence_without_evidence"].map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}</Select></label><label className="challenge-action"><span><b className="required-mark" aria-hidden="true">*</b>建议操作</span><Input required value={proposedAction} onChange={(event) => setProposedAction(event.target.value)} /></label><ActionButton busy={busy} onClick={() => { if (!proposedAction.trim()) { setError("输入建议行动。"); return; } void invoke("research_judgment_propose", { operation: "challenge_review", case_id: subject.subject_id, trigger, proposed_action: proposedAction.trim(), related_evidence_ids: [], idempotency_key: trigger === "discussion" ? null : key("challenge") }, "research_judgment_propose"); }}>开始复核</ActionButton></div><ErrorNote role="alert">{error}</ErrorNote>{review && <div className="challenge-review"><header><div><strong>{value(review.review_id)}</strong><small>{displayCode(review.trigger)} · {formatDate(review.created_at)}</small></div><Badge value={value(review.status).toUpperCase()} /></header><p>{displayCode(value(review.proposed_action))}</p><div className="challenge-questions">{listOf<Dict>(review, "questions").map((question) => <div key={value(question.question_id)}><span>{value(question.dimension)}</span><p>{value(question.prompt)}</p></div>)}</div>{value(review.status, "").toLowerCase() === "open" && <div className="challenge-resolution"><label><span><b className="required-mark" aria-hidden="true">*</b>判定结果</span><Select required value={resolution} onChange={(event) => setResolution(event.target.value)}>{["accept", "revise", "reject", "defer"].map((item) => <option key={item} value={item}>{displayCode(item)}</option>)}</Select></label><label><span><b className="required-mark" aria-hidden="true">*</b>判定理由</span><Input required value={rationale} onChange={(event) => setRationale(event.target.value)} /></label><ActionButton busy={busy} onClick={() => { if (!rationale.trim()) { setError("请输入决议理由。"); return; } void invoke("research_judgment_confirm", { operation: "challenge_review", review_id: review.review_id, resolution, rationale: rationale.trim(), confirmed_by: "user", idempotency_key: key("challenge-resolve") }, "research_judgment_confirm"); }}>记录结果</ActionButton></div>}</div>}</Card>;
-}
-
 export function ResearchContinuity({ activeModule, subject, state, onWrite, onRefresh, busy, observationSeed, planReviewRequest, chartSeed, chartReviewRequest, onPlanEditingChange }: { activeModule: string; subject: Dict; state: Dict; onWrite: Write; onRefresh: () => void; busy: boolean; observationSeed: ObservationResearchSeed | null; planReviewRequest: number; chartSeed: ChartResearchContext | null; chartReviewRequest: number; onPlanEditingChange: (open: boolean) => void }) {
   return <>
     <section id="research-panel-trade-plan" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-trade-plan" hidden={activeModule !== "trade-plan"}>
@@ -428,12 +374,6 @@ export function ResearchContinuity({ activeModule, subject, state, onWrite, onRe
     </section>
     <section id="research-panel-history" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-history" hidden={activeModule !== "history"}>
     <ResearchMemoryWorkspace subject={subject} onWrite={onWrite} busy={busy} />
-    </section>
-    <section className="research-module-panel" aria-label="投资判断挑战复核" hidden={activeModule !== "thesis"}>
-    <ChallengeWorkspace subject={subject} />
-    </section>
-    <section id="research-panel-evidence" className="research-module-panel" role="tabpanel" aria-labelledby="research-tab-evidence" hidden={activeModule !== "evidence"}>
-    <WorkflowWorkspace subject={subject} />
     </section>
   </>;
 }

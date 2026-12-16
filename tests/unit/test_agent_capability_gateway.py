@@ -399,7 +399,7 @@ def test_large_quote_batch_compaction_preserves_latest_price_and_baseline() -> N
         ("decision_workbench_review_queue", "open_items", "items"),
         ("research_get", "attention", "items"),
         ("research_get", "context", "entries"),
-        ("research_workflow_run", "deep_dive", "sections"),
+        ("research_workflow_run", "trade_retro", "sections"),
         ("a_share_get_facts", "financials", "statements"),
     ),
 )

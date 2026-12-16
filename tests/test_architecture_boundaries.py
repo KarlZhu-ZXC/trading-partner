@@ -387,8 +387,8 @@ def test_a_share_domain_models_stay_capability_split() -> None:
     assert models.FinancialStatementLine is fundamental_models.FinancialStatementLine
     assert models.AnalystReportItem is research_models.AnalystReportItem
     assert models.MarketBoardSnapshot is market_context_models.MarketBoardSnapshot
-    assert models.ChipDistributionSnapshot is capital_models.ChipDistributionSnapshot
-    assert models.LimitUpContext is signal_option_models.LimitUpContext
+    assert models.FundFlowPoint is capital_models.FundFlowPoint
+    assert models.EtfOptionSnapshot is signal_option_models.EtfOptionSnapshot
     assert models.TradingSessionWindow is calendar_models.TradingSessionWindow
 
 
@@ -437,8 +437,8 @@ def test_a_share_dtos_stay_capability_split() -> None:
     assert "class AShareCompositeSnapshotDTO(" not in facade_text
     assert a_share.AShareGetSnapshotInput is a_share_inputs.AShareGetSnapshotInput
     assert a_share.AShareQuoteDTO is a_share_core_outputs.AShareQuoteDTO
-    assert a_share.ChipDistributionSnapshotDTO is (
-        a_share_market_outputs.ChipDistributionSnapshotDTO
+    assert a_share.FundFlowPointDTO is (
+        a_share_market_outputs.FundFlowPointDTO
     )
     assert a_share.EtfOptionSnapshotDTO is a_share_signal_outputs.EtfOptionSnapshotDTO
     assert a_share.IndustryCycleSnapshotDTO is a_share_product_outputs.IndustryCycleSnapshotDTO

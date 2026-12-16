@@ -206,7 +206,7 @@ async def test_discovery_covers_exact_operations_without_invoking_services() -> 
     server = create_mcp_server(container)
     container.services.reset_mock()
     descriptors = registry.operation_descriptors()
-    assert len(descriptors) == 111
+    assert len(descriptors) == 99
     for descriptor in descriptors:
         arguments = {"tool": descriptor.capability}
         if descriptor.operation is not None:
@@ -580,7 +580,6 @@ async def test_compact_grouped_tools_publish_closed_discriminated_request_unions
     tools = {tool.name: tool for tool in create_capability_registry(_container()).list_tools()}
     expected_variants = {
         "external_state_sync": 4,
-        "research_judgment_confirm": 2,
         "monitor_read": 4,
     }
 
@@ -606,7 +605,7 @@ async def test_console_catalog_lists_all_merged_query_operations() -> None:
     tools = registry.list_tools()
     catalog = {item["name"]: item for item in capability_catalog(tools, registry.policies)}
     assert "capability_discover" not in catalog
-    for name, count in (("research_get", 11), ("portfolio_get", 17), ("us_get_facts", 10)):
+    for name, count in (("research_get", 10), ("portfolio_get", 17), ("us_get_facts", 10)):
         expected = {
             descriptor.operation
             for descriptor in registry.operation_descriptors()
@@ -619,7 +618,10 @@ async def test_console_catalog_lists_all_merged_query_operations() -> None:
 @pytest.mark.asyncio
 async def test_judgment_confirmation_schema_exposes_chat_authorization_provenance() -> None:
     tools = {tool.name: tool for tool in create_capability_registry(_container()).list_tools()}
-    serialized = json.dumps(tools["research_judgment_confirm"].inputSchema)
+    request = tools["research_judgment_confirm"].inputSchema["properties"]["request"]
+    assert [item["properties"]["operation"]["const"] for item in request["oneOf"]] == ["candidate"]
+    assert request["oneOf"][0]["additionalProperties"] is False
+    serialized = json.dumps(request)
 
     assert '"candidate"' in serialized
     assert '"reviewed_by"' in serialized
@@ -825,7 +827,7 @@ async def test_system_health_discloses_the_active_surface_profile() -> None:
         },
         "mcp_surface_profile": "mcp_vnext_shadow",
         "public_tool_count": len(PUBLIC_TOOL_NAMES),
-        "surface_schema_version": "mcp-vnext-shadow-v20",
+        "surface_schema_version": "mcp-vnext-shadow-v21",
         "attention_summary": {
             "generated_at": "2026-08-17T12:00:00+00:00",
             "basis": "materialized_review_items",

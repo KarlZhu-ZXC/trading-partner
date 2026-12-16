@@ -6,14 +6,10 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from domain.a_share.enums import LimitPoolType, OptionType, SentimentSourceType
+from domain.a_share.enums import OptionType, SentimentSourceType
 from domain.a_share.model_validation import (
-    _DAYS_BOARDS_MAX,
-    _EQUITY_ONLY,
     _ETF_ONLY,
-    _INDUSTRY_MAX,
     _LABEL_MAX,
-    _NAME_MAX,
     _OPTION_ONLY,
     _QUOTE_ASSET_TYPES,
     _TAG_MAX,
@@ -25,16 +21,12 @@ from domain.a_share.model_validation import (
     _require_enum,
     _require_int,
     _require_int_tuple,
-    _require_nonnegative_int,
     _require_optional_a_share_instrument_id,
     _require_optional_date,
     _require_optional_decimal,
     _require_optional_nonnegative_int,
-    _require_optional_ratio,
     _require_optional_str,
-    _require_positive_int,
     _require_reliability,
-    _require_str,
     _require_str_tuple,
     _require_tuple,
     _require_vendor,
@@ -44,165 +36,8 @@ from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 
 # ---------------------------------------------------------------------------
-# §17.3 Limit-up / sentiment / options
+# §17.3 Sentiment / options
 # ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class LimitPoolEntry:
-    pool_type: LimitPoolType
-    trade_date: date
-    instrument_id: str
-    name: str
-    last: Decimal
-    change_percent: Decimal
-    consecutive_limit_count: int | None
-    days_and_boards: str | None
-    first_seal_at: datetime | None
-    last_seal_at: datetime | None
-    seal_amount_cny: Decimal | None
-    broken_count: int | None
-    industry: str | None
-    reason_tags: tuple[str, ...]
-    source_vendor: VendorId
-    reliability: ReliabilityLevel
-
-    def __post_init__(self) -> None:
-        _require_enum(self.pool_type, LimitPoolType, field="pool_type")
-        _require_date(self.trade_date, field="trade_date")
-        _require_a_share_instrument_id(
-            self.instrument_id,
-            field="instrument_id",
-            allowed_assets=_EQUITY_ONLY,
-        )
-        _require_str(self.name, field="name", max_len=_NAME_MAX)
-        _require_decimal(self.last, field="last")
-        _require_decimal(self.change_percent, field="change_percent")
-        _require_optional_nonnegative_int(
-            self.consecutive_limit_count, field="consecutive_limit_count"
-        )
-        _require_optional_str(
-            self.days_and_boards, field="days_and_boards", max_len=_DAYS_BOARDS_MAX
-        )
-        if self.first_seal_at is not None:
-            require_aware_datetime(self.first_seal_at, field_name="first_seal_at")
-        if self.last_seal_at is not None:
-            require_aware_datetime(self.last_seal_at, field_name="last_seal_at")
-        if (
-            self.first_seal_at is not None
-            and self.last_seal_at is not None
-            and self.last_seal_at < self.first_seal_at
-        ):
-            raise DataContractError(
-                "last_seal_at must be >= first_seal_at",
-                details={"field": "last_seal_at", "rule": "range_order"},
-            )
-        _require_optional_decimal(self.seal_amount_cny, field="seal_amount_cny")
-        _require_optional_nonnegative_int(self.broken_count, field="broken_count")
-        _require_optional_str(self.industry, field="industry", max_len=_INDUSTRY_MAX)
-        tags = _require_str_tuple(self.reason_tags, field="reason_tags", max_item_len=_TAG_MAX)
-        object.__setattr__(self, "reason_tags", tags)
-        _require_vendor(self.source_vendor)
-        _require_reliability(self.reliability)
-
-
-@dataclass(frozen=True, slots=True)
-class LimitUpLadderRung:
-    consecutive_limit_count: int
-    instrument_count: int
-    instrument_ids: tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _require_positive_int(self.consecutive_limit_count, field="consecutive_limit_count")
-        count = _require_nonnegative_int(self.instrument_count, field="instrument_count")
-        ids = _require_tuple(self.instrument_ids, field="instrument_ids")
-        if len(ids) != count:
-            raise DataContractError(
-                "instrument_ids length must equal instrument_count",
-                details={"field": "instrument_ids", "rule": "count_match"},
-            )
-        seen: set[str] = set()
-        out: list[str] = []
-        for idx, instrument_id in enumerate(ids):
-            text = _require_a_share_instrument_id(
-                instrument_id,
-                field=f"instrument_ids[{idx}]",
-                allowed_assets=_EQUITY_ONLY,
-            )
-            if text in seen:
-                raise DataContractError(
-                    "instrument_ids must be unique",
-                    details={"field": "instrument_ids", "rule": "unique"},
-                )
-            seen.add(text)
-            out.append(text)
-        object.__setattr__(self, "instrument_ids", tuple(out))
-
-
-def limit_up_ladder(
-    entries: tuple[LimitPoolEntry, ...],
-) -> tuple[tuple[LimitUpLadderRung, ...], int | None]:
-    """Derive sorted rungs from factual LIMIT_UP pool entries."""
-    by_count: dict[int, set[str]] = {}
-    for entry in entries:
-        count = entry.consecutive_limit_count
-        if count is not None:
-            by_count.setdefault(count, set()).add(entry.instrument_id)
-    rungs = tuple(
-        LimitUpLadderRung(count, len(ids), tuple(sorted(ids)))
-        for count, ids in sorted(by_count.items())
-    )
-    return rungs, rungs[-1].consecutive_limit_count if rungs else None
-
-
-@dataclass(frozen=True, slots=True)
-class LimitUpContext:
-    trade_date: date
-    entries: tuple[LimitPoolEntry, ...]
-    limit_up_count: int
-    limit_down_count: int
-    broken_limit_count: int
-    broken_rate: Decimal | None
-    max_consecutive_count: int | None
-    promotion_rate: Decimal | None
-    ladder: tuple[LimitUpLadderRung, ...]
-
-    def __post_init__(self) -> None:
-        _require_date(self.trade_date, field="trade_date")
-        entries = _require_tuple(self.entries, field="entries")
-        seen_keys: set[tuple[str, str]] = set()
-        for idx, entry in enumerate(entries):
-            if not isinstance(entry, LimitPoolEntry):
-                raise DataContractError(
-                    "entries elements must be LimitPoolEntry",
-                    details={"field": "entries", "index": idx, "rule": "type"},
-                )
-            key = (entry.pool_type.value, entry.instrument_id)
-            if key in seen_keys:
-                raise DataContractError(
-                    "entries must be unique by pool_type+instrument_id",
-                    details={"field": "entries", "rule": "unique"},
-                )
-            seen_keys.add(key)
-        for name in ("limit_up_count", "limit_down_count", "broken_limit_count"):
-            _require_nonnegative_int(getattr(self, name), field=name)
-        _require_optional_ratio(self.broken_rate, field="broken_rate")
-        _require_optional_nonnegative_int(self.max_consecutive_count, field="max_consecutive_count")
-        _require_optional_ratio(self.promotion_rate, field="promotion_rate")
-        ladder = _require_tuple(self.ladder, field="ladder")
-        prev_count = 0
-        for idx, rung in enumerate(ladder):
-            if not isinstance(rung, LimitUpLadderRung):
-                raise DataContractError(
-                    "ladder elements must be LimitUpLadderRung",
-                    details={"field": "ladder", "index": idx, "rule": "type"},
-                )
-            if rung.consecutive_limit_count < prev_count:
-                raise DataContractError(
-                    "ladder must be sorted by consecutive_limit_count ascending",
-                    details={"field": "ladder", "rule": "sorted"},
-                )
-            prev_count = rung.consecutive_limit_count
 
 
 @dataclass(frozen=True, slots=True)
@@ -426,4 +261,3 @@ class EtfOptionSnapshot:
                     details={"field": "greeks", "rule": "unique"},
                 )
             greek_ids.add(greek.contract_instrument_id)
-

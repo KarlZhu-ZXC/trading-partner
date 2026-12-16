@@ -30,7 +30,6 @@ from application.ports.provider_health_store import ProviderHealthStore
 from application.ports.provider_rate_limit_store import ProviderRateLimitStore
 from application.ports.provider_router_engine import ProviderRouterEnginePort
 from application.ports.provider_router_settings import ProviderRouterSettings
-from application.ports.reddit_state_store import RedditStateStore
 from application.ports.research_subject_repository import ResearchSubjectRepository
 from application.ports.research_unit_of_work import ResearchUnitOfWork
 from application.ports.review_scan_receipt_store import ReviewScanReceiptStore
@@ -84,7 +83,6 @@ __all__ = [
     "ProviderRateLimitStore",
     "ProviderRouterEnginePort",
     "ProviderRouterSettings",
-    "RedditStateStore",
     "ResearchUnitOfWork",
     "RiskPolicyRepository",
     "ReviewScanReceiptStore",

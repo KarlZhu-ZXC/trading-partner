@@ -79,9 +79,6 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
     # Eastmoney push2
     _AllowEntry("push2.eastmoney.com", "/api/qt/stock/get", _MatchMode.EXACT),
     _AllowEntry("push2.eastmoney.com", "/api/qt/stock/details/get", _MatchMode.EXACT),
-    _AllowEntry("push2.eastmoney.com", "/api/qt/fflow/kline/get", _MatchMode.EXACT),
-    # Live-verified stock fund-flow paths (design §20 host family; stock/ segment).
-    _AllowEntry("push2.eastmoney.com", "/api/qt/stock/fflow/kline/get", _MatchMode.EXACT),
     _AllowEntry("push2.eastmoney.com", "/api/qt/clist/get", _MatchMode.EXACT),
     _AllowEntry("push2.eastmoney.com", "/api/qt/slist/get", _MatchMode.EXACT),
     # Eastmoney push2his
@@ -101,9 +98,6 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
     _AllowEntry("push2ex.eastmoney.com", "/getTopicZTPool", _MatchMode.EXACT),
     _AllowEntry("push2ex.eastmoney.com", "/getTopicZBPool", _MatchMode.EXACT),
     _AllowEntry("push2ex.eastmoney.com", "/getTopicDTPool", _MatchMode.EXACT),
-    # Live-verified 2026-07-17: previous-day limit-up pool is getYesterdayZTPool.
-    # getLastZTPool returns live 404 and is not allowlisted.
-    _AllowEntry("push2ex.eastmoney.com", "/getYesterdayZTPool", _MatchMode.EXACT),
     # Eastmoney stockrank exact POST-only endpoints.
     _AllowEntry(
         "emappdata.eastmoney.com",
@@ -170,17 +164,14 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
     # THS
     _AllowEntry("basic.10jqka.com.cn", "/new/", _MatchMode.PREFIX),
     _AllowEntry(
-        "data.10jqka.com.cn",
-        "/dataapi/limit_up/limit_up_pool",
-        _MatchMode.EXACT,
+        "dq.10jqka.com.cn", "/fuyao/hot_list_data/out/hot_list/v1/stock",
+        _MatchMode.EXACT, frozenset({"GET"}),
     ),
-    _AllowEntry("dq.10jqka.com.cn", "/", _MatchMode.PREFIX),
     # CLS
     _AllowEntry("www.cls.cn", "/v1/roll/get_roll_list", _MatchMode.EXACT),
     # SSE official disclosure family
-    _AllowEntry("query.sse.com.cn", "/infodisplay/", _MatchMode.PREFIX),
+    _AllowEntry("query.sse.com.cn", "/infodisplay/querylatestbulletinnew.do", _MatchMode.EXACT),
     # SZSE
-    _AllowEntry("www.szse.cn", "/api/report/showreport/data", _MatchMode.EXACT),
     _AllowEntry("www.szse.cn", "/api/disc/announcement/annlist", _MatchMode.EXACT),
     _AllowEntry("disc.static.szse.cn", "/download", _MatchMode.EXACT),
     # HKEX northbound daily (path family under /chi/csm/dailystat/)
@@ -259,18 +250,6 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
         frozenset({"GET"}),
     ),
     _AllowEntry(
-        "www.reddit.com",
-        "/r/",
-        _MatchMode.PREFIX,
-        frozenset({"GET"}),
-    ),
-    _AllowEntry(
-        "api.apify.com",
-        "/v2/acts/harshmaur~reddit-scraper/runs",
-        _MatchMode.EXACT,
-        frozenset({"POST"}),
-    ),
-    _AllowEntry(
         "api.apify.com",
         "/v2/acts/apify~web-scraper/runs",
         _MatchMode.EXACT,
@@ -300,6 +279,12 @@ _ALLOWLIST: Final[tuple[_AllowEntry, ...]] = (
         "/info",
         _MatchMode.EXACT,
         frozenset({"POST"}),
+    ),
+    _AllowEntry(
+        "data-api.polymarket.com", "/v2/prices-history", _MatchMode.EXACT, frozenset({"GET"}),
+    ),
+    _AllowEntry(
+        "gamma-api.polymarket.com", "/events", _MatchMode.EXACT, frozenset({"GET"}),
     ),
     _AllowEntry(
         "gamma-api.polymarket.com",
@@ -834,8 +819,7 @@ class HttpxTransport:
                 cleaned[key] = value
                 continue
             apify_auth_path = (
-                path == "/v2/acts/harshmaur~reddit-scraper/runs"
-                or path == "/v2/acts/apify~web-scraper/runs"
+                path == "/v2/acts/apify~web-scraper/runs"
                 or path.startswith("/v2/actor-runs/")
                 or path.startswith("/v2/datasets/")
             )

@@ -39,11 +39,7 @@ IndustryPerformanceRow = _market_context_models.IndustryPerformanceRow
 MarketBoardSnapshot = _market_context_models.MarketBoardSnapshot
 
 BlockTradeRecord = _capital_models.BlockTradeRecord
-ChipDistributionBin = _capital_models.ChipDistributionBin
-ChipDistributionSnapshot = _capital_models.ChipDistributionSnapshot
 DividendRecord = _capital_models.DividendRecord
-DragonTigerRecord = _capital_models.DragonTigerRecord
-DragonTigerSeat = _capital_models.DragonTigerSeat
 FundFlowPoint = _capital_models.FundFlowPoint
 MarginRecord = _capital_models.MarginRecord
 NorthboundFlowPoint = _capital_models.NorthboundFlowPoint
@@ -53,9 +49,6 @@ UnlockRecord = _capital_models.UnlockRecord
 EtfOptionContract = _signal_option_models.EtfOptionContract
 EtfOptionQuote = _signal_option_models.EtfOptionQuote
 EtfOptionSnapshot = _signal_option_models.EtfOptionSnapshot
-LimitPoolEntry = _signal_option_models.LimitPoolEntry
-LimitUpContext = _signal_option_models.LimitUpContext
-LimitUpLadderRung = _signal_option_models.LimitUpLadderRung
 OptionGreeks = _signal_option_models.OptionGreeks
 SentimentSignal = _signal_option_models.SentimentSignal
 

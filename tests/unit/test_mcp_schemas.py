@@ -20,8 +20,6 @@ from interfaces.mcp.schemas import (
     DecisionRecordAppendInput,
     InstrumentResolveInput,
     JournalAppendInput,
-    JournalSearchInput,
-    MarketGetMockSnapshotInput,
     ResearchReportGetInput,
     ResearchSearchInput,
     ResearchStateUpdateInput,
@@ -43,36 +41,6 @@ from interfaces.mcp.server import (
 CASE_ID = "case_00000000-0000-7000-8000-000000000001"
 REPORT_ID = "report_00000000-0000-7000-8000-000000000001"
 AWARE = datetime(2026, 7, 16, 12, 0, tzinfo=UTC)
-
-
-def test_schema_accepts_iso_8601_as_of_string() -> None:
-    payload = MarketGetMockSnapshotInput.model_validate(
-        {
-            "market": "US",
-            "symbol": "NVDA",
-            "as_of": "2026-07-16T16:00:00+00:00",
-        }
-    )
-    assert payload.market is Market.US
-    assert payload.as_of is not None
-    assert payload.as_of.utcoffset() is not None
-    assert payload.as_of.utcoffset().total_seconds() == 0
-
-
-def test_schema_rejects_wrong_market_case() -> None:
-    with pytest.raises(ValidationError):
-        MarketGetMockSnapshotInput.model_validate({"market": "us", "symbol": "NVDA"})
-
-
-def test_schema_rejects_naive_as_of_string() -> None:
-    with pytest.raises(ValidationError):
-        MarketGetMockSnapshotInput.model_validate(
-            {
-                "market": "US",
-                "symbol": "NVDA",
-                "as_of": "2026-07-16T16:00:00",
-            }
-        )
 
 
 def test_public_tool_surface_excludes_forbidden_and_retired_names() -> None:
@@ -522,13 +490,6 @@ def test_research_timeline_get_input_entity_types_and_window() -> None:
                 "occurred_to": "2026-07-15T12:00:00+00:00",
             }
         )
-
-
-def test_journal_search_input_requires_filter() -> None:
-    ok = JournalSearchInput.model_validate({"case_id": CASE_ID})
-    assert ok.case_id == CASE_ID
-    with pytest.raises(ValidationError, match="at least one"):
-        JournalSearchInput.model_validate({"text": "  "})
 
 
 def _journal_append_base(**overrides: object) -> dict[str, object]:

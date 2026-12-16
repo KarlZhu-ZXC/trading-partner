@@ -35,10 +35,7 @@ A_SHARE_EXPECTED: dict[DataCategory, tuple[VendorId, ...]] = {
         VendorId.EASTMONEY,
         VendorId.SINA,
         VendorId.HKEX,
-        VendorId.SSE,
-        VendorId.SZSE,
     ),
-    DataCategory.LIMIT_UP: (VendorId.EASTMONEY, VendorId.THS),
     DataCategory.OPTIONS: (VendorId.SINA,),
     DataCategory.INTERACTIVE_QA: (VendorId.CNINFO,),
     DataCategory.NEWS: (VendorId.CLS, VendorId.EASTMONEY),
@@ -71,7 +68,6 @@ US_EXPECTED: dict[DataCategory, tuple[VendorId, ...]] = {
     DataCategory.MACRO: (VendorId.FRED,),
     DataCategory.SENTIMENT: (
         VendorId.MOOMOO_FEED,
-        VendorId.REDDIT,
     ),
     DataCategory.PREDICTION_MARKET: (VendorId.POLYMARKET,),
     DataCategory.ACCOUNT: (
@@ -157,7 +153,6 @@ def test_default_vendor_sets_respect_phase_boundaries() -> None:
         VendorId.SEC_EDGAR,
         VendorId.FRED,
         VendorId.MOOMOO_FEED,
-        VendorId.REDDIT,
         VendorId.POLYMARKET,
         VendorId.SCHWAB,
         VendorId.MOOMOO,

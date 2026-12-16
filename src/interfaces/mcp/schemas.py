@@ -74,55 +74,6 @@ _JOURNAL_RELATED_ID_PATTERNS: dict[str, re.Pattern[str]] = {
 }
 
 
-class MarketGetMockSnapshotInput(BaseModel):
-    """Input for market_get_mock_snapshot.
-
-    Only exact Market wire values ``A_SHARE`` / ``US`` are accepted.
-    Symbol is required and non-empty; business whitelist is enforced in application.
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        use_enum_values=False,
-    )
-
-    market: Market
-    symbol: str = Field(min_length=1)
-    as_of: datetime | None = None
-
-    @field_validator("symbol")
-    @classmethod
-    def _symbol_non_empty(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("symbol must be non-empty")
-        return stripped
-
-    @field_validator("as_of")
-    @classmethod
-    def _as_of_aware(cls, value: datetime | None) -> datetime | None:
-        if value is None:
-            return None
-        try:
-            return require_aware_datetime(value, field_name="as_of")
-        except DataContractError as exc:
-            raise ValueError(exc.message) from exc
-
-    @field_validator("market", mode="before")
-    @classmethod
-    def _market_normalized(cls, value: object) -> object:
-        if isinstance(value, Market):
-            return value
-        if isinstance(value, str):
-            # Case-sensitive exact match only.
-            for member in Market:
-                if member.value == value:
-                    return member
-            raise ValueError(f"market must be exactly one of {[m.value for m in Market]}")
-        raise ValueError("market must be a string enum value")
-
-
 # ---------------------------------------------------------------------------
 # Phase 1B research tool inputs
 # ---------------------------------------------------------------------------
@@ -517,66 +468,6 @@ class ResearchTimelineGetInput(BaseModel):
             and self.occurred_to < self.occurred_from
         ):
             raise ValueError("occurred_to must be >= occurred_from")
-        return self
-
-
-class JournalSearchInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_enum_values=False)
-
-    text: str | None = Field(default=None, max_length=500)
-    case_id: str | None = Field(default=None, pattern=CASE_ID_UUID7_PATTERN)
-    instrument_id: str | None = None
-    entry_types: tuple[JournalEntryType, ...] = ()
-    as_of: datetime | None = None
-    limit: int = Field(default=20, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
-
-    @field_validator("text", mode="before")
-    @classmethod
-    def _blank_text_as_none(cls, value: object) -> str | None:
-        if value is None:
-            return None
-        if not isinstance(value, str):
-            raise ValueError("text must be a string or null")
-        stripped = value.strip()
-        return stripped if stripped else None
-
-    @field_validator("instrument_id")
-    @classmethod
-    def _instrument_id_nonblank(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("instrument_id must be non-empty when provided")
-        return stripped
-
-    @field_validator("entry_types", mode="before")
-    @classmethod
-    def _entry_types_tuple(cls, value: object) -> object:
-        return _coerce_tuple(value)
-
-    @field_validator("as_of")
-    @classmethod
-    def _as_of_aware(cls, value: datetime | None) -> datetime | None:
-        return _optional_aware_datetime(value, field_name="as_of")
-
-    @model_validator(mode="after")
-    def _at_least_one_filter(self) -> Self:
-        has_filter = any(
-            (
-                self.text is not None,
-                self.case_id is not None,
-                self.instrument_id is not None,
-                len(self.entry_types) > 0,
-                self.as_of is not None,
-            )
-        )
-        if not has_filter:
-            raise ValueError(
-                "journal_search requires at least one effective filter "
-                "(non-blank text, case_id, instrument_id, entry_types, or as_of)"
-            )
         return self
 
 

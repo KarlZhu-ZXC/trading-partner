@@ -6,14 +6,8 @@ market board. All transport calls go through ``EastmoneyRequestGate``.
 E3 capabilities: fundamentals, F10, financial-statement fallback, corporate
 actions (unlock/dividend), report search, consensus, company/market news.
 
-E4a capital methods include fund flow, northbound fallback, dragon tiger,
-margin, block trades, and shareholder counts. Chip distribution remains
-protocol-compatible but fails closed until an allowlisted upstream contract
-is verified (no fabricated report names).
-
-E4b: push2ex four limit pools (limit-up / broken / limit-down / previous
-limit-up via live-verified getYesterdayZTPool), stockrank hot list
-(``eastmoney_hot``), and instrument-scoped stockrank concept-hit counts
+Also supports daily capital flows, the hot list (``eastmoney_hot``),
+and instrument-scoped stockrank concept-hit counts
 (``concept_heat``). Concept hits are not a global concept leaderboard.
 
 Volume fields (quote f47, kline f56, book ladder, tick volume) are lots (手);
@@ -49,26 +43,19 @@ from domain.a_share.current_clist_policy import (
 )
 from domain.a_share.enums import BarInterval as BarInterval
 from domain.a_share.enums import FinancialStatementType as FinancialStatementType
-from domain.a_share.enums import LimitPoolType as LimitPoolType
 from domain.a_share.enums import SentimentSourceType as SentimentSourceType
 from domain.a_share.enums import TickDirection as TickDirection
 from domain.a_share.models import AnalystReportItem as AnalystReportItem
 from domain.a_share.models import AShareBar as AShareBar
 from domain.a_share.models import AShareQuote as AShareQuote
 from domain.a_share.models import BlockTradeRecord as BlockTradeRecord
-from domain.a_share.models import ChipDistributionBin as ChipDistributionBin
-from domain.a_share.models import ChipDistributionSnapshot as ChipDistributionSnapshot
 from domain.a_share.models import ConsensusEstimate as ConsensusEstimate
 from domain.a_share.models import DividendRecord as DividendRecord
-from domain.a_share.models import DragonTigerRecord as DragonTigerRecord
-from domain.a_share.models import DragonTigerSeat as DragonTigerSeat
 from domain.a_share.models import F10Section as F10Section
 from domain.a_share.models import FinancialStatementLine as FinancialStatementLine
 from domain.a_share.models import FundamentalMetric as FundamentalMetric
 from domain.a_share.models import FundFlowPoint as FundFlowPoint
 from domain.a_share.models import IndustryPerformanceRow as IndustryPerformanceRow
-from domain.a_share.models import LimitPoolEntry as LimitPoolEntry
-from domain.a_share.models import LimitUpContext as LimitUpContext
 from domain.a_share.models import MarginRecord as MarginRecord
 from domain.a_share.models import MarketBoardSnapshot as MarketBoardSnapshot
 from domain.a_share.models import NewsItem as NewsItem
@@ -127,10 +114,6 @@ from infrastructure.providers.a_share._parsing import require_exact_date as requ
 from infrastructure.providers.a_share._parsing import require_int as require_int
 from infrastructure.providers.a_share._parsing import sanitize_public_url as sanitize_public_url
 from infrastructure.providers.a_share._parsing import week_period_start as week_period_start
-from infrastructure.providers.a_share.chip_distribution import ChipInputBar as ChipInputBar
-from infrastructure.providers.a_share.chip_distribution import (
-    derive_tp_chip_v1 as derive_tp_chip_v1,
-)
 from infrastructure.providers.a_share.eastmoney.client import (
     EastmoneyHttpClient as EastmoneyHttpClient,
 )
@@ -147,32 +130,16 @@ _CLIST_URL = "https://push2.eastmoney.com/api/qt/clist/get"
 _ZT_POOL_URL = "https://push2ex.eastmoney.com/getTopicZTPool"
 _DT_POOL_URL = "https://push2ex.eastmoney.com/getTopicDTPool"
 _ZB_POOL_URL = "https://push2ex.eastmoney.com/getTopicZBPool"
-# Live-verified 2026-07-17 previous limit-up pool (getLastZTPool is live 404).
-_YESTERDAY_ZT_POOL_URL = "https://push2ex.eastmoney.com/getYesterdayZTPool"
 # E3 frozen hosts (§20).
 _DATACENTER_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 _REPORT_LIST_URL = "https://reportapi.eastmoney.com/report/list"
 _NEWS_LIST_URL = "https://np-weblist.eastmoney.com/getFastNewsList"
 # Capital fund-flow (live-verified stock/fflow paths under §20 host family).
-_INTRADAY_FLOW_URL = "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get"
 _DAILY_FLOW_URL = "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get"
 # Live-verified 2026-07-17 stockrank hot list (POST JSON, empty body ok).
 _STOCKRANK_ALL_CURRENT_URL = "https://emappdata.eastmoney.com/stockrank/getAllCurrentList"
 _STOCKRANK_CONCEPT_HEAT_URL = "https://emappdata.eastmoney.com/stockrank/getHotStockRankList"
 
-_POOL_URL_BY_TYPE: Mapping[LimitPoolType, str] = {
-    LimitPoolType.LIMIT_UP: _ZT_POOL_URL,
-    LimitPoolType.BROKEN_LIMIT: _ZB_POOL_URL,
-    LimitPoolType.LIMIT_DOWN: _DT_POOL_URL,
-    LimitPoolType.PREVIOUS_LIMIT_UP: _YESTERDAY_ZT_POOL_URL,
-}
-
-_POOL_SORT_BY_TYPE: Mapping[LimitPoolType, str] = {
-    LimitPoolType.LIMIT_UP: "fbt:asc",
-    LimitPoolType.BROKEN_LIMIT: "fbt:asc",
-    LimitPoolType.LIMIT_DOWN: "fund:asc",
-    LimitPoolType.PREVIOUS_LIMIT_UP: "fbt:asc",
-}
 
 # Eastmoney ``m`` market field → instrument suffix (live-observed).
 _EM_M_TO_SUFFIX: Mapping[int, str] = {
@@ -256,7 +223,6 @@ _SUPPORTED_CATEGORIES = frozenset(
         DataCategory.RESEARCH_REPORTS,
         DataCategory.NEWS,
         DataCategory.CAPITAL,
-        DataCategory.LIMIT_UP,
         DataCategory.SENTIMENT,
     }
 )

@@ -75,7 +75,6 @@ def test_h1_inputs_and_settings_keep_the_surface_bounded() -> None:
     assert USGetSentimentSnapshotInput(instrument_id="etf:US:UGL").instrument_id == "etf:US:UGL"
     assert len(USGetMacroContextInput().series_ids) == 12
     assert AppSettings.model_fields["fred_enabled"].default is True
-    assert AppSettings.model_fields["reddit_user_agent"].default == "TradingPartner/1.0"
     with pytest.raises(ValidationError):
         MarketGetLiveNewsInput(query="macro", as_of=datetime(2026, 7, 18, 12))
 

@@ -4,11 +4,9 @@ E3: consensus / worth page fallback via public no-Cookie host family
 ``basic.10jqka.com.cn/new/*/worth.html``.
 
 E4b (live-verified 2026-07-17):
-  - Limit-up reason tags: ``data.10jqka.com.cn/dataapi/limit_up/limit_up_pool``
   - Hot list (ths_hot): ``dq.10jqka.com.cn/fuyao/hot_list_data/out/hot_list/v1/stock``
 
-Does not claim exchange authority for limit pools; reason tags are editorial
-enrichment only. THS does not implement ``concept_heat``; the product routes
+THS does not implement ``concept_heat``; the product routes
 instrument-scoped concept-hit requests to the Eastmoney provider instead.
 """
 
@@ -23,12 +21,10 @@ from zoneinfo import ZoneInfo
 from application.dto.provider_routing import ProviderResultMeta, ProviderSuccess
 from application.ports.clock import Clock
 from application.ports.http_transport import HttpRequest, HttpTransport
-from domain.a_share.enums import LimitPoolType, SentimentSourceType
+from domain.a_share.enums import SentimentSourceType
 from domain.a_share.models import (
     AnalystReportItem,
     ConsensusEstimate,
-    LimitPoolEntry,
-    LimitUpContext,
     SentimentSignal,
 )
 from domain.common.enums import (
@@ -60,7 +56,6 @@ from infrastructure.providers.a_share._parsing import (
     instrument_id_from_code,
     loads_json_decimal,
     require_a_share_instrument,
-    require_decimal,
     require_exact_date,
     require_int,
     require_nonnegative_exact_int,
@@ -72,8 +67,6 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _DEFAULT_CURRENT_WINDOW_SECONDS = 300
 
 _WORTH_URL_TMPL = "https://basic.10jqka.com.cn/new/{code}/worth.html"
-# Live-verified 2026-07-17 public limit-up pool (reason_type enrichment).
-_LIMIT_UP_POOL_URL = "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool"
 # Live-verified 2026-07-17 public hot list (matches design §20 path family).
 _HOT_LIST_URL = (
     "https://dq.10jqka.com.cn/fuyao/hot_list_data/out/hot_list/v1/stock"
@@ -105,14 +98,13 @@ _THS_MARKET_TO_SUFFIX: dict[int, str] = {
 _SUPPORTED_CATEGORIES = frozenset(
     {
         DataCategory.RESEARCH_REPORTS,
-        DataCategory.LIMIT_UP,
         DataCategory.SENTIMENT,
     }
 )
 
 
 class ThsAShareAdapter:
-    """CategoryProvider: consensus fallback + limit reason tags + hot list."""
+    """CategoryProvider: consensus fallback + hot list."""
 
     def __init__(
         self,
@@ -163,7 +155,7 @@ class ThsAShareAdapter:
     ) -> datetime:
         """Reject before network unless as_of is current and trade_date is now.
 
-        THS hot-list and limit-reason endpoints are current-only cross-sections.
+        THS hot-list data is current only.
         Sample the adapter clock once; require ``as_of`` within
         ``current_window_seconds`` of that sample and ``trade_date`` equal to
         the Asia/Shanghai local date of the sample.
@@ -397,292 +389,6 @@ class ThsAShareAdapter:
             )
         return out
 
-    # --- E4b limit-up reason enrichment --------------------------------------
-
-    async def get_limit_pools(
-        self,
-        *,
-        trade_date: date,
-        pools: tuple[LimitPoolType, ...],
-        as_of: datetime,
-    ) -> ProviderSuccess[LimitUpContext]:
-        """THS public limit-up pool for editorial reason_tags only.
-
-        Only ``LIMIT_UP`` is supported. Never claims exchange authority; other
-        pools are explicit unsupported. Eastmoney remains the factual primary.
-        Current-only: reject stale/historical as_of/trade_date before network.
-        """
-        self._require_configured()
-        trade_date = require_exact_date(trade_date, field="trade_date")
-        self._require_current_only_as_of_and_trade_date(
-            as_of, trade_date, operation="limit_pools"
-        )
-        if not isinstance(pools, tuple) or not pools:
-            raise DataContractError(
-                "pools must be a non-empty tuple",
-                details={"field": "pools", "rule": "non_empty"},
-            )
-        seen: set[LimitPoolType] = set()
-        for pool in pools:
-            if not isinstance(pool, LimitPoolType):
-                raise DataContractError(
-                    "pools elements must be LimitPoolType",
-                    details={"field": "pools", "rule": "type"},
-                )
-            if pool in seen:
-                raise DataContractError(
-                    "pools must not contain duplicates",
-                    details={"field": "pools", "rule": "unique"},
-                )
-            seen.add(pool)
-            if pool is not LimitPoolType.LIMIT_UP:
-                raise DataContractError(
-                    "THS limit enrichment only supports LIMIT_UP pool",
-                    details={
-                        "vendor": self.vendor_id.value,
-                        "operation": "limit_pools",
-                        "pool": pool.value,
-                        "rule": "unsupported",
-                    },
-                )
-
-        params = {
-            "page": "1",
-            "limit": "200",
-            "filter": "HS,GEM2STAR",
-            "order_field": "330324",
-            "order_type": "0",
-            "date": trade_date.strftime("%Y%m%d"),
-        }
-        # Field list is part of the live-verified public API query contract
-        # (not a secret). Includes reason_type and identity fields.
-        params["field"] = (
-            "199112,10,9001,330323,330324,330325,9002,330329,"
-            "133971,133970,1968584,3475914,9003,9004"
-        )
-        response = await self._transport.send(
-            HttpRequest(
-                method="GET",
-                url=_LIMIT_UP_POOL_URL,
-                params=params,
-                headers=self._headers_json(),
-                body=None,
-                timeout_seconds=self._timeout_seconds,
-            )
-        )
-        self._raise_for_http_status(response.status_code, operation="limit_pools")
-        if not content_type_matches(response.headers, allowed_substrings=_JSON_CONTENT):
-            raise DataContractError(
-                "THS limit-up pool Content-Type is not acceptable",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "content_type",
-                },
-            )
-        payload = loads_json_decimal(response.body)
-        entries = self._parse_limit_up_pool(payload, trade_date=trade_date)
-        # Summary counts for THS enrichment are non-authoritative; zeros for
-        # down/broken so context invariants hold. Service merges tags only.
-        context = LimitUpContext(
-            trade_date=trade_date,
-            entries=tuple(entries),
-            limit_up_count=len(entries),
-            limit_down_count=0,
-            broken_limit_count=0,
-            broken_rate=None,
-            max_consecutive_count=None,
-            promotion_rate=None,
-            ladder=(),
-        )
-        fetched_at = self._clock.now()
-        require_aware_datetime(fetched_at, field_name="fetched_at")
-        return ProviderSuccess(
-            value=context,
-            meta=self._meta(
-                category=DataCategory.LIMIT_UP,
-                as_of=as_of,
-                fetched_at=fetched_at,
-                role=SourceRole.FALLBACK,
-            ),
-        )
-
-    def _parse_limit_up_pool(
-        self, payload: object, *, trade_date: date
-    ) -> list[LimitPoolEntry]:
-        if not isinstance(payload, dict):
-            raise DataContractError(
-                "THS limit-up pool payload failed contract validation",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                },
-            )
-        status = payload.get("status_code")
-        if status not in (0, "0", Decimal(0)):
-            raise ProviderUnavailableError(
-                "THS limit-up pool business status failure",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "error_type": "business_status",
-                    "status_class": "none",
-                },
-            )
-        data = payload.get("data")
-        if data is None:
-            return []
-        if not isinstance(data, dict):
-            raise DataContractError(
-                "THS limit-up pool data failed contract validation",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                },
-            )
-        info = data.get("info")
-        if info is None:
-            return []
-        if not isinstance(info, list):
-            raise DataContractError(
-                "THS limit-up pool info failed contract validation",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                },
-            )
-        out: list[LimitPoolEntry] = []
-        seen: set[str] = set()
-        for idx, row in enumerate(info):
-            if not isinstance(row, dict):
-                raise DataContractError(
-                    "THS limit-up pool row failed contract validation",
-                    details={
-                        "vendor": self.vendor_id.value,
-                        "operation": "limit_pools",
-                        "rule": "contract_drift",
-                        "index": idx,
-                    },
-                )
-            entry = self._limit_entry_from_row(row, trade_date=trade_date, index=idx)
-            if entry.instrument_id in seen:
-                raise DataContractError(
-                    "THS limit-up pool returned duplicate instrument",
-                    details={
-                        "vendor": self.vendor_id.value,
-                        "operation": "limit_pools",
-                        "rule": "unique",
-                        "index": idx,
-                    },
-                )
-            seen.add(entry.instrument_id)
-            out.append(entry)
-        out.sort(key=lambda e: e.instrument_id)
-        return out
-
-    def _limit_entry_from_row(
-        self, row: dict[str, object], *, trade_date: date, index: int
-    ) -> LimitPoolEntry:
-        code_raw = row.get("code")
-        if not isinstance(code_raw, str) or not code_raw.strip().isdigit():
-            raise DataContractError(
-                "THS limit-up pool row missing code",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                    "index": index,
-                },
-            )
-        code6 = code_raw.strip().zfill(6)
-        market_id = row.get("market_id")
-        mid = require_int(market_id, field=f"info[{index}].market_id")
-        suffix = _THS_MARKET_TO_SUFFIX.get(mid)
-        if suffix is None:
-            # market_type fallback (live: HS/GEM2STAR) is not exchange-unique.
-            raise DataContractError(
-                "THS limit-up pool market_id is not mapped",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                    "index": index,
-                },
-            )
-        instrument_id = instrument_id_from_code(code6, suffix, asset=AssetType.EQUITY)
-        name_raw = row.get("name")
-        if not isinstance(name_raw, str) or not name_raw.strip():
-            raise DataContractError(
-                "THS limit-up pool row missing name",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                    "index": index,
-                },
-            )
-        latest = row.get("latest")
-        if latest is None:
-            raise DataContractError(
-                "THS limit-up pool row missing latest",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                    "index": index,
-                },
-            )
-        last = require_decimal(latest, field=f"info[{index}].latest")
-        change_rate = row.get("change_rate")
-        if change_rate is None:
-            raise DataContractError(
-                "THS limit-up pool row missing change_rate",
-                details={
-                    "vendor": self.vendor_id.value,
-                    "operation": "limit_pools",
-                    "rule": "contract_drift",
-                    "index": index,
-                },
-            )
-        change_percent = require_decimal(
-            change_rate, field=f"info[{index}].change_rate"
-        )
-        # Editorial reason tags — source_vendor remains THS; not exchange facts.
-        reason_tags: tuple[str, ...] = ()
-        reason_type = row.get("reason_type")
-        if isinstance(reason_type, str) and reason_type.strip():
-            parts = [
-                p.strip()
-                for p in reason_type.replace("，", "+").split("+")
-                if p.strip()
-            ]
-            # Prefix for attribution; never claim exchange authority.
-            reason_tags = tuple(f"ths:{p}" for p in parts)
-        days_and_boards = None
-        high_days = row.get("high_days")
-        if isinstance(high_days, str) and high_days.strip():
-            days_and_boards = high_days.strip()
-        return LimitPoolEntry(
-            pool_type=LimitPoolType.LIMIT_UP,
-            trade_date=trade_date,
-            instrument_id=instrument_id,
-            name=name_raw.strip(),
-            last=last,
-            change_percent=change_percent,
-            consecutive_limit_count=None,
-            days_and_boards=days_and_boards,
-            first_seal_at=None,
-            last_seal_at=None,
-            seal_amount_cny=None,
-            broken_count=None,
-            industry=None,
-            reason_tags=reason_tags,
-            source_vendor=VendorId.THS,
-            reliability=ReliabilityLevel.LOW,
-        )
 
     # --- E4b sentiment hot list ----------------------------------------------
 

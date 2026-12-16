@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -102,27 +102,6 @@ def _payload(rows: list[object]) -> dict[str, object]:
         "data": rows,
         "stack": None,
     }
-
-
-def _chip_days() -> tuple[date, ...]:
-    days: list[date] = []
-    day = NOW.date()
-    while len(days) < 120:
-        days.append(day)
-        if len(days) < 120:
-            day = CALENDAR.previous_trading_day(day)
-    return tuple(reversed(days))
-
-
-def _chip_row(day: date) -> str:
-    return f"{day.isoformat()},10,11,12,9,100,1000,1,2,0.2,3"
-
-
-def _chip_payload(
-    rows: list[str] | None, *, code: object = "600519", market: object = 1
-) -> dict[str, object]:
-    data = None if rows is None else {"code": code, "market": market, "klines": rows}
-    return {"rc": 0, "data": data}
 
 
 @pytest.mark.asyncio
@@ -347,116 +326,3 @@ async def test_concept_heat_pre_network_rejections() -> None:
             option, trade_date=NOW.date(), sources=(SentimentSourceType.CONCEPT_HEAT,), as_of=NOW
         )
     assert unsupported.requests == []
-
-
-@pytest.mark.asyncio
-async def test_chip_accepts_exact_120_sessions_and_samples_clock_once() -> None:
-    class _CountingClock:
-        calls = 0
-
-        def now(self) -> datetime:
-            self.calls += 1
-            return NOW
-
-    class _CountingCalendar:
-        previous_calls = 0
-
-        def is_trading_day(self, day: date) -> bool:
-            return CALENDAR.is_trading_day(day)
-
-        def sessions_for(self, day: date):
-            return CALENDAR.sessions_for(day)
-
-        def previous_trading_day(self, day: date) -> date:
-            self.previous_calls += 1
-            return CALENDAR.previous_trading_day(day)
-
-    rows = [_chip_row(day) for day in _chip_days()]
-    transport = _Transport(_chip_payload(rows))
-    clock = _CountingClock()
-    calendar = _CountingCalendar()
-    adapter = EastmoneyAShareAdapter(
-        transport,
-        create_isolated_eastmoney_request_gate_for_tests(min_interval_seconds=0.001),
-        calendar=calendar,
-        clock=clock,
-        max_fresh_seconds=60,
-        max_delayed_seconds=3600,
-    )
-    result = await adapter.get_chip_distribution(_instrument(), NOW)
-    assert result.value.bar_trade_date == NOW.date()
-    assert result.value.as_of == NOW
-    assert result.meta.adjustment.value == "forward_adjusted"
-    assert clock.calls == 1
-    assert calendar.previous_calls == 119
-
-
-@pytest.mark.asyncio
-async def test_chip_data_null_is_stable_missing_session_error() -> None:
-    with pytest.raises(DataContractError) as exc:
-        await _adapter(_Transport(_chip_payload(None))).get_chip_distribution(_instrument(), NOW)
-    assert exc.value.details.get("rule") == "missing_session"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("code", "market"),
-    [("000001", 1), ("600519", 0), ("600519", True), (600519, 1)],
-)
-async def test_chip_rejects_data_identity_and_market_drift(code: object, market: object) -> None:
-    rows = [_chip_row(day) for day in _chip_days()]
-    with pytest.raises(DataContractError) as exc:
-        await _adapter(
-            _Transport(_chip_payload(rows, code=code, market=market))
-        ).get_chip_distribution(_instrument(), NOW)
-    assert exc.value.details.get("rule") == "identity_mismatch"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["short", "extra", "duplicate", "reverse", "future"])
-async def test_chip_rejects_nonexact_session_sequence(mutation: str) -> None:
-    days = list(_chip_days())
-    rows = [_chip_row(day) for day in days]
-    if mutation == "short":
-        rows.pop()
-    elif mutation == "extra":
-        rows.append(_chip_row(days[-1]))
-    elif mutation == "duplicate":
-        rows[-2] = rows[-1]
-    elif mutation == "reverse":
-        rows.reverse()
-    else:
-        rows[-1] = _chip_row(date(2026, 7, 20))
-    with pytest.raises(DataContractError):
-        await _adapter(_Transport(_chip_payload(rows))).get_chip_distribution(_instrument(), NOW)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "row",
-    [
-        "{day},10,11,12,9,100,1000,1,2,0.2,-1",
-        "{day},10,11,12,9,-1,1000,1,2,0.2,3",
-        "{day},10,11,12,9,100,-1,1,2,0.2,3",
-        "{day},10,11,NaN,9,100,1000,1,2,0.2,3",
-        "{day},10,13,12,9,100,1000,1,2,0.2,3",
-        "{day},8,11,12,9,100,1000,1,2,0.2,3",
-        "{day},10,11,12,9,100,1000,Infinity,2,0.2,3",
-        "{day},10,11,12,9,100,1000,1,2,0.2",
-    ],
-)
-async def test_chip_strictly_validates_every_numeric_field(row: str) -> None:
-    days = _chip_days()
-    rows = [_chip_row(day) for day in days]
-    rows[0] = row.format(day=days[0].isoformat())
-    with pytest.raises(DataContractError):
-        await _adapter(_Transport(_chip_payload(rows))).get_chip_distribution(_instrument(), NOW)
-
-
-@pytest.mark.asyncio
-async def test_chip_shenzhen_live_shape_success() -> None:
-    rows = [_chip_row(day) for day in _chip_days()]
-    transport = _Transport(_chip_payload(rows, code="000001", market=0))
-    result = await _adapter(transport).get_chip_distribution(_instrument("000001.SZ"), NOW)
-    assert transport.requests[0].params["secid"] == "0.000001"
-    assert result.value.bar_trade_date == NOW.date()

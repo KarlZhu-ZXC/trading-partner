@@ -187,8 +187,6 @@
 .root :global(.continuity-checklist-action .continuity-action-copy) { align-self:center; display:flex; align-items:center; gap:5px; white-space:nowrap; }
 .root :global(.continuity-action-copy svg) { width:14px; height:14px; }
 .root :global(.research-memory-card) { min-width:0; }
-.root :global(.research-workflow-card) { min-width:0; }
-.root :global(.research-challenge-card) { min-width:0; }
 .root :global(.research-collapsible-card) { padding-bottom:16px; }
 .root :global(.research-collapsible-card .card-head) { margin-bottom:0; align-items:center; }
 .root :global(.research-collapsible-card.expanded .card-head) { margin-bottom:18px; }
@@ -202,11 +200,6 @@
 .root :global(.research-timeline article > div) { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .root :global(.research-timeline time) { color:var(--muted); font-size:var(--text-label); }
 .root :global(.research-timeline small) { color:var(--muted); font-size:var(--text-label); }.root :global(.research-timeline p) { margin:0; color:var(--ink-soft); font-size:var(--text-label); line-height:1.55; }
-.root :global(.challenge-controls) { display:grid; grid-template-columns:minmax(180px,1fr) auto minmax(170px,.7fr) minmax(240px,1.4fr) auto; gap:8px; align-items:end; }
-.root :global(.challenge-controls label) { display:grid; gap:5px; }.root :global(.challenge-controls label span) { color:var(--muted); font-size:var(--text-label); }
-.root :global(.challenge-review) { margin-top:14px; padding:14px; border:1px solid var(--line-strong); background:var(--panel-alt); }.root :global(.challenge-review > header) { display:flex; justify-content:space-between; gap:12px; }.root :global(.challenge-review header small) { display:block; color:var(--muted); margin-top:4px; }
-.root :global(.challenge-questions) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin-top:12px; }.root :global(.challenge-questions > div) { padding:10px; border:1px solid var(--line); }.root :global(.challenge-questions span) { color:var(--green); font:600 var(--text-label) var(--font-geist-mono); text-transform:uppercase; }.root :global(.challenge-questions p) { margin:6px 0 0; font-size:var(--text-label); line-height:1.5; }
-.root :global(.challenge-resolution) { display:grid; grid-template-columns:140px 1fr auto; gap:8px; margin-top:12px; }
 .root :global(.research-array-editor) { border-top:1px solid var(--line); margin-top:18px; padding-top:15px; }
 .root :global(.research-array-heading) { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; }
 .root :global(.research-array-heading h3) { font:400 18px var(--font-ui); margin:4px 0 0; }
@@ -216,7 +209,6 @@
 .root :global(.research-array-row .close-button) { align-self:end; }
 
 @media (max-width:1050px) {
-  .root :global(.challenge-controls) { grid-template-columns:1fr; }
 }
 
 @media (max-width:1050px) {
@@ -272,10 +264,8 @@
   .root :global(.research-array-row .research-field:nth-child(2)) { grid-column:auto; }
 }
 @media (max-width:700px) {
-  .root :global(.challenge-questions) { grid-template-columns:1fr; }
 }
 @media (max-width:700px) {
-  .root :global(.challenge-resolution) { grid-template-columns:1fr; }
 }
 @media (max-width:700px) {
   .root :global(.research-candidate-confirm) { grid-template-columns:1fr; align-items:stretch; }

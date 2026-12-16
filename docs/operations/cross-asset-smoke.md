@@ -69,8 +69,7 @@ Python 接线只在该运行目录存在包时启用，并校验精确版本。�
 {"operation":"quote","instrument_id":"commodity_spot:OTC:XAUUSD"}})` 调用。
 `market_data_get` 等是 capability 身份，不是可直接调用的 MCP 工具名。
 
-分别验证 CME 当前具体合约 quote、OTC 金属和轻质原油 CFD quote/bars、CME/DCE
-`futures_curve`、`spot_future_basis` 及 `technical_get_snapshot`。合约身份先通过
+分别验证 CME 当前具体合约 quote、OTC 金属和轻质原油 CFD quote/bars 及 `technical_get_snapshot`。合约身份先通过
 `instrument_resolve` 确认，日期与必要参数使用 discovery 返回的 schema，不复用过期合约代码。
 
 WTI 日线可调用 `capability_read(tool="market_data_get", arguments={"request":

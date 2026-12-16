@@ -11,6 +11,8 @@
     "generate:contracts": "node scripts/generate-contracts.mjs",
     "check:contracts": "node scripts/generate-contracts.mjs --check",
     "build": "next build",
+    "build:release": "npm run build && npm run trim:release",
+    "trim:release": "npm prune --no-save --omit=dev --ignore-scripts --offline --no-audit --no-fund && node -e \"require('node:fs').rmSync('.next/cache', {recursive:true,force:true})\"",
     "start": "next start --hostname 127.0.0.1",
     "start:lan": "node scripts/start-lan.mjs start",
     "test": "npm run test:unit",

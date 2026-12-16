@@ -4,20 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
+from decimal import Decimal
 
 from domain.a_share.enums import BarInterval
 from domain.a_share.model_validation import (
     _BRANCH_MAX,
     _CHANNEL_MAX,
     _DISCLOSURE_NOTE_MAX,
-    _DRAGON_TIGER_SIDES,
-    _EQUITY_ONLY,
     _NORTHBOUND_CHANNELS,
     _PLAN_STATUS_MAX,
-    _REASON_MAX,
     _UNLOCK_TYPE_MAX,
-    _require_a_share_instrument_id,
     _require_bool,
     _require_date,
     _require_decimal,
@@ -26,16 +22,13 @@ from domain.a_share.model_validation import (
     _require_optional_date,
     _require_optional_decimal,
     _require_optional_nonnegative_int,
-    _require_optional_ratio,
     _require_optional_str,
     _require_positive_int,
-    _require_ratio,
     _require_reliability,
     _require_str,
-    _require_tuple,
     _require_vendor,
 )
-from domain.common.enums import AdjustmentMethod, ReliabilityLevel, VendorId
+from domain.common.enums import ReliabilityLevel, VendorId
 from domain.common.errors import DataContractError
 from domain.common.time import require_aware_datetime
 
@@ -98,69 +91,6 @@ class NorthboundFlowPoint:
         _require_optional_str(
             self.disclosure_note, field="disclosure_note", max_len=_DISCLOSURE_NOTE_MAX
         )
-        _require_vendor(self.source_vendor)
-        _require_reliability(self.reliability)
-        _require_bool(self.is_authoritative, field="is_authoritative")
-
-
-@dataclass(frozen=True, slots=True)
-class DragonTigerSeat:
-    rank: int
-    side: str
-    branch_name: str
-    amount_cny: Decimal
-    is_institution: bool | None
-
-    def __post_init__(self) -> None:
-        _require_positive_int(self.rank, field="rank")
-        side = _require_str(self.side, field="side", max_len=16)
-        if side not in _DRAGON_TIGER_SIDES:
-            raise DataContractError(
-                "side must be buy|sell",
-                details={"field": "side", "rule": "dragon_tiger_side"},
-            )
-        _require_str(self.branch_name, field="branch_name", max_len=_BRANCH_MAX)
-        _require_decimal(self.amount_cny, field="amount_cny")
-        if self.is_institution is not None:
-            _require_bool(self.is_institution, field="is_institution")
-
-
-@dataclass(frozen=True, slots=True)
-class DragonTigerRecord:
-    trade_date: date
-    instrument_id: str
-    reason: str
-    buy_total_cny: Decimal
-    sell_total_cny: Decimal
-    net_buy_cny: Decimal
-    seats: tuple[DragonTigerSeat, ...]
-    source_vendor: VendorId
-    reliability: ReliabilityLevel
-    is_authoritative: bool
-
-    def __post_init__(self) -> None:
-        _require_date(self.trade_date, field="trade_date")
-        _require_a_share_instrument_id(
-            self.instrument_id,
-            field="instrument_id",
-            allowed_assets=_EQUITY_ONLY,
-        )
-        _require_str(self.reason, field="reason", max_len=_REASON_MAX)
-        buy = _require_decimal(self.buy_total_cny, field="buy_total_cny")
-        sell = _require_decimal(self.sell_total_cny, field="sell_total_cny")
-        net = _require_decimal(self.net_buy_cny, field="net_buy_cny")
-        if net != buy - sell:
-            raise DataContractError(
-                "net_buy_cny must equal buy_total_cny - sell_total_cny",
-                details={"field": "net_buy_cny", "rule": "net_consistency"},
-            )
-        seats = _require_tuple(self.seats, field="seats")
-        for idx, seat in enumerate(seats):
-            if not isinstance(seat, DragonTigerSeat):
-                raise DataContractError(
-                    "seats elements must be DragonTigerSeat",
-                    details={"field": "seats", "index": idx, "rule": "type"},
-                )
         _require_vendor(self.source_vendor)
         _require_reliability(self.reliability)
         _require_bool(self.is_authoritative, field="is_authoritative")
@@ -246,139 +176,6 @@ class ShareholderCountRecord:
         _require_vendor(self.source_vendor)
         _require_reliability(self.reliability)
         _require_bool(self.is_authoritative, field="is_authoritative")
-
-
-@dataclass(frozen=True, slots=True)
-class ChipDistributionBin:
-    price_low: Decimal
-    price_high: Decimal
-    holding_ratio: Decimal
-
-    def __post_init__(self) -> None:
-        low = _require_decimal(self.price_low, field="price_low")
-        high = _require_decimal(self.price_high, field="price_high")
-        if high < low:
-            raise DataContractError(
-                "price_high must be >= price_low",
-                details={"field": "price_high", "rule": "range_order"},
-            )
-        _require_ratio(self.holding_ratio, field="holding_ratio")
-
-
-@dataclass(frozen=True, slots=True)
-class ChipDistributionSnapshot:
-    """Derived chip estimate with relative cost-band width metrics.
-
-    ``concentration_90`` and ``concentration_70`` are relative cost-band
-    widths, not increasing concentration scores: a lower value means the
-    estimated holdings are more concentrated.
-    """
-
-    as_of: datetime
-    bins: tuple[ChipDistributionBin, ...]
-    profit_ratio: Decimal | None
-    average_cost: Decimal | None
-    concentration_90: Decimal | None
-    concentration_70: Decimal | None
-    source_vendor: VendorId
-    reliability: ReliabilityLevel
-    is_authoritative: bool
-    calculation_method: str
-    algorithm_version: str
-    lookback_sessions: int
-    input_adjustment: AdjustmentMethod
-    bar_trade_date: date
-
-    def __post_init__(self) -> None:
-        require_aware_datetime(self.as_of, field_name="as_of")
-        bins = _require_tuple(self.bins, field="bins")
-        if not bins:
-            raise DataContractError(
-                "chip bins must not be empty", details={"field": "bins", "rule": "non_empty"}
-            )
-        prev_high: Decimal | None = None
-        for idx, bin_row in enumerate(bins):
-            if not isinstance(bin_row, ChipDistributionBin):
-                raise DataContractError(
-                    "bins elements must be ChipDistributionBin",
-                    details={"field": "bins", "index": idx, "rule": "type"},
-                )
-            if prev_high is not None and bin_row.price_low < prev_high:
-                raise DataContractError(
-                    "chip bins must be non-overlapping and ordered by price",
-                    details={"field": "bins", "rule": "sorted_non_overlap"},
-                )
-            prev_high = bin_row.price_high
-            if bin_row.price_low <= 0 or bin_row.price_high <= 0:
-                raise DataContractError(
-                    "chip bin prices must be positive",
-                    details={"field": "bins", "index": idx, "rule": "positive_price"},
-                )
-        with localcontext(Context(prec=50, rounding=ROUND_HALF_EVEN)):
-            total = sum(
-                (b.holding_ratio for b in bins if isinstance(b, ChipDistributionBin)),
-                Decimal(0),
-            )
-            quantized_total = total.quantize(Decimal("0.000000000001"))
-        if quantized_total != Decimal(1):
-            raise DataContractError(
-                "chip holding ratios must sum to one",
-                details={"field": "bins", "rule": "holding_sum"},
-            )
-        if self.profit_ratio is None:
-            raise DataContractError(
-                "profit_ratio is required", details={"field": "profit_ratio", "rule": "required"}
-            )
-        _require_optional_ratio(self.profit_ratio, field="profit_ratio")
-        average_cost = _require_optional_decimal(self.average_cost, field="average_cost")
-        if average_cost is None or average_cost <= 0:
-            raise DataContractError(
-                "average_cost must be positive",
-                details={"field": "average_cost", "rule": "required_positive"},
-            )
-        if self.concentration_90 is None or self.concentration_70 is None:
-            raise DataContractError(
-                "chip concentration is required",
-                details={"field": "concentration", "rule": "required"},
-            )
-        _require_optional_ratio(self.concentration_90, field="concentration_90")
-        _require_optional_ratio(self.concentration_70, field="concentration_70")
-        _require_vendor(self.source_vendor)
-        _require_reliability(self.reliability)
-        _require_bool(self.is_authoritative, field="is_authoritative")
-        if self.source_vendor is not VendorId.EASTMONEY:
-            raise DataContractError(
-                "chip source_vendor must be eastmoney",
-                details={"field": "source_vendor", "rule": "exact"},
-            )
-        if self.reliability is not ReliabilityLevel.LOW:
-            raise DataContractError(
-                "chip reliability must be low", details={"field": "reliability", "rule": "exact"}
-            )
-        if self.is_authoritative is not False:
-            raise DataContractError(
-                "chip is_authoritative must be false",
-                details={"field": "is_authoritative", "rule": "exact"},
-            )
-        if self.calculation_method != "turnover_decay_uniform_range":
-            raise DataContractError(
-                "chip calculation method mismatch",
-                details={"field": "calculation_method", "rule": "exact"},
-            )
-        if self.algorithm_version != "tp_chip_v1":
-            raise DataContractError(
-                "chip algorithm version mismatch",
-                details={"field": "algorithm_version", "rule": "exact"},
-            )
-        if self.lookback_sessions != 120:
-            raise DataContractError(
-                "chip lookback mismatch", details={"field": "lookback_sessions", "rule": "exact"}
-            )
-        if self.input_adjustment is not AdjustmentMethod.FORWARD_ADJUSTED:
-            raise DataContractError(
-                "chip input adjustment must be forward adjusted", details={"rule": "adjustment"}
-            )
-        _require_date(self.bar_trade_date, field="bar_trade_date")
 
 
 @dataclass(frozen=True, slots=True)

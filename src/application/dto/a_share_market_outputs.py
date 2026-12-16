@@ -4,18 +4,12 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from pydantic import Field
-
 from application.dto.a_share_common import _FrozenForbid
 from application.dto.market import DecimalWire
 from domain.a_share.enums import BarInterval
 from domain.a_share.models import (
     BlockTradeRecord,
-    ChipDistributionBin,
-    ChipDistributionSnapshot,
     DividendRecord,
-    DragonTigerRecord,
-    DragonTigerSeat,
     FundFlowPoint,
     IndustryPerformanceRow,
     MarginRecord,
@@ -24,7 +18,7 @@ from domain.a_share.models import (
     ShareholderCountRecord,
     UnlockRecord,
 )
-from domain.common.enums import AdjustmentMethod, ReliabilityLevel, VendorId
+from domain.common.enums import ReliabilityLevel, VendorId
 
 
 class IndustryPerformanceRowDTO(_FrozenForbid):
@@ -105,46 +99,6 @@ class NorthboundFlowPointDTO(_FrozenForbid):
         return cls.model_validate(point, from_attributes=True)
 
 
-class DragonTigerSeatDTO(_FrozenForbid):
-    rank: int
-    side: str
-    branch_name: str
-    amount_cny: DecimalWire
-    is_institution: bool | None
-
-    @classmethod
-    def from_domain(cls, seat: DragonTigerSeat) -> DragonTigerSeatDTO:
-        return cls.model_validate(seat, from_attributes=True)
-
-
-class DragonTigerRecordDTO(_FrozenForbid):
-    trade_date: date
-    instrument_id: str
-    reason: str
-    buy_total_cny: DecimalWire
-    sell_total_cny: DecimalWire
-    net_buy_cny: DecimalWire
-    seats: tuple[DragonTigerSeatDTO, ...]
-    source_vendor: VendorId
-    reliability: ReliabilityLevel
-    is_authoritative: bool
-
-    @classmethod
-    def from_domain(cls, record: DragonTigerRecord) -> DragonTigerRecordDTO:
-        return cls(
-            trade_date=record.trade_date,
-            instrument_id=record.instrument_id,
-            reason=record.reason,
-            buy_total_cny=record.buy_total_cny,
-            sell_total_cny=record.sell_total_cny,
-            net_buy_cny=record.net_buy_cny,
-            seats=tuple(DragonTigerSeatDTO.from_domain(s) for s in record.seats),
-            source_vendor=record.source_vendor,
-            reliability=record.reliability,
-            is_authoritative=record.is_authoritative,
-        )
-
-
 class MarginRecordDTO(_FrozenForbid):
     trade_date: date
     financing_balance_cny: DecimalWire
@@ -193,60 +147,6 @@ class ShareholderCountRecordDTO(_FrozenForbid):
         return cls.model_validate(record, from_attributes=True)
 
 
-class ChipDistributionBinDTO(_FrozenForbid):
-    price_low: DecimalWire
-    price_high: DecimalWire
-    holding_ratio: DecimalWire
-
-    @classmethod
-    def from_domain(cls, bin_row: ChipDistributionBin) -> ChipDistributionBinDTO:
-        return cls.model_validate(bin_row, from_attributes=True)
-
-
-class ChipDistributionSnapshotDTO(_FrozenForbid):
-    as_of: datetime
-    bins: tuple[ChipDistributionBinDTO, ...]
-    profit_ratio: DecimalWire | None
-    average_cost: DecimalWire | None
-    concentration_90: DecimalWire | None = Field(
-        description=(
-            "Relative 90% cost-band width; lower values mean holdings are more concentrated."
-        )
-    )
-    concentration_70: DecimalWire | None = Field(
-        description=(
-            "Relative 70% cost-band width; lower values mean holdings are more concentrated."
-        )
-    )
-    source_vendor: VendorId
-    reliability: ReliabilityLevel
-    is_authoritative: bool
-    calculation_method: str
-    algorithm_version: str
-    lookback_sessions: int
-    input_adjustment: AdjustmentMethod
-    bar_trade_date: date
-
-    @classmethod
-    def from_domain(cls, snapshot: ChipDistributionSnapshot) -> ChipDistributionSnapshotDTO:
-        return cls(
-            as_of=snapshot.as_of,
-            bins=tuple(ChipDistributionBinDTO.from_domain(b) for b in snapshot.bins),
-            profit_ratio=snapshot.profit_ratio,
-            average_cost=snapshot.average_cost,
-            concentration_90=snapshot.concentration_90,
-            concentration_70=snapshot.concentration_70,
-            source_vendor=snapshot.source_vendor,
-            reliability=snapshot.reliability,
-            is_authoritative=snapshot.is_authoritative,
-            calculation_method=snapshot.calculation_method,
-            algorithm_version=snapshot.algorithm_version,
-            lookback_sessions=snapshot.lookback_sessions,
-            input_adjustment=snapshot.input_adjustment,
-            bar_trade_date=snapshot.bar_trade_date,
-        )
-
-
 class UnlockRecordDTO(_FrozenForbid):
     unlock_date: date
     published_at: datetime | None
@@ -278,4 +178,3 @@ class DividendRecordDTO(_FrozenForbid):
     @classmethod
     def from_domain(cls, record: DividendRecord) -> DividendRecordDTO:
         return cls.model_validate(record, from_attributes=True)
-

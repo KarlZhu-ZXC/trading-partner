@@ -66,9 +66,6 @@ _US_ADJUSTMENT = frozenset(
     }
 )
 
-# market_get_context closed operation enum (default preserves US-only callers).
-_CONTEXT_OPERATIONS = frozenset({"us_market", "futures_curve", "spot_future_basis"})
-
 
 class _FrozenForbid(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -230,81 +227,15 @@ class MarketGetBarsInput(_FrozenForbid):
 
 
 class MarketGetContextInput(_FrozenForbid):
-    """US market context (default) or Phase 3A futures curve / basis operations."""
+    """US market context."""
 
-    operation: str = "us_market"
+    operation: Literal["us_market"] = "us_market"
     as_of: datetime | None = None
-    # futures_curve
-    product_key: str | None = None
-    price_basis: str = "settlement"
-    trade_date: date | None = None
-    contract_limit: int = Field(default=6, ge=1, le=24)
-    # spot_future_basis
-    left_instrument_id: str | None = None
-    right_instrument_id: str | None = None
-    max_observation_lag_seconds: int = Field(default=300, ge=0)
-
-    @field_validator("operation")
-    @classmethod
-    def _operation(cls, value: str) -> str:
-        if value not in _CONTEXT_OPERATIONS:
-            allowed = ", ".join(sorted(_CONTEXT_OPERATIONS))
-            raise ValueError(f"operation must be one of [{allowed}]")
-        return value
 
     @field_validator("as_of")
     @classmethod
     def _aware_as_of(cls, value: datetime | None) -> datetime | None:
         return _require_aware_as_of(value)
-
-    @field_validator("trade_date", mode="before")
-    @classmethod
-    def _exact_trade_date(cls, value: object) -> object:
-        return require_exact_date_wire(value)
-
-    @field_validator("price_basis")
-    @classmethod
-    def _price_basis(cls, value: str) -> str:
-        allowed = {"last", "mid", "settlement"}
-        if value not in allowed:
-            raise ValueError(f"price_basis must be one of [{', '.join(sorted(allowed))}]")
-        return value
-
-    @field_validator("left_instrument_id", "right_instrument_id")
-    @classmethod
-    def _optional_instrument(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        try:
-            parse_instrument_id(value)
-        except TradingPartnerError:
-            raise ValueError("invalid instrument_id syntax") from None
-        return value
-
-    @field_validator("product_key")
-    @classmethod
-    def _product_key(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        key = value.strip()
-        if not key:
-            return None
-        if ":" not in key:
-            raise ValueError("product_key must match MARKET:ROOT")
-        return key
-
-    @model_validator(mode="after")
-    def _operation_fields(self) -> Self:
-        if self.operation == "futures_curve" and not self.product_key:
-            raise ValueError("product_key is required for futures_curve")
-        if self.operation == "spot_future_basis":
-            if not self.left_instrument_id or not self.right_instrument_id:
-                raise ValueError(
-                    "left_instrument_id and right_instrument_id are required for spot_future_basis"
-                )
-            if self.left_instrument_id == self.right_instrument_id:
-                raise ValueError("left and right instrument ids must differ")
-        return self
 
 
 class TechnicalGetSnapshotInput(_FrozenForbid):

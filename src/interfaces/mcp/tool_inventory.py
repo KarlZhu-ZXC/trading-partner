@@ -1,6 +1,6 @@
 """Single source of truth for the sole public MCP inventory."""
 
-SURFACE_SCHEMA_VERSION = "mcp-vnext-shadow-v20"
+SURFACE_SCHEMA_VERSION = "mcp-vnext-shadow-v21"
 
 # Stable internal business identities; only PUBLIC_TOOL_NAMES are MCP entry tools.
 MCP_VNEXT_TOOL_NAMES = frozenset(
@@ -72,7 +72,6 @@ RETIRED_PUBLIC_TOOL_NAMES = frozenset(
         "a_share_get_snapshot",
         "a_share_get_market_structure",
         "a_share_get_capital_snapshot",
-        "a_share_get_limit_up_context",
         "a_share_get_sentiment_snapshot",
         "a_share_get_etf_option_snapshot",
         "us_get_market",

@@ -1,10 +1,5 @@
-"""Cross-asset futures, spot, and basis domain (Phase 3A)."""
+"""Cross-asset futures and spot domain (Phase 3A)."""
 
-from domain.cross_asset.basis_service import (
-    BASIS_FORMULA_VERSION,
-    build_basis_snapshot,
-    classify_curve_shape,
-)
 from domain.cross_asset.cme_identity import (
     CME_METAL_ROOTS,
     CmeContinuousCode,
@@ -42,14 +37,11 @@ from domain.cross_asset.futures_models import (
     ContinuousSeriesDefinition,
     FuturesContractDefinition,
     FuturesContractStatistics,
-    FuturesCurveContractPoint,
-    FuturesCurveSnapshot,
     FuturesProductDefinition,
 )
 from domain.cross_asset.spot_models import CommoditySpotBarSeries, SpotObservation
 
 __all__ = [
-    "BASIS_FORMULA_VERSION",
     "CME_METAL_ROOTS",
     "DCE_LH_CONTRACT_MONTHS",
     "DCE_LH_PRODUCT_KEY",
@@ -67,8 +59,6 @@ __all__ = [
     "DceLhContractCode",
     "FuturesContractDefinition",
     "FuturesContractStatistics",
-    "FuturesCurveContractPoint",
-    "FuturesCurveSnapshot",
     "FuturesProductDefinition",
     "OfferSide",
     "PriceBasis",
@@ -78,9 +68,7 @@ __all__ = [
     "SpotObservation",
     "SpotVenueBasis",
     "SpotVolumeBasis",
-    "build_basis_snapshot",
     "build_cme_continuous_symbol",
-    "classify_curve_shape",
     "is_legacy_us_continuous_proxy",
     "parse_cme_continuous_code",
     "parse_cme_contract_code",
