@@ -18,6 +18,7 @@ def _register_portfolio_get(
     from interfaces.capabilities.policy import READ_DURABLE
     from interfaces.capabilities.registration import (
         _all_fields,
+        _full_spec,
         _register_flat_dispatch_tool,
         _spec,
     )
@@ -36,46 +37,14 @@ def _register_portfolio_get(
                 portfolio.account_get_positions,
                 ("snapshot_id",),
             ),
-            _spec(
-                "transactions",
-                portfolio.account_list_transactions,
-                _all_fields(portfolio.account_list_transactions),
-            ),
-            _spec(
-                "exposure",
-                portfolio.portfolio_analyze,
-                _all_fields(portfolio.portfolio_analyze),
-            ),
-            _spec(
-                "coverage",
-                portfolio.portfolio_get_coverage,
-                _all_fields(portfolio.portfolio_get_coverage),
-            ),
-            _spec(
-                "performance_summary",
-                portfolio.portfolio_get_performance_summary,
-                _all_fields(portfolio.portfolio_get_performance_summary),
-            ),
-            _spec(
-                "performance_series",
-                portfolio.portfolio_get_performance_series,
-                _all_fields(portfolio.portfolio_get_performance_series),
-            ),
-            _spec(
-                "behavior_summary",
-                portfolio.portfolio_get_behavior_summary,
-                _all_fields(portfolio.portfolio_get_behavior_summary),
-            ),
-            _spec(
-                "unlinked_activity",
-                portfolio.portfolio_get_unlinked_activity,
-                _all_fields(portfolio.portfolio_get_unlinked_activity),
-            ),
-            _spec(
-                "journal_timeline",
-                portfolio.portfolio_get_journal_timeline,
-                _all_fields(portfolio.portfolio_get_journal_timeline),
-            ),
+            _full_spec("transactions", portfolio.account_list_transactions),
+            _full_spec("exposure", portfolio.portfolio_analyze),
+            _full_spec("coverage", portfolio.portfolio_get_coverage),
+            _full_spec("performance_summary", portfolio.portfolio_get_performance_summary),
+            _full_spec("performance_series", portfolio.portfolio_get_performance_series),
+            _full_spec("behavior_summary", portfolio.portfolio_get_behavior_summary),
+            _full_spec("unlinked_activity", portfolio.portfolio_get_unlinked_activity),
+            _full_spec("journal_timeline", portfolio.portfolio_get_journal_timeline),
             _spec(
                 "trade_cycle_override_preview",
                 portfolio.portfolio_preview_trade_cycle_override,
@@ -87,41 +56,13 @@ def _register_portfolio_get(
                 extra_fields={"override_operation": (str, ...)},
                 adapter_operation_field="override_operation",
             ),
-            _spec(
-                "behavior_review_history",
-                portfolio.portfolio_get_behavior_review_history,
-                _all_fields(portfolio.portfolio_get_behavior_review_history),
-            ),
-            _spec(
-                "daily_equity",
-                portfolio.portfolio_get_daily_equity,
-                _all_fields(portfolio.portfolio_get_daily_equity),
-            ),
-            _spec(
-                "trade_cycles",
-                portfolio.portfolio_get_trade_cycles,
-                _all_fields(portfolio.portfolio_get_trade_cycles),
-            ),
-            _spec(
-                "simulate_addition",
-                portfolio.portfolio_simulate_addition,
-                _all_fields(portfolio.portfolio_simulate_addition),
-            ),
-            _spec(
-                "retro_history",
-                portfolio.portfolio_get_retro_history,
-                _all_fields(portfolio.portfolio_get_retro_history),
-            ),
-            _spec(
-                "fill_cycle_review",
-                portfolio.portfolio_get_fill_cycle_review,
-                _all_fields(portfolio.portfolio_get_fill_cycle_review),
-            ),
-            _spec(
-                "activity_review",
-                portfolio.portfolio_get_activity_review,
-                _all_fields(portfolio.portfolio_get_activity_review),
-            ),
+            _full_spec("behavior_review_history", portfolio.portfolio_get_behavior_review_history),
+            _full_spec("daily_equity", portfolio.portfolio_get_daily_equity),
+            _full_spec("trade_cycles", portfolio.portfolio_get_trade_cycles),
+            _full_spec("simulate_addition", portfolio.portfolio_simulate_addition),
+            _full_spec("retro_history", portfolio.portfolio_get_retro_history),
+            _full_spec("fill_cycle_review", portfolio.portfolio_get_fill_cycle_review),
+            _full_spec("activity_review", portfolio.portfolio_get_activity_review),
         ),
         policy=READ_DURABLE,
     )
@@ -136,7 +77,7 @@ def _register_portfolio_challenge_workflows(
 
     from interfaces.capabilities.policy import APPEND_OPEN_WORLD
     from interfaces.capabilities.registration import (
-        _all_fields,
+        _full_spec,
         _register_flat_dispatch_tool,
         _spec,
     )
@@ -166,21 +107,9 @@ def _register_portfolio_challenge_workflows(
                 ),
                 overrides={"create_subject": False},
             ),
-            _spec(
-                "catalyst_review",
-                workflows.research_run_catalyst_review,
-                _all_fields(workflows.research_run_catalyst_review),
-            ),
-            _spec(
-                "a_share_market_review",
-                workflows.a_share_run_market_review,
-                _all_fields(workflows.a_share_run_market_review),
-            ),
-            _spec(
-                "us_market_review",
-                workflows.us_run_market_review,
-                _all_fields(workflows.us_run_market_review),
-            ),
+            _full_spec("catalyst_review", workflows.research_run_catalyst_review),
+            _full_spec("a_share_market_review", workflows.a_share_run_market_review),
+            _full_spec("us_market_review", workflows.us_run_market_review),
             _spec(
                 "portfolio_review",
                 workflows.portfolio_run_review,
@@ -193,26 +122,10 @@ def _register_portfolio_challenge_workflows(
                 ),
                 overrides={"refresh_accounts": False, "providers": ()},
             ),
-            _spec(
-                "peer_comparison",
-                workflows.research_run_peer_comparison,
-                _all_fields(workflows.research_run_peer_comparison),
-            ),
-            _spec(
-                "trade_retro",
-                workflows.trade_retro,
-                _all_fields(workflows.trade_retro),
-            ),
-            _spec(
-                "judgment_scorecard",
-                workflows.judgment_scorecard,
-                _all_fields(workflows.judgment_scorecard),
-            ),
-            _spec(
-                "evaluate_view",
-                view_review.view_review_run,
-                _all_fields(view_review.view_review_run),
-            ),
+            _full_spec("peer_comparison", workflows.research_run_peer_comparison),
+            _full_spec("trade_retro", workflows.trade_retro),
+            _full_spec("judgment_scorecard", workflows.judgment_scorecard),
+            _full_spec("evaluate_view", view_review.view_review_run),
         ),
         policy=APPEND_OPEN_WORLD,
     )

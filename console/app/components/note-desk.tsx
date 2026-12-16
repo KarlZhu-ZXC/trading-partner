@@ -10,7 +10,7 @@ import { NoteReader } from "./note-reader";
 import { DirectoryResize, ReadingShelf, useShelf } from "./reading-tools";
 import { reveal } from "../lib/reading-focus";
 import { remember } from "../lib/reading-shelf";
-import { confirmNoteDraftDiscard } from "../lib/note-draft-guard";
+import { confirmNoteDraftDiscard } from "../lib/draft-guard";
 import { savedProviderCodes } from "./note-provider-reference";
 import { postApi, listOf, useApi } from "../lib/api";
 import { asObject, textStringified as text } from "../lib/coerce";

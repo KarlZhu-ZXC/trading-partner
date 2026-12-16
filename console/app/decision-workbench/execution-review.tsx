@@ -10,7 +10,7 @@ import { Badge, Button, Card, DescriptionList, Disclosure, Empty, ErrorNote, For
 import { authenticatedFetch, postApi, useApi } from "../lib/api";
 import { asObject, textDash as text } from "../lib/coerce";
 import { activityKey, executionActivities, latestActivityAnnotation, matchesExecutionDecision, type ExecutionDecision } from "../lib/execution-review";
-import { useJournalDraftGuard } from "../lib/journal-draft-guard";
+import { useJournalDraftGuard } from "../lib/draft-guard";
 import type { ProcessAnchor } from "../lib/investment-process";
 import { journalReceiptMarker, journalReceiptRequest, rememberJournalMarker, releaseJournalRequest, verifyExecutionSave, verifyJournalReceipt, type PendingReceipt } from "../lib/journal-receipt";
 import { historicalTime, historicalTradePlan } from "../lib/historical-trade-plan";

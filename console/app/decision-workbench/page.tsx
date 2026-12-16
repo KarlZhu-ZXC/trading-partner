@@ -23,7 +23,7 @@ import { getJson, listOf, postApi, useApi } from "../lib/api";
 import { hasUnverifiedAgendaOutcome } from "../lib/agenda-provider-presentation.mjs";
 import { endOfDayIsoOrNull } from "../lib/review-due-date.mjs";
 import { useAgentPageContext } from "../lib/agent-page-context";
-import { useJournalDraftGuard } from "../lib/journal-draft-guard";
+import { useJournalDraftGuard } from "../lib/draft-guard";
 import { CYCLE_ACTIVITY_COUNTS_HELP, cycleActivityCounts } from "../lib/trade-cycle-counts";
 import { PinnedObservationStatus, ResearchChangeReview, useResearchChangeReview } from "./research-change-review";
 import { ObservationInbox } from "./observation-inbox";

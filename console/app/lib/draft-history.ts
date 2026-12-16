@@ -1,9 +1,28 @@
-import { setEvidenceHistoryHandler } from "./evidence-impact-history-boundary.ts";
+type HistoryBoundary = { handler: ((event: PopStateEvent) => void) | null };
+type HistoryWindow = Window & { __tradingPartnerDraftHistory?: HistoryBoundary };
+
+// This inert dispatcher must register before Next hydration. A window popstate
+// event is at-target; later capture listeners cannot outrank earlier listeners.
+export const draftHistoryBoundaryScript = `
+  window.__tradingPartnerDraftHistory = { handler: null };
+  window.addEventListener("popstate", function(event) {
+    var boundary = window.__tradingPartnerDraftHistory;
+    if (boundary && boundary.handler) boundary.handler(event);
+  }, true);
+`;
+export function ensureDraftHistoryBoundary(target: Window): HistoryBoundary {
+  const host = target as HistoryWindow;
+  if (host.__tradingPartnerDraftHistory) return host.__tradingPartnerDraftHistory;
+  const boundary: HistoryBoundary = { handler: null };
+  target.addEventListener("popstate", (event) => boundary.handler?.(event), { capture: true });
+  host.__tradingPartnerDraftHistory = boundary;
+  return boundary;
+}
 
 type NavigationHistory = EventTarget & { currentEntry: { index: number } | null };
 
 /** Protect a live in-memory draft before Next restores another history entry. */
-export function protectEvidenceImpactHistory(allowLeave: () => boolean, target: Window = window): () => void {
+export function protectDraftHistory(allowLeave: (previous: string) => boolean, target: Window = window): () => void {
   const navigation = (target as Window & { navigation?: NavigationHistory }).navigation;
   const index = () => {
     const value = navigation?.currentEntry?.index;
@@ -29,7 +48,7 @@ export function protectEvidenceImpactHistory(allowLeave: () => boolean, target: 
     // Synthetic popstate events for same-entry Research URL updates do not leave
     // the draft and must continue through the existing page listeners.
     if ((destination !== null && destination === protectedEntry.index) || target.location.href === protectedEntry.url) return;
-    if (allowLeave()) { protectedEntry = current(); return; }
+    if (allowLeave(protectedEntry.url)) { protectedEntry = current(); return; }
     event.stopImmediatePropagation();
     if (destination !== null && protectedEntry.index !== null) {
       restoring = true;
@@ -41,9 +60,10 @@ export function protectEvidenceImpactHistory(allowLeave: () => boolean, target: 
     }
   }
   navigation?.addEventListener("currententrychange", onEntryChange);
-  const release = setEvidenceHistoryHandler(target, onPopState);
+  const boundary = ensureDraftHistoryBoundary(target);
+  boundary.handler = onPopState;
   return () => {
     navigation?.removeEventListener("currententrychange", onEntryChange);
-    release();
+    if (boundary.handler === onPopState) boundary.handler = null;
   };
 }

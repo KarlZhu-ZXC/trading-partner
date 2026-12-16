@@ -1,4 +1,4 @@
-import { evidenceImpactHistoryBoundaryScript } from "./lib/evidence-impact-history-boundary";
+import { draftHistoryBoundaryScript } from "./lib/draft-history";
 import { DesignPreviewNotice } from "./components/design-preview-notice";
 import { commonScope } from "./styles/scopes";
 import type { Metadata } from "next";
@@ -62,7 +62,7 @@ export default function RootLayout({
   return (
     <html data-theme="light" lang="zh-CN" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: evidenceImpactHistoryBoundaryScript }} />
+        <script dangerouslySetInnerHTML={{ __html: draftHistoryBoundaryScript }} />
         <script dangerouslySetInnerHTML={{ __html: appearanceInitScript }} />
       </head>
       <body className={commonScope}><AccountAliasesProvider><DesignPreviewNotice />{children}</AccountAliasesProvider></body>

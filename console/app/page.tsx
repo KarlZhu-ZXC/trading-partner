@@ -27,8 +27,7 @@ import {
 } from "./components/ui";
 import { envelopeData, listOf, postApi, useApi } from "./lib/api";
 import { buildConsoleNotices } from "./lib/attention";
-import { confirmNoteDraftDiscard } from "./lib/note-draft-guard";
-import { confirmJournalDraftDiscard } from "./lib/journal-draft-guard";
+import { confirmDraftDiscard } from "./lib/draft-guard";
 
 type Dict = Record<string, unknown>;
 
@@ -170,8 +169,8 @@ export default function OverviewPage() {
         { id: "today", label: <><Radar aria-hidden="true" />变化与风险</> },
         { id: "week", label: <><CalendarRange aria-hidden="true" />每周回顾</> },
       ]} value={reviewMode} onChange={value => {
-        if (value !== reviewMode && reviewMode === "notes" && !confirmNoteDraftDiscard()) return;
-        if (value !== reviewMode && reviewMode === "activity" && !confirmJournalDraftDiscard()) return;
+        if (value !== reviewMode && reviewMode === "notes" && !confirmDraftDiscard("notes")) return;
+        if (value !== reviewMode && reviewMode === "activity" && !confirmDraftDiscard("journal")) return;
         setDetailsOpen(false);
         setReviewMode(value);
       }} ariaLabel="复盘时间范围" idPrefix="review-window" panelIdPrefix="review-window-panel" />

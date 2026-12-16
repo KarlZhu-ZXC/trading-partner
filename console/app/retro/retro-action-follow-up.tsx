@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { OriginalPeriodReviewSource } from "../components/original-period-review";
 import { Badge, Button, ErrorNote, FormActions, FormField, Input, Paginator, Select, Textarea, formatDate } from "../components/ui";
 import { postApi, useApi } from "../lib/api";
-import { useJournalDraftGuard } from "../lib/journal-draft-guard";
+import { useJournalDraftGuard } from "../lib/draft-guard";
 import { matchesActionHistory, sameActionSource, type ActionHistory, type Deadline, type FollowUp, type RetroActionSource as Source } from "../lib/retro-action-history";
 
 const endpoint = "/api/retro/action-follow-ups";

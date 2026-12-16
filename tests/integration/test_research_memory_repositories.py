@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import create_engine, event
@@ -621,6 +622,13 @@ def test_memory_round_trips_and_timeline_ordering(uow_factory) -> None:  # type:
         uow.commit()
 
     with uow_factory() as uow:
+        queries = Mock()
+        event.listen(uow_factory.engine, "before_cursor_execute", queries)
+        keys = (e3.evidence_id, evidence.evidence_id, e2.evidence_id, e3.evidence_id)
+        batch = uow.evidence.get_many(keys)
+        event.remove(uow_factory.engine, "before_cursor_execute", queries)
+        assert queries.call_count == 1
+        assert tuple(item.evidence_id for item in batch) == keys
         ordered = uow.subject_evidence_links.list_evidence(subject.subject_id)
         assert [e.evidence_id for e in ordered] == [
             evidence.evidence_id,

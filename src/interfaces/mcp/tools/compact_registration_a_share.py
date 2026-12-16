@@ -14,7 +14,7 @@ def _register_a_share(registry: CapabilityRegistrar, adapters: SimpleNamespace) 
 
     from interfaces.capabilities.policy import READ_PROVIDER
     from interfaces.capabilities.registration import (
-        _all_fields,
+        _full_spec,
         _register_flat_dispatch_tool,
         _spec,
     )
@@ -91,11 +91,7 @@ def _register_a_share(registry: CapabilityRegistrar, adapters: SimpleNamespace) 
             ("instrument_id", "lookback_months", "document_limit", "metric_codes", "as_of"),
             adapter_operation="company_operating_metrics",
         ),
-        _spec(
-            "research_reports",
-            adapters.research_search_reports,
-            _all_fields(adapters.research_search_reports),
-        ),
+        _full_spec("research_reports", adapters.research_search_reports),
     )
     _register_flat_dispatch_tool(
         registry,

@@ -12,7 +12,7 @@ import { clearNoteThesisDraft } from "../lib/note-thesis-draft";
 import { ObservationResearchSource } from "./observation-research-source";
 import { asObject as asDict, textDash as text } from "../lib/coerce";
 import { EntityBrowser } from "../components/entity-browser";
-import { confirmResearchDraftDiscard } from "../lib/research-draft-guard";
+import { confirmResearchDraftDiscard } from "../lib/draft-guard";
 import { ResearchWriteRejected } from "./use-thesis-proposal";
 import { type Dict, type SubjectDraft, EMPTY_SUBJECT_DRAFT, type SubjectAggregate, isNoteDraftSubject, subjectSearchText, stateData, stateError, assertEnvelopeSuccess, splitList, SUBJECT_STATUSES, optionLabel, RESEARCH_PAGE_SIZE } from "./research-library";
 import { SubjectEditor, useSubjectChanges } from "./subject-editor";

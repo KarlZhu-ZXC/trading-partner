@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { useDraftGuard } from "./draft-guard";
 import { getJson } from "./api";
 import type { BudgetAccount, BudgetInstrument } from "./portfolio-budget";
 
@@ -95,36 +96,6 @@ export function useScenarioInstrumentSearch<Row extends InstrumentSearchRow>(
   return { search, update, forget: (id: number) => searches.current.delete(id) };
 }
 
-let dirtyScenarios = 0;
-
-function beforeUnload(event: BeforeUnloadEvent) {
-  event.preventDefault();
-  event.returnValue = "";
-}
-
-function beforeNavigation(event: MouseEvent) {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  const link = (event.target as Element | null)?.closest("a");
-  if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
-  const destination = new URL(link.href, window.location.href);
-  if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
-  if (window.confirm("预算或资金去向比较有未保存的输入。离开会丢失草稿，仍要继续吗？")) return;
-  event.preventDefault();
-  event.stopPropagation();
-}
-
 export function usePortfolioScenarioDraftGuard(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    if (++dirtyScenarios === 1) {
-      window.addEventListener("beforeunload", beforeUnload);
-      document.addEventListener("click", beforeNavigation, true);
-    }
-    return () => {
-      if (--dirtyScenarios === 0) {
-        window.removeEventListener("beforeunload", beforeUnload);
-        document.removeEventListener("click", beforeNavigation, true);
-      }
-    };
-  }, [dirty]);
+  useDraftGuard(dirty, { area: "portfolio", warning: "预算或资金去向比较有未保存的输入。离开会丢失草稿，仍要继续吗？" });
 }

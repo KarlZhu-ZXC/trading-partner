@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ensureEvidenceHistoryBoundary } from "../app/lib/evidence-impact-history-boundary.ts";
-import { protectEvidenceImpactHistory } from "../app/lib/evidence-impact-history-guard.ts";
+import { ensureDraftHistoryBoundary, protectDraftHistory } from "../app/lib/draft-history.ts";
 
 function fixture(indexed = true) {
   const target = new EventTarget(), navigation = new EventTarget();
@@ -16,8 +15,9 @@ function fixture(indexed = true) {
 
 test("declined backward and forward traversals restore the original index without replacing Next state", () => {
   const api = fixture(); let allowed = false, decisions = 0, routerEvents = 0;
-  const dispose = protectEvidenceImpactHistory(() => { decisions++; return allowed; }, api.target);
+  ensureDraftHistoryBoundary(api.target);
   api.target.addEventListener("popstate", () => { routerEvents++; });
+  const dispose = protectDraftHistory(() => { decisions++; return allowed; }, api.target);
   const originalUrl = api.target.location.href;
   api.travel(1, "https://synthetic.test/portfolio");
   assert.deepEqual(api.moves, [1]); assert.equal(routerEvents, 0);
@@ -35,31 +35,14 @@ test("declined backward and forward traversals restore the original index withou
 
 test("same-entry updates are not blocked; legacy restoration preserves exact Next state and URL", () => {
   const api = fixture(); let decisions = 0;
-  const dispose = protectEvidenceImpactHistory(() => { decisions++; return false; }, api.target);
+  const dispose = protectDraftHistory(() => { decisions++; return false; }, api.target);
   api.replace("https://synthetic.test/research?module=evidence#subject-case_synthetic");
   api.travel(2, api.target.location.href); assert.equal(decisions, 0);
   dispose();
   const legacy = fixture(false), originalUrl = legacy.target.location.href;
-  const release = protectEvidenceImpactHistory(() => false, legacy.target);
+  const release = protectDraftHistory(() => false, legacy.target);
   legacy.travel(1, "https://synthetic.test/portfolio");
   assert.deepEqual(legacy.pushes, [{ value: legacy.state, url: originalUrl }]);
   assert.equal(legacy.target.location.href, originalUrl); assert.equal(legacy.target.history.state, legacy.state);
   release();
-});
-
-
-test("early dispatcher precedes the router and is inert after the draft is closed", () => {
-  const api = fixture(); let decisions = 0, routerEvents = 0, allowed = false;
-  ensureEvidenceHistoryBoundary(api.target);
-  api.target.addEventListener("popstate", () => { routerEvents++; });
-  const release = protectEvidenceImpactHistory(() => { decisions++; return allowed; }, api.target);
-  const originalUrl = api.target.location.href;
-  api.travel(1, "https://synthetic.test/portfolio");
-  assert.equal(routerEvents, 0); assert.equal(decisions, 1); assert.deepEqual(api.moves, [1]);
-  api.travel(2, originalUrl);
-  assert.equal(routerEvents, 0); assert.equal(decisions, 1);
-  allowed = true; api.travel(3, "https://synthetic.test/portfolio");
-  assert.equal(routerEvents, 1); assert.equal(decisions, 2);
-  release(); api.travel(2, originalUrl);
-  assert.equal(routerEvents, 2); assert.equal(decisions, 2);
 });

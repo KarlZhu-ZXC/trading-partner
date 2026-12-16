@@ -16,6 +16,7 @@ from interfaces.capabilities.policy import (
 from interfaces.capabilities.registration import (
     _all_fields,
     _copy_handler,
+    _full_spec,
     _register_dispatch_tool,
     _register_flat_dispatch_tool,
     _spec,
@@ -105,29 +106,11 @@ def create_capability_registry(
             "an explicit owner request; reads never call a Provider or a model."
         ),
         variants=(
-            _spec(
-                "notes",
-                adapters.view_review.notes_inbox,
-                _all_fields(adapters.view_review.notes_inbox),
-            ),
-            _spec(
-                "note", adapters.view_review.note_read, _all_fields(adapters.view_review.note_read)
-            ),
-            _spec(
-                "inbox",
-                adapters.view_review.view_inbox,
-                _all_fields(adapters.view_review.view_inbox),
-            ),
-            _spec(
-                "review",
-                adapters.view_review.view_review_get,
-                _all_fields(adapters.view_review.view_review_get),
-            ),
-            _spec(
-                "current",
-                adapters.view_review.current_view_get,
-                _all_fields(adapters.view_review.current_view_get),
-            ),
+            _full_spec("notes", adapters.view_review.notes_inbox),
+            _full_spec("note", adapters.view_review.note_read),
+            _full_spec("inbox", adapters.view_review.view_inbox),
+            _full_spec("review", adapters.view_review.view_review_get),
+            _full_spec("current", adapters.view_review.current_view_get),
         ),
         policy=READ_DURABLE,
     )
@@ -142,61 +125,17 @@ def create_capability_registry(
             "transport keeps case_id/case_type; operation=attention is read-only."
         ),
         variants=(
-            _spec(
-                "query",
-                adapters.research.investment_case_query,
-                _all_fields(adapters.research.investment_case_query),
-            ),
-            _spec(
-                "context",
-                adapters.research.research_context_build,
-                _all_fields(adapters.research.research_context_build),
-            ),
-            _spec(
-                "attention",
-                adapters.research.attention_read,
-                _all_fields(adapters.research.attention_read),
-            ),
-            _spec(
-                "state",
-                adapters.research.research_state_get,
-                _all_fields(adapters.research.research_state_get),
-            ),
-            _spec(
-                "thesis_history",
-                adapters.research.thesis_history_get,
-                _all_fields(adapters.research.thesis_history_get),
-            ),
-            _spec(
-                "scorecard_history",
-                adapters.research.judgment_scorecard_history,
-                _all_fields(adapters.research.judgment_scorecard_history),
-            ),
-            _spec(
-                "challenge_review",
-                adapters.challenge.challenge_review_get,
-                _all_fields(adapters.challenge.challenge_review_get),
-            ),
-            _spec(
-                "search",
-                adapters.research_memory.research_search,
-                _all_fields(adapters.research_memory.research_search),
-            ),
-            _spec(
-                "report",
-                adapters.research_memory.research_report_get,
-                _all_fields(adapters.research_memory.research_report_get),
-            ),
-            _spec(
-                "timeline",
-                adapters.research_memory.research_timeline_get,
-                _all_fields(adapters.research_memory.research_timeline_get),
-            ),
-            _spec(
-                "agenda",
-                adapters.research_memory.catalyst_agenda_get,
-                _all_fields(adapters.research_memory.catalyst_agenda_get),
-            ),
+            _full_spec("query", adapters.research.investment_case_query),
+            _full_spec("context", adapters.research.research_context_build),
+            _full_spec("attention", adapters.research.attention_read),
+            _full_spec("state", adapters.research.research_state_get),
+            _full_spec("thesis_history", adapters.research.thesis_history_get),
+            _full_spec("scorecard_history", adapters.research.judgment_scorecard_history),
+            _full_spec("challenge_review", adapters.challenge.challenge_review_get),
+            _full_spec("search", adapters.research_memory.research_search),
+            _full_spec("report", adapters.research_memory.research_report_get),
+            _full_spec("timeline", adapters.research_memory.research_timeline_get),
+            _full_spec("agenda", adapters.research_memory.catalyst_agenda_get),
         ),
         policy=READ_DURABLE,
     )
@@ -211,21 +150,9 @@ def create_capability_registry(
             "Action levels, sizing, and entry/exit belong to the Thesis or Trade Plan."
         ),
         variants=(
-            _spec(
-                "create",
-                adapters.research.investment_case_create,
-                _all_fields(adapters.research.investment_case_create),
-            ),
-            _spec(
-                "update",
-                adapters.research.investment_case_update,
-                _all_fields(adapters.research.investment_case_update),
-            ),
-            _spec(
-                "archive",
-                adapters.research.investment_case_archive,
-                _all_fields(adapters.research.investment_case_archive),
-            ),
+            _full_spec("create", adapters.research.investment_case_create),
+            _full_spec("update", adapters.research.investment_case_update),
+            _full_spec("archive", adapters.research.investment_case_archive),
         ),
         policy=MANAGE,
     )
@@ -238,21 +165,9 @@ def create_capability_registry(
             "the Instrument directly; do not require Shortlist or Select afterward."
         ),
         variants=(
-            _spec(
-                "research_state",
-                adapters.research.research_state_update,
-                _all_fields(adapters.research.research_state_update),
-            ),
-            _spec(
-                "thesis_revision",
-                adapters.research.thesis_revision_propose,
-                _all_fields(adapters.research.thesis_revision_propose),
-            ),
-            _spec(
-                "challenge_review",
-                adapters.challenge.challenge_review_start,
-                _all_fields(adapters.challenge.challenge_review_start),
-            ),
+            _full_spec("research_state", adapters.research.research_state_update),
+            _full_spec("thesis_revision", adapters.research.thesis_revision_propose),
+            _full_spec("challenge_review", adapters.challenge.challenge_review_start),
         ),
         policy=APPEND,
     )
@@ -263,16 +178,8 @@ def create_capability_registry(
             "Apply an explicit candidate decision or resolve a non-executing Challenge Review."
         ),
         variants=(
-            _spec(
-                "candidate",
-                adapters.research.thesis_revision_confirm,
-                _all_fields(adapters.research.thesis_revision_confirm),
-            ),
-            _spec(
-                "challenge_review",
-                adapters.challenge.challenge_review_resolve,
-                _all_fields(adapters.challenge.challenge_review_resolve),
-            ),
+            _full_spec("candidate", adapters.research.thesis_revision_confirm),
+            _full_spec("challenge_review", adapters.challenge.challenge_review_resolve),
         ),
         policy=APPEND,
     )
@@ -285,26 +192,10 @@ def create_capability_registry(
             "or Catalyst Agenda version; never create an order."
         ),
         variants=(
-            _spec(
-                "journal",
-                adapters.research_memory.journal_append,
-                _all_fields(adapters.research_memory.journal_append),
-            ),
-            _spec(
-                "decision",
-                adapters.research_memory.decision_record_append,
-                _all_fields(adapters.research_memory.decision_record_append),
-            ),
-            _spec(
-                "agenda_item",
-                adapters.research_memory.catalyst_agenda_manage,
-                _all_fields(adapters.research_memory.catalyst_agenda_manage),
-            ),
-            _spec(
-                "activity_annotation",
-                adapters.research_memory.activity_annotation_append,
-                _all_fields(adapters.research_memory.activity_annotation_append),
-            ),
+            _full_spec("journal", adapters.research_memory.journal_append),
+            _full_spec("decision", adapters.research_memory.decision_record_append),
+            _full_spec("agenda_item", adapters.research_memory.catalyst_agenda_manage),
+            _full_spec("activity_annotation", adapters.research_memory.activity_annotation_append),
             _spec(
                 "trade_cycle_override",
                 adapters.research_memory.trade_cycle_override_append,
@@ -316,11 +207,7 @@ def create_capability_registry(
                 extra_fields={"override_operation": (str, ...)},
                 adapter_operation_field="override_operation",
             ),
-            _spec(
-                "behavior_review",
-                adapters.research_memory.behavior_review_run,
-                _all_fields(adapters.research_memory.behavior_review_run),
-            ),
+            _full_spec("behavior_review", adapters.research_memory.behavior_review_run),
         ),
         policy=APPEND,
     )
@@ -344,31 +231,11 @@ def create_capability_registry(
             "authorization; uncertain writes are never retried automatically."
         ),
         variants=(
-            _spec(
-                "cash_sweep_preview",
-                adapters.execution.cash_sweep_preview,
-                _all_fields(adapters.execution.cash_sweep_preview),
-            ),
-            _spec(
-                "preview",
-                adapters.execution.order_preview,
-                _all_fields(adapters.execution.order_preview),
-            ),
-            _spec(
-                "submit",
-                adapters.execution.order_submit,
-                _all_fields(adapters.execution.order_submit),
-            ),
-            _spec(
-                "status",
-                adapters.execution.order_status,
-                _all_fields(adapters.execution.order_status),
-            ),
-            _spec(
-                "cancel",
-                adapters.execution.order_cancel,
-                _all_fields(adapters.execution.order_cancel),
-            ),
+            _full_spec("cash_sweep_preview", adapters.execution.cash_sweep_preview),
+            _full_spec("preview", adapters.execution.order_preview),
+            _full_spec("submit", adapters.execution.order_submit),
+            _full_spec("status", adapters.execution.order_status),
+            _full_spec("cancel", adapters.execution.order_cancel),
         ),
         policy=MANAGE_OPEN_WORLD,
     )

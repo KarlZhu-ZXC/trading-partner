@@ -33,7 +33,6 @@ from interfaces.console._shared import (
     failure_payload,
     run_backup_inventory_read,
 )
-from interfaces.console._shared import canonical_subject_transport as _canonical_subject_transport
 from interfaces.console.account_aliases import read_account_aliases
 from interfaces.console.activity_review_api import router as activity_review_router
 from interfaces.console.agent_api import build_agent_runtime_state
@@ -67,6 +66,9 @@ from interfaces.console.runtime_identity import build_runtime_identity, python_s
 from interfaces.console.valuation_api import router as valuation_router
 from interfaces.console.workspace_api import router as workspace_router
 from interfaces.shared.durable_reads import run_sync_read
+from interfaces.shared.subject_transport import (
+    canonical_subject_transport as _canonical_subject_transport,
+)
 
 
 @asynccontextmanager
@@ -733,7 +735,8 @@ async def research(
                 ],
                 "degraded": True,
             }
-        subject_pages.append(_canonical_subject_transport(page))
+        page = _canonical_subject_transport(page)
+        subject_pages.append(page)
 
         page_data = page.get("data")
         page_items = page_data.get("items") if isinstance(page_data, dict) else None
@@ -742,14 +745,14 @@ async def research(
         for subject_wire in page_items:
             if not isinstance(subject_wire, dict):
                 continue
-            case_id = subject_wire.get("case_id")
-            if not isinstance(case_id, str) or not case_id:
+            item_id = subject_wire.get("subject_id")
+            if not isinstance(item_id, str) or not item_id:
                 subjects.append(
                     {
-                        "subject": _canonical_subject_transport(subject_wire),
+                        "subject": subject_wire,
                         "state": _research_state_failure(
                             request,
-                            ValueError("Research Subject is missing legacy case_id"),
+                            ValueError("Research Subject is missing subject_id"),
                         ),
                     }
                 )
@@ -761,7 +764,7 @@ async def research(
                     {
                         "request": {
                             "operation": "state",
-                            "case_id": case_id,
+                            "case_id": item_id,
                             "include_archived_theses": True,
                             "include_watchlist": True,
                         }
@@ -772,7 +775,7 @@ async def research(
                 state = _research_state_failure(request, error)
             subjects.append(
                 {
-                    "subject": _canonical_subject_transport(subject_wire),
+                    "subject": subject_wire,
                     "state": _canonical_subject_transport(state),
                 }
             )

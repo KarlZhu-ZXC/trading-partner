@@ -34,23 +34,6 @@ def failure_payload(code: str, message: str) -> dict[str, Any]:
     }
 
 
-def canonical_subject_transport(value: Any) -> Any:
-    """Translate public compatibility ``case_*`` fields for the internal Console BFF."""
-
-    if isinstance(value, dict):
-        aliases = {
-            "case_id": "subject_id",
-            "case_type": "subject_type",
-            "linked_case_ids": "linked_subject_ids",
-        }
-        return {
-            aliases.get(key, key): canonical_subject_transport(item) for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [canonical_subject_transport(item) for item in value]
-    return value
-
-
 async def run_backup_inventory_read[T](request: Request, read: Callable[[], T]) -> T:
     """Keep backup inventory from occupying every durable-read slot."""
     state = request.app.state

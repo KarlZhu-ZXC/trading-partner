@@ -14,7 +14,7 @@ import { InvestmentProcessEntry } from "./investment-process-entry";
 import { NoteAnalysisContext, type AnalysisSource } from "./note-analysis-context";
 import { NotePositionPreview } from "./note-position-preview";
 import { NoteStagedPositionPreview } from "./note-staged-position-preview";
-import { useNoteDraftGuard } from "../lib/note-draft-guard";
+import { useNoteDraftGuard } from "../lib/draft-guard";
 import { NoteConclusion } from "./note-conclusion";
 import { NoteConversation } from "./note-conversation";
 import { NoteProviderReference, savedProviderCodes } from "./note-provider-reference";

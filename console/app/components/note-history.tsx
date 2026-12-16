@@ -10,7 +10,7 @@ import { SavedNoteEntry } from "./note-conversation";
 import { ActivityTimeline } from "./activity-timeline";
 
 import type { AnalysisSource } from "./note-analysis-context";
-import { confirmNoteDraftDiscard, NoteDraftScope } from "../lib/note-draft-guard";
+import { confirmNoteDraftDiscard, NoteDraftScope } from "../lib/draft-guard";
 
 type Dict = Record<string, unknown>;
 

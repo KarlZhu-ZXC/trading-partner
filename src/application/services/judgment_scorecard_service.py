@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from application.dto.error_mapper import to_error_info_from_exception
 from application.dto.judgment_scorecard import (
@@ -25,8 +25,7 @@ from application.ports.trade_retro_repository import TradeRetroRepository
 from application.services._research_support import UowFactory
 from application.services.evidence_cohorts import reviewed_impact_cohort
 from application.services.plan_monitor_coverage import plan_monitor_coverage
-from domain.catalyst_agenda.enums import AgendaItemStatus
-from domain.catalyst_agenda.models import CatalystAgendaVersion
+from application.services.scorecard_catalysts import catalyst_outcome_calibration
 from domain.common.enums import DecisionType, EvidenceStance, Freshness, InvalidationStatus
 from domain.common.errors import DataContractError, IdempotencyConflict
 from domain.common.ids import EntityIdPrefix
@@ -59,25 +58,6 @@ _ACTION_INTENTS = frozenset(
     }
 )
 _T = TypeVar("_T")
-
-_AGENDA_IDENTITY_CAP = 50
-_AGENDA_SOURCE_KIND = "AGENDA"
-
-
-@dataclass(frozen=True, slots=True)
-class _AgendaCalibrationFacts:
-    """Bounded machine facts used by the S1 catalyst dimension."""
-
-    current: CatalystAgendaVersion
-    pre_outcome: CatalystAgendaVersion | None
-    outcome_time: datetime
-    outcome_in_window: bool | None
-    expected_question_before_outcome: bool
-    exact_report_ids: tuple[str, ...]
-    exact_evidence_ids: tuple[str, ...]
-    exact_assessments: tuple[EvidenceAssessment, ...]
-    source_refs: tuple[ScorecardSourceRef, ...]
-
 
 class JudgmentScorecardService:
     def __init__(
@@ -251,7 +231,7 @@ class JudgmentScorecardService:
             if item.thesis_revision_id == revision_id
         )
         latest_assessments = self._latest_assessments(assessments)
-        evidence = tuple(uow.evidence.get(item.evidence_id) for item in latest_assessments)
+        evidence = uow.evidence.get_many(tuple(item.evidence_id for item in latest_assessments))
         decisions = uow.decisions.list_by_subject(subject_id, as_of=as_of)
         plan = uow.trade_plans.get_current_by_subject(subject_id)
         if plan is not None and plan.thesis_id != thesis_id:
@@ -319,13 +299,13 @@ class JudgmentScorecardService:
             self._plan_monitor_coverage(plan, revision_ref),
             self._plan_before_action_intent(plan_versions, decisions, revision_ref),
             self._trade_retro_discipline(plan, revision_ref),
-            self._catalyst_outcome_calibration(
+            catalyst_outcome_calibration(
                 uow,
+                self._agendas.list_visible(as_of=as_of),
                 subject_id=subject_id,
                 primary_instrument_id=primary_instrument_id,
                 thesis_id=thesis_id,
-                revision=revision,
-                assessments=latest_assessments,
+                latest_assessments=latest_assessments,
                 revision_ref=revision_ref,
                 as_of=as_of,
             ),
@@ -730,446 +710,6 @@ class JudgmentScorecardService:
             facts=(("MATCHING_RETRO_RUN_COUNT", str(len(matching))),),
             source_refs=refs,
             limitation_codes=limitations,
-        )
-
-    def _catalyst_outcome_calibration(
-        self,
-        uow: ResearchUnitOfWork,
-        *,
-        subject_id: str,
-        primary_instrument_id: str | None,
-        thesis_id: str,
-        revision: ThesisRevision,
-        assessments: tuple[EvidenceAssessment, ...],
-        revision_ref: ScorecardSourceRef,
-        as_of: datetime,
-    ) -> ScorecardDimension:
-        """Evaluate visible Agenda outcomes without interpreting free text."""
-
-        grouped: dict[str, list[CatalystAgendaVersion]] = {}
-        for item in self._agendas.list_visible(as_of=as_of):
-            if not self._s1_visible_at(item, as_of):
-                continue
-            if getattr(item, "subject_id", None) != subject_id and (
-                primary_instrument_id is None
-                or getattr(item, "instrument_id", None) != primary_instrument_id
-            ):
-                continue
-            agenda_id = str(getattr(item, "agenda_item_id", ""))
-            if agenda_id:
-                grouped.setdefault(agenda_id, []).append(item)
-
-        identity_count = len(grouped)
-        agenda_groups = tuple(
-            sorted(
-                (tuple(sorted(values, key=self._s1_version_key)) for values in grouped.values()),
-                key=lambda values: str(getattr(values[-1], "agenda_item_id", "")),
-            )[:_AGENDA_IDENTITY_CAP]
-        )
-        identity_truncated = identity_count > len(agenda_groups)
-        ref_values: list[ScorecardSourceRef] = [revision_ref]
-        ref_seen = {(revision_ref.kind, revision_ref.entity_id, revision_ref.version)}
-        refs_truncated = False
-
-        def add_ref(ref: ScorecardSourceRef) -> None:
-            nonlocal refs_truncated
-            key = (ref.kind, ref.entity_id, ref.version)
-            if key in ref_seen:
-                return
-            if len(ref_values) >= 50:
-                refs_truncated = True
-                return
-            ref_values.append(ref)
-            ref_seen.add(key)
-
-        occurred_count = cancelled_count = upcoming_count = overdue_count = 0
-        expected_question_count = closure_only_count = no_calibratable_count = 0
-        supports_count = contradicts_count = neutral_count = uncertain_count = 0
-        calibratable_agenda_count = 0
-        in_window_count = outside_window_count = timing_unavailable_count = 0
-
-        for versions in agenda_groups:
-            current = versions[-1]
-            current_status = self._s1_status(current)
-            add_ref(
-                ScorecardSourceRef(
-                    _AGENDA_SOURCE_KIND,
-                    str(current.agenda_item_id),
-                    int(current.version),
-                )
-            )
-            pre_outcome = self._s1_pre_outcome_version(versions, current)
-            if pre_outcome is not None:
-                add_ref(
-                    ScorecardSourceRef(
-                        _AGENDA_SOURCE_KIND,
-                        str(pre_outcome.agenda_item_id),
-                        int(pre_outcome.version),
-                    )
-                )
-            if current_status == AgendaItemStatus.UPCOMING.value:
-                upcoming_count += 1
-                window_end = getattr(current, "window_end", None)
-                if window_end is not None and window_end < as_of:
-                    overdue_count += 1
-                continue
-            if current_status == AgendaItemStatus.CANCELLED.value:
-                cancelled_count += 1
-                continue
-            if current_status != AgendaItemStatus.OCCURRED.value:
-                continue
-
-            occurred_count += 1
-            outcome_time = self._s1_outcome_time(uow, current, as_of)
-            if getattr(current, "outcome_occurred_at", None) is None:
-                timing_unavailable_count += 1
-            timing = self._s1_within_window(pre_outcome or current, outcome_time)
-            if timing is True:
-                in_window_count += 1
-            elif timing is False:
-                outside_window_count += 1
-            expected_before = bool(
-                pre_outcome is not None
-                and isinstance(getattr(pre_outcome, "expected_question", None), str)
-                and bool(getattr(pre_outcome, "expected_question", "").strip())
-                and getattr(pre_outcome, "recorded_at", outcome_time) <= outcome_time
-            )
-            if expected_before:
-                expected_question_count += 1
-            outcome = self._s1_agenda_outcome_facts(
-                uow,
-                current=current,
-                pre_outcome=pre_outcome,
-                revision_id=revision.revision_id,
-                thesis_id=thesis_id,
-                subject_id=subject_id,
-                assessments=assessments,
-                outcome_time=outcome_time,
-                expected_before=expected_before,
-                as_of=as_of,
-            )
-            for ref in outcome.source_refs:
-                add_ref(ref)
-            if not outcome.exact_assessments and not outcome.exact_report_ids:
-                closure_only_count += 1
-                continue
-            stances = {item.stance for item in outcome.exact_assessments}
-            if EvidenceStance.SUPPORTS in stances:
-                supports_count += 1
-            if EvidenceStance.CONTRADICTS in stances:
-                contradicts_count += 1
-            if EvidenceStance.NEUTRAL in stances:
-                neutral_count += 1
-            if EvidenceStance.UNCERTAIN in stances:
-                uncertain_count += 1
-            if outcome.exact_assessments:
-                calibratable_agenda_count += 1
-            else:
-                no_calibratable_count += 1
-
-        facts = {
-            "AGENDA_IDENTITY_COUNT": identity_count,
-            "AGENDA_SELECTED_IDENTITY_COUNT": len(agenda_groups),
-            "AGENDA_TRUNCATED_COUNT": max(0, identity_count - len(agenda_groups)),
-            "OCCURRED_COUNT": occurred_count,
-            "CANCELLED_COUNT": cancelled_count,
-            "UPCOMING_COUNT": upcoming_count,
-            "OVERDUE_COUNT": overdue_count,
-            "EXPECTED_QUESTION_BEFORE_OUTCOME_COUNT": expected_question_count,
-            "CALIBRATABLE_OUTCOME_COUNT": calibratable_agenda_count,
-            "CLOSURE_ONLY_COUNT": closure_only_count,
-            "NO_CALIBRATABLE_OUTCOME_COUNT": no_calibratable_count,
-            "SUPPORTS_COUNT": supports_count,
-            "CONTRADICTS_COUNT": contradicts_count,
-            "NEUTRAL_COUNT": neutral_count,
-            "UNCERTAIN_COUNT": uncertain_count,
-            "OUTCOME_IN_WINDOW_COUNT": in_window_count,
-            "OUTCOME_OUTSIDE_WINDOW_COUNT": outside_window_count,
-            "OUTCOME_TIME_UNAVAILABLE_COUNT": timing_unavailable_count,
-        }
-        limitations: list[str] = []
-        if not agenda_groups:
-            limitations.append("NO_RELEVANT_AGENDA")
-        if identity_truncated:
-            limitations.append("AGENDA_IDENTITIES_TRUNCATED")
-        if refs_truncated:
-            limitations.append("AGENDA_SOURCE_REFS_TRUNCATED")
-        if overdue_count:
-            limitations.append("AGENDA_OUTCOMES_OVERDUE")
-        if closure_only_count:
-            limitations.append("AGENDA_OUTCOME_CLOSURE_ONLY")
-        if no_calibratable_count:
-            limitations.append("NO_CALIBRATABLE_OUTCOME")
-
-        if not agenda_groups:
-            result_code = "NO_RELEVANT_AGENDA"
-        elif occurred_count == 0:
-            result_code = "NO_OCCURRED_OUTCOME"
-        else:
-            result_code = self._s1_result_code(
-                supports_count=supports_count,
-                contradicts_count=contradicts_count,
-                neutral_count=neutral_count,
-                uncertain_count=uncertain_count,
-                no_calibratable_count=no_calibratable_count,
-                closure_only_count=closure_only_count,
-            )
-        unresolved = closure_only_count + no_calibratable_count + overdue_count
-        if not agenda_groups or occurred_count == 0:
-            dimension_status = ScorecardDimensionStatus.NOT_EVALUATED
-        elif unresolved:
-            dimension_status = ScorecardDimensionStatus.PARTIAL
-        else:
-            dimension_status = ScorecardDimensionStatus.EVALUATED
-        summary = (
-            "No visible Agenda identity is scoped to this Research Subject."
-            if not agenda_groups
-            else f"Visible OCCURRED Agenda outcomes are {result_code.lower()} "
-            "only where exact-revision machine facts exist."
-        )
-        return self._s1_dimension(
-            status=dimension_status,
-            result_code=result_code,
-            summary=summary,
-            facts=facts,
-            source_refs=ref_values,
-            limitation_codes=tuple(limitations),
-        )
-
-    @staticmethod
-    def _s1_visible_at(item: object, as_of: datetime) -> bool:
-        for field in ("source_visible_at", "recorded_at"):
-            value = getattr(item, field, None)
-            if isinstance(value, datetime) and value > as_of:
-                return False
-        return True
-
-    @staticmethod
-    def _s1_status(item: object) -> str:
-        value = getattr(item, "status", "")
-        return str(getattr(value, "value", value))
-
-    @staticmethod
-    def _s1_version_key(item: object) -> int:
-        return int(getattr(item, "version", 0))
-
-    @classmethod
-    def _s1_pre_outcome_version(
-        cls, versions: tuple[CatalystAgendaVersion, ...], current: CatalystAgendaVersion
-    ) -> CatalystAgendaVersion | None:
-        candidates = tuple(
-            value
-            for value in versions
-            if int(getattr(value, "version", 0)) < int(getattr(current, "version", 0))
-            and cls._s1_status(value) == AgendaItemStatus.UPCOMING.value
-        )
-        return max(candidates, key=cls._s1_version_key) if candidates else None
-
-    @staticmethod
-    def _s1_safe_get(repository: Any, entity_id: str | None) -> Any | None:
-        if not entity_id or repository is None or not hasattr(repository, "get"):
-            return None
-        try:
-            return repository.get(entity_id)
-        except Exception:  # noqa: BLE001
-            return None
-
-    @classmethod
-    def _s1_outcome_time(
-        cls, uow: ResearchUnitOfWork, current: CatalystAgendaVersion, as_of: datetime
-    ) -> datetime:
-        explicit = getattr(current, "outcome_occurred_at", None)
-        if isinstance(explicit, datetime):
-            return explicit
-        event = cls._s1_safe_get(
-            getattr(uow, "events", None),
-            getattr(current, "linked_event_id", None),
-        )
-        event_time = getattr(event, "occurred_at", None)
-        if isinstance(event_time, datetime):
-            return event_time
-        report = cls._s1_safe_get(
-            getattr(uow, "reports", None), getattr(current, "linked_report_id", None)
-        )
-        report_time = getattr(report, "as_of", None)
-        if isinstance(report_time, datetime):
-            return report_time
-        recorded_at = getattr(current, "recorded_at", None)
-        return recorded_at if isinstance(recorded_at, datetime) else as_of
-
-    @staticmethod
-    def _s1_within_window(item: CatalystAgendaVersion, outcome_time: datetime) -> bool | None:
-        window_start = getattr(item, "window_start", None)
-        window_end = getattr(item, "window_end", None)
-        if not isinstance(window_start, datetime) or not isinstance(window_end, datetime):
-            return None
-        return window_start <= outcome_time <= window_end
-
-    @classmethod
-    def _s1_agenda_outcome_facts(
-        cls,
-        uow: ResearchUnitOfWork,
-        *,
-        current: CatalystAgendaVersion,
-        pre_outcome: CatalystAgendaVersion | None,
-        revision_id: str,
-        thesis_id: str,
-        subject_id: str,
-        assessments: tuple[EvidenceAssessment, ...],
-        outcome_time: datetime,
-        expected_before: bool,
-        as_of: datetime,
-    ) -> _AgendaCalibrationFacts:
-        refs: list[ScorecardSourceRef] = []
-        refs.append(
-            ScorecardSourceRef(
-                _AGENDA_SOURCE_KIND,
-                str(current.agenda_item_id),
-                int(current.version),
-            )
-        )
-        if pre_outcome is not None:
-            refs.append(
-                ScorecardSourceRef(
-                    _AGENDA_SOURCE_KIND,
-                    str(pre_outcome.agenda_item_id),
-                    int(pre_outcome.version),
-                )
-            )
-
-        event_ids: list[str] = []
-        report_ids: list[str] = []
-        evidence_ids: list[str] = []
-        linked_event_id = getattr(current, "linked_event_id", None)
-        linked_report_id = getattr(current, "linked_report_id", None)
-        linked_evidence_id = getattr(current, "linked_evidence_id", None)
-        if linked_event_id:
-            event_ids.append(str(linked_event_id))
-            refs.append(ScorecardSourceRef("EVENT", str(linked_event_id)))
-        if linked_report_id:
-            report_ids.append(str(linked_report_id))
-            refs.append(ScorecardSourceRef("REPORT", str(linked_report_id)))
-        if linked_evidence_id:
-            evidence_ids.append(str(linked_evidence_id))
-            refs.append(ScorecardSourceRef("EVIDENCE", str(linked_evidence_id)))
-
-        for event_id in tuple(event_ids):
-            event = cls._s1_safe_get(getattr(uow, "events", None), event_id)
-            if event is None or not cls._s1_visible_at(event, as_of):
-                continue
-            evidence_ids.extend(str(value) for value in getattr(event, "evidence_ids", ()) if value)
-            report_ids.extend(str(value) for value in getattr(event, "report_ids", ()) if value)
-        exact_report_ids: list[str] = []
-        for report_id in tuple(dict.fromkeys(report_ids)):
-            if report_id != linked_report_id:
-                refs.append(ScorecardSourceRef("REPORT", report_id))
-            report = cls._s1_safe_get(getattr(uow, "reports", None), report_id)
-            if report is None or not cls._s1_visible_at(report, as_of):
-                continue
-            revision_ids = tuple(getattr(report, "thesis_revision_ids", ()))
-            if revision_id not in revision_ids:
-                continue
-            exact_report_ids.append(report_id)
-            evidence_ids.extend(
-                str(value) for value in getattr(report, "evidence_ids", ()) if value
-            )
-
-        unique_evidence_ids = tuple(dict.fromkeys(evidence_ids))
-        for evidence_id in unique_evidence_ids:
-            if not any(
-                item.evidence_id == evidence_id
-                and item.thesis_revision_id == revision_id
-                and item.thesis_id == thesis_id
-                and item.subject_id == subject_id
-                for item in assessments
-            ):
-                refs.append(ScorecardSourceRef("EVIDENCE", evidence_id))
-        exact_assessments = cls._latest_assessments_for_ids(
-            assessments,
-            evidence_ids=unique_evidence_ids,
-            revision_id=revision_id,
-            thesis_id=thesis_id,
-            subject_id=subject_id,
-        )
-        for assessment in exact_assessments:
-            refs.append(ScorecardSourceRef("EVIDENCE_ASSESSMENT", assessment.assessment_id))
-        return _AgendaCalibrationFacts(
-            current=current,
-            pre_outcome=pre_outcome,
-            outcome_time=outcome_time,
-            outcome_in_window=cls._s1_within_window(pre_outcome or current, outcome_time),
-            expected_question_before_outcome=expected_before,
-            exact_report_ids=tuple(exact_report_ids),
-            exact_evidence_ids=unique_evidence_ids,
-            exact_assessments=exact_assessments,
-            source_refs=tuple(refs),
-        )
-
-    @staticmethod
-    def _latest_assessments_for_ids(
-        assessments: tuple[EvidenceAssessment, ...],
-        *,
-        evidence_ids: tuple[str, ...],
-        revision_id: str,
-        thesis_id: str,
-        subject_id: str,
-    ) -> tuple[EvidenceAssessment, ...]:
-        return JudgmentScorecardService._latest_assessments(
-            tuple(
-                item
-                for item in assessments
-                if item.evidence_id in evidence_ids
-                and item.thesis_revision_id == revision_id
-                and item.thesis_id == thesis_id
-                and item.subject_id == subject_id
-            )
-        )
-
-    @staticmethod
-    def _s1_result_code(
-        *,
-        supports_count: int,
-        contradicts_count: int,
-        neutral_count: int,
-        uncertain_count: int,
-        no_calibratable_count: int,
-        closure_only_count: int,
-    ) -> str:
-        if supports_count and contradicts_count:
-            return "MIXED"
-        if supports_count:
-            return "SUPPORTS"
-        if contradicts_count:
-            return "CONTRADICTS"
-        if no_calibratable_count:
-            return "NO_CALIBRATABLE_OUTCOME"
-        if neutral_count:
-            return "NEUTRAL"
-        if uncertain_count:
-            return "UNCERTAIN"
-        if closure_only_count:
-            return "CLOSURE_ONLY"
-        return "NO_CALIBRATABLE_OUTCOME"
-
-    @staticmethod
-    def _s1_dimension(
-        *,
-        status: ScorecardDimensionStatus,
-        result_code: str,
-        summary: str,
-        facts: dict[str, int],
-        source_refs: list[ScorecardSourceRef],
-        limitation_codes: tuple[str, ...],
-    ) -> ScorecardDimension:
-        return ScorecardDimension(
-            code="CATALYST_OUTCOME_CALIBRATION",
-            status=status,
-            result_code=result_code,
-            title="Catalyst Agenda outcome calibration",
-            summary=summary,
-            facts=tuple((key, str(value)) for key, value in facts.items()),
-            source_refs=tuple(source_refs),
-            limitation_codes=limitation_codes,
         )
 
     @staticmethod

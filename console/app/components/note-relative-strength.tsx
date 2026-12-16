@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson, postApi } from "../lib/api";
 import { historicalTime } from "../lib/historical-trade-plan";
-import { useNoteDraftGuard } from "../lib/note-draft-guard";
+import { useNoteDraftGuard } from "../lib/draft-guard";
 import { matchingRelativeStrength, relativeStrengthSummary, type RelativeInstrument, type RelativeStrengthResult } from "../lib/note-relative-strength";
 import { ActionGroup, Button, Disclosure, ErrorNote, FormField, Input, Select, Table } from "./ui";
 import styles from "../styles/note-analysis-context.module.css";

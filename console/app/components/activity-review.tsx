@@ -8,7 +8,7 @@ import { useReadingTarget } from "../lib/reading-target";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
 import { reveal } from "../lib/reading-focus";
 import { useEffect, useRef, useState } from "react";
-import { useJournalDraftGuard } from "../lib/journal-draft-guard";
+import { useJournalDraftGuard } from "../lib/draft-guard";
 import { activityDigest, rememberReceipt } from "../lib/activity-receipt";
 import { ActivityRecovery } from "./activity-recovery";
 import { showInstrument, statusLabel } from "../lib/saved-workspace";
@@ -329,7 +329,7 @@ export function ActivityReview() {
   const [drafts, setDrafts] = useState<Record<string, ReasonDraft>>({});
   const [discard, setDiscard] = useState(false);
   const pending = Object.values(drafts);
-  useJournalDraftGuard(pending.length > 0, pending.some(d => Boolean(d.retry)), "activity reason");
+  useJournalDraftGuard(pending.length > 0, pending.some(d => Boolean(d.retry)), "成交原因");
   useEffect(() => {
     try {
       const archived = sessionStorage.getItem(historicalCursor);

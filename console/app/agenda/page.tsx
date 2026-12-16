@@ -31,6 +31,7 @@ import { agendaLimitationLabel, agendaWindowLabel } from "../lib/agenda-provider
 import { agendaSummaryFromPayload } from "../lib/agenda-presentation";
 import { asObject as asDict, textDash as text } from "../lib/coerce";
 
+import { confirmDraftDiscard } from "../lib/draft-guard";
 import { CatalystImpactReview } from "./catalyst-impact-review";
 import { MeetingNoticeReview } from "./meeting-notice-review";
 import { impactBinding, type ImpactBinding } from "../lib/catalyst-impact-review";
@@ -455,16 +456,13 @@ function buildRequest(action: AgendaAction, form: AgendaItemForm): Dict {
 export default function CatalystAgendaPage() {
   const [agendaOffset, setAgendaOffset] = useState(0);
   const [impactSelection, setImpactSelection] = useState<ImpactBinding | null>(null);
-  const [impactDirty, setImpactDirty] = useState(false);
   function openImpact(item: Dict) {
     const next = impactBinding(item);
     if (!next || (impactSelection?.agendaItemId === next.agendaItemId && impactSelection.version === next.version)) return;
-    if (impactDirty && !window.confirm("是否离开此影响复核？未保存的内容将丢失，已发送的保存可能仍会完成。")) return;
-    setImpactDirty(false); setImpactSelection(next);
+    if (confirmDraftDiscard("agenda")) setImpactSelection(next);
   }
   function closeImpact() {
-    if (impactDirty && !window.confirm("是否离开此影响复核？未保存的内容将丢失，已发送的保存可能仍会完成。")) return;
-    setImpactDirty(false); setImpactSelection(null);
+    if (confirmDraftDiscard("agenda")) setImpactSelection(null);
   }
   const [linkedAgendaScope, setLinkedAgendaScope] = useState("");
   useEffect(() => {
@@ -820,7 +818,7 @@ export default function CatalystAgendaPage() {
         url.searchParams.delete("subject_id"); url.searchParams.delete("agenda_item_id");
         window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
       }}>显示所有日历事项</Button></div> : null}
-          {impactSelection && <CatalystImpactReview key={`${impactSelection.agendaItemId}:${impactSelection.version}`} binding={impactSelection} onClose={closeImpact} onDirty={setImpactDirty} />}
+          {impactSelection && <CatalystImpactReview key={`${impactSelection.agendaItemId}:${impactSelection.version}`} binding={impactSelection} onClose={closeImpact} />}
       <DataBoundary loading={agendaApi.loading} error={agendaApi.error}>
         {message && <p className="card-note">{message}</p>}
         {syncMessage && <p className="card-note">{syncMessage}</p>}

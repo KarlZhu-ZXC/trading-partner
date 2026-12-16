@@ -19,7 +19,7 @@ import { ObservationResearchSource } from "./observation-research-source";
 import { asObject as asDict, textDash as text } from "../lib/coerce";
 import { normalizeEvidenceLinks, type SharedEvidenceLinksRead } from "../lib/evidence-links";
 import { EvidenceImpactPanel } from "./evidence-impact-panel";
-import { useResearchDraftGuard } from "../lib/research-draft-guard";
+import { useResearchDraftGuard } from "../lib/draft-guard";
 import { QuestionResearchPanel, type QuestionReference } from "./question-research-panel";
 import { HistoricalThesisRevision } from "./historical-thesis-revision";
 import { DecisionReplayPanel } from "./decision-replay-panel";

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -47,6 +49,9 @@ from domain.research.models import (
     ThesisRevision,
     compute_evidence_content_sha256,
     compute_report_content_sha256,
+)
+from infrastructure.persistence.repositories.research_report import (
+    SqlAlchemyResearchReportRepository,
 )
 from infrastructure.persistence.research_unit_of_work import SqlAlchemyResearchUnitOfWork
 from infrastructure.system.redactor import DefaultSecretRedactor
@@ -648,166 +653,22 @@ def test_timeline_paginates_candidates_to_exhaustion_with_tied_proposed_at(
     assert set(returned_ids) == set(candidate_ids)
 
 
-def test_timeline_missing_cited_evidence_returns_failure() -> None:
-    """Corrupt UoW: report cites missing Evidence → failure, not incomplete instruments."""
-    from domain.common.errors import ResearchMemoryNotFound
-    from domain.research.models import ResearchReport
-
-    missing_evidence_id = "evidence_00000000-0000-7000-8000-000000009999"
-    subject_id = "case_00000000-0000-7000-8000-000000000001"
-    report_id = "report_00000000-0000-7000-8000-000000000001"
-    report_hash = compute_report_content_sha256(
-        subject_id=subject_id,
-        report_type=ResearchReportType.DEEP_DIVE,
-        title="Orphan citation report",
-        summary="cites missing evidence",
-        content_markdown="# x",
-        as_of=EARLIER,
-        evidence_ids=(missing_evidence_id,),
-        thesis_revision_ids=(),
-    )
-    report = ResearchReport(
-        report_id=report_id,
-        subject_id=subject_id,
-        report_type=ResearchReportType.DEEP_DIVE,
-        title="Orphan citation report",
-        summary="cites missing evidence",
-        content_markdown="# x",
-        as_of=EARLIER,
-        created_at=EARLIER,
-        created_by="codex",
-        research_run_id=None,
-        evidence_ids=(missing_evidence_id,),
-        thesis_revision_ids=(),
-        supersedes_report_id=None,
-        content_sha256=report_hash,
-        model_name=None,
-        prompt_version=None,
-        schema_version=RESEARCH_SCHEMA_VERSION,
-    )
-    subject = ResearchSubject(
-        subject_id=subject_id,
-        subject_type=ResearchSubjectType.COMPANY,
-        title="Case",
-        summary="s",
-        status=ResearchSubjectStatus.ACTIVE,
-        primary_instrument_id=US,
-        topic_tags=(),
-        created_at=NOW,
-        updated_at=NOW,
-        created_by="user",
-        archived_at=None,
-        archived_reason=None,
-        linked_subject_ids=(),
-        evidence_ids=(),
-        report_ids=(),
-        event_ids=(),
-        decision_ids=(),
-        schema_version=RESEARCH_SCHEMA_VERSION,
-    )
-
-    class _FakeSubjects:
-        def get(self, _subject_id: str) -> ResearchSubject:
-            return subject
-
-    class _FakeReports:
-        def list_by_subject(
-            self, _subject_id: str, *, as_of: datetime | None = None
-        ) -> tuple[ResearchReport, ...]:
-            return (report,)
-
-    class _FakeEvidence:
-        def get(self, evidence_id: str) -> Evidence:
-            raise ResearchMemoryNotFound(
-                f"Evidence not found: {evidence_id}",
-                details={"entity_type": "evidence", "evidence_id": evidence_id},
-            )
-
-    class _FakeEmpty:
-        def list_evidence(self, *_a: object, **_k: object) -> tuple[()]:
-            return ()
-
-        def list_timeline(self, *_a: object, **_k: object) -> tuple[()]:
-            return ()
-
-        def list_by_subject(self, *_a: object, **_k: object) -> tuple[()]:
-            return ()
-
-        def list(self, *_a: object, **_k: object) -> tuple[()]:
-            return ()
-
-        def list_by_thesis(self, *_a: object, **_k: object) -> tuple[()]:
-            return ()
-
-    class _FakeUow:
-        def __enter__(self) -> _FakeUow:
-            return self
-
-        def __exit__(self, *_exc: object) -> None:
-            return None
-
-        @property
-        def subjects(self) -> _FakeSubjects:
-            return _FakeSubjects()
-
-        @property
-        def reports(self) -> _FakeReports:
-            return _FakeReports()
-
-        @property
-        def evidence(self) -> _FakeEvidence:
-            return _FakeEvidence()
-
-        @property
-        def subject_evidence_links(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-        @property
-        def events(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-        @property
-        def decisions(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-        @property
-        def journal(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-        @property
-        def theses(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-        @property
-        def revisions(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-        @property
-        def candidates(self) -> _FakeEmpty:
-            return _FakeEmpty()
-
-    clock = FixedClock(NOW)
-    ids = SequentialIdGenerator()
-    service = ResearchTimelineService(
-        lambda: _FakeUow(),  # type: ignore[arg-type,return-value]
-        clock,
-        ids,
-        DefaultSecretRedactor(),
+def test_timeline_missing_cited_evidence_returns_failure(harness, monkeypatch):  # type: ignore[no-untyped-def]
+    """A broken citation must fail the whole report page, even after valid citations."""
+    service, factory, clock, ids, _eng = harness
+    data = _seed_full_timeline(factory, ids, clock)
+    report = SimpleNamespace(**asdict(data["report"]))
+    report.evidence_ids += (ids.new(EntityIdPrefix.EVIDENCE),)
+    monkeypatch.setattr(
+        SqlAlchemyResearchReportRepository, "list_by_subject", lambda *a, **kw: (report,)
     )
     env = service.get_timeline(
-        subject_id=subject_id,
+        subject_id=data["case"].subject_id,
         entity_types=(ResearchTimelineEntityType.REPORT,),
         as_of=NOW,
     )
-    assert env.ok is False
-    assert env.data is None
-    assert env.errors
+    assert not env.ok and env.data is None
     assert env.errors[0].code == "RESEARCH_MEMORY_NOT_FOUND"
-    # Must not forge a successful report item with empty instrument_ids.
-    assert not any(
-        getattr(item, "entity_id", None) == report_id
-        for item in (env.data.items if env.data is not None else ())
-    )
 
 
 def test_timeline_defensive_redaction(harness) -> None:  # type: ignore[no-untyped-def]

@@ -165,24 +165,12 @@ def test_compact_schema_inlines_profitable_nullable_definition_equivalently() ->
 
 
 @pytest.mark.asyncio
-async def test_compact_is_the_only_public_surface() -> None:
-    compact = await create_mcp_server(_container()).list_tools()
-    compact_names = {tool.name for tool in compact}
-
-    expected_public_names = DIRECT_PUBLIC_TOOL_NAMES | {
-        "capability_discover",
-        "capability_read",
-        "capability_write",
-    }
-    assert MCP_VNEXT_TOOL_NAMES != PUBLIC_TOOL_NAMES
-    assert expected_public_names == PUBLIC_TOOL_NAMES
-    assert compact_names == PUBLIC_TOOL_NAMES
-
-
-@pytest.mark.asyncio
 async def test_compact_registration_order_and_schema_inventory_are_frozen() -> None:
     tools = await create_mcp_server(_container()).list_tools()
-
+    assert MCP_VNEXT_TOOL_NAMES != PUBLIC_TOOL_NAMES
+    assert {tool.name for tool in tools} == PUBLIC_TOOL_NAMES == DIRECT_PUBLIC_TOOL_NAMES | {
+        "capability_discover", "capability_read", "capability_write",
+    }
     assert [tool.name for tool in tools] == [
         "instrument_resolve",
         "research_judgment_propose",
@@ -197,33 +185,22 @@ async def test_compact_registration_order_and_schema_inventory_are_frozen() -> N
     # The MCP entry point intentionally publishes only a small first page. Full
     # operation schemas remain in the transport-neutral registry for Console and
     # contract checks; capability discovery returns one of them on demand.
-    schema_bytes = sum(len(json.dumps(tool.inputSchema, separators=(",", ":"))) for tool in tools)
-    assert schema_bytes <= 2 * 1024
     assert _wire_size(tools) <= 5 * 1024
+    schema_bytes = 0
+    for tool in tools:
+        schema = tool.inputSchema
+        Draft202012Validator.check_schema(schema)
+        definitions = schema.get("$defs", {})
+        assert _local_definition_refs(schema) <= set(definitions), tool.name
+        assert all(len(name) == 1 for name in definitions)
+        serialized = json.dumps(schema, separators=(",", ":"))
+        assert '"anyOf":[{"enum":' not in serialized
+        schema_bytes += len(serialized)
+    assert schema_bytes <= 2 * 1024
 
 
 @pytest.mark.asyncio
-async def test_capability_discover_returns_one_exact_operation_schema() -> None:
-    container = _container()
-    server = create_mcp_server(container)
-    result = await server._tool_manager.call_tool(
-        "capability_discover",
-        {"tool": "portfolio_get", "operation": "positions"},
-    )
-
-    payload = result
-    assert payload["tool"] == "portfolio_get"
-    assert payload["operation"] == "positions"
-    descriptor = create_capability_registry(container).find_operation(
-        "portfolio_get", "positions"
-    )
-    assert payload["inputSchema"]["properties"]["request"] == descriptor.exact_schema
-    assert "operations" not in payload
-    assert "schemas" not in payload
-
-
-@pytest.mark.asyncio
-async def test_discovery_covers_all_109_exact_operations_without_invoking_services() -> None:
+async def test_discovery_covers_exact_operations_without_invoking_services() -> None:
     container = _container()
     registry = create_capability_registry(container)
     server = create_mcp_server(container)
@@ -235,6 +212,9 @@ async def test_discovery_covers_all_109_exact_operations_without_invoking_servic
         if descriptor.operation is not None:
             arguments["operation"] = descriptor.operation
         result = await server._tool_manager.call_tool("capability_discover", arguments)
+        assert result["tool"] == descriptor.capability
+        assert result.get("operation") == descriptor.operation
+        assert "operations" not in result and "schemas" not in result
         schema = result["inputSchema"]
         Draft202012Validator.check_schema(schema)
         assert _local_definition_refs(schema) <= set(schema.get("$defs", {}))
@@ -648,29 +628,6 @@ async def test_judgment_confirmation_schema_exposes_chat_authorization_provenanc
 
 
 @pytest.mark.asyncio
-async def test_compact_wire_schema_and_each_tool_stay_bounded() -> None:
-    compact = await create_mcp_server(_container()).list_tools()
-
-    assert _wire_size(compact) <= 5 * 1024
-    for tool in compact:
-        assert len(json.dumps(tool.inputSchema, separators=(",", ":"))) <= 2 * 1024, tool.name
-
-
-@pytest.mark.asyncio
-async def test_compact_schema_compression_keeps_every_local_ref_resolvable() -> None:
-    compact = await create_mcp_server(_container()).list_tools()
-
-    for tool in compact:
-        Draft202012Validator.check_schema(tool.inputSchema)
-        definitions = tool.inputSchema.get("$defs", {})
-        assert _local_definition_refs(tool.inputSchema) <= set(definitions), tool.name
-    for tool in compact:
-        assert all(len(name) == 1 for name in tool.inputSchema.get("$defs", {}))
-        serialized = json.dumps(tool.inputSchema, separators=(",", ":"))
-        assert '"anyOf":[{"enum":' not in serialized
-
-
-@pytest.mark.asyncio
 async def test_compact_public_schema_rejects_fields_from_other_operations() -> None:
     container = _container()
     server = create_mcp_server(container)
@@ -693,7 +650,6 @@ async def test_compact_public_schema_rejects_fields_from_other_operations() -> N
             {"request": {"operation": "accounts", "limit": 20}},
         )
 
-    registry = create_capability_registry(_container())
     resolve_invalid = await registry.invoke(
         "monitor_manage",
         {

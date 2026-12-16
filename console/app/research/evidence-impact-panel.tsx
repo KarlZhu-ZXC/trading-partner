@@ -28,7 +28,7 @@ import { SavedEvidenceLocation } from "./evidence-source-locations";
 import { parseLocationSelection, type SourceLocationSelection } from "../lib/research-source-locations";
 import { PrepareAssociationSuggestions, AssociationSuggestionResults } from "./association-suggestion-panel";
 import { associationResultUrl, parseAssociationResult, type AssociationContext, type AssociationDraft, type AssociationIdentity, type AssociationSource, type AssociationSuggestion } from "../lib/association-suggestions";
-import { useResearchDraftGuard } from "../lib/research-draft-guard";
+import { useResearchDraftGuard } from "../lib/draft-guard";
 
 type Dict = Record<string, unknown>;
 

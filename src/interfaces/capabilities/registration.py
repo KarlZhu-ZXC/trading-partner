@@ -6,7 +6,7 @@ import inspect
 import json
 from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import cache, reduce, wraps
+from functools import partial, reduce, wraps
 from operator import or_
 from typing import Annotated, Any, Literal, cast, get_type_hints
 
@@ -20,6 +20,7 @@ from interfaces.capabilities.registry import (
 from interfaces.capabilities.schemas import exact_schema
 from interfaces.mcp.validation import tool_input_invalid_envelope
 from interfaces.shared.durable_reads import run_sync_read
+from interfaces.shared.subject_transport import legacy_subject_transport
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +57,6 @@ def _spec(
     )
 
 
-@cache
 def _adapter_fields(adapter: Any) -> dict[str, Any]:
     hints = get_type_hints(adapter, include_extras=True)
     definitions: dict[str, Any] = {}
@@ -77,8 +77,9 @@ def _adapter_fields(adapter: Any) -> dict[str, Any]:
     return cast(dict[str, Any], model.model_fields)
 
 
-def _variant_model(*, compact_tool_name: str, spec: VariantSpec) -> type[BaseModel]:
-    source_fields = _adapter_fields(spec.adapter)
+def _variant_model(
+    compact_tool_name: str, spec: VariantSpec, source_fields: dict[str, Any]
+) -> type[BaseModel]:
     definitions: dict[str, Any] = {
         "operation": (Literal[spec.operation], ...),
     }
@@ -105,143 +106,58 @@ def _variant_model(*, compact_tool_name: str, spec: VariantSpec) -> type[BaseMod
     )
 
 
-async def _invoke_variant(
-    spec: VariantSpec,
-    exact_model: type[BaseModel],
-    arguments: dict[str, Any],
-    *,
-    capability: str,
-    policy: CapabilityPolicy,
-) -> Any:
-    """Validate and dispatch one closed operation variant.
-
-    Grouped MCP tools validate the flattened request before reaching their
-    dispatch closure.  Agent callers invoke this helper directly so they get
-    the very same closed DTO and adapter translation without constructing an
-    MCP request or inventing a confirmation token.
-    """
-
-    payload = dict(arguments)
-    if "operation" not in payload:
-        payload["operation"] = spec.operation
-    try:
-        exact_request = exact_model.model_validate(payload)
-    except ValidationError as error:
-        return tool_input_invalid_envelope(
-            tool=capability,
-            operation=spec.operation,
-            error=error,
-        )
-    translated = exact_request.model_dump(mode="python")
+def _adapter_arguments(
+    spec: VariantSpec, model: type[BaseModel], arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Use the same closed model and defaults for validation and invocation."""
+    request = model.model_validate({"operation": spec.operation, **arguments})
+    translated = request.model_dump(mode="python")
     translated.pop("operation", None)
     if spec.adapter_operation_field is not None:
         translated["operation"] = translated.pop(spec.adapter_operation_field)
     elif spec.adapter_operation is not None:
         translated["operation"] = spec.adapter_operation
     translated.update(spec.overrides)
+    return translated
+
+
+async def _call_adapter(
+    adapter: Any, policy: CapabilityPolicy, /, *args: Any, **kwargs: Any
+) -> Any:
     result = (
-        await run_sync_read(spec.adapter, **translated)
+        await run_sync_read(adapter, *args, **kwargs)
         if policy.effect is CapabilityEffect.READ_DURABLE
-        and not inspect.iscoroutinefunction(spec.adapter)
-        else spec.adapter(**translated)
+        and not inspect.iscoroutinefunction(adapter)
+        else adapter(*args, **kwargs)
     )
     resolved = await result if inspect.isawaitable(result) else result
-    return _legacy_subject_transport(resolved)
+    return legacy_subject_transport(resolved)
 
 
-def _register_dispatch_tool(
-    registry: CapabilityRegistrar,
+async def _invoke_variant(
+    spec: VariantSpec,
+    model: type[BaseModel],
+    arguments: dict[str, Any],
     *,
-    name: str,
-    description: str,
-    variants: tuple[VariantSpec, ...],
+    capability: str,
     policy: CapabilityPolicy,
-) -> None:
-    models = tuple(_variant_model(compact_tool_name=name, spec=spec) for spec in variants)
-    request_union = reduce(or_, models)
-    request_type = Annotated[request_union, Field(discriminator="operation")]  # type: ignore[valid-type]
-    by_operation = {spec.operation: spec for spec in variants}
-    models_by_operation = dict(zip((spec.operation for spec in variants), models, strict=True))
-
-    async def dispatch(request: Any) -> Any:
-        operation = request.operation
-        spec = by_operation[operation]
-        model = models_by_operation[operation]
-        return await _invoke_variant(
-            spec, model, request.model_dump(mode="python"), capability=name, policy=policy,
-        )
-
-    dispatch.__name__ = name
-    dispatch.__doc__ = description
-    dispatch.__annotations__ = {"request": request_type, "return": Any}
-    registry.add_capability(
-        dispatch,
-        name=name,
-        description=description,
-        policy=policy,
-        register_direct=False,
-    )
-    for spec, model in zip(variants, models, strict=True):
-
-        async def invoke_variant(
-            arguments: dict[str, Any],
-            *,
-            _spec: VariantSpec = spec,
-            _model: type[BaseModel] = model,
-        ) -> Any:
-            return await _invoke_variant(_spec, _model, arguments, capability=name, policy=policy)
-
-        def validate_variant(
-            arguments: dict[str, Any],
-            *,
-            _spec: VariantSpec = spec,
-            _model: type[BaseModel] = model,
-        ) -> dict[str, Any]:
-            payload = dict(arguments)
-            payload.setdefault("operation", _spec.operation)
-            exact_request = _model.model_validate(payload)
-            translated = exact_request.model_dump(mode="python")
-            translated.pop("operation", None)
-            if _spec.adapter_operation_field is not None:
-                translated["operation"] = translated.pop(_spec.adapter_operation_field)
-            elif _spec.adapter_operation is not None:
-                translated["operation"] = _spec.adapter_operation
-            translated.update(_spec.overrides)
-            return translated
-
-        registry.register_operation(
-            CompactOperationDescriptor(
-                capability=name,
-                operation=spec.operation,
-                description=f"{description} Operation: {spec.operation}.",
-                schema=exact_schema(model.model_json_schema()),
-                policy=policy,
-            ),
-            invoke_variant,
-            validate_variant,
-        )
+) -> Any:
+    try:
+        translated = _adapter_arguments(spec, model, arguments)
+    except ValidationError as error:
+        return tool_input_invalid_envelope(tool=capability, operation=spec.operation, error=error)
+    return await _call_adapter(spec.adapter, policy, **translated)
 
 
-def _register_flat_dispatch_tool(
-    registry: CapabilityRegistrar,
-    *,
-    name: str,
-    description: str,
-    variants: tuple[VariantSpec, ...],
-    policy: CapabilityPolicy,
-) -> None:
-    """Publish one small operation schema, then enforce exact variants at runtime.
-
-    This is reserved for large grouped tools whose repeated discriminated branches
-    dominate tools/list. Required and operation-owned fields are still validated
-    against the same closed variant models before an adapter is invoked.
-    """
-
+def _flat_request_model(
+    name: str, variants: tuple[VariantSpec, ...], fields_by_adapter: dict[Any, dict[str, Any]]
+) -> type[BaseModel]:
+    """Compact discovery hints. Invocation still validates the exact operation."""
     operation_type = Literal.__getitem__(tuple(spec.operation for spec in variants))
     definitions: dict[str, Any] = {"operation": (operation_type, ...)}
     candidates: dict[str, list[Any]] = {}
     for spec in variants:
-        source_fields = _adapter_fields(spec.adapter)
+        source_fields = fields_by_adapter[spec.adapter]
         for field_name in spec.fields:
             source_field = source_fields.get(field_name)
             if source_field is None:
@@ -273,27 +189,53 @@ def _register_flat_dispatch_tool(
                 continue
         definitions[field_name] = (Any, None)
 
-    request_model = create_model(
+    return create_model(
         "".join(part.capitalize() for part in f"{name}_request".split("_")),
         __config__=ConfigDict(extra="forbid"),
         **definitions,
     )
-    by_operation = {spec.operation: spec for spec in variants}
+
+
+def _register_dispatch_tool(
+    registry: CapabilityRegistrar,
+    *,
+    name: str,
+    description: str,
+    variants: tuple[VariantSpec, ...],
+    policy: CapabilityPolicy,
+    flat: bool = False,
+) -> None:
+    # Adapter closures own their application graph. Keep field inspection local to registration.
+    fields = {
+        adapter: _adapter_fields(adapter)
+        for adapter in dict.fromkeys(spec.adapter for spec in variants)
+    }
+    bindings = {
+        spec.operation: (spec, _variant_model(name, spec, fields[spec.adapter]))
+        for spec in variants
+    }
+    if len(bindings) != len(variants):
+        raise ValueError(f"Duplicate operation in {name}")
+    request_type: Any
+    if flat:
+        request_type = _flat_request_model(name, variants, fields)
+    else:
+        union = reduce(or_, (model for _, model in bindings.values()))
+        request_type = Annotated[union, Field(discriminator="operation")]
 
     async def dispatch(request: Any) -> Any:
-        spec = by_operation[request.operation]
-        exact_model = _variant_model(compact_tool_name=name, spec=spec)
+        spec, model = bindings[request.operation]
         return await _invoke_variant(
             spec,
-            exact_model,
-            request.model_dump(mode="python", exclude_unset=True),
+            model,
+            request.model_dump(mode="python", exclude_unset=flat),
             capability=name,
             policy=policy,
         )
 
     dispatch.__name__ = name
     dispatch.__doc__ = description
-    dispatch.__annotations__ = {"request": request_model, "return": Any}
+    dispatch.__annotations__ = {"request": request_type, "return": Any}
     registry.add_capability(
         dispatch,
         name=name,
@@ -301,35 +243,7 @@ def _register_flat_dispatch_tool(
         policy=policy,
         register_direct=False,
     )
-    for spec in variants:
-        model = _variant_model(compact_tool_name=name, spec=spec)
-
-        async def invoke_variant(
-            arguments: dict[str, Any],
-            *,
-            _spec: VariantSpec = spec,
-            _model: type[BaseModel] = model,
-        ) -> Any:
-            return await _invoke_variant(_spec, _model, arguments, capability=name, policy=policy)
-
-        def validate_variant(
-            arguments: dict[str, Any],
-            *,
-            _spec: VariantSpec = spec,
-        ) -> dict[str, Any]:
-            _model = _variant_model(compact_tool_name=name, spec=_spec)
-            payload = dict(arguments)
-            payload.setdefault("operation", _spec.operation)
-            exact_request = _model.model_validate(payload)
-            translated = exact_request.model_dump(mode="python")
-            translated.pop("operation", None)
-            if _spec.adapter_operation_field is not None:
-                translated["operation"] = translated.pop(_spec.adapter_operation_field)
-            elif _spec.adapter_operation is not None:
-                translated["operation"] = _spec.adapter_operation
-            translated.update(_spec.overrides)
-            return translated
-
+    for spec, model in bindings.values():
         registry.register_operation(
             CompactOperationDescriptor(
                 capability=name,
@@ -338,9 +252,12 @@ def _register_flat_dispatch_tool(
                 schema=exact_schema(model.model_json_schema()),
                 policy=policy,
             ),
-            invoke_variant,
-            validate_variant,
+            partial(_invoke_variant, spec, model, capability=name, policy=policy),
+            partial(_adapter_arguments, spec, model),
         )
+
+
+_register_flat_dispatch_tool = partial(_register_dispatch_tool, flat=True)
 
 
 def _copy_handler(
@@ -352,14 +269,7 @@ def _copy_handler(
 ) -> None:
     @wraps(adapter)
     async def legacy_transport_adapter(*args: Any, **kwargs: Any) -> Any:
-        result = (
-            await run_sync_read(adapter, *args, **kwargs)
-            if policy.effect is CapabilityEffect.READ_DURABLE
-            and not inspect.iscoroutinefunction(adapter)
-            else adapter(*args, **kwargs)
-        )
-        resolved = await result if inspect.isawaitable(result) else result
-        return _legacy_subject_transport(resolved)
+        return await _call_adapter(adapter, policy, *args, **kwargs)
 
     registry.add_capability(
         legacy_transport_adapter,
@@ -369,30 +279,10 @@ def _copy_handler(
     )
 
 
-def _legacy_subject_transport(value: Any) -> Any:
-    """Keep legacy ``case_*`` vocabulary at the MCP compatibility boundary.
-
-    Research Subject is the canonical product/domain term. Existing MCP clients
-    nevertheless discover and send ``case_id``, ``case_type``, and
-    ``linked_case_ids``. Translate only those frozen transport keys; all other
-    Research Subject terminology remains canonical.
-    """
-
-    if isinstance(value, dict):
-        aliases = {
-            "subject_id": "case_id",
-            "subject_type": "case_type",
-            "linked_subject_ids": "linked_case_ids",
-        }
-        return {
-            aliases.get(key, key): _legacy_subject_transport(item) for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_legacy_subject_transport(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_legacy_subject_transport(item) for item in value)
-    return value
-
-
 def _all_fields(adapter: Any, *, exclude: tuple[str, ...] = ()) -> tuple[str, ...]:
-    return tuple(name for name in _adapter_fields(adapter) if name not in exclude)
+    return tuple(name for name in inspect.signature(adapter).parameters if name not in exclude)
+
+
+def _full_spec(operation: str, adapter: Any) -> VariantSpec:
+    """Explicitly expose the complete adapter signature, including future fields."""
+    return _spec(operation, adapter, _all_fields(adapter))

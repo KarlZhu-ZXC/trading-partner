@@ -11,11 +11,11 @@ from bootstrap import ApplicationContainer
 from domain.common.errors import TradingPartnerError
 from interfaces.console._shared import (
     ConsoleRequestModel,
-    canonical_subject_transport,
     failure_payload,
     run_backup_inventory_read,
 )
 from interfaces.mcp.tool_inventory import MCP_VNEXT_TOOL_NAMES, PUBLIC_TOOL_NAMES
+from interfaces.shared.subject_transport import canonical_subject_transport
 
 router = APIRouter()
 

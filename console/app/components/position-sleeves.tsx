@@ -4,7 +4,7 @@ import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getJson, postApi, useApi } from "../lib/api";
 import { historicalTime } from "../lib/historical-trade-plan";
-import { useJournalDraftGuard } from "../lib/journal-draft-guard";
+import { useJournalDraftGuard } from "../lib/draft-guard";
 import { matchesProjectedTransfers, matchesSleeveVersion, parseSleeveRecovery, SLEEVE_LABELS, SLEEVE_RECOVERY_KEY, sleeveAllocationDigest, sleeveDraftIdentity,
   type Sleeve, type SleeveChoice, type SleevePreview, type SleeveProjection, type SleeveRead, type SleeveScope,
   type SleeveReceipt, type SleeveRecovery, type SleeveSave, type SleeveSource, type SleeveTransfer, type SleeveVersion } from "../lib/position-sleeves";
@@ -212,7 +212,7 @@ export function PositionSleeves({ active }: { active: boolean }) {
   }, []);
   const pendingTransfer = Boolean(quantity || effective);
   const dirty = sleeveDraftIdentity(transfers, opening) !== baseline || pendingTransfer || Boolean(reason);
-  useJournalDraftGuard(dirty || Boolean(recovery), Boolean(recovery), "position sleeve draft");
+  useJournalDraftGuard(dirty || Boolean(recovery), Boolean(recovery), "持仓子仓分配");
   const locked = busy || Boolean(recovery);
   const priorSourceTime = historicalTime(read?.latest_version?.document.source.as_of);
   const selectedSourceTime = historicalTime(read?.source.as_of);

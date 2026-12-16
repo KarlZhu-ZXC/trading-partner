@@ -186,8 +186,10 @@ class ResearchTimelineService(ResearchService):
     ) -> list[ResearchTimelineItemDTO]:
         items: list[ResearchTimelineItemDTO] = []
 
+        evidence_by_id: dict[str, Evidence] = {}
         if _want(selected, ResearchTimelineEntityType.EVIDENCE):
             for evidence in uow.subject_evidence_links.list_evidence(subject_id, as_of=cutoff):
+                evidence_by_id[evidence.evidence_id] = evidence
                 item = self._from_evidence(
                     evidence,
                     subject_id=subject_id,
@@ -198,15 +200,27 @@ class ResearchTimelineService(ResearchService):
                     items.append(item)
 
         if _want(selected, ResearchTimelineEntityType.REPORT):
-            for report in uow.reports.list_by_subject(subject_id, as_of=cutoff):
-                item = self._from_report(
-                    uow,
-                    report,
-                    occurred_from=occurred_from,
-                    occurred_to=occurred_to,
+            reports = [
+                report
+                for report in uow.reports.list_by_subject(subject_id, as_of=cutoff)
+                if _in_occurred_window(
+                    report.as_of, occurred_from=occurred_from, occurred_to=occurred_to
                 )
-                if item is not None:
-                    items.append(item)
+            ]
+            # Reuse visible evidence even when its own occurrence falls outside the window.
+            missing = tuple(
+                dict.fromkeys(
+                    key
+                    for report in reports
+                    for key in report.evidence_ids
+                    if key not in evidence_by_id
+                )
+            )
+            if missing:
+                evidence_by_id.update(
+                    (row.evidence_id, row) for row in uow.evidence.get_many(missing)
+                )
+            items.extend(self._from_report(report, evidence_by_id) for report in reports)
 
         if _want(selected, ResearchTimelineEntityType.EVENT):
             for event in uow.events.list_timeline(
@@ -370,23 +384,11 @@ class ResearchTimelineService(ResearchService):
         )
 
     def _from_report(
-        self,
-        uow: ResearchUnitOfWork,
-        report: ResearchReport,
-        *,
-        occurred_from: datetime | None,
-        occurred_to: datetime | None,
-    ) -> ResearchTimelineItemDTO | None:
-        if not _in_occurred_window(
-            report.as_of, occurred_from=occurred_from, occurred_to=occurred_to
-        ):
-            return None
-        instrument_groups: list[tuple[str, ...]] = []
-        for evidence_id in report.evidence_ids:
-            # Missing cited Evidence is a consistency failure — do not skip.
-            evidence = uow.evidence.get(evidence_id)
-            instrument_groups.append(evidence.instrument_ids)
-        instruments = stable_instrument_union(*instrument_groups)
+        self, report: ResearchReport, evidence_by_id: dict[str, Evidence]
+    ) -> ResearchTimelineItemDTO:
+        instruments = stable_instrument_union(
+            *(evidence_by_id[key].instrument_ids for key in report.evidence_ids)
+        )
         return self._item(
             entity_type=ResearchTimelineEntityType.REPORT,
             entity_id=report.report_id,

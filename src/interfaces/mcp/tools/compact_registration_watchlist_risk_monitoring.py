@@ -28,6 +28,7 @@ def _register_watchlist_risk_monitoring(
     from interfaces.capabilities.registration import (
         _all_fields,
         _copy_handler,
+        _full_spec,
         _register_dispatch_tool,
         _register_flat_dispatch_tool,
         _spec,
@@ -65,12 +66,8 @@ def _register_watchlist_risk_monitoring(
             "idempotency."
         ),
         variants=(
-            _spec("add", watchlist.watchlist_add, _all_fields(watchlist.watchlist_add)),
-            _spec(
-                "remove",
-                watchlist.watchlist_remove,
-                _all_fields(watchlist.watchlist_remove),
-            ),
+            _full_spec("add", watchlist.watchlist_add),
+            _full_spec("remove", watchlist.watchlist_remove),
         ),
         policy=MANAGE_OPEN_WORLD,
     )
@@ -100,26 +97,10 @@ def _register_watchlist_risk_monitoring(
             "immutable run observations, or transition events."
         ),
         variants=(
-            _spec(
-                "definitions",
-                monitoring.monitor_query,
-                _all_fields(monitoring.monitor_query),
-            ),
-            _spec(
-                "events",
-                monitoring.monitor_event_list,
-                _all_fields(monitoring.monitor_event_list),
-            ),
-            _spec(
-                "dashboard",
-                monitoring.monitor_dashboard,
-                _all_fields(monitoring.monitor_dashboard),
-            ),
-            _spec(
-                "runs",
-                monitoring.monitor_runs,
-                _all_fields(monitoring.monitor_runs),
-            ),
+            _full_spec("definitions", monitoring.monitor_query),
+            _full_spec("events", monitoring.monitor_event_list),
+            _full_spec("dashboard", monitoring.monitor_dashboard),
+            _full_spec("runs", monitoring.monitor_runs),
         ),
         policy=READ_DURABLE,
     )
@@ -134,21 +115,9 @@ def _register_watchlist_risk_monitoring(
             "instrument distinct from the plan execution instrument."
         ),
         variants=(
-            _spec(
-                "create",
-                monitoring.monitor_create,
-                _all_fields(monitoring.monitor_create),
-            ),
-            _spec(
-                "update",
-                monitoring.monitor_update,
-                _all_fields(monitoring.monitor_update),
-            ),
-            _spec(
-                "resolve_event",
-                monitoring.monitor_event_resolve,
-                _all_fields(monitoring.monitor_event_resolve),
-            ),
+            _full_spec("create", monitoring.monitor_create),
+            _full_spec("update", monitoring.monitor_update),
+            _full_spec("resolve_event", monitoring.monitor_event_resolve),
         ),
         policy=MANAGE,
     )

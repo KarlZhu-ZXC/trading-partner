@@ -110,9 +110,8 @@ class _Uow:
             list_for_thesis=lambda *_args, **_kwargs: assessments
         )
         self.evidence = SimpleNamespace(
-            get=lambda evidence_id: SimpleNamespace(
-                evidence_id=evidence_id,
-                observed_at=NOW,
+            get_many=lambda keys: tuple(
+                SimpleNamespace(evidence_id=key, observed_at=NOW) for key in keys
             )
         )
         self.events = SimpleNamespace(
@@ -183,9 +182,10 @@ def _service(
     uow: _Uow,
     *,
     agendas: tuple[object, ...] = (),
+    repository: _Repository | None = None,
 ) -> JudgmentScorecardService:
     return JudgmentScorecardService(
-        _Repository(),  # type: ignore[arg-type]
+        repository or _Repository(),  # type: ignore[arg-type]
         _Agendas(agendas),  # type: ignore[arg-type]
         lambda: uow,  # type: ignore[arg-type,return-value]
         _Monitors(),  # type: ignore[arg-type]
@@ -215,17 +215,7 @@ def test_legacy_s0_model_remains_readable() -> None:
 
 def test_service_locks_exact_revision_and_idempotency() -> None:
     repository = _Repository()
-    service = JudgmentScorecardService(
-        repository,  # type: ignore[arg-type]
-        _Agendas(),  # type: ignore[arg-type]
-        lambda: _Uow(),  # type: ignore[arg-type,return-value]
-        _Monitors(),  # type: ignore[arg-type]
-        _Retros(),  # type: ignore[arg-type]
-        FixedClock(NOW),
-        SequentialIdGenerator(),
-        DefaultSecretRedactor(),
-    )
-
+    service = _service(_Uow(), repository=repository)
     first = service.run(
         "case_00000000-0000-7000-8000-000000000003",
         "thesis_00000000-0000-7000-8000-000000000004",
@@ -238,6 +228,12 @@ def test_service_locks_exact_revision_and_idempotency() -> None:
     )
     assert first.ok and first.data is not None
     assert first.data.thesis_revision_no == 1
+    assert first.data.schema_version == 1
+    assert first.data.algorithm_version == "judgment-scorecard-s1-v3"
+    dimension = first.data.dimensions[-1]
+    assert dimension.code == "CATALYST_OUTCOME_CALIBRATION"
+    assert dimension.status == ScorecardDimensionStatus.NOT_EVALUATED.value
+    assert dimension.result_code == "NO_RELEVANT_AGENDA"
     assert second.ok and second.data is not None
     assert second.data.scorecard_id == first.data.scorecard_id
     assert second.warnings[0].code == "DUPLICATE_IDEMPOTENCY_KEY"
@@ -252,17 +248,7 @@ def test_service_locks_exact_revision_and_idempotency() -> None:
 
 
 def test_service_does_not_use_plan_from_another_thesis() -> None:
-    repository = _Repository()
-    service = JudgmentScorecardService(
-        repository,  # type: ignore[arg-type]
-        _Agendas(),  # type: ignore[arg-type]
-        lambda: _Uow(mismatched_plan=True),  # type: ignore[arg-type,return-value]
-        _Monitors(),  # type: ignore[arg-type]
-        _Retros(),  # type: ignore[arg-type]
-        FixedClock(NOW),
-        SequentialIdGenerator(),
-        DefaultSecretRedactor(),
-    )
+    service = _service(_Uow(mismatched_plan=True))
     result = service.run(
         "case_00000000-0000-7000-8000-000000000003",
         "thesis_00000000-0000-7000-8000-000000000004",
@@ -280,28 +266,15 @@ def test_service_does_not_use_plan_from_another_thesis() -> None:
     )
 
 
-def test_s1_catalyst_dimension_is_not_evaluated_without_agenda() -> None:
-    service = _service(_Uow())
-    result = service.run(
-        "case_00000000-0000-7000-8000-000000000003",
-        "thesis_00000000-0000-7000-8000-000000000004",
-        "scorecard-no-agenda",
-    )
-    assert result.ok and result.data is not None
-    assert result.data.schema_version == 1
-    assert result.data.algorithm_version == "judgment-scorecard-s1-v3"
-    dimension = result.data.dimensions[-1]
-    assert dimension.code == "CATALYST_OUTCOME_CALIBRATION"
-    assert dimension.status == ScorecardDimensionStatus.NOT_EVALUATED.value
-    assert dimension.result_code == "NO_RELEVANT_AGENDA"
-
-
 def test_s1_catalyst_dimension_uses_exact_revision_assessment() -> None:
     event_id = "event_00000000-0000-7000-8000-000000000006"
     evidence_id = "evidence_00000000-0000-7000-8000-000000000007"
     assessment_id = "rev_00000000-0000-7000-8000-000000000008"
     agenda_id = "agenda_00000000-0000-7000-8000-000000000009"
-    event = SimpleNamespace(event_id=event_id, evidence_ids=(evidence_id,))
+    event = SimpleNamespace(
+        event_id=event_id, evidence_ids=(evidence_id,), report_ids=(),
+        occurred_at=NOW, recorded_at=NOW,
+    )
     assessment = SimpleNamespace(
         assessment_id=assessment_id,
         evidence_id=evidence_id,
@@ -321,6 +294,8 @@ def test_s1_catalyst_dimension_uses_exact_revision_assessment() -> None:
         status=AgendaItemStatus.OCCURRED,
         linked_event_id=event_id,
         linked_report_id=None,
+        linked_evidence_id=None,
+        outcome_occurred_at=None,
         window_end=NOW,
     )
     pre_outcome = SimpleNamespace(
@@ -348,6 +323,7 @@ def test_s1_catalyst_dimension_uses_exact_revision_assessment() -> None:
     dimension = result.data.dimensions[-1]
     assert dimension.status == ScorecardDimensionStatus.EVALUATED.value
     assert dimension.result_code == "SUPPORTS"
+    assert ("OUTCOME_IN_WINDOW_COUNT", "1") in dimension.facts
     assert ("SUPPORTS_COUNT", "1") in dimension.facts
     assert ("NO_CALIBRATABLE_OUTCOME_COUNT", "0") in dimension.facts
     assert {(ref.kind, ref.entity_id, ref.version) for ref in dimension.source_refs} >= {

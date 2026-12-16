@@ -19,8 +19,8 @@ def _register_market_and_us(
 
     from interfaces.capabilities.policy import LOCAL_ARTIFACT, READ_PROVIDER
     from interfaces.capabilities.registration import (
-        _all_fields,
         _copy_handler,
+        _full_spec,
         _register_flat_dispatch_tool,
         _spec,
     )
@@ -41,18 +41,14 @@ def _register_market_and_us(
                 ("instrument_id", "as_of"),
                 adapter_operation="quote",
             ),
-            _spec(
-                "quotes",
-                market.market_get_quotes,
-                _all_fields(market.market_get_quotes),
-            ),
+            _full_spec("quotes", market.market_get_quotes),
             _spec(
                 "composite",
                 market.market_get_snapshot,
                 ("instrument_id", "as_of", "lookback_sessions"),
                 adapter_operation="composite",
             ),
-            _spec("bars", market.market_get_bars, _all_fields(market.market_get_bars)),
+            _full_spec("bars", market.market_get_bars),
             _spec(
                 "us_market",
                 market.market_get_context,
@@ -129,26 +125,10 @@ def _register_market_and_us(
                 ("instrument_id", "event_types", "start", "end", "as_of", "limit"),
                 adapter_operation="events",
             ),
-            _spec(
-                "live_news",
-                us_context.market_get_live_news,
-                _all_fields(us_context.market_get_live_news),
-            ),
-            _spec(
-                "macro",
-                us_context.us_get_macro_context,
-                _all_fields(us_context.us_get_macro_context),
-            ),
-            _spec(
-                "sentiment",
-                us_context.us_get_sentiment_snapshot,
-                _all_fields(us_context.us_get_sentiment_snapshot),
-            ),
-            _spec(
-                "prediction_market",
-                us_context.us_get_prediction_market_context,
-                _all_fields(us_context.us_get_prediction_market_context),
-            ),
+            _full_spec("live_news", us_context.market_get_live_news),
+            _full_spec("macro", us_context.us_get_macro_context),
+            _full_spec("sentiment", us_context.us_get_sentiment_snapshot),
+            _full_spec("prediction_market", us_context.us_get_prediction_market_context),
         ),
         policy=READ_PROVIDER,
     )

@@ -8,7 +8,7 @@ import { ConsoleShell } from "../components/console-shell";
 import { ActionGroup, Badge, Button, Card, Disclosure, Empty, ErrorNote, FormActions, FormField, Input, Paginator, Select, Textarea } from "../components/ui";
 import { authenticatedFetch, getJson, useApi } from "../lib/api";
 import { historicalTime } from "../lib/historical-trade-plan";
-import { useJournalDraftGuard } from "../lib/journal-draft-guard";
+import { useJournalDraftGuard } from "../lib/draft-guard";
 import type { PlaybookHistory, PlaybookVersion } from "../lib/playbook";
 
 function VersionUses({ id, through }: { id: string; through: string }) {

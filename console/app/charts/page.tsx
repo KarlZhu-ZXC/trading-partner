@@ -1,5 +1,6 @@
 "use client";
 
+import { useDraftGuard } from "../lib/draft-guard";
 import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { ChartNoAxesCombined } from "lucide-react";
@@ -71,24 +72,15 @@ export default function ChartsPage() {
     window.addEventListener("pageshow", resetHandoff);
     return () => window.removeEventListener("pageshow", resetHandoff);
   }, []);
-  useEffect(() => {
-    if (!dirty && !interpretation) return;
-    const unload = (event: BeforeUnloadEvent) => { if (handingOff.current) return; event.preventDefault(); event.returnValue = ""; };
-    const navigation = (event: MouseEvent) => {
-      const link = (event.target as Element | null)?.closest("a");
-      if (!link || link.target === "_blank" || link.hasAttribute("download") || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
-      if (link.href !== window.location.href && !window.confirm("还有未保存的画线、说明或解读。确定放弃并继续吗？")) { event.preventDefault(); event.stopPropagation(); }
-    };
-    window.addEventListener("beforeunload", unload); document.addEventListener("click", navigation, true);
-    return () => { window.removeEventListener("beforeunload", unload); document.removeEventListener("click", navigation, true); };
-  }, [dirty, interpretation]);
+  const discardWarning = "还有未保存的画线、说明或解读。确定放弃并继续吗？";
+  useDraftGuard(dirty || interpretation, { area: "charts", warning: discardWarning, handingOff });
   useEffect(() => {
     if (preparation && !busy && !error) reveal(readArea.current, "nearest");
   }, [preparation, busy, error]);
   useEffect(() => {
     if (selection) reveal(editor.current, "nearest");
   }, [selection]);
-  function confirmDiscard(keepNote = false) { return (!dirty && (keepNote || !interpretation)) || window.confirm("还有未保存的画线、说明或解读。确定放弃并继续吗？"); }
+  function confirmDiscard(keepNote = false) { return (!dirty && (keepNote || !interpretation)) || window.confirm(discardWarning); }
   function discardInterpretation() {
     if (interpretation && !window.confirm("将放弃当前未带入研究草稿的解读。确定继续吗？")) return false;
     setSelection(null);

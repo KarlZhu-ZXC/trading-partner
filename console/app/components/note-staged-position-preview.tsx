@@ -3,7 +3,7 @@
 import { displayCode } from "../lib/display-code";
 import { useEffect, useId, useRef, useState } from "react";
 import { postApi } from "../lib/api";
-import { useNoteDraftGuard } from "../lib/note-draft-guard";
+import { useNoteDraftGuard } from "../lib/draft-guard";
 import { previewValue, validatePositionInputs, type PositionInputErrors } from "../lib/note-position-preview";
 import { matchesStagedPreview, stagedRows, stagedSummary, stagedWarning, STAGED_LIMITS, type StageInput, type StagedPositionPreview } from "../lib/note-staged-position-preview";
 import { FormActions, Button, ConfirmationDialog, DescriptionList, Disclosure, ErrorNote, FormField, Input, Table, Textarea } from "./ui";

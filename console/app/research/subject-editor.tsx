@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MultiSelectAutosuggest } from "../components/multi-select-autosuggest";
-import { useResearchDraftGuard } from "../lib/research-draft-guard";
+import { useResearchDraftGuard } from "../lib/draft-guard";
 import { reveal } from "../lib/reading-focus";
 import { ActionButton, Card, ConfirmationDialog, ErrorNote, FormActions, FormField, Button, Input, Select, Textarea } from "../components/ui";
 import { textDash as text } from "../lib/coerce";

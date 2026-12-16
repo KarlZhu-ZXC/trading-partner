@@ -4,7 +4,7 @@ import { displayCode } from "../lib/display-code";
 import { useEffect, useRef, useState } from "react";
 import { authenticatedFetch, responseErrorMessage, useApi, listOf } from "../lib/api";
 import { asRecord, textStringified as display } from "../lib/coerce";
-import { useNoteDraftGuard } from "../lib/note-draft-guard";
+import { useDraftGuard } from "../lib/draft-guard";
 import { impactPath, impactRequestDigest, matchesImpactContext, matchesImpactReceipt, type ImpactBinding, type ImpactRequest } from "../lib/catalyst-impact-review";
 import { ActionButton, Button, Card, DescriptionList, Disclosure, ErrorNote, FieldLabel, Select, Textarea, formatDate } from "../components/ui";
 
@@ -39,7 +39,7 @@ function SavedImpact({ value }: { value: Dict }) {
   </Disclosure>;
 }
 
-export function CatalystImpactReview({ binding, onClose, onDirty }: { binding: ImpactBinding; onClose: () => void; onDirty: (dirty: boolean) => void }) {
+export function CatalystImpactReview({ binding, onClose }: { binding: ImpactBinding; onClose: () => void }) {
   const query = useApi<{ data: Dict }>(`${impactPath(binding)}?version=${binding.version}`);
   const data = matchesImpactContext(query.data?.data, binding) ? query.data!.data : null;
   const [form, setForm] = useState(empty);
@@ -52,8 +52,10 @@ export function CatalystImpactReview({ binding, onClose, onDirty }: { binding: I
   const active = useRef(true);
   const inFlight = useRef(false);
   const dirty = Object.values(form).some(value => Boolean(value.trim())) || Boolean(valuation || pending || busy);
-  useNoteDraftGuard(dirty);
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useDraftGuard(dirty, {
+    area: "agenda",
+    warning: "是否离开本次事件影响复核？未保存的内容将丢失，已提交的保存请求仍可能完成。",
+  });
   useEffect(() => { active.current = true; region.current?.focus(); region.current?.scrollIntoView({ block: "start" }); return () => { active.current = false; }; }, []);
 
   async function save(checkOnly = false) {

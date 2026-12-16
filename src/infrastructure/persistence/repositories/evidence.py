@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import batched
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -110,7 +112,19 @@ class SqlAlchemyEvidenceRepository:
         self._session.flush()
 
     def get(self, evidence_id: str) -> Evidence:
-        row = self._session.get(ResearchEvidenceRow, evidence_id)
+        return self._require(self._session.get(ResearchEvidenceRow, evidence_id), evidence_id)
+
+    def get_many(self, evidence_ids: tuple[str, ...]) -> tuple[Evidence, ...]:
+        by_id: dict[str, Evidence] = {}
+        for batch in batched(dict.fromkeys(evidence_ids), 500, strict=False):
+            stmt = select(ResearchEvidenceRow).where(ResearchEvidenceRow.evidence_id.in_(batch))
+            rows = {row.evidence_id: row for row in self._session.scalars(stmt)}
+            for key in batch:
+                by_id[key] = self._require(rows.get(key), key)
+        return tuple(by_id[key] for key in evidence_ids)
+
+    @staticmethod
+    def _require(row: ResearchEvidenceRow | None, evidence_id: str) -> Evidence:
         if row is None:
             raise ResearchMemoryNotFound(
                 "Evidence not found",
