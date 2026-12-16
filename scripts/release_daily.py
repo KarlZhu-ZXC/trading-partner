@@ -123,8 +123,8 @@ def publish(commit, tag, work, digest):
         or check_distribution_contents.main(assets)
     ):
         raise ValueError("Unexpected distribution")
-    info = dist / "BUILD_INFO"
-    info.write_text(f"commit={commit}\nrelease_sha256={digest}\n")
+    info = dist / "BUILD_INFO.json"
+    pinned._write(info, {"version": tag, "commit": commit, "release_sha256": digest})
     assets.append(info)
     sums = dist / "SHA256SUMS"
     sums.write_text("".join(f"{pinned._sha(p)}  {p.name}\n" for p in assets))

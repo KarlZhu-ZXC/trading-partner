@@ -13,7 +13,7 @@ MCP 客户端。日常复盘可以从[已存成交](note-decision-workflow.md#�
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.13.0"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.14.0"
 trading-partner-init --json
 ```
 
