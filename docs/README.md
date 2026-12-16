@@ -47,6 +47,7 @@ Keep personal copies outside Git.
 | Document | Scope |
 |---|---|
 | [releases/unreleased.md](releases/unreleased.md) | Current unreleased changes |
+| [releases/v0.15.0.md](releases/v0.15.0.md) | Probability movements, scoped monitor history and recoverable research saves |
 | [releases/v0.14.0.md](releases/v0.14.0.md) | Prediction market history and alerts, judgment calibration and activity review |
 | [releases/v0.13.0.md](releases/v0.13.0.md) | Read-only prediction markets, a simpler Console and the v21 capability migration |
 | [releases/v0.12.0.md](releases/v0.12.0.md) | Evidence-aware reviews, Neon Copilot, faster history and release recovery |

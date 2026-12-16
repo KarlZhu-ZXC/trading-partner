@@ -77,7 +77,7 @@ the core MCP. The [current checkout](docs/product.md) may include newer features
 
 ```bash
 uv tool install --python 3.13 \
-  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.14.0"
+  "git+https://github.com/KarlZhu-ZXC/trading-partner.git@v0.15.0"
 trading-partner-init --json
 ```
 
