@@ -116,13 +116,15 @@ test("evidence comparison keeps exact targets, lanes, provenance, and unavailabl
   await expect(workbench.getByText("支持", { exact: true })).toBeVisible();
   await expect(workbench.getByText("反驳", { exact: true })).toBeVisible();
   await expect(workbench.getByText("不确定", { exact: true })).toBeVisible();
-  await expect(workbench.getByText("Synthetic revenue guidance", { exact: true }).first()).toBeVisible();
+  const guidance = workbench.getByRole("region", { name: "支持证据", exact: true })
+    .getByRole("article").filter({ hasText: "Synthetic revenue guidance" });
+  await expect(guidance.getByText("Synthetic revenue guidance", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(workbench).toContainText("监控编号 monitor_019ff000-0000-7000-8000-000000000208");
   await expect(workbench).toContainText("暂时无法读取来源详情，原有关联已保留");
-  await workbench.getByText("来源详情", { exact: true }).first().click();
-  await expect(workbench).toContainText("SYNTHETIC_SOURCE");
-  await expect(workbench.getByText("Official Earnings Filing", { exact: true }).first()).toBeVisible();
-  const external = workbench.getByRole("link", { name: "Synthetic revenue guidance" });
+  await guidance.getByText("来源详情", { exact: true }).click();
+  await expect(guidance).toContainText("SYNTHETIC_SOURCE");
+  await expect(guidance.getByText("Official Earnings Filing", { exact: true })).toBeVisible();
+  const external = guidance.getByRole("link", { name: "Synthetic revenue guidance" });
   await expect(external).toHaveAttribute("href", "https://example.test/filings/revenue-guidance");
   await expect(external).toHaveAttribute("rel", "noopener noreferrer");
   const filter = workbench.getByLabel("按判断版本和假设筛选");
