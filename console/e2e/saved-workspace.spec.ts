@@ -67,7 +67,10 @@ test("a new term hides old private results and a full-width command never runs a
     return route.fulfill({ json: { data: { instrument_id: null, as_of: at, holdings: [], unavailable: [],
       groups: { note: group([{ ref: "n1", title: "合成记录 " + query, kind: "note", at }]) } } } });
   });
+  // The shell registers its shortcut before Playbook requests its first page.
+  const ready = page.waitForResponse("**/api/playbook/versions?*");
   await page.goto("/playbook");
+  await ready;
   await page.keyboard.press("Control+k");
   const field = page.getByLabel("标的、笔记或复盘关键词");
   await field.fill("旧关键词"); await field.press("Enter");
